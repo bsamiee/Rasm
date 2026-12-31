@@ -12,6 +12,7 @@ const declareHostObject = <const Fields extends Schema.Struct.Fields, Kind exten
         Schema.makeFilter((value: object, _, options) => members.flatMap(({ name, absence, isPresent, decode }) => Option.toArray(Result.getFailure(isPresent(value) ? decode(Reflect.get(value, name), options) : absence)).map((issue) => ({ path: [name], issue })))),
     );
 };
+
 const HostObject = Object.assign(declareHostObject, { Callable: Schema.declare((value): value is (...args: readonly unknown[]) => unknown => Predicate.isFunction(value), { expected: 'function' }), Collection: declareHostObject({ length: Schema.Int }) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -8,17 +8,20 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Project = Schema.Struct({ name: Schema.String, phase: Schema.Literals(['design', 'built']), area: Schema.optionalKey(Schema.Finite), opened: Schema.DateTimeUtcFromString, isPublic: Schema.Boolean });
 
-const fields = RecordFields(Project, { phase: { options: { design: 'Design', built: 'Built' } }, area: { title: 'Area' }, isPublic: { title: 'Public' } });
-
+const Message = UiSchema.TaggedEnum({ Queried: { query: CollectionQuery } });
 const Props = Schema.Struct({ query: Schema.optionalKey(CollectionQuery), language: Schema.optionalKey(Schema.String), isShared: Schema.optionalKey(Schema.Boolean), timeZone: Schema.optionalKey(Schema.TimeZone) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const formatJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
-const Message = UiSchema.TaggedEnum({ Queried: { query: CollectionQuery } });
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const fields = RecordFields(Project, { phase: { options: { design: 'Design', built: 'Built' } }, area: { title: 'Area' }, isPublic: { title: 'Public' } });
 
 const Provider = Html.component({ name: 'Collection', model: Schema.Struct({ query: CollectionQuery }), message: Message, shares: { key: QueryKey, value: ({ model }) => model.query, schema: CollectionQuery, receives: ['Queried'] } }).make({
     init: () => ({ query: CollectionQuery.empty }),

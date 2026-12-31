@@ -17,12 +17,10 @@ it.live(
         yield* HttpRouter.serve(HttpRouter.add('GET', '/', requests.pipe(Ref.update(Number.increment), Effect.as(HttpServerResponse.empty({ headers: { connection: 'close' } })))), { disableLogger: true, disableListenLog: true }).pipe(Layer.build);
         const address = yield* HttpServer.HttpServer.useSync((server) => server.address);
         assertTrue(NetAddress.isInetAddress(address));
-
         const answers = yield* Ref.make([['127.0.0.2', '127.0.0.1'], ['127.0.0.2']]);
         const dns = Dns.make({ lookup: () => Ref.modify(answers, ([next = [], ...rest]) => Tuple.make(next.map(NetAddress.ipFromStringUnsafe), rest)) });
         const egress = EgressPolicy.make({ protocols: ['http:'], allowedNetworks: [IpNetwork.fromStringUnsafe('127.0.0.1/32')] });
         const get = HttpClient.get(`http://rebind.example:${address.port}/`).pipe(Effect.provide(Layer.provide(NodeEgressPolicy.layer(egress), Layer.succeed(Dns.Dns, dns))));
-
         assert.strictEqual((yield* get).status, 204);
         const error = yield* Effect.flip(get);
         assertInstanceOf(error.reason.cause, HttpError);

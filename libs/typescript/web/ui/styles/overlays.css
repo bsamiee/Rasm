@@ -1,6 +1,8 @@
-/* --- [TOASTS] ----------------------------------------------------------------------- */
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
+    /* --- [TOASTS] */
+
     .part-Toasts {
         display: contents;
 
@@ -218,6 +220,8 @@
         &[data-edge='top'] { --enter-y: -100%; border-start-start-radius: 0; border-start-end-radius: 0; border-end-start-radius: var(--radius-popup); border-end-end-radius: var(--radius-popup); }
     }
 
+    /* --- [POPOVERS] */
+
     :is(.part-Popover-positioner, .part-PreviewCard-positioner, .part-Tooltip-positioner) {
         --enter-distance: var(--space-3xs);
 
@@ -256,9 +260,13 @@
         overflow-wrap: anywhere;
     }
 
+    /* --- [TOUR] */
+
     .part-Tour-spotlight { position: fixed; inset-block-start: anchor(top); position-anchor: --tour-target; inset-inline-start: anchor(start); inline-size: anchor-size(width); block-size: anchor-size(height); pointer-events: none; outline: 200vmax solid var(--color-scrim); border-radius: var(--radius-control); }
 
     .part-Tour-actions { display: flex; gap: var(--space-2xs); justify-content: flex-end; > :first-child { margin-inline-end: auto; } }
+
+    /* --- [PANEL] */
 
     .part-Panel-viewport {
         position: fixed;

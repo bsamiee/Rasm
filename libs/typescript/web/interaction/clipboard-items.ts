@@ -7,13 +7,11 @@ const attribute = 'data-clipboard-items';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Items = Schema.Array(Schema.Record(Schema.String, Schema.String));
-
 const ItemsJson = Schema.fromJsonString(Items);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encode = Schema.encodeSync(ItemsJson);
-
 const decode = Schema.decodeOption(ItemsJson);
 
 const read = (data: DataTransfer): typeof Items.Type => {

@@ -6,8 +6,8 @@ import { Usage } from '#/programs/usage';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeUsage = Schema.encodeEffect(Schema.fromJsonString(Usage));
 const decodeRelease = Schema.decodeEffect(Schema.fromJsonString(Carapace));
+const encodeUsage = Schema.encodeEffect(Schema.fromJsonString(Usage));
 
 const catalog = Effect.fnUntraced(function* ({ exports }: { readonly exports: string }) {
     const fs = yield* FileSystem.FileSystem;

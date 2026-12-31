@@ -7,11 +7,9 @@ import { PdfObject } from '#/object';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Text = Schema.Option(Schema.String);
-
 const Group = Schema.Struct({ object: Schema.Int, name: Schema.String, intents: Schema.Array(Schema.String), visible: Schema.Boolean, locked: Schema.Boolean, radio: Schema.Option(Schema.Int) });
 
 type OptionalContentEntry = Data.TaggedEnum<{ Label: { readonly text: string }; Group: { readonly group: typeof Group.Type }; Order: { readonly label: Option.Option<string>; readonly entries: readonly OptionalContentEntry[] } }>;
-
 const Entry = Schema.TaggedUnion({ Label: { text: Schema.String }, Group: { group: Group }, Order: { label: Text, entries: Schema.Array(Schema.suspend((): Schema.Codec<OptionalContentEntry, unknown> => Entry)) } });
 
 class OptionalContent extends Schema.Class<OptionalContent, { readonly brand: unique symbol }>('OptionalContent')({ groups: Schema.Array(Group), configurations: Schema.Array(Schema.Struct({ name: Text, creator: Text, order: Schema.Array(Entry) })) }) {
@@ -86,7 +84,6 @@ class OptionalContent extends Schema.Class<OptionalContent, { readonly brand: un
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const properties = (pdf: PDFDocument, ...path: readonly string[]): PDFObject => pdf.getTrailer().get('Root', 'OCProperties', ...path);
-
 const configurations = (pdf: PDFDocument): readonly PDFObject[] => [...Option.toArray(PdfObject.present(properties(pdf, 'D'))), ...PdfObject.elements(properties(pdf, 'Configs'))];
 
 const readSetting = (pdf: PDFDocument, configuration: PDFObject | undefined, key: 'Order' | 'RBGroups'): PDFObject =>
@@ -122,12 +119,6 @@ const describeGroup = (pdf: PDFDocument, loaded: ReadonlyMap<number, number>, co
     };
 };
 
-const place = (defaults: PDFObject, group: PDFObject, visible: boolean): void =>
-    Record.toEntries({ ON: visible, OFF: !visible }).forEach(([key, isListed]) => {
-        const others = PdfObject.elements(defaults.get(key)).filter((other) => !PdfObject.isSame(other, group));
-        defaults.put(key, isListed ? [...others, group] : others);
-    });
-
 const entries = (groups: ReadonlyMap<number, typeof Group.Type>, order: PDFObject, ancestors: HashSet.HashSet<number>): readonly OptionalContentEntry[] =>
     PdfObject.elements(order).flatMap((item): readonly OptionalContentEntry[] => {
         const label = PdfObject.text(item);
@@ -140,6 +131,12 @@ const entries = (groups: ReadonlyMap<number, typeof Group.Type>, order: PDFObjec
             }),
             ...Array.fromNullishOr(groups.get(item.asIndirect())).map((group) => Entry.cases.Group.make({ group })),
         ];
+    });
+
+const place = (defaults: PDFObject, group: PDFObject, visible: boolean): void =>
+    Record.toEntries({ ON: visible, OFF: !visible }).forEach(([key, isListed]) => {
+        const others = PdfObject.elements(defaults.get(key)).filter((other) => !PdfObject.isSame(other, group));
+        defaults.put(key, isListed ? [...others, group] : others);
     });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

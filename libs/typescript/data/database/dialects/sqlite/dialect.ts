@@ -9,7 +9,14 @@ import { Table } from '#/schema/table';
 import { TableDefinition } from '#/schema/table-definition';
 import { SqlDialect } from '#/sql-dialect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const columnTypes = { text: 'TEXT', uuid: 'TEXT', json: 'TEXT', instant: 'TEXT', integer: 'INTEGER', decimal: 'TEXT', real: 'REAL', boolean: 'INTEGER', blob: 'BLOB' } as const satisfies Record.ReadonlyRecord<Column['kind'], string>;
+const rowidAliases: ReadonlySet<string> = new Set(['rowid', 'oid', '_rowid_']);
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+type MatchedTable = Reconciliation<ReturnType<typeof inspectTable>>['matched'][number];
 
 interface TableObject {
     readonly name: string;
@@ -17,23 +24,18 @@ interface TableObject {
     readonly virtual: Option.Option<string>;
     readonly attached: readonly { readonly type: 'index' | 'trigger'; readonly name: string; readonly sql: string }[];
 }
+
 interface DeclaredObject extends TableObject {
     readonly parts: readonly string[];
     readonly population: readonly Statement.Statement<object>[];
 }
-type MatchedTable = Reconciliation<ReturnType<typeof inspectTable>>['matched'][number];
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const columnTypes = { text: 'TEXT', uuid: 'TEXT', json: 'TEXT', instant: 'TEXT', integer: 'INTEGER', decimal: 'TEXT', real: 'REAL', boolean: 'INTEGER', blob: 'BLOB' } as const satisfies Record.ReadonlyRecord<Column['kind'], string>;
-const escapeIdentifier = Statement.defaultEscape('"');
-const rowidAliases: ReadonlySet<string> = new Set(['rowid', 'oid', '_rowid_']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [QUERIES]
 
 const readStorage = SqlSchema.findOneOption({ Request: Schema.Void, Result: Schema.Struct({ needsAutoVacuum: Schema.BooleanFromBit }), execute: () => SqlClient.SqlClient.use((sql) => sql`SELECT auto_vacuum <> 2 AS needsAutoVacuum FROM pragma_auto_vacuum, pragma_database_list WHERE name = 'main' AND file <> ''`) });
+
 const inspectCatalog = SqlSchema.findOne({
     Request: Schema.Array(Schema.String),
     Result: Schema.Struct({
@@ -72,6 +74,7 @@ const inspectCatalog = SqlSchema.findOne({
 // --- [INSPECTION]
 
 const unpreservedForeignKey = ({ clause, deferClause }: Pick<ForeignKeyTableConstraint, 'clause' | 'deferClause'>) => deferClause !== undefined || clause.args.some(({ type }) => type === 'MatchRefArg');
+
 const unpreservedColumnConstraint = Match.type<ColumnConstraint>().pipe(
     Match.discriminator('type')('DefaultColumnConstraint', 'GeneratedColumnConstraint', Function.constFalse),
     Match.discriminator('type')('PrimaryKeyColumnConstraint', 'UniqueColumnConstraint', 'CheckColumnConstraint', 'CollateColumnConstraint', 'DeferColumnConstraint', Function.constTrue),
@@ -88,6 +91,7 @@ const nodesIn = (root: AstNode): readonly AstNode[] => {
     });
     return [...nodes];
 };
+
 const columnNames: (node: AstNode) => readonly Pick<Name, 'text' | 'span'>[] = Match.type<AstNode>().pipe(
     Match.discriminator('type')('Id', ({ name, span }) => [{ text: name, span }]),
     Match.discriminator('type')('IndexedColumn', ({ colName }) => [colName]),
@@ -96,13 +100,16 @@ const columnNames: (node: AstNode) => readonly Pick<Name, 'text' | 'span'>[] = M
     Match.discriminator('type')('UpdateOfTriggerEvent', ({ columns }) => columns),
     Match.orElse((): readonly Pick<Name, 'text' | 'span'>[] => []),
 );
+
 const tableNames: (node: AstNode) => readonly Pick<Name, 'text' | 'span'>[] = Match.type<AstNode>().pipe(
     Match.discriminator('type')('CreateIndexStmt', ({ tblName }) => [tblName]),
     Match.discriminator('type')('QualifiedExpr', ({ table }) => [table]),
     Match.discriminator('type')('QualifiedName', ({ objName }) => [objName]),
     Match.orElse((): readonly Pick<Name, 'text' | 'span'>[] => []),
 );
+
 const lowerText = ({ text }: Pick<Name, 'text'>) => text.toLowerCase();
+
 const referencesIn = (definition: string, table: string) =>
     Match.value(parseStmt(definition)).pipe(
         Match.when({ status: 'ok' }, ({ root }) => {
@@ -114,6 +121,9 @@ const referencesIn = (definition: string, table: string) =>
         }),
         Match.orElse(() => ({ tables: [], columns: [] })),
     );
+
+const escapeIdentifier = Statement.defaultEscape('"');
+
 const replaceNames = (definition: string, replacements: readonly { readonly span: Span; readonly name: string }[]) => {
     const [end, parts] = Array.mapAccum(
         Array.sortWith(replacements, ({ span }) => span.offset, Order.Number),
@@ -169,9 +179,9 @@ const inspectTable = ({ columns, ...table }: Effect.Success<ReturnType<typeof in
 // --- [DDL]
 
 const searchName = (table: string) => `${table}_fts`;
-const decodeHighlights = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.NullOr(Schema.String))));
 const inlineComment = ((sql, _, identity) => ({ inline: sql.literal(` /* ${Formatter.formatJson(identity).replaceAll('*/', String.raw`*\/`)} */`) }) as const) satisfies SqlDialect['Service']['ddl']['comment'];
 const domainChecks: Partial<Record.ReadonlyRecord<Column['kind'], (sql: SqlClient.SqlClient, subject: Statement.Fragment) => Statement.Fragment>> = { boolean: (sql, subject) => sql`${subject} IN (0, 1)`, json: (sql, subject) => sql`json_valid(${subject})` };
+
 const ddlWithoutFulltext: SqlDialect['Service']['ddl'] = {
     type: ({ kind }) => columnTypes[kind],
     constant: ({ kind }, value) =>
@@ -199,6 +209,7 @@ const ddlWithoutFulltext: SqlDialect['Service']['ddl'] = {
         ];
     },
 };
+
 const fulltextDdl: SqlDialect['Service']['ddl'] = {
     ...ddlWithoutFulltext,
     fulltext: (sql, tableName, { columns, tokenizer }) => {
@@ -243,6 +254,7 @@ const rowsOf = (sql: Statement.Constructor): Omit<SqlDialect['Service']['rows'],
         ranked: ({ kind }, operand) => (kind === 'decimal' ? sql`CAST(${operand} AS REAL)` : operand),
     };
 };
+
 const writes: Omit<NonNullable<SqlDialect['Service']['writes']>, 'batched'> = {
     upsert: ({ sql, prefix, aliases, returnedKey, onConflict, insertInto }, body, updated) => {
         const listed = (scope: Statement.Fragment) => sql.csv(updated.map((name) => sql`${scope}${sql(name)}`));
@@ -252,6 +264,9 @@ const writes: Omit<NonNullable<SqlDialect['Service']['writes']>, 'batched'> = {
     },
     ensure: ({ onConflict, insertInto, find }, body) => [insertInto(body, onConflict('DO NOTHING')), find(body)],
 };
+
+const decodeHighlights = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Record(Schema.String, Schema.NullOr(Schema.String))));
+
 const search: NonNullable<SqlDialect['Service']['search']> = ({ sql, name, table, prefix, keys, projection, aliases }, { fulltext: { columns, tokenizer }, text, pattern, marks, limit, filter: selected }) => {
     const virtual = sql(searchName(name));
     const { filter, rank, order, highlight, unmarked } =
@@ -287,6 +302,9 @@ const declaredObjects = ({ indexes, virtual }: Pick<MatchedTable, 'indexes' | 'v
     ...indexes.map(({ name, parts, text }): DeclaredObject => ({ name, parts, kind: 'index', virtual: Option.none(), attached: [{ type: 'index', name, sql: textOf(text([])) }], population: [] })),
     ...Option.toArray(virtual).map(({ name, create, triggers, rebuild }): DeclaredObject => ({ name, parts: ['fts'], kind: 'search', virtual: Option.some(textOf(create)), attached: triggers.map((trigger) => ({ type: 'trigger', name: trigger.name, sql: textOf(trigger.create) })), population: [rebuild] })),
 ];
+
+const textOf = (statement: Statement.Statement<object>) => statement.compile(true)[0];
+
 const matchObjects = (entry: MatchedTable, virtualTables: Record.ReadonlyRecord<string, string>) => {
     const { live, declared } = entry;
     const dropping = new Set(entry.dropping.map(({ name }) => name.toLowerCase()));
@@ -310,11 +328,12 @@ const matchObjects = (entry: MatchedTable, virtualTables: Record.ReadonlyRecord<
     const severed = ({ kind, attached: definitions }: (typeof liveObjects)[number]) => kind !== 'trigger' && definitions.some((object) => object.severed || (kind === 'search' && object.renamed));
     return entry.align(declaredObjects(entry), liveObjects, { fits: (row, item) => row.name === item.name && Equal.equals(definitionsOf(row), definitionsOf(item)), severed });
 };
+
 const definitionsOf = ({ virtual, attached }: Pick<TableObject, 'virtual' | 'attached'>) => HashSet.fromIterable([...Option.toArray(virtual), ...attached.map(Struct.get('sql'))]);
-const textOf = (statement: Statement.Statement<object>) => statement.compile(true)[0];
-const differs = ({ type, required, default: storedDefault }: MatchedTable['live']['columns'][number], definition: MatchedTable['definitions'][number]) => !Option.contains(type, definition.type) || required === definition.column.nullable || !Equal.equals(storedDefault, definition.defaultSql);
 
 // --- [DIALECT]
+
+const differs = ({ type, required, default: storedDefault }: MatchedTable['live']['columns'][number], definition: MatchedTable['definitions'][number]) => !Option.contains(type, definition.type) || required === definition.column.nullable || !Equal.equals(storedDefault, definition.defaultSql);
 
 const sqliteDialect = <const Fulltext extends boolean = true>(
     client: SqlClient.SqlClient & { readonly config: { readonly transformQueryNames?: ((name: string) => string) | undefined; readonly filename?: string; readonly readonly?: boolean | undefined; readonly readwrite?: boolean | undefined } },

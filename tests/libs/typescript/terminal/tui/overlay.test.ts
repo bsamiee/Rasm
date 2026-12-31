@@ -15,13 +15,6 @@ import { TestApp } from '#/test-app';
 const STAGE = { width: 40, height: 20, theme: { depth: 24 } } as const;
 const { Aligned, Anchored } = TuiOverlay.Placement.cases;
 
-const Panel = OpenTui.component({ name: 'Panel', props: Schema.Struct({ title: Schema.String }), message: Schema.String, events: Schema.String, model: Schema.Null }).make({
-    init: () => null,
-    update: ($, answer) => $.emit(answer),
-    subscriptions: ({ props }) => [TuiKeymap.subscribe([{ on: 'accept', message: props.title }])],
-    view: (h) => h.box.style({ width: 12, height: 4 }).on('mousedown', h.props.title).children(h.text(h.props.title)),
-});
-
 const Editor = OpenTui.component({ name: 'Editor', model: Schema.String, message: Schema.String }).make({
     init: () => '',
     update: (_, text) => text,
@@ -31,6 +24,13 @@ const Editor = OpenTui.component({ name: 'Editor', model: Schema.String, message
             .focused(true)
             .value(text)
             .on('input', ({ value }) => value),
+});
+
+const Panel = OpenTui.component({ name: 'Panel', props: Schema.Struct({ title: Schema.String }), message: Schema.String, events: Schema.String, model: Schema.Null }).make({
+    init: () => null,
+    update: ($, answer) => $.emit(answer),
+    subscriptions: ({ props }) => [TuiKeymap.subscribe([{ on: 'accept', message: props.title }])],
+    view: (h) => h.box.style({ width: 12, height: 4 }).on('mousedown', h.props.title).children(h.text(h.props.title)),
 });
 
 const App = OpenTui.component({ name: 'App', props: Schema.Struct({ sidebars: Schema.Int.pipe(Schema.Array, Schema.optional), editing: Schema.optional(Schema.Boolean) }), model: Schema.Int, message: Schema.Literals(['clicked', 'pressed']) }).make({
@@ -51,14 +51,10 @@ const App = OpenTui.component({ name: 'App', props: Schema.Struct({ sidebars: Sc
 });
 
 const GroundName = OpenTui.component({ name: 'GroundName', model: Schema.Null, message: Schema.Never, reads: TuiTheme.reads }).make({ init: () => null, update: ($) => $.model, view: (h) => h.text(TuiTheme.from(h.reads).ground) });
-
 const Waiting = OpenTui.component({ name: 'Waiting', model: Schema.Null, message: Schema.Never, reads: { entries: TuiOverlay.shared.entries } }).make({ init: () => null, update: ($) => $.model, view: (h) => h.text(`waiting:${h.reads.entries.map(({ kind }) => kind).join(',')}`) });
 
-const panel = (title: string) => ({ content: Panel, props: { title }, resolve: Option.some<string>, lane: Semaphore.makeUnsafe(1) });
-
 const editor = { content: Editor, props: {}, resolve: Option.none<string>, close: () => Effect.succeedSome('closed') };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const panel = (title: string) => ({ content: Panel, props: { title }, resolve: Option.some<string>, lane: Semaphore.makeUnsafe(1) });
 
 const origins = (frame: string, text: string) => frame.split('\n').flatMap((row, top) => (row.includes(text) ? [{ left: row.indexOf(text), top }] : []));
 

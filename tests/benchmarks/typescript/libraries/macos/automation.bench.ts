@@ -9,21 +9,6 @@ import { InterfaceSnapshot } from '@rasm/macos-automation/interface/snapshot';
 import { Array, DateTime, Formatter, Option, Record, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const verify = ([changes, { application, containers }]: ReturnType<InterfaceMap['observe']>, { build, controls }: ReturnType<typeof scan>, readCount: number) => {
-    const entry = Option.getOrThrow(Record.get(containers, CONTAINER));
-    assert.deepStrictEqual(
-        changes.map((change) => (change._tag === 'Relabeled' ? [change.locator, Option.getOrThrow(change.from), Option.getOrThrow(change.to)] : [change._tag, change.locator])),
-        readCount === 1 ? [CONTAINER, ...controls.map(Struct.get('locator'))].map((locator) => ['Appeared', locator]) : controls.flatMap(({ locator, before, label }) => (before === label ? [] : [[locator, `${before} of <private>`, `${label} of <private>`]])),
-    );
-    assert.deepStrictEqual(
-        Record.map(entry.controls, ({ label, retired, stats }) => ({ label: Option.getOrThrow(label).text, retired: Option.isSome(retired), seen: stats.seen, first: DateTime.formatIso(stats.first), firstBuild: Option.getOrThrow(stats.firstBuild), lastBuild: Option.getOrThrow(stats.lastBuild) })),
-        Record.fromIterableWith(controls, ({ locator, label }) => [locator, { label: `${label} of <private>`, retired: false, seen: readCount, first: FIRST.at, firstBuild: FIRST.build, lastBuild: build }]),
-    );
-    assert.deepStrictEqual([application.builds[0], Option.getOrThrow(entry.container.title)], [build, '<private> @ 100%']);
-};
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const USER = { username: 'architect', fullName: 'Alice Doe', homedir: '/Users/architect' };
@@ -70,6 +55,19 @@ const scan = (count: number, { build, at, relabeled, suffix, shift: [dx, dy] }: 
             values: Record.fromIterableWith(controls, ({ locator, value }) => [locator, value]),
         }),
     };
+};
+
+const verify = ([changes, { application, containers }]: ReturnType<InterfaceMap['observe']>, { build, controls }: ReturnType<typeof scan>, readCount: number) => {
+    const entry = Option.getOrThrow(Record.get(containers, CONTAINER));
+    assert.deepStrictEqual(
+        changes.map((change) => (change._tag === 'Relabeled' ? [change.locator, Option.getOrThrow(change.from), Option.getOrThrow(change.to)] : [change._tag, change.locator])),
+        readCount === 1 ? [CONTAINER, ...controls.map(Struct.get('locator'))].map((locator) => ['Appeared', locator]) : controls.flatMap(({ locator, before, label }) => (before === label ? [] : [[locator, `${before} of <private>`, `${label} of <private>`]])),
+    );
+    assert.deepStrictEqual(
+        Record.map(entry.controls, ({ label, retired, stats }) => ({ label: Option.getOrThrow(label).text, retired: Option.isSome(retired), seen: stats.seen, first: DateTime.formatIso(stats.first), firstBuild: Option.getOrThrow(stats.firstBuild), lastBuild: Option.getOrThrow(stats.lastBuild) })),
+        Record.fromIterableWith(controls, ({ locator, label }) => [locator, { label: `${label} of <private>`, retired: false, seen: readCount, first: FIRST.at, firstBuild: FIRST.build, lastBuild: build }]),
+    );
+    assert.deepStrictEqual([application.builds[0], Option.getOrThrow(entry.container.title)], [build, '<private> @ 100%']);
 };
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------

@@ -10,11 +10,9 @@ import type { Localized } from '#/localized';
 import { Part } from '#/part';
 import { popup } from '#/popup';
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const texts = translate('en', { select: (label: string) => `Select ${label}` }, { ar: { select: (label) => `تحديد ${label}` }, fa: { select: (label) => `انتخاب ${label}` } });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const SelectPopup = Part(popup(Select, Schema.Struct({ ...Struct.omit(SelectProps.fields, ['open']), ...popup.fields })));
 

@@ -17,65 +17,30 @@ import { Part } from '#/part';
 
 const icons: Record.ReadonlyRecord<typeof FindQuery.Option.Type, typeof X> = { caseSensitive: CaseSensitive, wholeWord: WholeWord, regularExpression: Regex, matchDiacritics: Languages, wrapAround: Repeat, inSelection: TextSelect };
 
-const texts = translate(
-    'en',
-    {
-        find: 'Find',
-        replace: 'Replace',
-        showReplace: 'Show replace',
-        replaceWith: 'Replace with',
-        replaceAll: 'Replace all',
-        previous: 'Previous match',
-        next: 'Next match',
-        searching: 'Searching…',
-        caseSensitive: 'Match case',
-        wholeWord: 'Whole word',
-        regularExpression: 'Regular expression',
-        matchDiacritics: 'Match diacritics',
-        wrapAround: 'Wrap around',
-        inSelection: 'Find in selection',
-    },
-    {
-        ar: {
-            find: 'بحث',
-            replace: 'استبدال',
-            showReplace: 'إظهار الاستبدال',
-            replaceWith: 'استبدال بـ',
-            replaceAll: 'استبدال الكل',
-            previous: 'التطابق السابق',
-            next: 'التطابق التالي',
-            searching: 'جارٍ البحث…',
-            caseSensitive: 'مطابقة حالة الأحرف',
-            wholeWord: 'كلمة كاملة',
-            regularExpression: 'تعبير نمطي',
-            matchDiacritics: 'مطابقة التشكيل',
-            wrapAround: 'المتابعة من البداية',
-            inSelection: 'البحث في التحديد',
-        },
-        fa: {
-            find: 'یافتن',
-            replace: 'جایگزینی',
-            showReplace: 'نمایش جایگزینی',
-            replaceWith: 'جایگزین با',
-            replaceAll: 'جایگزینی همه',
-            previous: 'مورد قبلی',
-            next: 'مورد بعدی',
-            searching: 'در حال جست‌وجو…',
-            caseSensitive: 'تطبیق بزرگی و کوچکی حروف',
-            wholeWord: 'واژهٔ کامل',
-            regularExpression: 'عبارت باقاعده',
-            matchDiacritics: 'تطبیق اعراب',
-            wrapAround: 'ادامه از آغاز',
-            inSelection: 'یافتن در انتخاب',
-        },
-    },
-);
+const shortcuts = { next: { hotkey: 'Mod+G', options: { requireReset: false } }, previous: { hotkey: 'Mod+Shift+G', options: { requireReset: false } }, find: { hotkey: 'Mod+F' } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Direction = Schema.Literals([1, -1]);
 const MatchCount = Schema.Struct({ count: Schema.Natural, activeIndex: Schema.NullOr(Schema.Natural), isSearching: Schema.optional(Schema.Boolean) });
 
-// --- [HIGHLIGHT] -----------------------------------------------------------------------
+const Events = UiSchema.TaggedEnum({ Updated: { query: FindQuery }, Stepped: { direction: Direction }, Replaced: { text: Schema.String, count: Schema.Natural, selection: Schema.Array(FindQuery.Span) }, Closed: {} });
+const Message = UiSchema.TaggedEnum({ ChangedText: { field: Schema.Literals(['pattern', 'replacement']), value: Schema.String }, ToggledOption: { option: FindQuery.Option }, Stepped: { direction: Direction }, RequestedReplace: { scope: Schema.Literals(['active', 'all']) }, ToggledReplace: {}, Closed: {} });
+
+type FindBar<Msg> = { readonly key?: string | undefined; readonly label?: string | undefined; readonly query: FindQuery; readonly onUpdate: (query: FindQuery) => Msg; readonly onClose?: Msg | undefined } & (
+    | {
+          readonly source: string;
+          readonly selection?: readonly (typeof FindQuery.Span.Type)[] | undefined;
+          readonly options?: readonly Exclude<typeof FindQuery.Option.Type, 'matchDiacritics'>[] | undefined;
+          readonly onReplace?: ((edit: { readonly text: string; readonly count: number; readonly selection: readonly (typeof FindQuery.Span.Type)[] }) => Msg) | undefined;
+          readonly onStep?: undefined;
+      }
+    | { readonly source: typeof MatchCount.Type; readonly options?: readonly (typeof FindQuery.Option.Type)[] | undefined; readonly onStep: (direction: typeof Direction.Type) => Msg; readonly selection?: undefined; readonly onReplace?: undefined }
+);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [HIGHLIGHT]
 
 const findBlock = (element: Element): Element => {
     const { parentElement } = element;
@@ -179,15 +144,63 @@ const MatchHighlight = Mount.makeStream('FindBar.Highlight', { args: { query: Fi
     ),
 );
 
-// --- [COMPONENT] -----------------------------------------------------------------------
+// --- [COMPONENT]
 
-const Direction = Schema.Literals([1, -1]);
+const texts = translate(
+    'en',
+    {
+        find: 'Find',
+        replace: 'Replace',
+        showReplace: 'Show replace',
+        replaceWith: 'Replace with',
+        replaceAll: 'Replace all',
+        previous: 'Previous match',
+        next: 'Next match',
+        searching: 'Searching…',
+        caseSensitive: 'Match case',
+        wholeWord: 'Whole word',
+        regularExpression: 'Regular expression',
+        matchDiacritics: 'Match diacritics',
+        wrapAround: 'Wrap around',
+        inSelection: 'Find in selection',
+    },
+    {
+        ar: {
+            find: 'بحث',
+            replace: 'استبدال',
+            showReplace: 'إظهار الاستبدال',
+            replaceWith: 'استبدال بـ',
+            replaceAll: 'استبدال الكل',
+            previous: 'التطابق السابق',
+            next: 'التطابق التالي',
+            searching: 'جارٍ البحث…',
+            caseSensitive: 'مطابقة حالة الأحرف',
+            wholeWord: 'كلمة كاملة',
+            regularExpression: 'تعبير نمطي',
+            matchDiacritics: 'مطابقة التشكيل',
+            wrapAround: 'المتابعة من البداية',
+            inSelection: 'البحث في التحديد',
+        },
+        fa: {
+            find: 'یافتن',
+            replace: 'جایگزینی',
+            showReplace: 'نمایش جایگزینی',
+            replaceWith: 'جایگزین با',
+            replaceAll: 'جایگزینی همه',
+            previous: 'مورد قبلی',
+            next: 'مورد بعدی',
+            searching: 'در حال جست‌وجو…',
+            caseSensitive: 'تطبیق بزرگی و کوچکی حروف',
+            wholeWord: 'واژهٔ کامل',
+            regularExpression: 'عبارت باقاعده',
+            matchDiacritics: 'تطبیق اعراب',
+            wrapAround: 'ادامه از آغاز',
+            inSelection: 'یافتن در انتخاب',
+        },
+    },
+);
 
-const Events = UiSchema.TaggedEnum({ Updated: { query: FindQuery }, Stepped: { direction: Direction }, Replaced: { text: Schema.String, count: Schema.Natural, selection: Schema.Array(FindQuery.Span) }, Closed: {} });
-
-const Message = UiSchema.TaggedEnum({ ChangedText: { field: Schema.Literals(['pattern', 'replacement']), value: Schema.String }, ToggledOption: { option: FindQuery.Option }, Stepped: { direction: Direction }, RequestedReplace: { scope: Schema.Literals(['active', 'all']) }, ToggledReplace: {}, Closed: {} });
-
-const shortcuts = { next: { hotkey: 'Mod+G', options: { requireReset: false } }, previous: { hotkey: 'Mod+Shift+G', options: { requireReset: false } }, find: { hotkey: 'Mod+F' } } as const;
+const listOptions = <Msg>({ source, selection, options }: FindBar<Msg>): readonly (typeof FindQuery.Option.Type)[] => options ?? (Predicate.isString(source) ? ['caseSensitive', 'wholeWord', 'regularExpression', 'wrapAround', ...(selection === undefined ? [] : ['inSelection' as const])] : []);
 
 const FindShortcuts = Mount.makeStream('FindBar.Shortcuts', {}, (node: HTMLElement) => {
     const scope = KeyScope.of(node);
@@ -279,21 +292,6 @@ const Bar = Html.component({
             );
     },
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-type FindBar<Msg> = { readonly key?: string | undefined; readonly label?: string | undefined; readonly query: FindQuery; readonly onUpdate: (query: FindQuery) => Msg; readonly onClose?: Msg | undefined } & (
-    | {
-          readonly source: string;
-          readonly selection?: readonly (typeof FindQuery.Span.Type)[] | undefined;
-          readonly options?: readonly Exclude<typeof FindQuery.Option.Type, 'matchDiacritics'>[] | undefined;
-          readonly onReplace?: ((edit: { readonly text: string; readonly count: number; readonly selection: readonly (typeof FindQuery.Span.Type)[] }) => Msg) | undefined;
-          readonly onStep?: undefined;
-      }
-    | { readonly source: typeof MatchCount.Type; readonly options?: readonly (typeof FindQuery.Option.Type)[] | undefined; readonly onStep: (direction: typeof Direction.Type) => Msg; readonly selection?: undefined; readonly onReplace?: undefined }
-);
-
-const listOptions = <Msg>({ source, selection, options }: FindBar<Msg>): readonly (typeof FindQuery.Option.Type)[] => options ?? (Predicate.isString(source) ? ['caseSensitive', 'wholeWord', 'regularExpression', 'wrapAround', ...(selection === undefined ? [] : ['inSelection' as const])] : []);
 
 const FindBar = Object.assign(
     <Msg>(h: Html.H<Msg>, options: FindBar<Msg>) => {

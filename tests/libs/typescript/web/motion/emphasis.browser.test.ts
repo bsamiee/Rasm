@@ -10,6 +10,8 @@ import { motion } from '#/mount.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const expectEventually = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read).toStrictEqual(value));
+
 const open = Effect.fnUntraced(function* (state: (typeof EmphasisCases)[keyof typeof EmphasisCases], policy: string) {
     yield* motion.measured(state, policy);
     const badge = page.getByRole('img', { name: 'Badge' }).element();
@@ -17,8 +19,6 @@ const open = Effect.fnUntraced(function* (state: (typeof EmphasisCases)[keyof ty
 });
 
 const runs = (badge: Element) => badge.getAnimations().map(({ effect }) => effect?.getComputedTiming().iterations);
-
-const expectEventually = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read).toStrictEqual(value));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

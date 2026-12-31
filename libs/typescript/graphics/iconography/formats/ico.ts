@@ -6,18 +6,27 @@ import type { IconFamily } from '#/family';
 import { Png } from '#/formats/png';
 import { Renderer } from '#/rendering/renderer';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CHANNEL_BITS: Readonly<Record<number, number>> = { 1: 8, 2: 8, 4: 8, 8: 8, 16: 5, 24: 8, 32: 8 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [CODECS]
 
 const Byte = getU8Codec();
 const Word = getU16Codec();
 const Dword = getU32Codec();
 const Long = getI32Codec();
+
 const MAX_DIMENSION = 2 ** (8 * Byte.fixedSize);
+
 const DimensionByte = transformCodec(
     Byte,
     (dimension: number) => dimension % MAX_DIMENSION,
     (byte: number) => (byte === 0 ? MAX_DIMENSION : byte),
 );
+
 const Entry = getStructCodec([
     ['width', DimensionByte],
     ['height', DimensionByte],
@@ -28,7 +37,9 @@ const Entry = getStructCodec([
     ['size', Dword],
     ['offset', Dword],
 ]);
+
 const Directory = getHiddenPrefixCodec(getArrayCodec(Entry, { size: Word }), [getConstantCodec(Uint8Array.fromHex('00000100'))]);
+
 const DibHeader = getStructCodec([
     ['headerSize', Dword],
     ['width', Long],
@@ -43,9 +54,8 @@ const DibHeader = getStructCodec([
     ['colorsImportant', Dword],
 ]);
 
-const CHANNEL_BITS: Readonly<Record<number, number>> = { 1: 8, 2: 8, 4: 8, 8: 8, 16: 5, 24: 8, 32: 8 };
+// --- [SCHEMAS]
 
-const isSide: (side: number) => boolean = Schema.is(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_DIMENSION })));
 const Image = Png.check(Schema.makeFilter(({ width, height }) => isSide(width) && isSide(height), { expected: `an image of 1 to ${MAX_DIMENSION} pixels a side` }));
 
 class Ico extends Schema.Class<Ico, { readonly brand: unique symbol }>('Ico')({ images: Schema.Array(Image).check(Schema.isMinLength(1)) }) {
@@ -88,6 +98,8 @@ class Ico extends Schema.Class<Ico, { readonly brand: unique symbol }>('Ico')({ 
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isSide: (side: number) => boolean = Schema.is(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_DIMENSION })));
 
 const validateSides = (sides: readonly number[], subject: string): Result.Result<void, IconographyError> => {
     const invalidSide = sides.find((side) => !isSide(side));

@@ -5,7 +5,7 @@ import { spaces } from 'colorjs.io/fn';
 import { Array, Option, Schema } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { Oklch, Okhsv } = ColorPlane.Axes.cases;
 

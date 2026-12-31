@@ -42,6 +42,10 @@ class TokenText extends Schema.Class<TokenText, { readonly brand: unique symbol 
         ),
     );
 
+    get label(): string {
+        return this.parts.map((part) => (typeof part === 'string' ? part : part.label)).join('');
+    }
+
     get length(): number {
         return this.text.length;
     }
@@ -50,8 +54,17 @@ class TokenText extends Schema.Class<TokenText, { readonly brand: unique symbol 
         return this.text.split(placeholder).flatMap((run, index) => [run, ...Array.fromNullishOr(this.tokens[index])]);
     }
 
-    get label(): string {
-        return this.parts.map((part) => (typeof part === 'string' ? part : part.label)).join('');
+    change(next: TokenText): typeof Span.Type & { readonly inserted: TokenText } {
+        const { start, end, until } = replacedRange(this.length, next.length, (offset, shift, length) => Equal.equals(this.slice(offset, offset + length), next.slice(offset + shift, offset + shift + length)));
+        return { start, end, inserted: next.slice(start, until) };
+    }
+
+    map(change: (token: typeof Token.Type) => typeof Token.Type): TokenText {
+        return TokenText.make({ text: this.text, tokens: this.tokens.map(change) });
+    }
+
+    replace({ start, end }: typeof Span.Type, inserted: TokenText): TokenText {
+        return TokenText.of(...[this.slice(0, start), inserted, this.slice(end)].flatMap(({ parts }) => parts));
     }
 
     slice(start: number, end: number = this.length): TokenText {
@@ -59,33 +72,19 @@ class TokenText extends Schema.Class<TokenText, { readonly brand: unique symbol 
         const before = countTokens(this.text.slice(0, start));
         return TokenText.make({ text, tokens: this.tokens.slice(before, before + countTokens(text)) });
     }
-
-    replace({ start, end }: typeof Span.Type, inserted: TokenText): TokenText {
-        return TokenText.of(...[this.slice(0, start), inserted, this.slice(end)].flatMap(({ parts }) => parts));
-    }
-
-    map(change: (token: typeof Token.Type) => typeof Token.Type): TokenText {
-        return TokenText.make({ text: this.text, tokens: this.tokens.map(change) });
-    }
-
-    change(next: TokenText): typeof Span.Type & { readonly inserted: TokenText } {
-        const { start, end, until } = replacedRange(this.length, next.length, (offset, shift, length) => Equal.equals(this.slice(offset, offset + length), next.slice(offset + shift, offset + shift + length)));
-        return { start, end, inserted: next.slice(start, until) };
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const countTokens = (text: string): number => text.split(placeholder).length - 1;
 
-const unescape = (text: string): string => text.replaceAll(/\\(?<character>.)/gsv, '$<character>');
-
-const halveSlashes = (slashes: string): string => slashes.slice(Math.ceil(slashes.length / 2));
-
 const escapeText = (run: string, followed: boolean): string => {
     const escaped = run.replaceAll(/(?<!\\)\\*(?=\[@)/gv, '$&$&\\');
     return followed ? escaped.replace(/(?<!\\)\\+$/v, '$&$&') : escaped;
 };
+
+const halveSlashes = (slashes: string): string => slashes.slice(Math.ceil(slashes.length / 2));
+const unescape = (text: string): string => text.replaceAll(/\\(?<character>.)/gsv, '$<character>');
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

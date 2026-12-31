@@ -7,20 +7,14 @@ import { Case } from 'effect/ui/testing';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Amount = Schema.NullOr(Schema.Finite);
-
-const AmountMessage = UiSchema.TaggedEnum({ Updated: { value: Amount }, Committed: { value: Amount }, Rejected: { text: Schema.String } });
-
 const Position = SliderProps.fields.value;
 
+const AmountMessage = UiSchema.TaggedEnum({ Updated: { value: Amount }, Committed: { value: Amount }, Rejected: { text: Schema.String } });
 const CodeMessage = UiSchema.TaggedEnum({ Updated: { value: Schema.Redacted(Schema.String) } });
-
-const OpacityMessage = UiSchema.TaggedEnum({ Moved: { value: Position }, Committed: { value: Position } });
-
-const OrderMessage = UiSchema.TaggedEnum({ Picked: { size: Schema.String }, Sent: {} });
-
-const RightsMessage = UiSchema.TaggedEnum({ Updated: { value: Schema.Array(Schema.String) }, Shared: {} });
-
 const EditMessage = UiSchema.TaggedEnum({ Shown: { open: Schema.Boolean } });
+const OpacityMessage = UiSchema.TaggedEnum({ Moved: { value: Position }, Committed: { value: Position } });
+const OrderMessage = UiSchema.TaggedEnum({ Picked: { size: Schema.String }, Sent: {} });
+const RightsMessage = UiSchema.TaggedEnum({ Updated: { value: Schema.Array(Schema.String) }, Shared: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -38,17 +32,6 @@ const AmountField = Html.component({ name: 'AmountField', props: Schema.Struct({
                     h.output.attr('aria-label', 'Value').children(`${value}`),
                     h.output.attr('aria-label', 'Reports').children(log.join(' | ')),
                 ),
-        }),
-});
-
-const SignInCode = Html.component({ name: 'SignInCode', model: Schema.Struct({ code: Schema.Redacted(Schema.String) }), message: CodeMessage }).make({
-    init: () => ({ code: Redacted.make('') }),
-    update: { Updated: (_, { value }) => ({ code: value }) },
-    view: (h, { code }) =>
-        OTPField(h, {
-            props: { value: code, length: 4 },
-            onEmit: { Updated: ({ value }) => CodeMessage.Updated({ value }), Completed: () => undefined, Rejected: () => undefined },
-            view: (field) => h.div.children(field.root(h.div.attr('aria-label', 'Code')).children(Array.makeBy(field.length, (index) => field.input({ element: h.input, index }))), h.output.attr('aria-label', 'Value').children(Redacted.value(code))),
         }),
 });
 
@@ -134,6 +117,17 @@ const SheetToolbar = Html.component({ name: 'SheetToolbar', model: Schema.Struct
                         }),
                         toolbar.button({ element: h.button, value: 'print' }).children('Print'),
                     ),
+        }),
+});
+
+const SignInCode = Html.component({ name: 'SignInCode', model: Schema.Struct({ code: Schema.Redacted(Schema.String) }), message: CodeMessage }).make({
+    init: () => ({ code: Redacted.make('') }),
+    update: { Updated: (_, { value }) => ({ code: value }) },
+    view: (h, { code }) =>
+        OTPField(h, {
+            props: { value: code, length: 4 },
+            onEmit: { Updated: ({ value }) => CodeMessage.Updated({ value }), Completed: () => undefined, Rejected: () => undefined },
+            view: (field) => h.div.children(field.root(h.div.attr('aria-label', 'Code')).children(Array.makeBy(field.length, (index) => field.input({ element: h.input, index }))), h.output.attr('aria-label', 'Value').children(Redacted.value(code))),
         }),
 });
 

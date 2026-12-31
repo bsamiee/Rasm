@@ -8,10 +8,9 @@ import { Case } from 'effect/ui/testing';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ ChangedPage: { page: Schema.Int } });
-
 const Props = Schema.Struct({ page: Schema.Int, total: Schema.Int, presentation: Schema.optionalKey(Schema.Literals(['numbers', 'dots'])), links: Schema.optionalKey(Schema.Boolean) });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Orders = Html.component({ name: 'Orders', props: Props, model: Schema.Struct({ page: Schema.Int }), message: Message, reads: Localized.reads }).make({
     init: ($) => ({ page: $.props.page }),
@@ -38,6 +37,8 @@ const OrdersPage = Html.component({ name: 'OrdersPage', props: Schema.Struct({ .
         });
     },
 });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PaginationCases = Case.make(OrdersPage, {
     first: { props: { page: 1, total: 240, locale: 'en', width: 560 } },

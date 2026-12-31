@@ -5,8 +5,8 @@ import { Result } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const payload = Buffer.from('deadbeef', 'hex');
 const guid = '01234567-89ab-4cde-8f01-23456789abcd';
+const payload = Buffer.from('deadbeef', 'hex');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

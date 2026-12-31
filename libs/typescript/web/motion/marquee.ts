@@ -6,9 +6,8 @@ import { attach } from '#/attach';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Length = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-
 const Axis = Schema.Literals(['inline', 'block']);
+const Length = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 const Props = Schema.Struct({
     speed: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
@@ -22,15 +21,28 @@ const Props = Schema.Struct({
     overflow: Schema.optionalKey(Schema.Boolean),
 });
 
-const Size = Schema.Struct({ width: Schema.Finite, height: Schema.Finite });
-
 const Round = Schema.Struct({ axis: Axis, cycle: Schema.Finite, rest: Schema.Finite, crossing: Schema.Finite, distance: Schema.Finite, reverse: Schema.Boolean });
-
+const Size = Schema.Struct({ width: Schema.Finite, height: Schema.Finite });
 const Message = UiSchema.TaggedEnum({ Framed: { size: Size }, Filled: { size: Size } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const BorderBox = Mount.makeStream('MarqueeBorderBox', {}, (node: HTMLElement) => HtmlMount.size(node).pipe(Stream.map(() => ({ width: node.offsetWidth, height: node.offsetHeight }))));
+
+const Copy = Mount.makeStream('MarqueeCopy', {}, (node: HTMLElement) =>
+    Stream.callback<never>(
+        Effect.fnUntraced(function* () {
+            const signal = yield* Effect.abortSignal;
+            const skip = () =>
+                node.querySelectorAll<HTMLElement>(`:is(a[href], button, input, select, textarea, summary, iframe, [contenteditable], [tabindex]):not([tabindex="-1"])`).forEach((element) => {
+                    element.setAttribute('tabindex', '-1');
+                });
+            skip();
+            node.addEventListener('mousedown', (event) => event.preventDefault(), { signal });
+            yield* Renderer.onFlush({ after: skip });
+        }),
+    ),
+);
 
 const seek = (track: HTMLElement, item: Element, { axis, rest, crossing, distance, reverse }: typeof Round.Type) => {
     const span = (node: Element) => {
@@ -71,21 +83,6 @@ const Track = Mount.makeStream(
                     Object.assign(animation, { currentTime: globalThis.Number(animation.currentTime) * scale });
                 });
             };
-        }),
-    ),
-);
-
-const Copy = Mount.makeStream('MarqueeCopy', {}, (node: HTMLElement) =>
-    Stream.callback<never>(
-        Effect.fnUntraced(function* () {
-            const signal = yield* Effect.abortSignal;
-            const skip = () =>
-                node.querySelectorAll<HTMLElement>(`:is(a[href], button, input, select, textarea, summary, iframe, [contenteditable], [tabindex]):not([tabindex="-1"])`).forEach((element) => {
-                    element.setAttribute('tabindex', '-1');
-                });
-            skip();
-            node.addEventListener('mousedown', (event) => event.preventDefault(), { signal });
-            yield* Renderer.onFlush({ after: skip });
         }),
     ),
 );

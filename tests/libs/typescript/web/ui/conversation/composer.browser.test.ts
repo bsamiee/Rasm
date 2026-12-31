@@ -252,7 +252,6 @@ it.live(
         const isInSight = () => {
             const active = page.getByRole('option', { selected: true }).element().getBoundingClientRect();
             const { top, bottom } = list.getBoundingClientRect();
-
             return active.top >= top - 1 && active.bottom <= bottom + 1;
         };
         yield* Effect.promise(() => expect.poll(isInSight).toBe(true));

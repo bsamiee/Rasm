@@ -2,13 +2,19 @@ import { assert, it } from '@effect/vitest';
 import { RecordFields } from '@rasm/records/fields';
 import { Array, ByteSize, DateTime, Duration, HashSet, Option, Record, Redacted, Result, Schema, SchemaIssue, Struct } from 'effect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const unlimited = { minimum: undefined, maximum: undefined, step: undefined };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Folder {
     readonly name: string;
     readonly children: readonly Folder[];
 }
+
 const Folder = Schema.Struct({ name: Schema.NonEmptyString, children: Schema.Array(Schema.suspend((): Schema.Codec<Folder> => Folder)) });
+
 const Listing = Schema.Struct({
     port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })).annotate({ title: 'Port', description: 'Where it listens' }),
     maxRetries: Schema.optionalKey(Schema.FiniteFromString),
@@ -38,19 +44,22 @@ const Listing = Schema.Struct({
     seal: Schema.UndefinedOr(Schema.NonEmptyString),
     handle: Schema.instanceOf(AbortController),
 });
-const Written = Schema.Struct(Struct.omit(Listing.fields, ['handle']));
+
 const Form = Schema.Struct(Struct.pick(Listing.fields, ['port', 'owner', 'name', 'maxRetries'])).check(Schema.makeFilter(({ port, owner }) => (port > owner.age ? undefined : { path: ['port'], issue: 'Expected a port above the age' })));
+const Written = Schema.Struct(Struct.omit(Listing.fields, ['handle']));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const fields = RecordFields(Listing);
 const forms = RecordFields({ fields: { row: Written, form: Form } });
-const unlimited = { minimum: undefined, maximum: undefined, step: undefined };
+
 const issues = SchemaIssue.makeFormatterStandardSchemaV1();
 const decode = <S extends Schema.ConstraintDecoder<unknown>>(schema: S, text: unknown) => Result.mapError(Schema.decodeUnknownResult(schema, { errors: 'all' })(text), ({ issue }) => issues(issue).issues.map(({ message, path = [] }) => ({ message, path })));
 const read = (name: keyof typeof fields, text: unknown) => decode<Schema.Codec<unknown>>(Schema.make(fields[name].text.ast), text);
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [CODECS]
 
 it.each([
     { name: 'port', text: '80', value: 80 },
@@ -109,6 +118,17 @@ it.each([
     assert.deepStrictEqual(read(name, text), Result.succeed(value));
 });
 
+it('hands on the value of a field no text stands for', () => {
+    const handle = new AbortController();
+    assert.deepStrictEqual(read('handle', handle), Result.succeed(handle));
+});
+
+it('reads a secret from text as a redacted value', () => {
+    assert.strictEqual(Redacted.value(Schema.decodeSync(fields.token.text)('s3cret')), 's3cret');
+});
+
+// --- [VALIDATION]
+
 it('blames the case of a union an answer names, and no other', () => {
     assert.deepStrictEqual(read('plan', { _tag: 'Paid', seats: 'x' }), Result.fail([{ message: 'Expected a string representing a finite number', path: ['seats'] }]));
 });
@@ -119,6 +139,8 @@ it('names every wrong answer of a form by its path, a rule over two of them incl
     assert.deepStrictEqual(submit({ port: '3', owner: { age: '30' }, name: 'a' }), Result.fail([['port']]));
     assert.deepStrictEqual(submit({ port: '80', owner: { age: '30' }, name: 'a', maxRetries: '' }), Result.succeed({ port: 80, owner: { age: 30 }, name: 'a' }));
 });
+
+// --- [LABELS]
 
 it('titles a field by its schema, else by the words of its name, and keeps initials', () => {
     assert.deepStrictEqual(
@@ -148,6 +170,8 @@ it('takes the texts of a language from its caller, and keeps those of the schema
         ],
     );
 });
+
+// --- [CONTROLS]
 
 it('gives each field the control its values take', () => {
     assert.deepStrictEqual(
@@ -209,11 +233,6 @@ it.each([
     );
 });
 
-it('hands on the value of a field no text stands for', () => {
-    const handle = new AbortController();
-    assert.deepStrictEqual(read('handle', handle), Result.succeed(handle));
-});
-
 it('holds the narrowest of the bounds a value passes, and the step it moves by', () => {
     const epoch = DateTime.toDateUtc(DateTime.makeUnsafe(0));
     const later = DateTime.toDateUtc(DateTime.makeUnsafe(5));
@@ -235,8 +254,4 @@ it('holds the narrowest of the bounds a value passes, and the step it moves by',
         worded: { _tag: 'Text', secret: false, limits: { ...unlimited, maximum: { value: 9, exclusive: false } } },
         filled: { _tag: 'Choices', options: [{ value: 'a', title: 'a' }], limits: { ...unlimited, minimum: { value: 1, exclusive: false }, maximum: { value: 4, exclusive: false } } },
     });
-});
-
-it('reads a secret from text as a redacted value', () => {
-    assert.strictEqual(Redacted.value(Schema.decodeSync(fields.token.text)('s3cret')), 's3cret');
 });

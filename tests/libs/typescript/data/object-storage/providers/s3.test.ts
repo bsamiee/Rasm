@@ -12,19 +12,11 @@ import { Rustfs } from '#/rustfs';
 import { signingCases } from '#/signing-cases';
 import { storageCases } from '#/storage-cases';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { AbortMultipartUpload, CreateMultipartUpload, GetObject, ListParts, PutObject, UploadPart } = PresignedUrl.Request.cases;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const send = Effect.fnUntraced(function* (target: typeof PresignedUrl.Request.Type, body?: string, size?: number) {
-    const { method, url, headers } = yield* ObjectStorage.use((storage) => storage.sign(target, { ...(size !== undefined && { size: ByteSize.bytes(size) }) }));
-    const response = yield* HttpClient.execute(HttpClientRequest.make(method)(url).pipe(HttpClientRequest.setBody(body === undefined ? HttpBody.empty : HttpBody.text(body)), HttpClientRequest.setHeaders(headers)));
-    return { status: response.status, body: yield* response.text };
-});
-
-const createUpload = (key: string) => send(CreateMultipartUpload.make({ key })).pipe(Effect.flatMap(({ body }) => Effect.fromNullishOr(/<UploadId>(?<id>[^<]+)<\/UploadId>/v.exec(body)?.groups?.['id'])));
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const observe = Effect.fnUntraced(function* (prefix: string) {
     const { bucket, client } = yield* Rustfs;
@@ -39,6 +31,14 @@ const observe = Effect.fnUntraced(function* (prefix: string) {
         }),
     );
 }, Effect.orDie);
+
+const send = Effect.fnUntraced(function* (target: typeof PresignedUrl.Request.Type, body?: string, size?: number) {
+    const { method, url, headers } = yield* ObjectStorage.use((storage) => storage.sign(target, { ...(size !== undefined && { size: ByteSize.bytes(size) }) }));
+    const response = yield* HttpClient.execute(HttpClientRequest.make(method)(url).pipe(HttpClientRequest.setBody(body === undefined ? HttpBody.empty : HttpBody.text(body)), HttpClientRequest.setHeaders(headers)));
+    return { status: response.status, body: yield* response.text };
+});
+
+const createUpload = (key: string) => send(CreateMultipartUpload.make({ key })).pipe(Effect.flatMap(({ body }) => Effect.fromNullishOr(/<UploadId>(?<id>[^<]+)<\/UploadId>/v.exec(body)?.groups?.['id'])));
 
 const upload = Effect.fnUntraced(function* (key: string, file: Blob, { completion, resumed }: { readonly completion: 'Answered' | 'Repeated' | 'Refused'; readonly resumed: boolean }) {
     const [storage, http, failing] = yield* Effect.all([ObjectStorage, HttpClient.HttpClient, Ref.make({ Answered: 0, Repeated: 1, Refused: 2 }[completion])]);
@@ -61,17 +61,21 @@ layer(Rustfs.layer, { excludeTestServices: true })('S3', (it) => {
         'deletes one key by a request of its own, which servers without batches answer, and more in one batch',
         Effect.fnUntraced(function* () {
             const requests = yield* Ref.make(Array.empty<string>());
+
             const recording = HttpRouter.add(
                 '*',
                 '*',
                 HttpServerRequest.HttpServerRequest.use(({ method, url }) => Effect.as(Ref.update(requests, Array.append(`${method} ${url.replace(/[&?]x-id=\w+/v, '')}`)), HttpServerResponse.text('<DeleteResult/>', { contentType: 'application/xml' }))),
             );
+
             const context = yield* Layer.build(HttpRouter.serve(recording, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerServer(createServer, { port: 0, host: '127.0.0.1' }))));
             const endpoint = HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address);
+
             const storage = Effect.andThen(
                 ObjectStorage.use((service) => service.delete('a/b')),
                 ObjectStorage.use((service) => service.delete(['a', 'b'])),
             );
+
             yield* storage.pipe(Effect.provide(S3.layer({ bucket: 'media', region: 'us-east-1', endpoint, credentials: { accessKeyId: Redacted.make('access'), secretAccessKey: Redacted.make('secret') } })));
             assert.deepStrictEqual(yield* Ref.get(requests), ['DELETE /media/a/b', 'POST /media/?delete=']);
         }),
@@ -111,12 +115,14 @@ layer(Rustfs.layer, { excludeTestServices: true })('S3', (it) => {
             const { requestHandler } = (yield* Rustfs).client.config;
             const context = yield* Effect.context<never>();
             const replace = storage.put('raced/source', 'second', { contentType: 'text/plain' });
+
             const replacing = {
                 handle: async (request: { readonly headers: Readonly<Record<string, string>> }, options?: Parameters<typeof requestHandler.handle>[1]) => {
                     await Effect.runPromiseWith(context)('x-amz-copy-source' in request.headers ? replace : Effect.void);
                     return requestHandler.handle(request, options);
                 },
             };
+
             yield* storage.put('raced/source', '<p>first</p>', { contentType: 'text/html' });
             const error = yield* ObjectStorage.use((raced) => Effect.flip(raced.copy('raced/source', 'raced/target', { cacheControl: 'no-cache' }))).pipe(Effect.provide(S3.layerConfig(Config.map(Rustfs.settings, (config) => ({ ...config, client: { requestHandler: replacing } })))));
             assert.deepStrictEqual([error.reason._tag, error.key, yield* storage.head('raced/target')], ['PreconditionFailed', 'raced/source', Option.none()]);

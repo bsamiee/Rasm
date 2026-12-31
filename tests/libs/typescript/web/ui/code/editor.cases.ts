@@ -11,6 +11,8 @@ const Message = UiSchema.TaggedEnum({ Edited: { text: Schema.String }, Selected:
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const code = 'const a = 1;\nconst b = {\n    c: a,\n};';
+
 const EditedText = Html.component({
     name: 'EditedText',
     props: Schema.Struct({ text: Schema.String, language: Schema.String, content: Schema.Literals(['code', 'prose']), panes: Schema.Array(Schema.String), accepts: Schema.optionalKey(Schema.Natural), savedValue: Schema.optionalKey(Schema.String) }),
@@ -51,11 +53,9 @@ const EditedText = Html.component({
         ),
 });
 
-const editing = Layer.merge(codeLayer, CodeEditor.layer({ languages: { markdown: () => import('@codemirror/lang-markdown').then(({ markdown }) => markdown()) } }));
-
-const code = 'const a = 1;\nconst b = {\n    c: a,\n};';
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const editing = Layer.merge(codeLayer, CodeEditor.layer({ languages: { markdown: () => import('@codemirror/lang-markdown').then(({ markdown }) => markdown()) } }));
 
 const EditorCases = Case.make(EditedText, {
     code: { props: { text: code, language: 'typescript', content: 'code', panes: ['Left'], savedValue: 'const a = 1;\nconst b = {\n};' }, layer: editing },

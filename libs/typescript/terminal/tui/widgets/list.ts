@@ -10,7 +10,6 @@ import { TuiTheme } from '#/theme';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Item = Schema.Struct({ id: Schema.String, label: Schema.String, detail: Schema.optional(Schema.String), cells: Schema.String.pipe(Schema.Array, Schema.optional), keywords: Schema.String.pipe(Schema.Array, Schema.optional), ...Struct.Record(['checked', 'disabled'], Schema.optional(Schema.Boolean)) });
-
 const State = Schema.Struct({ highlighted: Schema.optional(Schema.String), query: Schema.optional(Schema.String), selected: Schema.String.pipe(Schema.Array, Schema.optional) });
 
 const Props = Schema.Struct({
@@ -43,10 +42,8 @@ const Event = UiSchema.TaggedEnum({ Highlighted: { item: Schema.UndefinedOr(Item
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isEnabled = ({ disabled }: typeof Item.Type) => disabled !== true;
-
-const rank = SearchMatcher.default.rank({ fields: { label: { value: Struct.get('label'), weight: 3 }, detail: { value: ({ detail = '' }: typeof Item.Type) => detail, weight: 1.5 }, cells: { value: ({ cells = [] }) => cells }, keywords: { value: ({ keywords = [] }) => keywords } }, grammar: {} });
-
 const isMarked = Function.memoize((items: readonly (typeof Item.Type)[]) => items.some(({ checked, disabled }) => checked === true || disabled === true));
+const rank = SearchMatcher.default.rank({ fields: { label: { value: Struct.get('label'), weight: 3 }, detail: { value: ({ detail = '' }: typeof Item.Type) => detail, weight: 1.5 }, cells: { value: ({ cells = [] }) => cells }, keywords: { value: ({ keywords = [] }) => keywords } }, grammar: {} });
 
 const shownBy = ({ items, filter, state }: typeof Props.Type, model: typeof Model.Type) => {
     const result = AsyncResult.isAsyncResult(items) ? items : AsyncResult.success(items);

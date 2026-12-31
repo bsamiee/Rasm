@@ -21,7 +21,6 @@ it.live(
         );
         yield* Effect.promise(() => expect.poll(() => readTexts('polite')).toStrictEqual(['12 results']));
         yield* Effect.forEach([{ text: 'Saved' }, { text: 'Upload failed', urgent: true }, { text: 'Saved' }], (announcement) => Announcer.say(announcement).effect);
-
         yield* Effect.promise(() => expect.poll(() => readTexts('polite')).toStrictEqual(['12 results', 'Saved', 'Saved']));
         assert.deepStrictEqual(readTexts('assertive'), ['Upload failed']);
     }),
@@ -40,7 +39,6 @@ it.live(
         assert.deepStrictEqual(element(), []);
         Reflect.deleteProperty(document, 'visibilityState');
         document.dispatchEvent(new Event('visibilitychange'));
-
         yield* Effect.promise(() => expect.poll(element).toStrictEqual(['Upload failed']));
     }),
 );

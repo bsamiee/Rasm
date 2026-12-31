@@ -13,6 +13,7 @@ import { Xml } from 'effect/encoding';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const CharId = Schema.Int.pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.transform((code: number) => `$${String.fromCodePoint(...Array.map([24, 16, 8, 0], (shift) => (code >>> shift) & 0xff))}`), encode: SchemaGetter.forbiddenEncoding }));
+
 const Toolbar = Schema.Uint8Array.pipe(
     Schema.decodeTo(Schema.Unknown, {
         decode: SchemaGetter.transformEffect((bytes: Uint8Array) =>
@@ -34,8 +35,8 @@ const Toolbar = Schema.Uint8Array.pipe(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeShortcuts = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ name: Schema.String, key: Schema.FiniteFromString.pipe(Schema.decodeTo(CharId)) }), children: Schema.Array(Schema.String) })));
 const decodeShortcut = Schema.decodeOption(ShortcutNotation);
+const decodeShortcuts = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ name: Schema.String, key: Schema.FiniteFromString.pipe(Schema.decodeTo(CharId)) }), children: Schema.Array(Schema.String) })));
 const decodeToolbar = Schema.decodeEffect(Toolbar);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

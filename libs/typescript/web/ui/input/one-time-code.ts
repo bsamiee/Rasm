@@ -9,11 +9,11 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const OneTimeCodeField = Part(OTPField);
-
 const passwordManagerIgnore = { 'data-1p-ignore': '', 'data-bwignore': '', 'data-lpignore': 'true', 'data-form-type': 'other' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const OneTimeCodeField = Part(OTPField);
 
 const dispatchPaste = (slot: Element, text: string): void => {
     const clipboardData = new DataTransfer();

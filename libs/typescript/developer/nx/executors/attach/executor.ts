@@ -14,7 +14,7 @@ const Asset = Schema.Struct({ name: Schema.String, digest: Schema.NullOr(Schema.
 
 const decodePublishedRelease = Schema.Struct({ data: Schema.Struct({ repository: Schema.Struct({ release: Schema.NullOr(Schema.Struct({ releaseAssets: Schema.Struct({ nodes: Schema.Array(Asset) }) })) }) }) }).pipe(Schema.NonEmptyArray, Schema.fromJsonString, Schema.decodeEffect);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const attachExecutor = executor(
     Schema.Struct({ dryRun: executor.dryRun.pipe(Schema.annotateEncoded({ description: 'Previews upload and release creation without requiring a tag or running gh, default from NX_DRY_RUN' })) }).annotate({

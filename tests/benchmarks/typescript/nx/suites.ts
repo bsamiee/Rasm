@@ -13,15 +13,10 @@ import { openNxSession } from '#/open-nx-session';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SHOW = ['show', 'projects', '--json'];
+const BATCH_EXECUTORS = { '@rasm/nx-typescript:build': { target: 'build', limit: 20 }, '@rasm/nx-rust:cargo': { target: 'check', limit: 20 }, '@rasm/nx-dotnet:build': { target: 'build', limit: 20 }, '@rasm/nx-vitest:test': { target: 'test', limit: 12 } } as const;
 const CACHE_HIT_LINE = /instead of running the command for (?<count>\d+) out of \k<count> tasks/v;
 const CLONE_EXCLUDES = ['!**/{.git,.artifacts,.build,.cache,.nx,.venv,.swiftpm,.vscode,node_modules,target,dist,bin,obj}/**'];
-const BATCH_EXECUTORS = { '@rasm/nx-typescript:build': { target: 'build', limit: 20 }, '@rasm/nx-rust:cargo': { target: 'check', limit: 20 }, '@rasm/nx-dotnet:build': { target: 'build', limit: 20 }, '@rasm/nx-vitest:test': { target: 'test', limit: 12 } } as const;
-const TARGETS = `--targets=${Array.dedupe(Record.values(BATCH_EXECUTORS).map(Struct.get('target')))
-    .toSorted(Order.String)
-    .join(',')}`;
-const SOURCES = { typescript: 'ts', dotnet: 'cs' } as const;
-const NON_SOURCE = /(?:^|\/)(?:benches|fixtures|tests)\/|(?:^|\/)(?:(?:bench|case|test|ui)_[^\/]+|Package|build|conftest|setup)\.\w+$|(?:Benchmarks?|Tests?|_test|\.(?:bench|config|fuzz|media|spec|test))\.\w+$/v;
+
 const HK_FILES = [
     { name: 'lint', patterns: ['tests/benchmarks/typescript/nx/package.json', 'tests/benchmarks/typescript/typecheck/package.json', 'libs/typescript/developer/benchmark/package.json'], limit: 3 },
     { name: 'typescript', patterns: ['libs/typescript/developer/benchmark/errors.ts', 'libs/typescript/developer/benchmark/sample.ts'], limit: 2 },
@@ -30,37 +25,29 @@ const HK_FILES = [
     ...(platform === 'darwin' ? [{ name: 'swift', patterns: ['libs/swift/**/*.swift'], limit: 2 }] : []),
 ] as const;
 
+const NON_SOURCE = /(?:^|\/)(?:benches|fixtures|tests)\/|(?:^|\/)(?:(?:bench|case|test|ui)_[^\/]+|Package|build|conftest|setup)\.\w+$|(?:Benchmarks?|Tests?|_test|\.(?:bench|config|fuzz|media|spec|test))\.\w+$/v;
+const SHOW = ['show', 'projects', '--json'];
+const SOURCES = { typescript: 'ts', dotnet: 'cs' } as const;
+
+const TARGETS = `--targets=${Array.dedupe(Record.values(BATCH_EXECUTORS).map(Struct.get('target')))
+    .toSorted(Order.String)
+    .join(',')}`;
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [ALIASES]
 
 type Context = Parameters<typeof openNxSession>[0];
 type Session = Effect.Success<ReturnType<typeof openNxSession>>;
 type Measurement = Effect.Success<ReturnType<Session['measure']>>;
 
-const Projects = Schema.NonEmptyString.pipe(Schema.Array, Schema.fromJsonString);
-const Plan = Schema.fromJsonString(Schema.Struct({ tasks: Schema.Struct({ tasks: Schema.Record(Schema.String, Schema.Struct({ target: Schema.Struct({ project: Schema.String }), outputs: Schema.Array(Schema.String) })) }) }));
+// --- [SCHEMAS]
+
 const HkRun = Schema.fromJsonString(Schema.Struct({ status: Schema.Literals(['passed', 'failed']), duration_ms: Schema.Finite, steps: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, status: Schema.String, duration_ms: Schema.Finite, diagnostics: Schema.Array(Schema.Unknown) })) }));
+const Plan = Schema.fromJsonString(Schema.Struct({ tasks: Schema.Struct({ tasks: Schema.Record(Schema.String, Schema.Struct({ target: Schema.Struct({ project: Schema.String }), outputs: Schema.Array(Schema.String) })) }) }));
+const Projects = Schema.NonEmptyString.pipe(Schema.Array, Schema.fromJsonString);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const measurePair = <E = never>(session: Session, suite: string, args: readonly string[], verify: (measured: Measurement) => Effect.Effect<unknown, E> = () => Effect.void) =>
-    Effect.forEach(
-        [
-            { name: `${suite}:cold`, args, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } },
-            { name: `${suite}:warm`, args },
-        ],
-        (request) => session.measure(request).pipe(Effect.tap(verify), Effect.map(Struct.get('benchmark'))),
-    );
-
-const transferMetrics = (sizes: readonly number[]) => ({ requests: { samples: [sizes.length], unit: 'count', sampling: 'context', budget: 'ceiling' }, bytes: { samples: [Number.sumAll(sizes)], unit: 'bytes', sampling: 'context', budget: 'ceiling' } }) as const;
-
-const verifyFileHash = (session: Session, clone: string, project: string, file: string, name: string) =>
-    session.files.pipe(
-        Effect.map((files) => ({ expected: hashFile(join(clone, file)), actual: Array.findFirst(files[project] ?? [], (entry) => entry.file === file).pipe(Option.map(Struct.get('hash'))) })),
-        Effect.filterOrFail(
-            ({ expected, actual }) => Option.contains(actual, expected),
-            ({ expected, actual }) => NxError.of({ _tag: 'Mismatch', field: `file map hash of ${file}`, expected: expected ?? 'native file hash', actual: Option.getOrElse(actual, () => 'absent') }, name),
-        ),
-    );
 
 const leafProjects = ({ nodes, dependencies, files }: Effect.Success<Session['graph']>, subject: string) => {
     const used = new Set(
@@ -84,6 +71,28 @@ const leafProjects = ({ nodes, dependencies, files }: Effect.Success<Session['gr
         );
     return Effect.fromOption(find(SOURCES.typescript), () => NxError.of({ _tag: 'Missing', expected: 'a TypeScript project no other project depends on, with a cacheable build or check' }, subject)).pipe(Effect.map((leaf) => ({ leaf, edits: () => [leaf, ...Option.toArray(find(SOURCES.dotnet))] })));
 };
+
+const measurePair = <E = never>(session: Session, suite: string, args: readonly string[], verify: (measured: Measurement) => Effect.Effect<unknown, E> = () => Effect.void) =>
+    Effect.forEach(
+        [
+            { name: `${suite}:cold`, args, variables: { NX_CACHE_PROJECT_GRAPH: 'false' } },
+            { name: `${suite}:warm`, args },
+        ],
+        (request) => session.measure(request).pipe(Effect.tap(verify), Effect.map(Struct.get('benchmark'))),
+    );
+
+const transferMetrics = (sizes: readonly number[]) => ({ requests: { samples: [sizes.length], unit: 'count', sampling: 'context', budget: 'ceiling' }, bytes: { samples: [Number.sumAll(sizes)], unit: 'bytes', sampling: 'context', budget: 'ceiling' } }) as const;
+
+const verifyFileHash = (session: Session, clone: string, project: string, file: string, name: string) =>
+    session.files.pipe(
+        Effect.map((files) => ({ expected: hashFile(join(clone, file)), actual: Array.findFirst(files[project] ?? [], (entry) => entry.file === file).pipe(Option.map(Struct.get('hash'))) })),
+        Effect.filterOrFail(
+            ({ expected, actual }) => Option.contains(actual, expected),
+            ({ expected, actual }) => NxError.of({ _tag: 'Mismatch', field: `file map hash of ${file}`, expected: expected ?? 'native file hash', actual: Option.getOrElse(actual, () => 'absent') }, name),
+        ),
+    );
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const cloneWorkspace = Effect.fnUntraced(function* (workspace: string) {
     const fs = yield* FileSystem.FileSystem;

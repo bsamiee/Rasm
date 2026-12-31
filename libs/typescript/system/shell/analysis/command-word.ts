@@ -25,16 +25,6 @@ class CommandWord extends Data.Class<{ readonly field: Field; readonly exact: bo
         return Option.all(words.values().map((word) => (word.exact ? Option.some(word.parameter) : Option.none<Parameter>())));
     }
 
-    // --- [IDENTITY]
-
-    [Hash.symbol](): number {
-        return Hash.structureKeys(this, ['field', 'exact']);
-    }
-
-    [Equal.symbol](that: Equal.Equal): boolean {
-        return that instanceof CommandWord && this.exact === that.exact && Equal.equals(this.field, that.field) && Option.getOrUndefined(this.node) === Option.getOrUndefined(that.node);
-    }
-
     readonly text = this.exact ? this.field.text : Option.none<string>();
 
     get program(): Option.Option<string> {
@@ -45,11 +35,21 @@ class CommandWord extends Data.Class<{ readonly field: Field; readonly exact: bo
         return Option.match(this.text, { onNone: () => Parameter.unknown(this.field.origins), onSome: Parameter.of });
     }
 
+    // --- [IDENTITY]
+
+    [Hash.symbol](): number {
+        return Hash.structureKeys(this, ['field', 'exact']);
+    }
+
+    [Equal.symbol](that: Equal.Equal): boolean {
+        return that instanceof CommandWord && this.exact === that.exact && Equal.equals(this.field, that.field) && Option.getOrUndefined(this.node) === Option.getOrUndefined(that.node);
+    }
+
+    // --- [OPERATIONS]
+
     spells(...words: readonly string[]): boolean {
         return Option.exists(this.text, (text) => words.includes(text));
     }
-
-    // --- [TRANSFORMING]
 
     drop(count: number): CommandWord {
         return new CommandWord({ field: this.field.drop(count), exact: this.exact, node: Option.none() });

@@ -2,9 +2,11 @@ import { Redacted, Schema } from 'effect';
 import { Endpoint } from '#/endpoint';
 import { HeaderScheme } from '#/signing/header-scheme';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isSigningToken = (secret: Redacted.Redacted<string>) => Redacted.value(secret).startsWith('whsec_');
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const GitLab = Endpoint.make({
     scheme: HeaderScheme.firstOf({ scheme: HeaderScheme.standard, accepts: isSigningToken }, { scheme: HeaderScheme.token('x-gitlab-token', { id: { header: 'x-gitlab-event-uuid' } }), accepts: (secret) => !isSigningToken(secret) }),

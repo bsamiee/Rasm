@@ -6,16 +6,14 @@ import { Console, Effect, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { Workspace } from '#/workspace';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const caseVariables = () => Record.filter({ ...process.env }, (_, name) => name.startsWith('CASE_'));
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
 const STORED = { CASE_NUMBER: '1', CASE_UNDEFINED: 'undefined' };
 const sibling = Promise.withResolvers<undefined>();
 const restored = Promise.withResolvers<undefined>();
+
+const caseVariables = () => Record.filter({ ...process.env }, (_, name) => name.startsWith('CASE_'));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

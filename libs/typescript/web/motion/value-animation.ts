@@ -8,9 +8,7 @@ import { MotionValue } from '#/value';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Props = Schema.Struct({ to: Schema.Finite, from: Schema.optionalKey(Schema.Finite), transition: Transition, hasTravel: Schema.optionalKey(Schema.Boolean) });
-
 const Message = UiSchema.TaggedEnum({ Retargeted: {}, Advanced: { delta: Schema.Finite }, Preferred: { reduced: Schema.Boolean } });
-
 const Events = UiSchema.TaggedEnum({ Settled: { value: Schema.Finite } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

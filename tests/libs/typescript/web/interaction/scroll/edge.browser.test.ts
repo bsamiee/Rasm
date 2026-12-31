@@ -102,7 +102,6 @@ it.live.each([
         yield* drag([100, 100], [100, 150], [100, 199]);
         const { moved, pulled } = yield* Fiber.join(pulling);
         yield* pointer({ keys: '[/MouseLeft]' });
-
         assert.isBelow(moved, pulled * 1.3);
     }),
 );

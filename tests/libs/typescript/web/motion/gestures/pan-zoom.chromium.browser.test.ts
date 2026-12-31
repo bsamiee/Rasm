@@ -5,11 +5,13 @@ import { Effect, Stream } from 'effect';
 import { page } from 'vitest/browser';
 import { PanZoomCases } from '#/gestures/pan-zoom.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const finger = DeviceInput.touch(page.getByRole('application', { name: 'Sheet' }));
 
 const settled = Stream.runHead(Stream.fromEventListener(document, 'scrollend'));
 
-const finger = DeviceInput.touch(page.getByRole('application', { name: 'Sheet' }));
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const committed = (count: string) => Effect.promise(() => expect.element(page.getByRole('status')).toHaveTextContent(count));
 

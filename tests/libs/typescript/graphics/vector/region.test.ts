@@ -16,8 +16,8 @@ const LENS = (200 * Math.PI) / 3 - 50 * Math.sqrt(3);
 
 const Coordinate = Schema.Int.check(Schema.isBetween({ minimum: -20, maximum: 20 }));
 const Side = Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 20 }));
-const Rectangle = Schema.Struct({ x: Coordinate, y: Coordinate, width: Side, height: Side });
 const Place = Schema.Struct({ x: Coordinate, y: Coordinate });
+const Rectangle = Schema.Struct({ x: Coordinate, y: Coordinate, width: Side, height: Side });
 const Curve = Schema.TaggedUnion({ Line: { to: Place }, Cubic: { control1: Place, control2: Place, to: Place } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -27,48 +27,7 @@ const rectangle = (x: number, y: number, width: number, height: number) => Path.
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Region, () => {
-    it.each([
-        { operation: 'difference', area: DISK - LENS },
-        { operation: 'intersection', area: LENS },
-        { operation: 'union', area: 2 * DISK - LENS },
-        { operation: 'xor', area: 2 * (DISK - LENS) },
-    ] as const)('keeps the curves and area of the $operation of two disks', ({ operation, area }) => {
-        const result = Region.of(Path.fromShape({ _tag: 'Circle', cx: 0, cy: 0, r: 10 })).combine(Region.of(Path.fromShape({ _tag: 'Circle', cx: 10, cy: 0, r: 10 })), operation);
-        assert.include(
-            result.path.contours.flatMap(({ segments }) => segments.map(({ _tag }) => _tag)),
-            'Cubic',
-        );
-        assert.closeTo(result.area(), area, 1e-3);
-    });
-
-    it.prop(
-        'combines rectangles to the area arithmetic gives their overlap',
-        { a: Rectangle, b: Rectangle },
-        ({ a, b }) => {
-            const left = Region.of(rectangle(a.x, a.y, a.width, a.height));
-            const right = Region.of(rectangle(b.x, b.y, b.width, b.height));
-            const x = Math.max(a.x, b.x);
-            const y = Math.max(a.y, b.y);
-            const width = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x);
-            const height = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y);
-            const overlap = width * height;
-            const total = a.width * a.height + b.width * b.height;
-            const intersection = left.combine(right, 'intersection');
-            assert.closeTo(intersection.area(), overlap, 1e-6);
-            const bounds = intersection.bounds();
-            assert.strictEqual(Option.isSome(bounds), overlap > 0);
-            Option.toArray(bounds).forEach((box) => {
-                assert.closeTo(box.x, x, 1e-9);
-                assert.closeTo(box.y, y, 1e-9);
-                assert.closeTo(box.width, width, 1e-9);
-                assert.closeTo(box.height, height, 1e-9);
-            });
-            assert.closeTo(left.combine(right, 'union').area(), total - overlap, 1e-6);
-            assert.closeTo(left.combine(right, 'difference').area(), a.width * a.height - overlap, 1e-6);
-            assert.closeTo(left.combine(right, 'xor').area(), total - 2 * overlap, 1e-6);
-        },
-        { arbitrary: { seed: 42 } },
-    );
+    // --- [RESOLUTION]
 
     it.each([
         { fillRule: 'evenodd', area: 300, filled: false },
@@ -118,6 +77,8 @@ describe(Region, () => {
         assert.isFalse(pieces.some((piece) => piece.contains(rotation.apply(Point.of(20, 25)))));
     });
 
+    // --- [QUERIES]
+
     it.each([
         { x: 2, expected: true, place: 'inside' },
         { x: 15, expected: false, place: 'across the edge' },
@@ -125,35 +86,9 @@ describe(Region, () => {
         assert.strictEqual(Region.of(rectangle(0, 0, 20, 10)).covers(Region.of(rectangle(x, 2, 10, 6))), expected);
     });
 
-    it('splits a rectangle along the edge of its cutter', () => {
-        const pieces = Region.of(rectangle(0, 0, 20, 10)).split(Region.of(rectangle(10, -5, 20, 20)));
-        assert.sameDeepMembers(
-            pieces.map((piece) => ({ area: piece.area(), bounds: Option.getOrThrow(piece.bounds()) })),
-            [
-                { area: 100, bounds: Box.make({ x: 0, y: 0, width: 10, height: 10 }) },
-                { area: 100, bounds: Box.make({ x: 10, y: 0, width: 10, height: 10 }) },
-            ],
-        );
-    });
-
-    it('clips a line to its run inside the fill', () => {
-        const measure = PathMeasure.of(Region.of(rectangle(0, 0, 20, 10)).clip(Path.fromShape({ _tag: 'Line', x1: -10, y1: 5, x2: 30, y2: 5 })));
-        assert.closeTo(measure.length, 20, 1e-6);
-        assert.closeTo(Point.distance(Option.getOrThrow(measure.at(0)).point, Point.of(0, 5)), 0, 1e-9);
-        assert.closeTo(Point.distance(Option.getOrThrow(measure.at(20)).point, Point.of(20, 5)), 0, 1e-9);
-    });
-
-    it('keeps the runs of a line outside the fill, its hole included', () => {
-        const frame = Region.of(Path.concat(rectangle(5, 0, 30, 10), rectangle(15, 2, 10, 6)), 'evenodd');
-        const outside = frame.clip(Path.fromShape({ _tag: 'Line', x1: -5, y1: 5, x2: 44, y2: 5 }), 'outside');
-        assert.deepStrictEqual(
-            outside.toPolygons().map((run) => run.map(({ x }) => Number.round(x, 6))),
-            [
-                [-5, 5],
-                [15, 25],
-                [35, 44],
-            ],
-        );
+    it('counts the turns of each contour, two for one that overlaps itself', () => {
+        const pentagram = Path.fromPolygons([Array.makeBy(5, (step) => Point.polar((step * 4 * Math.PI) / 5, 10))]);
+        assert.deepStrictEqual(Region.of(Path.concat(rectangle(0, 0, 4, 4), rectangle(0, 0, 4, 4).reverse(), pentagram)).turning(), [1, -1, 2]);
     });
 
     it('integrates the second moments of a rectangle about its centroid', () => {
@@ -183,13 +118,64 @@ describe(Region, () => {
         assert.closeTo(centroid.y, (100 * 5 + 200 * 10) / 300, 1e-6);
     });
 
-    it('counts the turns of each contour, two for one that overlaps itself', () => {
-        const pentagram = Path.fromPolygons([Array.makeBy(5, (step) => Point.polar((step * 4 * Math.PI) / 5, 10))]);
-        assert.deepStrictEqual(Region.of(Path.concat(rectangle(0, 0, 4, 4), rectangle(0, 0, 4, 4).reverse(), pentagram)).turning(), [1, -1, 2]);
-    });
-
     it('has no moments without area', () => {
         assert.deepStrictEqual(Region.empty.moments(), Option.none());
+    });
+
+    // --- [TRANSFORMS]
+
+    it.each([
+        { operation: 'difference', area: DISK - LENS },
+        { operation: 'intersection', area: LENS },
+        { operation: 'union', area: 2 * DISK - LENS },
+        { operation: 'xor', area: 2 * (DISK - LENS) },
+    ] as const)('keeps the curves and area of the $operation of two disks', ({ operation, area }) => {
+        const result = Region.of(Path.fromShape({ _tag: 'Circle', cx: 0, cy: 0, r: 10 })).combine(Region.of(Path.fromShape({ _tag: 'Circle', cx: 10, cy: 0, r: 10 })), operation);
+        assert.include(
+            result.path.contours.flatMap(({ segments }) => segments.map(({ _tag }) => _tag)),
+            'Cubic',
+        );
+        assert.closeTo(result.area(), area, 1e-3);
+    });
+
+    it.prop(
+        'combines rectangles to the area arithmetic gives their overlap',
+        { a: Rectangle, b: Rectangle },
+        ({ a, b }) => {
+            const left = Region.of(rectangle(a.x, a.y, a.width, a.height));
+            const right = Region.of(rectangle(b.x, b.y, b.width, b.height));
+            const x = Math.max(a.x, b.x);
+            const y = Math.max(a.y, b.y);
+            const width = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x);
+            const height = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y);
+            const overlap = width * height;
+            const total = a.width * a.height + b.width * b.height;
+            const intersection = left.combine(right, 'intersection');
+            assert.closeTo(intersection.area(), overlap, 1e-6);
+            const bounds = intersection.bounds();
+            assert.strictEqual(Option.isSome(bounds), overlap > 0);
+            Option.toArray(bounds).forEach((box) => {
+                assert.closeTo(box.x, x, 1e-9);
+                assert.closeTo(box.y, y, 1e-9);
+                assert.closeTo(box.width, width, 1e-9);
+                assert.closeTo(box.height, height, 1e-9);
+            });
+            assert.closeTo(left.combine(right, 'union').area(), total - overlap, 1e-6);
+            assert.closeTo(left.combine(right, 'difference').area(), a.width * a.height - overlap, 1e-6);
+            assert.closeTo(left.combine(right, 'xor').area(), total - 2 * overlap, 1e-6);
+        },
+        { arbitrary: { seed: 42 } },
+    );
+
+    it('splits a rectangle along the edge of its cutter', () => {
+        const pieces = Region.of(rectangle(0, 0, 20, 10)).split(Region.of(rectangle(10, -5, 20, 20)));
+        assert.sameDeepMembers(
+            pieces.map((piece) => ({ area: piece.area(), bounds: Option.getOrThrow(piece.bounds()) })),
+            [
+                { area: 100, bounds: Box.make({ x: 0, y: 0, width: 10, height: 10 }) },
+                { area: 100, bounds: Box.make({ x: 10, y: 0, width: 10, height: 10 }) },
+            ],
+        );
     });
 
     it('rounds the corners of an offset to the precision of binary32', () => {
@@ -208,5 +194,25 @@ describe(Region, () => {
         assert.closeTo(small.combine(Region.of(rectangle(0.003, 0.001, 0.004, 0.004)), 'union').area(), 0.006 * 0.004, 1e-8);
         assert.closeTo(small.combine(Region.of(rectangle(0.002, 0.002, 0.002, 0.002)), 'intersection').area(), 0.002 ** 2, 1e-8);
         assert.closeTo(small.offset(0.0005, Path.Join.cases.Miter.make({ limit: 4 })).area(), 0.005 ** 2, 1e-8);
+    });
+
+    it('clips a line to its run inside the fill', () => {
+        const measure = PathMeasure.of(Region.of(rectangle(0, 0, 20, 10)).clip(Path.fromShape({ _tag: 'Line', x1: -10, y1: 5, x2: 30, y2: 5 })));
+        assert.closeTo(measure.length, 20, 1e-6);
+        assert.closeTo(Point.distance(Option.getOrThrow(measure.at(0)).point, Point.of(0, 5)), 0, 1e-9);
+        assert.closeTo(Point.distance(Option.getOrThrow(measure.at(20)).point, Point.of(20, 5)), 0, 1e-9);
+    });
+
+    it('keeps the runs of a line outside the fill, its hole included', () => {
+        const frame = Region.of(Path.concat(rectangle(5, 0, 30, 10), rectangle(15, 2, 10, 6)), 'evenodd');
+        const outside = frame.clip(Path.fromShape({ _tag: 'Line', x1: -5, y1: 5, x2: 44, y2: 5 }), 'outside');
+        assert.deepStrictEqual(
+            outside.toPolygons().map((run) => run.map(({ x }) => Number.round(x, 6))),
+            [
+                [-5, 5],
+                [15, 25],
+                [35, 44],
+            ],
+        );
     });
 });

@@ -13,6 +13,7 @@ const RGBA = { format: 'rgba_number' } as const;
 const Mode = Schema.Literals(Struct.keys(AdaptiveColor.fields));
 const PartName = Schema.String.check(Schema.isPattern(/^-?[A-Z_a-z][\w\-]*$/v, { expected: 'a name an unescaped ASCII class selector reads' }));
 const Part = Schema.Struct({ ...Struct.Record(Struct.keys(PAINTS), Schema.optionalKey(AdaptiveColor.Input)), ...Struct.Record(OPACITIES, Schema.optionalKey(Color.UnitInterval)) }).check(Schema.isMinProperties(1));
+
 const Finding = Schema.TaggedUnion({
     Contrast: { mode: Mode, part: Schema.Option(PartName), property: Schema.Literals(Struct.keys(PAINTS)), backdrop: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)), algorithm: Schema.Literals(Struct.keys(Color.ContrastRequirement.fields)), contrast: Schema.Finite, minimum: Schema.Finite },
 });
@@ -24,8 +25,8 @@ class IconTheme extends Schema.Class<IconTheme, { readonly brand: unique symbol 
         .pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
 }) {
     static readonly Mode = Mode;
-    static readonly Part = Part;
     static readonly PartName = PartName;
+    static readonly Part = Part;
     static readonly Finding = Finding;
     static readonly Input = Schema.Union([Schema.toType(IconTheme), IconTheme, AdaptiveColor.Input]).pipe(Schema.decodeTo(Schema.toType(IconTheme), { decode: SchemaGetter.transform((input) => ('parts' in input ? input : IconTheme.of(input))), encode: SchemaGetter.passthrough() }));
 
@@ -87,11 +88,8 @@ class IconTheme extends Schema.Class<IconTheme, { readonly brand: unique symbol 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const inSrgb = ({ space, coords: [first, second, third], alpha }: Color): Color => Color.of(space, [first ?? 0, second ?? 0, third ?? 0], alpha ?? 0).to(Color.gamuts.sRGB.space);
-
 const colorsOf = (part: typeof Part.Type) => Struct.keys(PAINTS).flatMap((property) => Array.fromNullishOr(part[property]).map((color) => [property, color] as const));
-
 const isWide = ({ light, dark }: AdaptiveColor): boolean => ![light, dark].every((color) => color.inGamut(Color.gamuts.sRGB.space));
-
 const withOpacity = (color: AdaptiveColor, role: keyof typeof PAINTS, part: typeof Part.Type | undefined): AdaptiveColor => color.map((side) => side.withAlpha(Number.multiplyAll([side.alpha ?? 0, ...PAINTS[role].map((key) => part?.[key] ?? 1)])));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

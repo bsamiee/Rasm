@@ -17,6 +17,7 @@ const Module = Schema.declare((module): module is typeof uxp => Predicate.hasPro
 
 class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp }>()('@rasm/uxp/host/UxpHost') {
     static readonly Entry = Schema.Struct({ isEntry: Schema.Literal(true), url: Schema.Union([Schema.String, Schema.URL]) });
+
     static readonly require = <S extends Schema.Top>(module: string, schema: S) => {
         const refusal = ObjectModelError.refused(`require('${module}')`);
         return Effect.suspend(() => decodeGlobalRequire(globalThis)).pipe(
@@ -25,6 +26,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp }>()('
             Effect.flatMap(Schema.decodeUnknownEffect(schema)),
         );
     };
+
     static readonly layer = Layer.mergeAll(
         Effect.map(Clock.Clock, (base) => {
             const nanos = { currentTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(base.currentTimeMillisUnsafe()), monotonicTimeNanosUnsafe: (): bigint => Duration.toNanosUnsafe(performance.now()) };

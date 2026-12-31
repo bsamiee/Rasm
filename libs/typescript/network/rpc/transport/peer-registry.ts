@@ -12,6 +12,8 @@ const supersededClose = new Socket.CloseEvent(4000, 'superseded by newer peer of
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type ListenServices<Rpcs extends Rpc.Any, R> = Scope.Scope | HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | R | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | Schema.SchemaError>;
+
 interface ListenOptions<Rpcs extends Rpc.Any, Identity, RI, EA, RA, EC, RC, Client> extends Pick<Parameters<typeof Duplex.make<never, Rpcs>>[0], 'client' | 'pingInterval' | 'pingTimeout' | 'onPingTimeout'> {
     readonly path: HttpRouter.PathInput;
     readonly identity?: { readonly schema: Schema.ConstraintCodec<Identity, Record.ReadonlyRecord<string, string | readonly string[] | undefined>, RI, unknown>; readonly key: (identity: NoInfer<Identity>) => string } | undefined;
@@ -20,15 +22,12 @@ interface ListenOptions<Rpcs extends Rpc.Any, Identity, RI, EA, RA, EC, RC, Clie
     readonly transformClient?: ((client: NoInfer<RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>>, peer: { readonly key: string; readonly identity: NoInfer<Identity> }) => Client) | undefined;
     readonly onConnection?: ((peer: NoInfer<Peer<Rpcs, Identity, Client>>) => Effect.Effect<void, EC, RC | Scope.Scope>) | undefined;
 }
-type ListenServices<Rpcs extends Rpc.Any, R> = Scope.Scope | HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | R | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | Schema.SchemaError>;
 
 class PeerRegistry<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>> extends Data.Class<{
     readonly current: Effect.Effect<readonly Peer<Rpcs, Identity, Client>[]>;
     readonly changes: Stream.Stream<readonly Peer<Rpcs, Identity, Client>[]>;
     readonly get: (key: string) => Effect.Effect<Option.Option<Peer<Rpcs, Identity, Client>>>;
 }> {
-    // --- [LISTENING]
-
     static make<Rpcs extends Rpc.Any, Identity = undefined, RI = never, EA = never, RA = never, EC = never, RC = never, Client = RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>>(
         group: RpcGroup.RpcGroup<Rpcs>,
         options: ListenOptions<Rpcs, Identity, RI, EA, RA, EC, RC, Client>,
@@ -77,12 +76,6 @@ class PeerRegistry<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClien
         });
     }
 
-    waitFor(match: Predicate.Predicate<Peer<Rpcs, Identity, Client>>): Effect.Effect<Peer<Rpcs, Identity, Client>> {
-        return this.changes.pipe(Stream.flattenIterable, Stream.filter(match), Stream.runHead, Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })));
-    }
-
-    // --- [DIALING]
-
     static readonly dial = Effect.fnUntraced(function* <Served extends Rpc.Any, E = never, R = never>(
         group: RpcGroup.RpcGroup<Served>,
         {
@@ -115,6 +108,10 @@ class PeerRegistry<Rpcs extends Rpc.Any, Identity = undefined, Client = RpcClien
         const { closed } = yield* Duplex.make({ local: group, remote: RpcGroup.make(), server: { disableFatalDefects: true, ...server }, retryPolicy: retrySchedule }).pipe(Effect.provideServiceEffect(Socket.Socket, Socket.makeWebSocket(address, socket)));
         yield* closed.pipe(Effect.raceFirst(Deferred.await(unidentified)), Effect.filterOrFail(isSuperseded, Function.identity));
     }, Effect.scoped);
+
+    waitFor(match: Predicate.Predicate<Peer<Rpcs, Identity, Client>>): Effect.Effect<Peer<Rpcs, Identity, Client>> {
+        return this.changes.pipe(Stream.flattenIterable, Stream.filter(match), Stream.runHead, Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })));
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

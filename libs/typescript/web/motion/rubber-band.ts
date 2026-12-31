@@ -6,7 +6,6 @@ const Limits = Schema.Struct({ minimum: Schema.optionalKey(Schema.Finite), maxim
 
 class RubberBand extends Schema.Class<RubberBand, { readonly brand: unique symbol }>('RubberBand')({ resistance: Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.withConstructorDefault(Effect.succeed(0.075))) }) {
     static readonly Limits = Limits;
-
     static readonly Bounds = Schema.Struct({ x: Limits, y: Limits });
 
     static readonly constrain = (value: number, limits: typeof Limits.Type): number => Number.clamp(value, { minimum: -Infinity, maximum: Infinity, ...limits });

@@ -35,7 +35,9 @@ const host = Effect.fnUntraced(function* (answers: Record.ReadonlyRecord<string,
 
 const BOOT_ID = '/proc/sys/kernel/random/boot_id';
 const PROC_STAT = '41 (job) R 8 41 41 0 -1 0 0 0 0 0 13 5 0 0 20 0 1 0 1234 0 0\n';
+
 const clock = { getconf: (words: readonly string[]) => (words.includes('CLK_TCK') ? { stdout: '250\n' } : { code: 1 }) };
+
 const proc = (files: Record.ReadonlyRecord<string, string | ReturnType<FileSystem.FileSystem['readFileString']>>): FileSystem.FileSystem['readFileString'] => {
     const records: typeof files = { [BOOT_ID]: 'boot\n', '/proc/self/stat': PROC_STAT, '/proc/stat': 'btime 1000\n', ...files };
     return (path) => {
@@ -47,6 +49,7 @@ const proc = (files: Record.ReadonlyRecord<string, string | ReturnType<FileSyste
 // --- [HOST_COMMANDS]
 
 const STARTED = DateTime.makeUnsafe('2026-12-18T04:39:00.000Z');
+
 const encode = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const instance = (pid: number) => ({ pid, instance: String(DateTime.toEpochSeconds(STARTED)) });
 const ps = (...pids: readonly number[]) => ({ stdout: pids.map((pid) => `${pid} 1 Fri Dec 18 04:39:00 2026 worker\n`).join('') });
@@ -210,7 +213,6 @@ it.layer(layer, { excludeTestServices: true })('ProcessTable', (suite) => {
             const link = `${folder}/latest`;
             yield* Effect.all([fs.writeFileString(newline, 'ab'), fs.writeFileString(backslash, 'abc'), fs.writeFileString(unicode, 'x')]);
             yield* Effect.all([fs.utimes(newline, 2, 2), fs.utimes(backslash, 1, 1), fs.utimes(unicode, 1, 1), fs.symlink(newline, link)]);
-
             const entry = (...fields: readonly string[]) => [...fields, '\n'].join('\0');
             const owners = [entry('p20'), entry('f3', 'aw', 'tREG', `n${backslash}`), entry('p10'), entry('f3', 'aw', 'tREG', `n${backslash}`), entry('f4', 'au', 'tREG', `n${backslash}`)];
             const inode = Option.getOrThrow((yield* fs.stat(unicode)).ino);
@@ -231,7 +233,6 @@ it.layer(layer, { excludeTestServices: true })('ProcessTable', (suite) => {
             const { filesOpenForWrite } = yield* host({ ps: () => ps(10, 20), lsof }, Struct.pick(fs, ['stat', 'realPath']));
             const query = (paths?: readonly string[]) => filesOpenForWrite([instance(10), instance(20)], paths);
             const latest = [10, 20].map((pid) => ({ pid, path: newline, modified: DateTime.makeUnsafe(2000), size: ByteSize.bytes(2) }));
-
             assert.deepStrictEqual(yield* query(), [...latest, { pid: 20, path: unicode, modified: DateTime.makeUnsafe(1000), size: ByteSize.bytes(1) }, { pid: 20, path: backslash, modified: DateTime.makeUnsafe(1000), size: ByteSize.bytes(3) }]);
             assert.deepStrictEqual(yield* query([link]), latest);
             yield* fs.remove(newline);

@@ -7,14 +7,8 @@ import { PopupCases } from '#/popup.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const clickButton = (name: string) => Effect.promise(() => page.getByRole('button', { name, exact: true }).click());
-
+const clickOutside = Effect.promise(() => userEvent.click(document.body, { position: { x: 40, y: 40 }, force: true }));
 const pressKeys = (text: string) => Effect.promise(() => userEvent.keyboard(text));
-
-const expectText = (name: string, text: string) => Effect.promise(() => expect.poll(() => document.querySelector(`[aria-label='${name}']`)?.textContent).toBe(text));
-
-const expectVisible = (name: string) => Effect.promise(() => expect.element(page.getByRole('dialog', { name, exact: true })).toBeVisible());
-
-const expectAbsent = (name: string) => Effect.promise(() => expect.element(page.getByRole('dialog', { name, exact: true })).not.toBeInTheDocument());
 
 const swipeDown = Effect.gen(function* () {
     const title = page.getByRole('heading', { name: 'Layers' }).element();
@@ -29,7 +23,9 @@ const swipeDown = Effect.gen(function* () {
     yield* Effect.sleep('300 millis');
 });
 
-const clickOutside = Effect.promise(() => userEvent.click(document.body, { position: { x: 40, y: 40 }, force: true }));
+const expectAbsent = (name: string) => Effect.promise(() => expect.element(page.getByRole('dialog', { name, exact: true })).not.toBeInTheDocument());
+const expectText = (name: string, text: string) => Effect.promise(() => expect.poll(() => document.querySelector(`[aria-label='${name}']`)?.textContent).toBe(text));
+const expectVisible = (name: string) => Effect.promise(() => expect.element(page.getByRole('dialog', { name, exact: true })).toBeVisible());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -11,12 +11,25 @@ import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DragCases } from '#/gestures/drag.cases';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const slowDown = attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('1 minute', [0.4, 0, 0.6, 1]) }).toCss() });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const placings = [
-    { way: 'at half its size', style: { scale: '0.5' }, corner: [150, 0] },
-    { way: 'turned', style: { rotate: '20deg' }, corner: [282, 103] },
-] as const;
+const expectEventually = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read).toStrictEqual(value));
+
+const flying = () => page.getByRole('group', { name: 'Card' }).element().getAnimations().length;
+
+const nears = (read: () => readonly number[], [x, y]: readonly [number, number]) =>
+    Effect.promise(() =>
+        expect
+            .poll(() => {
+                const [left = 0, top = 0] = read();
+                return Math.hypot(left - x, top - y);
+            })
+            .toBeLessThan(2),
+    );
 
 const open = Effect.fnUntraced(function* (state: (typeof DragCases)[keyof typeof DragCases], style: Partial<CSSStyleDeclaration> = {}) {
     yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
@@ -42,23 +55,12 @@ const open = Effect.fnUntraced(function* (state: (typeof DragCases)[keyof typeof
     };
 });
 
-const expectEventually = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read).toStrictEqual(value));
-
-const nears = (read: () => readonly number[], [x, y]: readonly [number, number]) =>
-    Effect.promise(() =>
-        expect
-            .poll(() => {
-                const [left = 0, top = 0] = read();
-                return Math.hypot(left - x, top - y);
-            })
-            .toBeLessThan(2),
-    );
+const placings = [
+    { way: 'at half its size', style: { scale: '0.5' }, corner: [150, 0] },
+    { way: 'turned', style: { rotate: '20deg' }, corner: [282, 103] },
+] as const;
 
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
-
-const slowDown = attachElement('style', { textContent: MotionScheme.of({ transition: Transition.bezier('1 minute', [0.4, 0, 0.6, 1]) }).toCss() });
-
-const flying = () => page.getByRole('group', { name: 'Card' }).element().getAnimations().length;
 
 const reports = () => page.getByRole('status').element().textContent;
 

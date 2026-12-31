@@ -14,12 +14,14 @@ import { InDesignObject } from '#/object';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const roots = InDesign.useSync(({ app }): readonly [typeof InterfaceDescription.LocatorPath.Type, typeof InterfaceDescription.LocatorPath.Type] => [[[app.menuActions.constructorName, app.constructorName]], [[app.panels.constructorName, app.constructorName]]]);
+
 const readText = (node: DefaultTreeAdapterMap['childNode']): string =>
     Option.match(Option.liftPredicate(node, defaultTreeAdapter.isElementNode), { onNone: () => (defaultTreeAdapter.isTextNode(node) ? node.value : ''), onSome: ({ tagName, childNodes }) => (html.getTagID(tagName) === html.TAG_ID.BR ? '\n' : childNodes.map(readText).join('')) });
 
 const decodeFolders = Schema.decodeUnknownEffect(Schema.Tuple([Schema.String, Schema.String, Schema.String]));
 const decodeActionId = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([Schema.FiniteFromString, ' + ', Schema.FiniteFromString]).pipe(Schema.decodeTo(Schema.Int, { decode: SchemaGetter.transform(([area, , offset]: readonly [number, ' + ', number]) => area + offset), encode: SchemaGetter.forbiddenEncoding })));
 const decodeShortcut = Schema.decodeOption(ShortcutNotation);
+
 const activeShortcuts = Effect.gen(function* () {
     const [{ app, ScriptLanguage }, files, path] = yield* Effect.all([InDesign, FileSystem.FileSystem, Path.Path]);
     const refusal = ObjectModelError.refused('active shortcut set');
@@ -32,6 +34,8 @@ const activeShortcuts = Effect.gen(function* () {
     const bindings = Array.getSomes(Array.map(rows, (row) => Option.all([Option.flatMap(Array.head(Xml.children(row, 'action-id')), ({ attributes }) => decodeActionId(attributes['value'])), Option.flatMap(Array.head(Xml.children(row, 'string')), flow(Xml.text, decodeShortcut))])));
     return new Map(Array.reverse(bindings));
 });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const InDesignInterface = InterfaceSource.toolbar({
     activeTool: Effect.map(InDesign.activeTool, ({ hint, ...tool }) => {

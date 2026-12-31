@@ -9,11 +9,11 @@ const Digits = Schema.String.check(Schema.isPattern(/^\d+$/v));
 const Count = Digits.pipe(Schema.decodeTo(Schema.FiniteFromString));
 const Size = Digits.pipe(Schema.decodeTo(Schema.BigIntFromString));
 const Bytes = Size.pipe(Schema.decodeTo(Schema.ByteSizeFromBigInt));
-const Transfer = Schema.Tuple([Bytes, Count, Count, Count, Digits, Digits, Digits, Digits]);
-const Memory = Schema.Struct({ MemAvailable: Size });
-const Status = Schema.Struct({ Threads: Schema.optionalKey(Count), VmSize: Schema.optionalKey(Size) });
-const Paging = Schema.Struct({ faults: Count, majorFaults: Schema.optionalKey(Count), pageins: Schema.optionalKey(Count), pageouts: Schema.optionalKey(Count), swapins: Count, swapouts: Count }).pipe(Schema.encodeKeys({ faults: 'pgfault', majorFaults: 'pgmajfault', swapins: 'pswpin', swapouts: 'pswpout' }));
 const Disk = Schema.Struct({ [DISK_IO_DIRECTION_VALUE_READ]: Bytes, [DISK_IO_DIRECTION_VALUE_WRITE]: Bytes }).pipe(Schema.encodeKeys({ [DISK_IO_DIRECTION_VALUE_READ]: 'read_bytes', [DISK_IO_DIRECTION_VALUE_WRITE]: 'write_bytes' }));
+const Memory = Schema.Struct({ MemAvailable: Size });
+const Paging = Schema.Struct({ faults: Count, majorFaults: Schema.optionalKey(Count), pageins: Schema.optionalKey(Count), pageouts: Schema.optionalKey(Count), swapins: Count, swapouts: Count }).pipe(Schema.encodeKeys({ faults: 'pgfault', majorFaults: 'pgmajfault', swapins: 'pswpin', swapouts: 'pswpout' }));
+const Status = Schema.Struct({ Threads: Schema.optionalKey(Count), VmSize: Schema.optionalKey(Size) });
+const Transfer = Schema.Tuple([Bytes, Count, Count, Count, Digits, Digits, Digits, Digits]);
 
 class SystemStatistics extends Context.Service<
     SystemStatistics,
@@ -44,6 +44,7 @@ class SystemStatistics extends Context.Service<
             ),
         };
     };
+
     static readonly layer = Layer.sync(this, () => this.fromProc());
 }
 
@@ -51,6 +52,7 @@ class SystemStatistics extends Context.Service<
 
 const traffic = Schema.decodeUnknownResult(Schema.Tuple([Schema.NonEmptyString, Transfer, Transfer]));
 const transfer = ([bytes, packets, errors, drops]: typeof Transfer.Type) => ({ bytes, packets, errors, drops });
+
 const network = (rows: Iterable<string>) =>
     Array.filterMap(rows, (line) => {
         const [device, ...values] = line.trim().split(/:\s*|\s+/v);

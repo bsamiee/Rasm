@@ -15,11 +15,10 @@ const operands = Schema.decodeUnknownSync(Schema.Array(Schema.Unknown));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const toPage = (page: number, view: typeof Destination.View.Type) => Destination.cases.Internal.make({ page, view });
-
+const area = Box.make({ x: 40, y: 40, width: 100, height: 24 });
 const whole = Destination.View.cases.Fit.make({});
 
-const area = Box.make({ x: 40, y: 40, width: 100, height: 24 });
+const toPage = (page: number, view: typeof Destination.View.Type) => Destination.cases.Internal.make({ page, view });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

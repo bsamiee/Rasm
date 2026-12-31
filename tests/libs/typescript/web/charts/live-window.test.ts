@@ -21,7 +21,6 @@ const Readings = chart({
 });
 
 const locale = new Intl.Locale('en-GB');
-
 const environment = { locale, format: Format.of(locale), theme: ChartTheme.make({}), markBudget: 1000, transition: Transition.spring('500 millis'), hasMotion: true, direction: 'ltr' as const };
 
 const past = Array.range(-90, 0);
@@ -71,7 +70,6 @@ it.effect.prop(
         });
         const strides = Array.zipWith(seen, seen.slice(1), (before, after) => after.at - before.at);
         const last = Array.lastNonEmpty(seen);
-
         assert.isAtLeast(Number.ReducerMin.combineAll(strides), 0);
         assert.isBelow(Math.abs(last.at - last.newest), 6);
     }),
@@ -98,7 +96,6 @@ it.effect(
         pause(false);
         const back = run(40.1, 43);
         const [first = 0] = back;
-
         assert.isBelow(first - held.present, 5);
         assert.isAtLeast(Number.ReducerMin.combineAll(Array.zipWith(back, back.slice(1), (before, after) => after - before)), 0);
         assert.approximately(back.at(-1) ?? 0, 43, 0.5);
@@ -119,7 +116,6 @@ it.effect.each([
             tick(second);
             return Math.sign(parts().latest[0]?.trend ?? 0);
         });
-
         assert.isAtMost(Array.dedupeAdjacent(seen).length, 10);
         assert.isAtLeast(seen.filter((shown) => shown === trend).length, 180);
     }),

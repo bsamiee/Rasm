@@ -16,6 +16,9 @@ const decodeLine = Schema.decodeUnknownEffect(Schema.fromJsonString(LogFile.Line
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const logger = (path: string | undefined, log: Readonly<Record<string, string>> = {}, rotation: NonNullable<Parameters<typeof NodeTelemetry.layer>[0]['file']> = {}) =>
+    NodeTelemetry.layerConfig(NodeTelemetry.environment({ resource: { serviceName: 'ingest' }, metrics: Layer.empty, exporters: Layer.empty, ...(path !== undefined && { file: { path, ...rotation } }) })).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ log }))));
+
 const temporaryLog = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped();
@@ -28,9 +31,6 @@ const temporaryLog = Effect.gen(function* () {
         seed: (body: string, path = file) => fs.writeFileString(path, `${Formatter.formatJson({ timestamp: '2025-01-01T00:00:00.000000Z', severity_text: 'INFO', severity_number: 9, body, resource: {} })}\n`),
     };
 });
-
-const logger = (path: string | undefined, log: Readonly<Record<string, string>> = {}, rotation: NonNullable<Parameters<typeof NodeTelemetry.layer>[0]['file']> = {}) =>
-    NodeTelemetry.layerConfig(NodeTelemetry.environment({ resource: { serviceName: 'ingest' }, metrics: Layer.empty, exporters: Layer.empty, ...(path !== undefined && { file: { path, ...rotation } }) })).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ log }))));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

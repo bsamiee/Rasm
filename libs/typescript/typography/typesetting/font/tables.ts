@@ -7,10 +7,6 @@ import { TypesettingError } from '#/errors';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BIG = { endian: Endian.Big } as const;
-const uint16 = getU16Decoder(BIG);
-const int16 = getI16Decoder(BIG);
-const fixed = transformDecoder(getI32Decoder(BIG), (value) => value / 2 ** 16);
-const uint32 = getU32Decoder(BIG);
 const USAGE = { editable: 0x00_08, preview: 0x00_04, restricted: 0x00_02 } as const;
 const OUTLINES = ['glyf', 'CFF ', 'CFF2'] as const;
 const UTF8 = new TextDecoder();
@@ -24,9 +20,14 @@ interface WordField extends Struct.Lambda {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const uint16 = getU16Decoder(BIG);
+const int16 = getI16Decoder(BIG);
+const fixed = transformDecoder(getI32Decoder(BIG), (value) => value / 2 ** 16);
+const uint32 = getU32Decoder(BIG);
 const words = (decoder: typeof uint16) => Tuple.map(Struct.lambda<WordField>((key) => [key, decoder] as const));
 const unsigned = words(uint16);
 const signed = words(int16);
+
 const STAT = getStructDecoder([...unsigned(['major', 'minor', 'axisSize', 'axisCount']), ['axes', uint32], ['valueCount', uint16], ['values', uint32]]);
 const AXIS = getStructDecoder([['tag', fixDecoderSize(getUtf8Decoder(), 4)], ...unsigned(['nameId', 'ordering'])]);
 const AXIS_VALUE = getStructDecoder(unsigned(['format', 'index', 'flags', 'nameId']));
@@ -34,8 +35,10 @@ const NAME = getStructDecoder(unsigned(['platformId', 'encodingId', 'languageId'
 const SEGMENT = getStructDecoder(unsigned(['last', 'first', 'value']));
 const BOUNDS = getStructDecoder(signed(['minX', 'minY', 'maxX', 'maxY']));
 const EDGES = getStructDecoder(signed(['left', 'top', 'right', 'bottom']));
+
 const decodeEach = <A>(count: number, start: number, stride: number, decode: (offset: number) => A): readonly A[] => globalThis.Array.from({ length: count }, (_, index) => decode(start + index * stride));
 const point = (value: number, linked = Option.none<number>()) => ({ min: value, nominal: value, max: value, linked });
+
 const AXIS_LOCATIONS = new Map<number, (bytes: Uint8Array, offset: number, index: number) => readonly (readonly [axis: number, location: ReturnType<typeof point>])[]>([
     [1, (bytes, offset, axis) => [[axis, point(fixed.decode(bytes, offset))]]],
     [
@@ -54,11 +57,19 @@ const AXIS_LOCATIONS = new Map<number, (bytes: Uint8Array, offset: number, index
                 .map(([axis, value]) => [axis, point(value)]),
     ],
 ]);
+
 const run = (bytes: Uint8Array, start: number, { first, count, stride = uint16.fixedSize }: { readonly first: number; readonly count: number; readonly stride?: number }) => decodeEach(count, start, stride, (offset) => uint16.decode(bytes, offset)).map((value, index) => [first + index, value] as const);
+
 const consecutive = (header: Decoder<Parameters<typeof run>[2]>) => (bytes: Uint8Array, offset: number) => {
     const [range, start] = header.read(bytes, offset);
     return run(bytes, start, range);
 };
+
+const segments = <A>(bytes: Uint8Array, offset: number, unit: Decoder<A>): readonly A[] => {
+    const [stride, count] = getTupleDecoder([uint16, uint16]).decode(bytes, offset);
+    return decodeEach(count, offset + 5 * uint16.fixedSize, stride, (position) => unit.decode(bytes, position));
+};
+
 const LOOKUPS = new Map<number, (bytes: Uint8Array, offset: number, glyphs: number) => readonly (readonly [glyph: number, value: number])[]>([
     [0, (bytes, offset, glyphs) => run(bytes, offset, { first: 0, count: glyphs })],
     [2, (bytes, offset) => segments(bytes, offset, SEGMENT).flatMap(({ first, last, value }) => decodeEach(last - first + 1, first, 1, (glyph) => [glyph, value] as const))],
@@ -67,14 +78,12 @@ const LOOKUPS = new Map<number, (bytes: Uint8Array, offset: number, glyphs: numb
     [8, consecutive(getStructDecoder(unsigned(['first', 'count'])))],
     [10, consecutive(getStructDecoder(unsigned(['stride', 'first', 'count'])))],
 ]);
-const segments = <A>(bytes: Uint8Array, offset: number, unit: Decoder<A>): readonly A[] => {
-    const [stride, count] = getTupleDecoder([uint16, uint16]).decode(bytes, offset);
-    return decodeEach(count, offset + 5 * uint16.fixedSize, stride, (position) => unit.decode(bytes, position));
-};
+
 const distances = (bytes: Uint8Array, glyphs: number) => {
     const [[version, format, lookup], start] = getTupleDecoder([fixed, uint16, uint16]).read(bytes, 0);
     return (version === 1 && format === 0 ? (LOOKUPS.get(lookup)?.(bytes, start, glyphs) ?? []) : []).filter(([glyph, offset]) => glyph < glyphs && offset !== 0);
 };
+
 const table =
     (handle: Face, subject: string) =>
     <A>(tag: string, decode: (bytes: Uint8Array, glyphs: number) => A) =>

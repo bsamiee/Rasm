@@ -8,9 +8,7 @@ import type { Point } from '#/point';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const prefix = 'data-drag-';
-
 const image = `${prefix}image`;
-
 const preview = `${prefix}preview`;
 
 const popoverStyle = { position: 'fixed', inset: '0 auto auto 0', margin: '0', border: '0', padding: '0', width: 'max-content', height: 'max-content', overflow: 'visible', background: 'none', color: 'inherit', pointerEvents: 'none', transformOrigin: '0 0' } as const;
@@ -34,10 +32,9 @@ interface Picture {
 
 const findFiniteAnimations = (root: Element, options?: GetAnimationsOptions): readonly Animation[] => root.getAnimations(options).filter(({ effect }) => Number.isFinite(effect?.getComputedTiming().endTime));
 
-// --- [COPY]
+// --- [PICTURE]
 
 const pairElements = (source: Element, copy: Element) => Array.zip([source, ...source.querySelectorAll('*')], [copy, ...copy.querySelectorAll('*')]);
-
 const filterPairs = <Kind extends Element>(elementPairs: ReturnType<typeof pairElements>, kind: abstract new () => Kind) => elementPairs.flatMap(([from, to]) => (from instanceof kind ? [[from, to] as const] : []));
 
 const toCanvas = (original: HTMLCanvasElement | HTMLVideoElement): HTMLCanvasElement => {
@@ -110,7 +107,7 @@ const translate = ({ host, origin, zoom }: Picture, to: Point): void => {
     Object.assign(host.style, { translate: `${(to.x - origin.x) * zoom}px ${(to.y - origin.y) * zoom}px` });
 };
 
-// --- [LANDING]
+// --- [SESSION]
 
 const make = Effect.fnUntraced(function* (node: Element) {
     const { listen } = yield* HtmlSubscription.AnimationFrames;

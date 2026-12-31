@@ -6,6 +6,10 @@ import type { DrawerDismissReason, PopoverDismissReason } from 'effect/ui/kit';
 import { UiError } from '#/errors';
 import { Localized } from '#/localized';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const HostName = Context.Reference<string>('@rasm/web-ui/overlay/HostName', { defaultValue: () => 'page' });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const requestFields = { effect: Schema.declare((value): value is Effect.Effect<void> => Effect.isEffect(value)) };
@@ -20,35 +24,6 @@ interface Entry {
     readonly mounted: Deferred.Deferred<void>;
     readonly draw: (h: Localized<typeof Message.Type>, open: boolean) => Drawing;
 }
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const HostName = Context.Reference<string>('@rasm/web-ui/overlay/HostName', { defaultValue: () => 'page' });
-
-const entriesByHost = Atom.family((_hostName: string) => Atom.make<readonly Entry[]>([]).pipe(Atom.keepAlive));
-
-const Entries = UiAtom.family(entriesByHost, { name: 'Overlay' });
-
-const RunEffect = Command.make('OverlayEffect', { args: requestFields }, ({ effect }) => effect);
-
-const SignalMount = Mount.make('OverlayMount', { args: { mounted: Schema.declare(Deferred.isDeferred<void, never>) } }, (_node: HTMLElement, { mounted }) => Effect.as(Deferred.succeed(mounted, undefined), Component.noop));
-
-const OverlayEntry = Html.component({ name: 'OverlayEntry', props: Schema.Struct({ entry: Schema.declare((value: unknown): value is Entry => Predicate.hasProperty(value, 'mounted')) }), model: Schema.Null, message: Message, reads: Localized.reads }).make({
-    init: () => null,
-    update: { Opened: ($) => $.model, Requested: ($, args) => $.run(Command.asNoop(RunEffect.make(args))) },
-    view: (h) => {
-        const { draw, mounted, open } = h.props.entry;
-        return h.div.onMount(SignalMount({ mounted })).children(draw(h, open));
-    },
-});
-
-const OverlayHost = Html.component({
-    name: 'Overlay',
-    props: Schema.Struct({ hostName: Schema.optional(Schema.String) }),
-    model: Schema.Null,
-    message: Schema.Never,
-    reads: { entries: { provider: Entries, select: (_model: null, { hostName = HostName.defaultValue() }: { readonly hostName?: string | undefined }) => hostName } },
-}).make({ init: () => null, update: ($) => $.model, view: (h) => h.div.class('part-Overlay').children(h.reads.entries.map((entry) => OverlayEntry(h, { key: `${entry.id}`, props: { entry } }))) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -100,6 +75,32 @@ const open = <Answer>(
     }).pipe(Effect.scoped);
     return semaphore === undefined ? present : semaphore.withPermit(present);
 };
+
+const RunEffect = Command.make('OverlayEffect', { args: requestFields }, ({ effect }) => effect);
+
+const SignalMount = Mount.make('OverlayMount', { args: { mounted: Schema.declare(Deferred.isDeferred<void, never>) } }, (_node: HTMLElement, { mounted }) => Effect.as(Deferred.succeed(mounted, undefined), Component.noop));
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const entriesByHost = Atom.family((_hostName: string) => Atom.make<readonly Entry[]>([]).pipe(Atom.keepAlive));
+const Entries = UiAtom.family(entriesByHost, { name: 'Overlay' });
+
+const OverlayEntry = Html.component({ name: 'OverlayEntry', props: Schema.Struct({ entry: Schema.declare((value: unknown): value is Entry => Predicate.hasProperty(value, 'mounted')) }), model: Schema.Null, message: Message, reads: Localized.reads }).make({
+    init: () => null,
+    update: { Opened: ($) => $.model, Requested: ($, args) => $.run(Command.asNoop(RunEffect.make(args))) },
+    view: (h) => {
+        const { entry } = h.props;
+        return h.div.onMount(SignalMount({ mounted: entry.mounted })).children(entry.draw(h, entry.open));
+    },
+});
+
+const OverlayHost = Html.component({
+    name: 'Overlay',
+    props: Schema.Struct({ hostName: Schema.optional(Schema.String) }),
+    model: Schema.Null,
+    message: Schema.Never,
+    reads: { entries: { provider: Entries, select: (_model: null, { hostName = HostName.defaultValue() }: { readonly hostName?: string | undefined }) => hostName } },
+}).make({ init: () => null, update: ($) => $.model, view: (h) => h.div.class('part-Overlay').children(h.reads.entries.map((entry) => OverlayEntry(h, { key: `${entry.id}`, props: { entry } }))) });
 
 const Overlay = Object.assign(OverlayHost, { open, HostName });
 

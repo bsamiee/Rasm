@@ -14,6 +14,7 @@ const FONT = sampleFont({
         { name: 'alef', unicode: 0x05_d0, advance: 500, right: 400, top: 600 },
     ],
 });
+
 const LAYOUTS = [{ gap: 4 }, { indent: 4 }] as const;
 
 const verseOf = Effect.fnUntraced(function* (texts: Array.NonEmptyReadonlyArray<string>, measure: number, layouts: (typeof Verse.Options)['Encoded']['layouts'] = LAYOUTS) {

@@ -5,9 +5,9 @@ import { it } from '#/unpacked-extension';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const CSS = Record.map({ initial: 'dark', replacement: 'light' }, (scheme) => `@layer reset, tokens, base, vendor, components, motion, app; @layer components { [popover] { color-scheme: ${scheme}; } } @layer vendor { [popover] { color-scheme: normal; } }`);
 const OPTIONS = { tag: 'drawing-overlay', popover: 'div', mode: 'closed', css: '', zoom: 1.25 } as const;
 const SHARE = { ...OPTIONS, mode: 'open' } as const;
-const CSS = Record.map({ initial: 'dark', replacement: 'light' }, (scheme) => `@layer reset, tokens, base, vendor, components, motion, app; @layer components { [popover] { color-scheme: ${scheme}; } } @layer vendor { [popover] { color-scheme: normal; } }`);
 
 const pressCenter = async (page: Page) => {
     const [x, y] = await page.evaluate(() => [innerWidth / 2, innerHeight / 2] as const);
@@ -20,6 +20,14 @@ const screenChange = (page: Page) =>
         document.addEventListener('fullscreenchange', () => resolve(null), { once: true });
         return promise;
     });
+
+const setZoom = (page: Page, website: Page, zoom: number) =>
+    page.evaluate(
+        async ({ url, factor }) => {
+            await browser.tabs.setZoom(await globalThis.window.modules.findTab(url), factor);
+        },
+        { url: website.url(), factor: zoom },
+    );
 
 const showScreen = async (page: Page, html: string, prepare: () => unknown = Function.constVoid) => {
     await page.evaluate((text) => {
@@ -40,15 +48,9 @@ const showScreen = async (page: Page, html: string, prepare: () => unknown = Fun
     await Promise.all([screenChange(page), page.mouse.click(1, 1)]);
 };
 
-const setZoom = (page: Page, website: Page, zoom: number) =>
-    page.evaluate(
-        async ({ url, factor }) => {
-            await browser.tabs.setZoom(await globalThis.window.modules.findTab(url), factor);
-        },
-        { url: website.url(), factor: zoom },
-    );
-
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [LIFECYCLE]
 
 it('opens a manual popover in a shadow root page scripts cannot read', async ({ page }) => {
     const opened = await page.evaluate((options) => {
@@ -73,6 +75,109 @@ it('updates the open overlay when opened again', async ({ page }) => {
 
     expect(reopened).toStrictEqual({ hosts: 1, samePopover: true, zoom: '2', scheme: 'light', inert: false, open: true });
 });
+
+it('lets styles of its caller win over its reset in the order the caller gives their layers, and replaces them', async ({ page }) => {
+    const schemes = await page.evaluate(
+        ({ options, initial, replacement }) => {
+            const { ExtensionOverlay, Option } = globalThis.window.modules;
+            const overlay = Option.getOrThrow(ExtensionOverlay.open({ ...options, css: initial }));
+            const opened = getComputedStyle(overlay.popover).colorScheme;
+            overlay.style(replacement);
+            return { opened, replaced: getComputedStyle(overlay.popover).colorScheme };
+        },
+        { options: OPTIONS, ...CSS },
+    );
+
+    expect(schemes).toStrictEqual({ opened: 'dark', replaced: 'light' });
+});
+
+it('opens nothing in an SVG document', async ({ page, website }) => {
+    await website.goto('/drawing.svg');
+    await page.evaluate((url) => globalThis.window.modules.injectOverlay(url), website.url());
+
+    await expect(website.evaluate(() => document.documentElement.dataset['overlay'])).resolves.toBe('none');
+});
+
+it('lays a deferred overlay out unseen and inert until revealed', async ({ page }) => {
+    const states = await page.evaluate((options) => {
+        const { ExtensionOverlay, Option } = globalThis.window.modules;
+        const overlay = Option.getOrThrow(ExtensionOverlay.open({ ...options, deferred: true }));
+        const read = () => ({ isInert: overlay.popover.inert, isLaidOut: overlay.popover.checkVisibility(), isVisible: overlay.popover.checkVisibility({ opacityProperty: true }) });
+        const deferred = read();
+        overlay.reveal();
+        return { deferred, revealed: read() };
+    }, OPTIONS);
+
+    expect(states).toStrictEqual({ deferred: { isInert: true, isLaidOut: true, isVisible: false }, revealed: { isInert: false, isLaidOut: true, isVisible: true } });
+});
+
+it.for(['removed by its page', 'closed before it was shown'] as const)('keeps an overlay unseen when its caller reveals it once it was %s', async (ended, { page }) => {
+    const states = await page.evaluate(
+        ({ options, act }) => {
+            const { ExtensionOverlay, Option } = globalThis.window.modules;
+            const overlay = Option.getOrThrow(ExtensionOverlay.open({ ...options, deferred: true }));
+            ({ 'removed by its page': () => document.querySelector(options.tag)?.remove(), 'closed before it was shown': () => overlay.close() })[act]();
+            const revealed = overlay.reveal();
+            const isVisible = overlay.popover.checkVisibility({ opacityProperty: true });
+            overlay.popover.getAnimations().forEach((animation) => animation.finish());
+            return { revealed, isVisible };
+        },
+        { options: { ...OPTIONS, css: '[popover] { transition: display 60s allow-discrete, overlay 60s allow-discrete; }' }, act: ended },
+    );
+
+    expect(states).toStrictEqual({ revealed: false, isVisible: false });
+
+    await page.locator(OPTIONS.tag).waitFor({ state: 'detached' });
+});
+
+it('ends the signal of each caller that opened it, and stays away from a page that took it out', async ({ page }) => {
+    const left = await page.evaluate(async (options) => {
+        const { ExtensionOverlay, Option } = globalThis.window.modules;
+        const field = document.createElement('input');
+        document.body.append(field);
+        const signals = ['first', 'second'].map(() => Option.getOrThrow(ExtensionOverlay.open(options)).signal);
+        const { promise, resolve } = Promise.withResolvers<unknown>();
+        document.querySelector(options.tag)?.remove();
+        requestAnimationFrame(resolve);
+        await promise;
+        field.focus();
+        return { ended: signals.map(({ aborted }) => aborted), hosts: document.querySelectorAll(options.tag).length };
+    }, OPTIONS);
+
+    expect(left).toStrictEqual({ ended: [true, true], hosts: 0 });
+});
+
+it('aborts its signal when its host leaves the page, and opens with a live one afterwards', async ({ page }) => {
+    const aborted = await page.evaluate(async (options) => {
+        const { ExtensionOverlay, Option } = globalThis.window.modules;
+        const first = Option.getOrThrow(ExtensionOverlay.open(options));
+        const { promise, resolve } = Promise.withResolvers<unknown>();
+        first.signal.addEventListener('abort', resolve, { once: true });
+        document.querySelector(options.tag)?.remove();
+        await promise;
+        return { first: first.signal.aborted, second: Option.getOrThrow(ExtensionOverlay.open(options)).signal.aborted };
+    }, OPTIONS);
+
+    expect(aborted).toStrictEqual({ first: true, second: false });
+});
+
+it('closes when disposed', async ({ page }) => {
+    const hosts = await page.evaluate(async (options) => {
+        const { ExtensionOverlay, Option } = globalThis.window.modules;
+        const { promise, resolve } = Promise.withResolvers<unknown>();
+        const count = () => document.querySelectorAll(options.tag).length;
+        const overlay = Option.getOrThrow(ExtensionOverlay.open(options));
+        overlay.signal.addEventListener('abort', resolve, { once: true });
+        const opened = count();
+        overlay[Symbol.dispose]();
+        await promise;
+        return { opened, ended: count() };
+    }, OPTIONS);
+
+    expect(hosts).toStrictEqual({ opened: 1, ended: 0 });
+});
+
+// --- [FOCUS]
 
 it.for(['input', 'iframe'] as const)('returns focus to the %s that held it in a closed shadow root', async (name, { page }) => {
     const focused = await page.evaluate(
@@ -128,106 +233,7 @@ it.for([
     await expect(page.evaluate(() => ({ keys: document.body.dataset['keys'], typed: document.querySelector('input')?.value }))).resolves.toStrictEqual({ keys: 'ink', typed: expected });
 });
 
-it('lays a deferred overlay out unseen and inert until revealed', async ({ page }) => {
-    const states = await page.evaluate((options) => {
-        const { ExtensionOverlay, Option } = globalThis.window.modules;
-        const overlay = Option.getOrThrow(ExtensionOverlay.open({ ...options, deferred: true }));
-        const read = () => ({ isInert: overlay.popover.inert, isLaidOut: overlay.popover.checkVisibility(), isVisible: overlay.popover.checkVisibility({ opacityProperty: true }) });
-        const deferred = read();
-        overlay.reveal();
-        return { deferred, revealed: read() };
-    }, OPTIONS);
-
-    expect(states).toStrictEqual({ deferred: { isInert: true, isLaidOut: true, isVisible: false }, revealed: { isInert: false, isLaidOut: true, isVisible: true } });
-});
-
-it.for(['removed by its page', 'closed before it was shown'] as const)('keeps an overlay unseen when its caller reveals it once it was %s', async (ended, { page }) => {
-    const states = await page.evaluate(
-        ({ options, act }) => {
-            const { ExtensionOverlay, Option } = globalThis.window.modules;
-            const overlay = Option.getOrThrow(ExtensionOverlay.open({ ...options, deferred: true }));
-            ({ 'removed by its page': () => document.querySelector(options.tag)?.remove(), 'closed before it was shown': () => overlay.close() })[act]();
-            const revealed = overlay.reveal();
-            const isVisible = overlay.popover.checkVisibility({ opacityProperty: true });
-            overlay.popover.getAnimations().forEach((animation) => animation.finish());
-            return { revealed, isVisible };
-        },
-        { options: { ...OPTIONS, css: '[popover] { transition: display 60s allow-discrete, overlay 60s allow-discrete; }' }, act: ended },
-    );
-
-    expect(states).toStrictEqual({ revealed: false, isVisible: false });
-
-    await page.locator(OPTIONS.tag).waitFor({ state: 'detached' });
-});
-
-it('ends the signal of each caller that opened it, and stays away from a page that took it out', async ({ page }) => {
-    const left = await page.evaluate(async (options) => {
-        const { ExtensionOverlay, Option } = globalThis.window.modules;
-        const field = document.createElement('input');
-        document.body.append(field);
-        const signals = ['first', 'second'].map(() => Option.getOrThrow(ExtensionOverlay.open(options)).signal);
-        const { promise, resolve } = Promise.withResolvers<unknown>();
-        document.querySelector(options.tag)?.remove();
-        requestAnimationFrame(resolve);
-        await promise;
-        field.focus();
-        return { ended: signals.map(({ aborted }) => aborted), hosts: document.querySelectorAll(options.tag).length };
-    }, OPTIONS);
-
-    expect(left).toStrictEqual({ ended: [true, true], hosts: 0 });
-});
-
-it('lets styles of its caller win over its reset in the order the caller gives their layers, and replaces them', async ({ page }) => {
-    const schemes = await page.evaluate(
-        ({ options, initial, replacement }) => {
-            const { ExtensionOverlay, Option } = globalThis.window.modules;
-            const overlay = Option.getOrThrow(ExtensionOverlay.open({ ...options, css: initial }));
-            const opened = getComputedStyle(overlay.popover).colorScheme;
-            overlay.style(replacement);
-            return { opened, replaced: getComputedStyle(overlay.popover).colorScheme };
-        },
-        { options: OPTIONS, ...CSS },
-    );
-
-    expect(schemes).toStrictEqual({ opened: 'dark', replaced: 'light' });
-});
-
-it('opens nothing in an SVG document', async ({ page, website }) => {
-    await website.goto('/drawing.svg');
-    await page.evaluate((url) => globalThis.window.modules.injectOverlay(url), website.url());
-
-    await expect(website.evaluate(() => document.documentElement.dataset['overlay'])).resolves.toBe('none');
-});
-
-it('aborts its signal when its host leaves the page, and opens with a live one afterwards', async ({ page }) => {
-    const aborted = await page.evaluate(async (options) => {
-        const { ExtensionOverlay, Option } = globalThis.window.modules;
-        const first = Option.getOrThrow(ExtensionOverlay.open(options));
-        const { promise, resolve } = Promise.withResolvers<unknown>();
-        first.signal.addEventListener('abort', resolve, { once: true });
-        document.querySelector(options.tag)?.remove();
-        await promise;
-        return { first: first.signal.aborted, second: Option.getOrThrow(ExtensionOverlay.open(options)).signal.aborted };
-    }, OPTIONS);
-
-    expect(aborted).toStrictEqual({ first: true, second: false });
-});
-
-it('closes when disposed', async ({ page }) => {
-    const hosts = await page.evaluate(async (options) => {
-        const { ExtensionOverlay, Option } = globalThis.window.modules;
-        const { promise, resolve } = Promise.withResolvers<unknown>();
-        const count = () => document.querySelectorAll(options.tag).length;
-        const overlay = Option.getOrThrow(ExtensionOverlay.open(options));
-        overlay.signal.addEventListener('abort', resolve, { once: true });
-        const opened = count();
-        overlay[Symbol.dispose]();
-        await promise;
-        return { opened, ended: count() };
-    }, OPTIONS);
-
-    expect(hosts).toStrictEqual({ opened: 1, ended: 0 });
-});
+// --- [MOTION]
 
 it.for([
     { motion: 'transition', css: '[popover] { opacity: 0; transition: opacity 60s, display 60s allow-discrete, overlay 60s allow-discrete; } [popover]:popover-open { opacity: 1; }' },
@@ -335,6 +341,8 @@ it('runs its closing motion in full when closed before its opening motion ends',
     expect(states).toStrictEqual({ opening: true, closing: true, ended: false });
 });
 
+// --- [ZOOM]
+
 it('follows the zoom of its tab until it closes', async ({ page, website }) => {
     await page.evaluate((url) => globalThis.window.modules.injectOverlay(url), website.url());
     await setZoom(page, website, 1.5);
@@ -360,6 +368,8 @@ it.for([1, 1.5])('finds the zoom of its page when its caller states none, %d as 
 
     await expect.poll(() => sizeAt(2)).toStrictEqual({ inert: false, width: 300 });
 });
+
+// --- [TOP_LAYER]
 
 it.for([
     { page: 'has a dialog open', html: '<dialog id="top">Terms</dialog>', order: ['top'] },

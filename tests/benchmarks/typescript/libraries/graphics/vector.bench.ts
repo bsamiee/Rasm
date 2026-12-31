@@ -15,16 +15,17 @@ import { assert, describe, it } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const TOLERANCE = Schema.decodeSync(Path.Tolerance)(0.05);
 const RADIUS = 10;
+const TOLERANCE = Schema.decodeSync(Path.Tolerance)(0.05);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const close = (actual: number, expected: number, tolerance = 1e-5) => Math.abs(actual - expected) <= tolerance;
-
 const lensArea = (a: number, b: number, distance: number) => a ** 2 * Math.acos((distance ** 2 + a ** 2 - b ** 2) / (2 * distance * a)) + b ** 2 * Math.acos((distance ** 2 + b ** 2 - a ** 2) / (2 * distance * b)) - Math.sqrt((-distance + a + b) * (distance + a - b) * (distance - a + b) * (distance + a + b)) / 2;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const diskField = (count: number) => Array.makeBy(count, (index) => Region.of(Path.fromShape({ _tag: 'Circle', cx: (index % 5) * 15 + (Math.floor(index / 5) % 20) * 100, cy: Math.floor(index / 100) * 50, r: RADIUS })));
 
 const plan = (rooms: number) =>
     Array.makeBy(rooms, (index) => {
@@ -33,11 +34,8 @@ const plan = (rooms: number) =>
         return `M ${x} ${y} h 18 q 6 0 6 6 v 8 c 0 4 -2 4 -6 4 h -18 q -2 0 -2 -4 v -10 q 0 -4 2 -4 z M ${x + 6} ${y} v 7 q 7 0 7 -7`;
     }).join(' ');
 
-const wave = (points: number, height: number) => Path.fromPolygons([Array.makeBy(points, (index) => Point.of(index, height * Math.sin(index / 9)))], { closed: false });
-
 const rect = (x: number, y: number, size: { readonly width: number; readonly height: number }) => Path.fromShape({ _tag: 'Rect', x, y, ...size });
-
-const diskField = (count: number) => Array.makeBy(count, (index) => Region.of(Path.fromShape({ _tag: 'Circle', cx: (index % 5) * 15 + (Math.floor(index / 5) % 20) * 100, cy: Math.floor(index / 100) * 50, r: RADIUS })));
+const wave = (points: number, height: number) => Path.fromPolygons([Array.makeBy(points, (index) => Point.of(index, height * Math.sin(index / 9)))], { closed: false });
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

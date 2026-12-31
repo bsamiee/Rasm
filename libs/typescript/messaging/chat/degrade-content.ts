@@ -16,8 +16,8 @@ const degradeContent = ({ capabilities, limits, platform }: ChatAdapter.Descript
     );
     const [, actionResults] = Array.mapAccum(actions, limits.actionsPerMessage ?? 0, (remainingActions, action) => {
         const refusal = Match.valueTags(action, {
-            LinkButton: ({ label, url }) => ({ capability: 'buttons', notes: [`- [${label}](${url})`] }) as const,
             Button: ({ label }) => ({ capability: 'buttons', notes: [`- ${label}`] }) as const,
+            LinkButton: ({ label, url }) => ({ capability: 'buttons', notes: [`- [${label}](${url})`] }) as const,
             Select: ({ placeholder = 'Options', options }) => ({ capability: 'selects', notes: [`- ${placeholder}: ${options.map(({ label }) => label).join(', ')}`] }) as const,
         });
         const isPlaced = remainingActions > 0 && capabilities.has(refusal.capability);

@@ -3,6 +3,8 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
+    /* --- [TRANSCRIPT] */
+
     .part-Transcript { position: relative; display: grid; min-block-size: 0; }
 
     .part-Transcript-viewport {
@@ -72,6 +74,8 @@
     }
 
     .part-Transcript-scrollButton { position: absolute; inset-block-end: var(--space-s); inset-inline: 0; justify-self: center; }
+
+    /* --- [COMPOSER] */
 
     .part-Composer { position: relative; display: grid; gap: var(--space-2xs); inline-size: 100%; max-inline-size: calc(var(--measure) * 1ch); margin-inline: auto; }
 

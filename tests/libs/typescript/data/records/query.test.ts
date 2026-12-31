@@ -15,12 +15,14 @@ const operators = ['not', ...Struct.keys(symbols)] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Word = Schema.Literals(['', 'a', 'B', 'null', 'é', '～', '😀']);
-const Stored = Schema.Struct({ total: Schema.NullOr(Schema.Literals([0, 1, 2])), name: Word, note: Schema.NullOr(Word), at: Schema.NullOr(Schema.Literals([0, 1000, 2000])), on: Schema.Literals([0, 1]) });
 const Row = Schema.Struct({ id: Schema.Int, total: Schema.OptionFromNullOr(Schema.Int), name: Schema.String, note: Schema.NullOr(Schema.String), at: Schema.NullOr(Schema.DateTimeUtcFromMillis), on: Schema.BooleanFromBit });
 const RowQuery = RecordQuery(Row);
+
+const Word = Schema.Literals(['', 'a', 'B', 'null', 'é', '～', '😀']);
+const Stored = Schema.Struct({ total: Schema.NullOr(Schema.Literals([0, 1, 2])), name: Word, note: Schema.NullOr(Word), at: Schema.NullOr(Schema.Literals([0, 1000, 2000])), on: Schema.Literals([0, 1]) });
 const Field = Schema.Literals(Struct.keys(Stored.fields));
 const Condition = Schema.Struct({ field: Field, listed: Schema.NonEmptyArray(Schema.Natural).check(Schema.isMaxLength(2)), parts: Schema.Array(Schema.Struct({ part: Schema.Literals(operators), position: Schema.Natural })).check(Schema.isMaxLength(2)) });
+
 const Drawn = Schema.Struct({
     rows: Schema.NonEmptyArray(Stored).check(Schema.isMaxLength(8)),
     where: Schema.Array(Schema.NonEmptyArray(Condition).check(Schema.isMaxLength(2))).check(Schema.isMaxLength(2)),
@@ -29,11 +31,11 @@ const Drawn = Schema.Struct({
     offset: Schema.Natural,
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-const decodeRows = Schema.decodeEffect(Schema.Array(Row));
-const decodeQuery = Schema.decodeUnknownEffect(RowQuery);
 const decodeIds = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Row.fields.id })));
+const decodeQuery = Schema.decodeUnknownEffect(RowQuery);
+const decodeRows = Schema.decodeEffect(Schema.Array(Row));
 
 const queryOf = ({ rows, where, order, limit, offset }: typeof Drawn.Type) => ({
     rows: Array.map(rows, (row, id) => ({ ...row, id })),

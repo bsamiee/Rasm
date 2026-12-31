@@ -7,15 +7,18 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Direction = Schema.optional(Schema.Literals(['ltr', 'rtl']));
 const Message = UiSchema.TaggedEnum({ Scrubbed: { event: Scrub.Event }, Written: { value: Schema.Finite } });
-
 const PlaneMessage = UiSchema.TaggedEnum({ Scrubbed: { event: Scrub.Plane.Event } });
 
-const Direction = Schema.optional(Schema.Literals(['ltr', 'rtl']));
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const said = Scrub.Event.match({ Updated: () => [], Committed: ({ from, value }) => [`${from} to ${value}`], Reverted: ({ value }) => [`back to ${value}`] });
+
+const place = ({ inline, block }: { readonly inline: number; readonly block: number }) => `${inline},${block}`;
+const shown = Scrub.Plane.Event.match({ Updated: () => [], Committed: ({ from, ...to }) => [`${place(from)} to ${place(to)}`], Reverted: (to) => [`back to ${place(to)}`] });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const OffsetField = Html.component({ name: 'OffsetField', props: Schema.Struct({ ...Scrub.Args.fields, dir: Direction, others: Schema.optional(Schema.Finite) }), model: Schema.Struct({ value: Schema.Finite, log: Schema.Array(Schema.String) }), message: Message }).make({
     init: ($) => ({ value: $.props.value, log: [] }),
@@ -42,10 +45,6 @@ const OffsetField = Html.component({ name: 'OffsetField', props: Schema.Struct({
     },
 });
 
-const place = ({ inline, block }: { readonly inline: number; readonly block: number }) => `${inline},${block}`;
-
-const shown = Scrub.Plane.Event.match({ Updated: () => [], Committed: ({ from, ...to }) => [`${place(from)} to ${place(to)}`], Reverted: (to) => [`back to ${place(to)}`] });
-
 const FocalPoint = Html.component({ name: 'FocalPoint', props: Schema.Struct({ ...Scrub.Plane.Args.fields, dir: Direction }), model: Schema.Struct({ inline: Schema.Finite, block: Schema.Finite, log: Schema.Array(Schema.String) }), message: PlaneMessage }).make({
     init: ($) => ({ inline: $.props.inline.value, block: $.props.block.value, log: [] }),
     update: { Scrubbed: ($, { event }) => $.set({ inline: event.inline, block: event.block, log: [...$.model.log, ...shown(event)] }) },
@@ -62,7 +61,6 @@ const FocalPoint = Html.component({ name: 'FocalPoint', props: Schema.Struct({ .
 });
 
 const scale = NumericScale.make({ minimum: 0, maximum: 100, step: 0.5 });
-
 const percent = NumericScale.make({ minimum: 0, maximum: 100, step: 1 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

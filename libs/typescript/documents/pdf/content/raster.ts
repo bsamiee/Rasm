@@ -8,9 +8,9 @@ import { Page } from '#/page';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SPACES = { Gray: ({ DeviceGray }) => DeviceGray, RGB: ({ DeviceRGB }) => DeviceRGB, BGR: ({ DeviceBGR }) => DeviceBGR, CMYK: ({ DeviceCMYK }) => DeviceCMYK, Lab: ({ Lab }) => Lab } satisfies Partial<Record<ColorSpaceType, (spaces: typeof ColorSpace) => ColorSpace>>;
 const CHANNELS = 4;
 const POINTS_PER_INCH = Length.of(1, 'in').to('pt');
+const SPACES = { Gray: ({ DeviceGray }) => DeviceGray, RGB: ({ DeviceRGB }) => DeviceRGB, BGR: ({ DeviceBGR }) => DeviceBGR, CMYK: ({ DeviceCMYK }) => DeviceCMYK, Lab: ({ Lab }) => Lab } satisfies Partial<Record<ColorSpaceType, (spaces: typeof ColorSpace) => ColorSpace>>;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,7 +18,6 @@ type Library = Parameters<Parameters<Page['use']>[0]>[2];
 type Own = Parameters<Parameters<Page['use']>[0]>[3];
 
 const Resolution = Schema.Finite.check(Schema.isGreaterThan(0));
-
 const Options = Schema.Struct({ resolution: Resolution, transparent: Schema.optionalKey(Schema.Boolean), box: Schema.optionalKey(Page.Boundary), usage: Schema.optionalKey(Schema.Literals(['View', 'Print', 'Export'])), annotations: Schema.optionalKey(Schema.Boolean) });
 
 const Format = Schema.TaggedUnion({

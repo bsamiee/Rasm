@@ -12,13 +12,6 @@ const Files = Schema.Struct({ rows: Schema.Array(Schema.Struct({ path: Schema.St
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const TreemapChart = chart({
-    name: 'TreemapChart',
-    data: Files,
-    definition: ({ rows, root, levels }, { format, theme }) =>
-        defineChart({ marks: [nestedTreemap(Hierarchy.of(rows, { path: ({ path }) => path, value: 'bytes' }).open(root), { theme, detail: ({ amount }) => format.number(amount), ...(levels !== undefined && { levels }) })], scales: { x: null, y: null }, focusRing: false }),
-});
-
 const files = (sizes: Record.ReadonlyRecord<string, number>) => Record.collect(sizes, (path, bytes) => ({ path, bytes }));
 
 const bundle = files({
@@ -40,6 +33,13 @@ const bundle = files({
     'fonts/inter.woff2': 48,
     'fonts/vazirmatn.woff2': 71,
     'icons.svg': 22,
+});
+
+const TreemapChart = chart({
+    name: 'TreemapChart',
+    data: Files,
+    definition: ({ rows, root, levels }, { format, theme }) =>
+        defineChart({ marks: [nestedTreemap(Hierarchy.of(rows, { path: ({ path }) => path, value: 'bytes' }).open(root), { theme, detail: ({ amount }) => format.number(amount), ...(levels !== undefined && { levels }) })], scales: { x: null, y: null }, focusRing: false }),
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

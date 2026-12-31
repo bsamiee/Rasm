@@ -8,7 +8,7 @@ import { Case } from 'effect/ui/testing';
 
 const Message = UiSchema.TaggedEnum({ Reported: { event: Move.Event }, Clicked: {} });
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const describe = Move.Event.match({
     Hovered: ({ local }) => `over ${Math.round(local.x)},${Math.round(local.y)}`,
@@ -18,6 +18,8 @@ const describe = Move.Event.match({
     Ended: ({ offset }) => `to ${Math.round(offset.inline)},${Math.round(offset.block)}`,
     Cancelled: ({ reason }) => reason,
 });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SheetBoard = Html.component({
     name: 'SheetBoard',

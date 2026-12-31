@@ -2,21 +2,24 @@ import type { CDPSession } from '@vitest/browser-playwright';
 import { Array, type Duration, Effect } from 'effect';
 import { cdp, type Locator } from 'vitest/browser';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const MODIFIERS = ['Alt', 'Control', 'Meta', 'Shift'] as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Point = Pick<DOMPointReadOnly, 'x' | 'y'>;
-const MODIFIERS = ['Alt', 'Control', 'Meta', 'Shift'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const dispatch = <Method extends Parameters<CDPSession['send']>[0]>(method: Method) => {
-    const session: CDPSession = cdp();
-    return (input: () => NonNullable<Parameters<typeof session.send<Method>>[1]>) => Effect.asVoid(Effect.promise(() => session.send(method, input())));
-};
 
 const center = (locator: Locator): Point => {
     const { left, top, width, height } = locator.element().getBoundingClientRect();
     return { x: left + width / 2, y: top + height / 2 };
+};
+
+const dispatch = <Method extends Parameters<CDPSession['send']>[0]>(method: Method) => {
+    const session: CDPSession = cdp();
+    return (input: () => NonNullable<Parameters<typeof session.send<Method>>[1]>) => Effect.asVoid(Effect.promise(() => session.send(method, input())));
 };
 
 const toPagePoint = ({ x, y }: Point): Point => {

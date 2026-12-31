@@ -34,7 +34,6 @@ it.live.each(
         yield* emulateMedia({ colorScheme });
         const { container } = yield* openCase(state);
         yield* Effect.promise(() => expect.poll(() => container.querySelector(selector), { timeout: 15_000 }).not.toBeNull());
-
         assert.deepStrictEqual(yield* Effect.promise(() => scanAccessibility(container)), []);
     }),
 );
@@ -50,7 +49,6 @@ it.live(
         yield* Effect.promise(() => expect.poll(() => diff.querySelector('[data-change=insert]'), { timeout: 15_000 }).not.toBeNull());
         const readEdges = (selector: string) => [...diff.querySelectorAll(selector)].map((row) => getComputedStyle(row).borderInlineStartColor);
         const unchangedColors = readEdges('.part-CodeDiff-row:not([data-change=insert], [data-change=delete])');
-
         assert.deepStrictEqual(
             copyButton.map((button) => getComputedStyle(button, '::before').backgroundColor),
             copyButton.map((button) => getComputedStyle(button).color),
@@ -67,7 +65,6 @@ it.live(
         const { container } = yield* openCase(BlockCases.unnamed);
         container.dir = 'rtl';
         const [block, copyButton] = ['.part-CodeBlock', '.part-CodeBlock-copy'].flatMap((selector) => Array.fromNullishOr(container.querySelector(selector)?.getBoundingClientRect()));
-
         assert.isAbove(copyButton?.left ?? 0, ((block?.left ?? 0) + (block?.right ?? 0)) / 2);
     }),
 );
@@ -77,7 +74,6 @@ it.live(
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(EditorCases.code);
         yield* Effect.promise(() => expect.poll(() => container.querySelector('.cm-content')?.ariaLabel, { timeout: 15_000 }).toBe('Left'));
-
         assert.strictEqual(container.querySelector('.cm-content')?.getAttribute('aria-description'), 'Tab indents. Press Escape, then Tab to leave.');
     }),
 );

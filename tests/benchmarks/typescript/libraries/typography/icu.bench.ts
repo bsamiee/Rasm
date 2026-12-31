@@ -5,7 +5,7 @@ import { Array, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { passage } from '#/passage';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const boundaries = (text: string, granularity: 'grapheme' | 'word') => [...Array.fromIterable(new Intl.Segmenter('en', { granularity }).segment(text)).map(Struct.get('index')), text.length];
 

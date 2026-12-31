@@ -81,9 +81,17 @@ import { SystemStatistics } from '#/metrics/system-statistics.node';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const CPU_MODES = { user: CPU_MODE_VALUE_USER, nice: CPU_MODE_VALUE_NICE, sys: CPU_MODE_VALUE_SYSTEM, idle: CPU_MODE_VALUE_IDLE, irq: CPU_MODE_VALUE_INTERRUPT } as const;
 const DELAYS = { [METRIC_NODEJS_EVENTLOOP_DELAY_P50]: 50, [METRIC_NODEJS_EVENTLOOP_DELAY_P90]: 90, [METRIC_NODEJS_EVENTLOOP_DELAY_P99]: 99 };
 const SPACES = { [METRIC_V8JS_MEMORY_HEAP_SPACE_SIZE]: 'space_size', [METRIC_V8JS_MEMORY_HEAP_USED]: 'space_used_size', [METRIC_V8JS_MEMORY_HEAP_SPACE_AVAILABLE_SIZE]: 'space_available_size', [METRIC_V8JS_MEMORY_HEAP_SPACE_PHYSICAL_SIZE]: 'physical_space_size' } as const;
-const CPU_MODES = { user: CPU_MODE_VALUE_USER, nice: CPU_MODE_VALUE_NICE, sys: CPU_MODE_VALUE_SYSTEM, idle: CPU_MODE_VALUE_IDLE, irq: CPU_MODE_VALUE_INTERRUPT } as const;
+
+const GC_TYPES = new Map([
+    [constants.NODE_PERFORMANCE_GC_MAJOR, V8JS_GC_TYPE_VALUE_MAJOR],
+    [constants.NODE_PERFORMANCE_GC_MINOR, V8JS_GC_TYPE_VALUE_MINOR],
+    [constants.NODE_PERFORMANCE_GC_MINOR_MARK_SWEEP, V8JS_GC_TYPE_VALUE_MINOR],
+    [constants.NODE_PERFORMANCE_GC_INCREMENTAL, V8JS_GC_TYPE_VALUE_INCREMENTAL],
+    [constants.NODE_PERFORMANCE_GC_WEAKCB, V8JS_GC_TYPE_VALUE_WEAKCB],
+]);
 
 const INSTRUMENTS = {
     ...Struct.Record([METRIC_PROCESS_UPTIME, METRIC_SYSTEM_UPTIME, METRIC_NODEJS_EVENTLOOP_DELAY_MIN, METRIC_NODEJS_EVENTLOOP_DELAY_MAX, METRIC_NODEJS_EVENTLOOP_DELAY_MEAN, METRIC_NODEJS_EVENTLOOP_DELAY_STDDEV, ...Struct.keys(DELAYS)], { kind: 'gauge', unit: 's' } as const),
@@ -101,22 +109,15 @@ const INSTRUMENTS = {
     [METRIC_NODEJS_EVENTLOOP_UTILIZATION]: { kind: 'gauge', unit: '1' },
 } as const;
 
-const GC_TYPES = new Map([
-    [constants.NODE_PERFORMANCE_GC_MAJOR, V8JS_GC_TYPE_VALUE_MAJOR],
-    [constants.NODE_PERFORMANCE_GC_MINOR, V8JS_GC_TYPE_VALUE_MINOR],
-    [constants.NODE_PERFORMANCE_GC_MINOR_MARK_SWEEP, V8JS_GC_TYPE_VALUE_MINOR],
-    [constants.NODE_PERFORMANCE_GC_INCREMENTAL, V8JS_GC_TYPE_VALUE_INCREMENTAL],
-    [constants.NODE_PERFORMANCE_GC_WEAKCB, V8JS_GC_TYPE_VALUE_WEAKCB],
-]);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Readings = Effect.Success<Parameters<typeof observableMetrics<keyof typeof INSTRUMENTS>>[1]>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const size = UndefinedOr.map(ByteSize.toNumberUnsafe);
+// --- [READERS]
 
+const size = UndefinedOr.map(ByteSize.toNumberUnsafe);
 const withFallback = <A>(read: Effect.Effect<A, PlatformError.PlatformError>, fallback: A) => Effect.catch(read, (error) => Effect.as(Effect.logWarning('system statistics unavailable', Cause.fail(error)), fallback));
 
 const basicProcess = (user: number, system: number): Readings => [
@@ -177,6 +178,8 @@ const readSystem = Effect.fnUntraced(function* ({ memory, interfaces }: SystemSt
 });
 
 const readHeap = Effect.sync((): Readings => getHeapSpaceStatistics().flatMap((space) => Record.collect(SPACES, (metric, field) => [metric, space[field], { [ATTR_V8JS_HEAP_SPACE_NAME]: space.space_name }] as const)));
+
+// --- [MONITORS]
 
 const watchResources = Effect.sync(() => {
     const observedTypes = new Set<string>();

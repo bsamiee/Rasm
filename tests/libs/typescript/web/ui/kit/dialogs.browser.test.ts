@@ -8,23 +8,17 @@ import { openDrawer } from '#/kit/open-drawer.browser';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const backdrop = page.getByTestId('backdrop');
 const button = (name: string) => page.getByRole('button', { name, exact: true });
-
 const field = (name: string) => page.getByRole('textbox', { name });
-
+const stack = page.getByRole('region', { name: 'Notifications' });
+const styles = page.getByTestId('styles');
 const toast = (index: number) => page.getByRole('dialog', { name: `Sheet ${index} saved` });
 
-const stack = page.getByRole('region', { name: 'Notifications' });
-
-const styles = page.getByTestId('styles');
-
-const backdrop = page.getByTestId('backdrop');
-
-const shows = (locator: Locator) => Effect.promise(() => expect.element(locator).toBeVisible());
-
+const getBox = (locator: Locator) => locator.element().getBoundingClientRect();
 const read = (locator: Locator, variable: string) => globalThis.Number.parseFloat(getComputedStyle(locator.element()).getPropertyValue(variable));
 
-const getBox = (locator: Locator) => locator.element().getBoundingClientRect();
+const shows = (locator: Locator) => Effect.promise(() => expect.element(locator).toBeVisible());
 
 const openStack = Effect.gen(function* () {
     const openedCase = yield* openDrawer(DialogCases.stack);
@@ -41,6 +35,8 @@ const openToasts = Effect.fnUntraced(function* (state: Parameters<typeof openCas
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [DIALOGS]
 
 it.live(
     'goes on at the next row once a dialog has deleted the row it was opened from',
@@ -122,6 +118,8 @@ it.live(
     }),
 );
 
+// --- [DRAWERS]
+
 it.live(
     'follows the pointer from where a moving drawer is grabbed',
     Effect.fnUntraced(function* () {
@@ -179,6 +177,8 @@ it.live(
         yield* Effect.promise(() => expect.poll(() => getBox(layers).height).toBe(height));
     }),
 );
+
+// --- [TOASTS]
 
 it.live(
     'goes on typing in a field after a toast is closed with the mouse',

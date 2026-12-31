@@ -14,15 +14,13 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const texts = translate('en', { succeeded: 'Done', failed: 'That did not work', hold: 'Hold to confirm' }, { ar: { succeeded: 'تم', failed: 'لم ينجح ذلك', hold: 'اضغط مطولًا للتأكيد' }, fa: { succeeded: 'انجام شد', failed: 'انجام نشد', hold: 'برای تأیید نگه دارید' } });
-
 const readingTime = { minimum: Duration.seconds(1), perCharacter: Duration.millis(60) };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Run = Effect.Effect<unknown, string>;
-
+type LinkElement<Msg, R = never> = Html.Element<Msg, R, Html.EventsOf<'a'>, HTMLAnchorElement, 'a'>;
 type Result = AsyncResult.AsyncResult<unknown, string>;
+type Run = Effect.Effect<unknown, string>;
 
 interface ActionBase<Msg, R> extends ListItem<Msg, R> {
     readonly id?: string | undefined;
@@ -36,6 +34,12 @@ interface ActionBase<Msg, R> extends ListItem<Msg, R> {
     readonly collapse?: 'label' | 'icon' | 'menu' | undefined;
 }
 
+interface ButtonOptions<Element> extends Part<'button'> {
+    readonly key?: string | undefined;
+    readonly element?: Element | undefined;
+    readonly type?: 'submit' | 'reset' | undefined;
+}
+
 type ActionButton<Msg, R = never> = ActionBase<Msg, R> &
     (
         | { readonly message?: Msg | undefined; readonly href?: undefined; readonly effect?: undefined; readonly part?: undefined }
@@ -44,25 +48,24 @@ type ActionButton<Msg, R = never> = ActionBase<Msg, R> &
         | { readonly part: (button: ButtonElement<Msg, R>) => ButtonElement<Msg, R>; readonly message?: undefined; readonly href?: undefined; readonly effect?: undefined }
     );
 
-type LinkElement<Msg, R = never> = Html.Element<Msg, R, Html.EventsOf<'a'>, HTMLAnchorElement, 'a'>;
+const OutcomeMessage = UiSchema.TaggedEnum({ Settled: {}, Expired: { timestamp: Schema.Finite } });
+const PressEvent = UiSchema.TaggedEnum({ Confirmed: {}, Skipped: {}, Released: { timestamp: Schema.Finite } });
 
-interface ButtonOptions<Element> extends Part<'button'> {
-    readonly key?: string | undefined;
-    readonly element?: Element | undefined;
-    readonly type?: 'submit' | 'reset' | undefined;
-}
+const PressOptions = Schema.Struct({ hold: Schema.optionalKey(Schema.Duration), disabled: Schema.Boolean, waiting: Schema.Boolean });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate('en', { succeeded: 'Done', failed: 'That did not work', hold: 'Hold to confirm' }, { ar: { succeeded: 'تم', failed: 'لم ينجح ذلك', hold: 'اضغط مطولًا للتأكيد' }, fa: { succeeded: 'انجام شد', failed: 'انجام نشد', hold: 'برای تأیید نگه دارید' } });
 
 const defineOpaque = <A>(is: (value: unknown) => value is A) => Schema.declare(is).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'an action comes from the view that draws it'), encode: SchemaGetter.succeed(null) }));
 
-const isRun = (value: unknown): value is Run => Effect.isEffect(value);
-
-const isResult = (value: unknown): value is Result => AsyncResult.isAsyncResult(value);
-
 const isLink = <Msg, R>(element: ButtonElement<Msg, R> | LinkElement<Msg, R>): element is LinkElement<Msg, R> => element.tag === 'a';
+const isResult = (value: unknown): value is Result => AsyncResult.isAsyncResult(value);
+const isRun = (value: unknown): value is Run => Effect.isEffect(value);
 
 const EffectsById = defineOpaque((value): value is ReadonlyMap<string, Run> => value instanceof Map);
 
-// --- [RUNS] ----------------------------------------------------------------------------
+// --- [RUNS]
 
 const runAtoms: (id: string) => Atom.Writable<Result, Run> = Atom.family((id: string) => {
     const latest = Atom.fn((run: Run) => Effect.scoped(Effect.andThen(Atom.mount(runAtoms(id)), run)));
@@ -88,7 +91,7 @@ const start = (id: string, run: Run, locale: Intl.Locale | undefined) => {
     );
 };
 
-// --- [OUTCOME] -------------------------------------------------------------------------
+// --- [OUTCOME]
 
 const ReadingTimer = Mount.make('ActionReadingTimer', { args: { characters: Schema.Int } }, (_node: HTMLElement, { characters }) => Effect.sleep(Duration.sum(readingTime.minimum, Duration.times(readingTime.perCharacter, characters))));
 
@@ -98,8 +101,6 @@ const formatResult = (result: Result, { succeeded, failed }: { readonly succeede
         onSuccess: ({ value, timestamp }) => (timestamp > expiredAt ? { name: 'success', text: Predicate.isString(value) ? value : succeeded, timestamp } : undefined),
         onFailure: ({ cause }) => (Cause.hasInterruptsOnly(cause) ? undefined : { name: 'failure', text: Option.getOrElse(Cause.findErrorOption(cause), () => failed), timestamp: undefined }),
     });
-
-const OutcomeMessage = UiSchema.TaggedEnum({ Settled: {}, Expired: { timestamp: Schema.Finite } });
 
 const Outcome = Html.component({
     name: 'ActionOutcome',
@@ -125,11 +126,7 @@ const Outcome = Html.component({
     },
 });
 
-// --- [RESPONSE] ------------------------------------------------------------------------
-
-const PressEvent = UiSchema.TaggedEnum({ Confirmed: {}, Skipped: {}, Released: { timestamp: Schema.Finite } });
-
-const PressOptions = Schema.Struct({ hold: Schema.optionalKey(Schema.Duration), disabled: Schema.Boolean, waiting: Schema.Boolean });
+// --- [RESPONSE]
 
 const Presses = Mount.makeStream('ActionPresses', { args: PressOptions }, (node: HTMLElement, args, changes) =>
     Stream.callback<typeof PressEvent.Type>(
@@ -195,7 +192,7 @@ const Response = Html.component({
     },
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [RENDERING]
 
 function draw<Msg, R = never>(h: Html.H<Msg>, action: ActionButton<Msg, R> & { readonly href: string } & ButtonOptions<LinkElement<Msg, R>>): LinkElement<Msg, R>;
 function draw<Msg, R = never>(h: Html.H<Msg>, action: ActionButton<Msg, R> & { readonly effect?: undefined; readonly hold?: undefined } & ButtonOptions<ButtonElement<Msg, R>>): ButtonElement<Msg, R>;
@@ -226,6 +223,8 @@ function draw<Msg>(h: Html.H<Msg>, { key, element, type, shape, size, tone, vari
     };
     return href === undefined ? drawButton() : drawLink(href);
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ActionButton = Object.assign(draw, { EffectsById, Outcome, Response, runs, start });
 

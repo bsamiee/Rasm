@@ -12,22 +12,21 @@ import { LightboxCases } from '#/view/lightbox.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const dialog = page.getByRole('dialog', { name: 'Project gallery' });
+const picture = page.getByRole('img', { name: 'Courtyard facade' }).first();
 
 const button = (name: string) => page.getByRole('button', { name, exact: true });
-
-const stands = (position: string) =>
-    Effect.promise(async () => {
-        await expect.element(page.getByText(position, { exact: true })).toBeVisible();
-        await expect.poll(() => document.activeViewTransition ?? null).toBeNull();
-    });
-
-const picture = page.getByRole('img', { name: 'Courtyard facade' }).first();
 
 const drag = Effect.fnUntraced(function* (pointer: Effect.Success<ReturnType<typeof openCase>>['pointer'], { x, y }: { readonly x: number; readonly y: number }) {
     const { left, top, width, height } = picture.element().getBoundingClientRect();
     const at = (share: number) => ({ coords: { x: left + width / 2 + x * share, y: top + height / 2 + y * share } });
     yield* pointer({ keys: '[MouseLeft>]', ...at(0) }, at(0.5), at(1), { keys: '[/MouseLeft]' });
 });
+
+const stands = (position: string) =>
+    Effect.promise(async () => {
+        await expect.element(page.getByText(position, { exact: true })).toBeVisible();
+        await expect.poll(() => document.activeViewTransition ?? null).toBeNull();
+    });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

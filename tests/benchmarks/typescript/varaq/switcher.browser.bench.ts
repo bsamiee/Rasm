@@ -124,6 +124,7 @@ describe('@rasm/varaq', () => {
                     },
                     digest: ({ count, titles }) => [count, titles],
                 }),
+
                 workload('switcher.type tabs', {
                     beforeEach: ({ tabs }) =>
                         close()

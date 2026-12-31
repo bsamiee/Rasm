@@ -4,12 +4,6 @@ import { ancestors } from '#/ancestors';
 import type { Point } from '#/point';
 import { scrollContainers } from '#/scroll/containers';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const axes = { x: { start: 'left', end: 'right', crossAxis: 'y', offset: 'scrollLeft' }, y: { start: 'top', end: 'bottom', crossAxis: 'x', offset: 'scrollTop' } } as const;
-
-const still = { x: Option.none<Pull>(), y: Option.none<Pull>() };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct({ edge: Schema.optionalKey(Schema.Finite), speed: Schema.optionalKey(Schema.Finite) });
@@ -27,6 +21,12 @@ interface Pull {
     readonly owed: number;
     readonly reached: number;
 }
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const axes = { x: { start: 'left', end: 'right', crossAxis: 'y', offset: 'scrollLeft' }, y: { start: 'top', end: 'bottom', crossAxis: 'x', offset: 'scrollTop' } } as const;
+
+const still = { x: Option.none<Pull>(), y: Option.none<Pull>() };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

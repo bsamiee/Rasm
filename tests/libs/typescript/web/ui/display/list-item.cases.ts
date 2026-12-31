@@ -7,13 +7,15 @@ import { Html } from 'effect/ui/html';
 import { Button, Menu } from 'effect/ui/kit';
 import { Case } from 'effect/ui/testing';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const people = [{ label: 'Eli Wren', description: 'Last seen five months ago in a place with a long name' }, { label: 'علی رضایی', description: 'Never signed in' }, { label: 'Noor Haddad' }] as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Invited: { person: Schema.String }, Picked: { action: Schema.String }, Toggled: { open: Schema.Boolean } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const people = [{ label: 'Eli Wren', description: 'Last seen five months ago in a place with a long name' }, { label: 'علی رضایی', description: 'Never signed in' }, { label: 'Noor Haddad' }] as const;
 
 const ActionMenu = Part(Menu);
 

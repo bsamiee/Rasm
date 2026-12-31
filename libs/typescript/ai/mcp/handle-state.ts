@@ -3,12 +3,13 @@ import { McpSchema } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Outcome = McpSchema.CallToolResult | McpSchema.InputRequired;
 type Failure = McpSchema.InternalError | Cause.NoSuchElementError;
+type Outcome = McpSchema.CallToolResult | McpSchema.InputRequired;
 
-const Running = Schema.Struct({ call: Schema.Natural, tool: Schema.String });
-const Notice = Schema.Struct({ sequence: Schema.Natural, event: Schema.Json, key: Schema.OptionFromOptionalKey(Schema.String) });
 const Count = Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)));
+const Notice = Schema.Struct({ sequence: Schema.Natural, event: Schema.Json, key: Schema.OptionFromOptionalKey(Schema.String) });
+const Running = Schema.Struct({ call: Schema.Natural, tool: Schema.String });
+
 const Stored = Schema.Struct({
     state: Schema.JsonObject.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     dropped: Count,
@@ -30,17 +31,19 @@ class HandleState extends Data.Class<
 > {
     static readonly Running = Running;
     static readonly Stored = Stored;
-    static readonly describe = (job: typeof Running.Type) => Struct.pick(job, Struct.keys(Running.fields));
+
     static readonly #shared = Struct.keys(Struct.omit(Stored.fields, ['state', 'running']));
     static readonly #storedFields = ['values', 'undecoded', 'running', ...HandleState.#shared] as const;
-    static readonly empty = HandleState.restore(Schema.decodeSync(Stored)({}), 0, 0);
 
-    static readonly storesAlike = (before: HandleState, next: HandleState) => HandleState.#storedFields.every((field) => before[field] === next[field]);
+    static readonly empty = HandleState.restore(Schema.decodeSync(Stored)({}), 0, 0);
 
     static restore(stored: typeof Stored.Type, last: number, limit: number) {
         const state = new HandleState({ ...Struct.pick(stored, HandleState.#shared), values: Context.empty(), undecoded: stored.state, deferred: [], blocks: [], inProgress: 0, running: [] });
         return stored.running.reduce((current, call, index) => current.finish(call, Exit.interrupt(), { sequence: last + index + 1, limit }), state);
     }
+
+    static readonly describe = (job: typeof Running.Type) => Struct.pick(job, Struct.keys(Running.fields));
+    static readonly storesAlike = (before: HandleState, next: HandleState) => HandleState.#storedFields.every((field) => before[field] === next[field]);
 
     store(values: Schema.JsonObject): typeof Stored.Type {
         return { ...Struct.pick(this, HandleState.#shared), state: { ...this.undecoded, ...values }, running: this.running.map(HandleState.describe) };

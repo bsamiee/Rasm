@@ -20,36 +20,26 @@ import type { Page } from '#/page';
 const FLAGS = { Strikeout: 1, Underline: 2, Synthetic: 4, Bold: 8, Filled: 16, Stroked: 32, Clipped: 64, UnicodeIsCid: 128, UnicodeIsGid: 256, SyntheticLarge: 512, Highlight: 1024 } as const;
 const JOINED = 1;
 const VISUAL_ORDER = 3;
+
+const FONT_NAME = /(?<=^<font name=").*(?=" size="[^"]*">$)/gmv;
 const MARK = /\p{M}/v;
 const MARKS = new RegExp(MARK, 'gv');
 const SPACE = /\s+/v;
 const UNREADABLE = /(?<=<char c=")&#x[\da-f]+;(?=" hexc=)/gv;
-const FONT_NAME = /(?<=^<font name=").*(?=" size="[^"]*">$)/gmv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-
 const Color = Schema.Struct({ red: Unit, green: Unit, blue: Unit, alpha: Unit });
-
 const Character = Schema.Struct({ text: Schema.String, quad: Quad, origin: Point, flags: Schema.Array(Schema.Literals(Struct.keys(FLAGS))) });
-
 const Word = Schema.Struct({ text: Schema.String, quads: Schema.NonEmptyArray(Quad), characters: Schema.NonEmptyArray(Character) });
-
 const Writing = Schema.Literals(['Horizontal', 'Vertical']);
-
 const Justification = Schema.Literals(['Unknown', 'Left', 'Center', 'Right', 'Full']);
-
 const Run = Schema.Struct({ text: Schema.String, direction: TextDirection, font: Schema.Struct({ name: Schema.String, size: Schema.Finite }), color: Color, bounds: Box, characters: Schema.NonEmptyArray(Character) });
-
 const Line = Schema.Struct({ text: Schema.String, bounds: Box, writingMode: Writing, baseline: Point, isJoined: Schema.Boolean, runs: Schema.Array(Run) });
-
 const Structure = Schema.Array(Schema.Struct({ index: Schema.Int, bounds: Box, role: Schema.Option(Schema.Struct({ name: Schema.String, type: Role })) }));
-
 const GridPosition = Schema.Struct({ position: Schema.Finite, uncertainty: Schema.Finite });
-
 const Extent = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-
 const Cell = Schema.Struct({ row: Schema.Natural, column: Schema.Natural, rowSpan: Extent, columnSpan: Extent, header: Schema.Boolean, bounds: Box, lines: Schema.Array(Line) });
 
 const Block = Schema.TaggedUnion({
@@ -89,9 +79,7 @@ const Extraction = Schema.Struct({
 });
 
 const Options = Schema.Struct({ ...Extraction.fields, direction: Schema.optionalKey(TextDirection), order: Schema.optionalKey(Schema.Literals(['Content', 'Structure', 'Geometric'])), locale: Schema.optionalKey(Locale) });
-
 const Matching = Schema.Struct({ ignoreCase: Schema.optionalKey(Schema.Boolean), ignoreDiacritics: Schema.optionalKey(Schema.Boolean) });
-
 const SearchOptions = Schema.Struct({ ...Options.fields, ...Matching.fields, pages: Schema.Natural.pipe(Schema.Array, Schema.optionalKey) });
 
 class TextLayout extends Schema.Class<TextLayout, { readonly brand: unique symbol }>('Layout')({ blocks: Schema.Array(Block), locale: Schema.optionalKey(Locale) }) {
@@ -176,71 +164,11 @@ class TextLayout extends Schema.Class<TextLayout, { readonly brand: unique symbo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const passages = Block.matchOrElse({ Text: ({ lines }): readonly (readonly (typeof Line.Type)[])[] => [lines], Table: ({ cells }) => cells.map(Struct.get('lines')) }, () => []);
-
-const visibleCharacters = ({ runs, isJoined }: typeof Line.Type): readonly (typeof Character.Type)[] => Array.dropRight(runs.flatMap(Struct.get('characters')), isJoined ? 1 : 0);
-
-const spanQuad = ({ baseline }: typeof Line.Type, characters: Array.NonEmptyReadonlyArray<typeof Character.Type>): Quad => {
-    const ordered = Array.sortWith(Array.map(characters, Struct.get('quad')), (quad) => Point.dot(quad.center, baseline), Order.Number);
-    const { upperLeft, lowerLeft } = Array.headNonEmpty(ordered);
-    const { upperRight, lowerRight } = Array.lastNonEmpty(ordered);
-    return Quad.make({ upperLeft, upperRight, lowerLeft, lowerRight });
-};
-
-const foldForms = ({ ignoreCase = false, ignoreDiacritics = false, locale }: typeof Matching.Type & { readonly locale?: Locale | undefined }) => {
-    const [accentSensitive, accentInsensitive] = ignoreCase ? (['accent', 'base'] as const) : (['variant', 'case'] as const);
-    const matcher = new SearchMatcher({ locales: locale, sensitivity: ignoreDiacritics ? accentInsensitive : accentSensitive });
-    return (text: string): string => matcher.fold(text).normalize('NFC');
-};
-
-const finder = (query: string | RegExp, matching: Parameters<typeof foldForms>[0]) => {
-    const fold = Predicate.isRegExp(query) ? TextLayout.fold(matching) : foldForms(matching);
-    const { source, flags } = Predicate.isRegExp(query) ? query : { source: fold(query).trim().split(SPACE).map(RegExp.escape).join(SPACE.source), flags: 'u' };
-    const pattern = new RegExp(source, Array.dedupe([...flags, 'g', ...(matching.ignoreCase === true ? ['i'] : [])]).join(''));
-    return (blocks: readonly (typeof Block.Type)[]): readonly Array.NonEmptyReadonlyArray<Quad>[] =>
-        blocks.flatMap(passages).flatMap((lines) => {
-            const units = lines.flatMap((line) => [...visibleCharacters(line).map((character) => ({ text: fold(character.text), place: Option.some({ character, line }) })), { text: line.isJoined ? '' : '\n', place: Option.none() }]);
-            const covered = characterRange(units);
-            return units
-                .map(Struct.get('text'))
-                .join('')
-                .matchAll(pattern)
-                .filter(([matched]) => String.isNonEmpty(matched))
-                .map(({ index, 0: matched }) => Array.getSomes(covered(index, matched.length).map(Struct.get('place'))))
-                .filter((places) => Array.isArrayNonEmpty(places))
-                .map((places) =>
-                    Array.map(
-                        Array.groupWith(places, (next, head) => next.line === head.line),
-                        (group) => spanQuad(Array.headNonEmpty(group).line, Array.map(group, Struct.get('character'))),
-                    ),
-                )
-                .toArray();
-        });
-};
-
-const characterRange = <A extends { readonly text: string }>(characters: readonly A[]) => {
-    const positions = Span.locate(Span.tile(characters).map(({ span }, index) => ({ span, index })));
-    const at = (offset: number) => Option.match(positions.at(offset), { onNone: () => characters.length, onSome: Struct.get('index') });
-    return (start: number, length: number) => characters.slice(at(start), at(start + length - 1) + 1);
-};
-
-const segmentWords = (line: typeof Line.Type, segmenter: Intl.Segmenter): readonly (typeof Word.Type)[] => {
-    const covered = characterRange(line.runs.flatMap(Struct.get('characters')));
-    return Iterator.from(segmenter.segment(line.text))
-        .filter(Struct.get('isWordLike'))
-        .flatMap(({ segment, index }) => {
-            const characters = covered(index, segment.length);
-            return Array.isReadonlyArrayNonEmpty(characters) ? [{ text: segment, quads: Array.of(spanQuad(line, characters)), characters }] : [];
-        })
-        .toArray();
-};
-
-// --- [ENGINE_TEXT]
+// --- [EXTRACTION]
 
 const switches = ({ clipRect, ...flags }: typeof Extraction.Type) => ({ ...Record.mapKeys(flags, String.kebabCase), ...(clipRect !== undefined && { 'clip-rect': clipRect.toTuple().join(':') }) });
 
 const engineText = <Target extends Schema.Top>(target: Target, read: (text: string) => Target['Encoded']) => Schema.String.pipe(Schema.decodeTo(target, { decode: SchemaGetter.transform(read), encode: SchemaGetter.forbidden(() => 'engine text is read alone') }));
-
 const numbers = (text: string): readonly number[] => text.split(' ').filter(String.isNonEmpty).map(Number.Number);
 
 const Bounds = engineText(Box, (text) => {
@@ -253,15 +181,11 @@ const Corners = engineText(Quad, (text) => {
     return { upperLeft: Point.of(ulx, uly), upperRight: Point.of(urx, ury), lowerLeft: Point.of(llx, lly), lowerRight: Point.of(lrx, lry) };
 });
 
-const Direction = engineText(Point, flow(numbers, Point.fromTuple));
-
-const Positions = engineText(Schema.Array(Schema.Finite).pipe(Schema.refine(Array.isReadonlyArrayNonEmpty)), numbers);
-
-const HexNumber = engineText(Schema.Int, (text) => Number.Number(`0x${text.replace('#', '')}`));
-
-const HexText = engineText(Schema.String, (text) => new TextDecoder().decode(Uint8Array.fromHex(text)));
-
 const Bit = Schema.Literals(['0', '1']).transform([false, true]);
+const Direction = engineText(Point, flow(numbers, Point.fromTuple));
+const HexNumber = engineText(Schema.Int, (text) => Number.Number(`0x${text.replace('#', '')}`));
+const HexText = engineText(Schema.String, (text) => new TextDecoder().decode(Uint8Array.fromHex(text)));
+const Positions = engineText(Schema.Array(Schema.Finite).pipe(Schema.refine(Array.isReadonlyArrayNonEmpty)), numbers);
 
 const FontFields = { size: Schema.FiniteFromString, children: Schema.NonEmptyArray(Schema.Struct({ c: Schema.String, quad: Corners, x: Schema.FiniteFromString, y: Schema.FiniteFromString, bidi: Schema.FiniteFromString, color: HexNumber, alpha: HexNumber, flags: Schema.FiniteFromString })) };
 
@@ -296,9 +220,8 @@ const EngineNode = Schema.Union([EngineStruct, ...EngineLeaf.members]).pipe(Sche
 
 const decodeNodes = Schema.decodeUnknownEffect(Schema.Array(EngineNode));
 
-const toFields = (xml: Xml.Element): Readonly<Record<string, unknown>> & { readonly children: readonly unknown[] } => ({ ...xml.attributes, _tag: xml.name, children: xml.children.flatMap((node) => (Predicate.isString(node) ? [] : [toFields(node)])) });
-
 const toColor = (rgb: number, alpha: number): typeof Color.Type => ({ red: ((rgb >>> 16) & 255) / 255, green: ((rgb >>> 8) & 255) / 255, blue: (rgb & 255) / 255, alpha: alpha / 255 });
+const toFields = (xml: Xml.Element): Readonly<Record<string, unknown>> & { readonly children: readonly unknown[] } => ({ ...xml.attributes, _tag: xml.name, children: xml.children.flatMap((node) => (Predicate.isString(node) ? [] : [toFields(node)])) });
 
 const lineOf = ({ bbox, wmode, dir, flags, children }: typeof EngineLine.Type, direction: TextDirection | undefined): typeof Line.Type => {
     const stream = Array.flatMap(children, ({ name, size, children: characters }) => Array.map(characters, (character) => ({ ...character, font: { name, size } })));
@@ -340,17 +263,7 @@ const lineOf = ({ bbox, wmode, dir, flags, children }: typeof EngineLine.Type, d
     };
 };
 
-// --- [LAYOUT]
-
-const entry = ({ idx, bbox, raw, std }: EngineStruct): (typeof Structure.Type)[number] => ({ index: idx, bounds: bbox, role: Option.all({ name: raw, type: std }) });
-
-const structured = (role: Role) => Filter.fromPredicate((node: EngineNode): node is EngineStruct => node._tag === 'struct' && Option.contains(node.std, role));
-
-const nearest = (boundaries: Array.NonEmptyReadonlyArray<typeof GridPosition.Type>, position: number): number =>
-    Array.min(
-        Array.map(boundaries, (boundary, index) => ({ index, distance: Math.abs(boundary.position - position) })),
-        Order.mapInput(Order.Number, Struct.get('distance')),
-    ).index;
+// --- [ASSEMBLY]
 
 const assembleBlocks = (nodes: readonly EngineNode[], structure: typeof Structure.Type, line: (engine: typeof EngineLine.Type) => typeof Line.Type): readonly (typeof Block.Type)[] =>
     Option.match(Array.findFirst(nodes, EngineNode.guards.grid), {
@@ -392,6 +305,75 @@ const assembleBlocks = (nodes: readonly EngineNode[], structure: typeof Structur
             ];
         },
     });
+
+const entry = ({ idx, bbox, raw, std }: EngineStruct): (typeof Structure.Type)[number] => ({ index: idx, bounds: bbox, role: Option.all({ name: raw, type: std }) });
+const structured = (role: Role) => Filter.fromPredicate((node: EngineNode): node is EngineStruct => node._tag === 'struct' && Option.contains(node.std, role));
+
+const nearest = (boundaries: Array.NonEmptyReadonlyArray<typeof GridPosition.Type>, position: number): number =>
+    Array.min(
+        Array.map(boundaries, (boundary, index) => ({ index, distance: Math.abs(boundary.position - position) })),
+        Order.mapInput(Order.Number, Struct.get('distance')),
+    ).index;
+
+// --- [QUERY]
+
+const passages = Block.matchOrElse({ Text: ({ lines }): readonly (readonly (typeof Line.Type)[])[] => [lines], Table: ({ cells }) => cells.map(Struct.get('lines')) }, () => []);
+const visibleCharacters = ({ runs, isJoined }: typeof Line.Type): readonly (typeof Character.Type)[] => Array.dropRight(runs.flatMap(Struct.get('characters')), isJoined ? 1 : 0);
+
+const characterRange = <A extends { readonly text: string }>(characters: readonly A[]) => {
+    const positions = Span.locate(Span.tile(characters).map(({ span }, index) => ({ span, index })));
+    const at = (offset: number) => Option.match(positions.at(offset), { onNone: () => characters.length, onSome: Struct.get('index') });
+    return (start: number, length: number) => characters.slice(at(start), at(start + length - 1) + 1);
+};
+
+const spanQuad = ({ baseline }: typeof Line.Type, characters: Array.NonEmptyReadonlyArray<typeof Character.Type>): Quad => {
+    const ordered = Array.sortWith(Array.map(characters, Struct.get('quad')), (quad) => Point.dot(quad.center, baseline), Order.Number);
+    const { upperLeft, lowerLeft } = Array.headNonEmpty(ordered);
+    const { upperRight, lowerRight } = Array.lastNonEmpty(ordered);
+    return Quad.make({ upperLeft, upperRight, lowerLeft, lowerRight });
+};
+
+const foldForms = ({ ignoreCase = false, ignoreDiacritics = false, locale }: typeof Matching.Type & { readonly locale?: Locale | undefined }) => {
+    const [accentSensitive, accentInsensitive] = ignoreCase ? (['accent', 'base'] as const) : (['variant', 'case'] as const);
+    const matcher = new SearchMatcher({ locales: locale, sensitivity: ignoreDiacritics ? accentInsensitive : accentSensitive });
+    return (text: string): string => matcher.fold(text).normalize('NFC');
+};
+
+const finder = (query: string | RegExp, matching: Parameters<typeof foldForms>[0]) => {
+    const fold = Predicate.isRegExp(query) ? TextLayout.fold(matching) : foldForms(matching);
+    const { source, flags } = Predicate.isRegExp(query) ? query : { source: fold(query).trim().split(SPACE).map(RegExp.escape).join(SPACE.source), flags: 'u' };
+    const pattern = new RegExp(source, Array.dedupe([...flags, 'g', ...(matching.ignoreCase === true ? ['i'] : [])]).join(''));
+    return (blocks: readonly (typeof Block.Type)[]): readonly Array.NonEmptyReadonlyArray<Quad>[] =>
+        blocks.flatMap(passages).flatMap((lines) => {
+            const units = lines.flatMap((line) => [...visibleCharacters(line).map((character) => ({ text: fold(character.text), place: Option.some({ character, line }) })), { text: line.isJoined ? '' : '\n', place: Option.none() }]);
+            const covered = characterRange(units);
+            return units
+                .map(Struct.get('text'))
+                .join('')
+                .matchAll(pattern)
+                .filter(([matched]) => String.isNonEmpty(matched))
+                .map(({ index, 0: matched }) => Array.getSomes(covered(index, matched.length).map(Struct.get('place'))))
+                .filter((places) => Array.isArrayNonEmpty(places))
+                .map((places) =>
+                    Array.map(
+                        Array.groupWith(places, (next, head) => next.line === head.line),
+                        (group) => spanQuad(Array.headNonEmpty(group).line, Array.map(group, Struct.get('character'))),
+                    ),
+                )
+                .toArray();
+        });
+};
+
+const segmentWords = (line: typeof Line.Type, segmenter: Intl.Segmenter): readonly (typeof Word.Type)[] => {
+    const covered = characterRange(line.runs.flatMap(Struct.get('characters')));
+    return Iterator.from(segmenter.segment(line.text))
+        .filter(Struct.get('isWordLike'))
+        .flatMap(({ segment, index }) => {
+            const characters = covered(index, segment.length);
+            return Array.isReadonlyArrayNonEmpty(characters) ? [{ text: segment, quads: Array.of(spanQuad(line, characters)), characters }] : [];
+        })
+        .toArray();
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -8,31 +8,7 @@ import { Quantity } from '#/quantity';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const beam = Schema.optionalKey(Decoration.Beam);
-
 const Area = UiSchema.TaggedEnum({ Box: { beam }, Text: {}, Border: { width: Schema.Finite, beam } });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const paintStyle = ({ paint, area, ...cuts }: Pick<PaintLayer, 'paint' | 'area' | 'mask' | 'maskComposite'>): Html.Style => {
-    const images = paint.map(Paint.toCss);
-    return {
-        ...Area.match(area, {
-            Box: (): Html.Style => ({ background: images.join(', ') }),
-            Text: (): Html.Style => ({ background: images.map((image) => `${image} text`).join(', '), color: 'transparent', printColorAdjust: 'exact' }),
-            Border: ({ width }): Html.Style => ({ border: `${width}px solid transparent`, background: images.map((image) => `${image} border-area`).join(', ') }),
-        }),
-        ...Decoration.cut(cuts),
-    };
-};
-
-const bands = ({ blur, saturation, toward }: NonNullable<PaintLayer['backdrop']>, cuts: Pick<PaintLayer, 'mask' | 'maskComposite'>): readonly Html.Style[] => {
-    const count = toward === undefined ? 1 : Math.max(1, Math.ceil(Math.log2(blur)));
-    const edge = (step: number) => `${(step * 100) / (count + 1)}%`;
-    return Array.makeBy(count, (index) => {
-        const tail = index === count - 1 ? '#000 100%' : `#000 ${edge(index + 2)}, #0000 ${edge(index + 3)}`;
-        return { '--effect-backdrop': `blur(${blur ** ((index + 1) / count)}px) saturate(${saturation})`, ...Decoration.cut(cuts, toward === undefined ? [] : [`linear-gradient(${toward}deg, #0000 ${edge(index)}, #000 ${edge(index + 1)}, ${tail}) intersect`]) };
-    });
-};
 
 class PaintLayer extends Schema.Opaque<PaintLayer>()(
     Schema.Struct({
@@ -69,6 +45,29 @@ class PaintLayer extends Schema.Opaque<PaintLayer>()(
             : Decoration.view(h, 'paint-layer', { ...layer, opacity: 1, blend: 'normal' }, {}, [...bands(backdrop, paintLayer).map((band) => h.span.attr('data-backdrop', '').style({ ...band, ...opacityStyle })), h.span.style({ ...opacityStyle, mixBlendMode: blend }).children(...glowingShape)]);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const bands = ({ blur, saturation, toward }: NonNullable<PaintLayer['backdrop']>, cuts: Pick<PaintLayer, 'mask' | 'maskComposite'>): readonly Html.Style[] => {
+    const count = toward === undefined ? 1 : Math.max(1, Math.ceil(Math.log2(blur)));
+    const edge = (step: number) => `${(step * 100) / (count + 1)}%`;
+    return Array.makeBy(count, (index) => {
+        const tail = index === count - 1 ? '#000 100%' : `#000 ${edge(index + 2)}, #0000 ${edge(index + 3)}`;
+        return { '--effect-backdrop': `blur(${blur ** ((index + 1) / count)}px) saturate(${saturation})`, ...Decoration.cut(cuts, toward === undefined ? [] : [`linear-gradient(${toward}deg, #0000 ${edge(index)}, #000 ${edge(index + 1)}, ${tail}) intersect`]) };
+    });
+};
+
+const paintStyle = ({ paint, area, ...cuts }: Pick<PaintLayer, 'paint' | 'area' | 'mask' | 'maskComposite'>): Html.Style => {
+    const images = paint.map(Paint.toCss);
+    return {
+        ...Area.match(area, {
+            Box: (): Html.Style => ({ background: images.join(', ') }),
+            Text: (): Html.Style => ({ background: images.map((image) => `${image} text`).join(', '), color: 'transparent', printColorAdjust: 'exact' }),
+            Border: ({ width }): Html.Style => ({ border: `${width}px solid transparent`, background: images.map((image) => `${image} border-area`).join(', ') }),
+        }),
+        ...Decoration.cut(cuts),
+    };
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

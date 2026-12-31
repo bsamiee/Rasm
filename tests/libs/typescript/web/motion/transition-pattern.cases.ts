@@ -6,9 +6,8 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Props = Schema.Struct({ pattern: TransitionPattern });
-
 const Message = UiSchema.TaggedEnum({ Went: { page: Schema.Int } });
+const Props = Schema.Struct({ pattern: TransitionPattern });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

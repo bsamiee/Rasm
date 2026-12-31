@@ -27,6 +27,8 @@ const nestLayers = ({ app, document }: FakePhotoshop['Service']) => {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 FakePhotoshop.suite('Photoshop', (it) => {
+    // --- [DESCRIPTORS]
+
     it.effect(
         'refuses a batch under the command whose reply is an Action Manager error, not the first command',
         Effect.fnUntraced(function* () {
@@ -56,6 +58,46 @@ FakePhotoshop.suite('Photoshop', (it) => {
         }),
     );
 
+    it.effect(
+        'reads the named properties of every layer in one call, a background layer among them where the document has one',
+        Effect.fnUntraced(function* () {
+            const { action, add, app, document } = yield* FakePhotoshop;
+            const photograph = add(82);
+            [document, photograph].forEach((each) => {
+                Reflect.construct(app.Layer, [27, each]);
+            });
+            const names = Schema.Struct({ layerID: Schema.Int, name: Schema.String });
+            const read = (_id: number) => Photoshop.multiGet(names, 'layer', { _ref: 'document', _id });
+            assert.deepStrictEqual(
+                [yield* read(41), yield* read(82)],
+                [
+                    [{ layerID: 27, name: 'Layer 27' }],
+                    [
+                        { layerID: 1, name: 'Layer 1' },
+                        { layerID: 27, name: 'Layer 27' },
+                    ],
+                ],
+            );
+            assert.strictEqual(action.batchPlay.mock.calls.length, 2);
+        }),
+    );
+
+    // --- [EXECUTION]
+
+    it.effect.each([
+        { openEdit: undefined, ended: [] },
+        { openEdit: 'commit', ended: [[true]] },
+        { openEdit: 'cancel', ended: [[false]] },
+    ] as const)(
+        'enters a modal scope with the open edit of a person ended by $openEdit',
+        Effect.fnUntraced(function* ({ openEdit, ended }) {
+            const { core } = yield* FakePhotoshop;
+            const calls = yield* Photoshop.executeAsModal('Crop', () => Effect.sync(() => [...core.endModalToolState.mock.calls]), { ...(openEdit !== undefined && { openEdit }), timeOut: 7 });
+            assert.deepStrictEqual<readonly unknown[]>(calls, ended);
+            assert.deepStrictEqual(core.executeAsModal.mock.lastCall?.[1], { commandName: 'Crop', timeOut: 7 });
+        }),
+    );
+
     it.effect.each([
         { number: 2, reason: 'Cancelled' },
         { number: 9, reason: 'Unavailable' },
@@ -68,6 +110,27 @@ FakePhotoshop.suite('Photoshop', (it) => {
             core.executeAsModal.mockRejectedValue({ number });
             const failed = yield* Effect.flip(Photoshop.executeAsModal('Reorder layers', () => Deferred.succeed(bodyRun, undefined)));
             assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.number, yield* Deferred.isDone(bodyRun)], [reason, 'Reorder layers', Option.some(number), false]);
+        }),
+    );
+
+    it.effect.each([
+        { outcome: Exit.succeed('complete'), states: ['Change image'] },
+        { outcome: Exit.fail('rollback'), states: [] },
+    ])(
+        'leaves $states in the history of each document still open after a change ends as $outcome',
+        Effect.fnUntraced(function* ({ outcome, states }) {
+            const { add, close, document } = yield* FakePhotoshop;
+            const second = add(82);
+            const closed = add(93);
+            const change = Effect.andThen(
+                Effect.sync(() => close(closed)),
+                outcome,
+            );
+            assert.deepStrictEqual(yield* Effect.exit(Photoshop.commit('Change image', change)), outcome);
+            assert.deepStrictEqual(
+                [document, second].map(({ historyStates }) => historyStates.map(({ name }) => name)),
+                [states, states],
+            );
         }),
     );
 
@@ -108,40 +171,27 @@ FakePhotoshop.suite('Photoshop', (it) => {
         }),
     );
 
-    it.effect.each([
-        { openEdit: undefined, ended: [] },
-        { openEdit: 'commit', ended: [[true]] },
-        { openEdit: 'cancel', ended: [[false]] },
-    ] as const)(
-        'enters a modal scope with the open edit of a person ended by $openEdit',
-        Effect.fnUntraced(function* ({ openEdit, ended }) {
-            const { core } = yield* FakePhotoshop;
-            const calls = yield* Photoshop.executeAsModal('Crop', () => Effect.sync(() => [...core.endModalToolState.mock.calls]), { ...(openEdit !== undefined && { openEdit }), timeOut: 7 });
-            assert.deepStrictEqual<readonly unknown[]>(calls, ended);
-            assert.deepStrictEqual(core.executeAsModal.mock.lastCall?.[1], { commandName: 'Crop', timeOut: 7 });
+    it.effect(
+        'plays a recorded step with the settings it holds, and records what each run ended with',
+        Effect.fnUntraced(function* () {
+            const { action } = yield* FakePhotoshop;
+            const applied = yield* Ref.make<readonly number[]>([]);
+            const Trim = Schema.Struct({ margin: Schema.FiniteFromString });
+            const trim = Photoshop.recordable({ name: 'Trim', method: 'playTrim', info: Trim, run: ({ margin }) => Effect.as(Ref.update(applied, Array.append(margin)), { margin: Math.min(margin, 50) }) });
+            yield* Effect.gen(function* () {
+                const { playTrim } = yield* Schema.decodeUnknownEffect(HostObject({ playTrim: HostObject.Callable }))(globalThis);
+                const play = (recorded: unknown) => Effect.tryPromise({ try: () => Promise.resolve(playTrim({}, recorded)), catch: ObjectModelError.refused('playTrim') });
+                yield* trim.run({ margin: 80 });
+                assert.deepStrictEqual(action.recordAction.mock.calls, [[{ name: 'Trim', methodName: 'playTrim' }, { margin: '50' }]]);
+                assert.deepStrictEqual(yield* play({ margin: '12' }), { margin: '12' });
+                const { cause } = yield* play({ margin: 'wide' }).pipe(Effect.asVoid, Effect.flip);
+                assert.instanceOf(cause, Schema.SchemaError);
+            }).pipe(Effect.provide(trim.layer));
+            assert.deepStrictEqual([yield* Ref.get(applied), Reflect.get(globalThis, 'playTrim'), action.recordAction.mock.calls.length], [[80, 12], undefined, 1]);
         }),
     );
 
-    it.effect.each([
-        { outcome: Exit.succeed('complete'), states: ['Change image'] },
-        { outcome: Exit.fail('rollback'), states: [] },
-    ])(
-        'leaves $states in the history of each document still open after a change ends as $outcome',
-        Effect.fnUntraced(function* ({ outcome, states }) {
-            const { add, close, document } = yield* FakePhotoshop;
-            const second = add(82);
-            const closed = add(93);
-            const change = Effect.andThen(
-                Effect.sync(() => close(closed)),
-                outcome,
-            );
-            assert.deepStrictEqual(yield* Effect.exit(Photoshop.commit('Change image', change)), outcome);
-            assert.deepStrictEqual(
-                [document, second].map(({ historyStates }) => historyStates.map(({ name }) => name)),
-                [states, states],
-            );
-        }),
-    );
+    // --- [CONTAINMENT]
 
     it.effect(
         'resolves a nested layer by its id under its document or a group holding it, and refuses it under another document or group',
@@ -200,52 +250,6 @@ FakePhotoshop.suite('Photoshop', (it) => {
             Object.assign(app, { fonts: Object.assign(fonts, { getByName: (name: string) => fonts.find(({ postScriptName }) => postScriptName === name) }) });
             assert.strictEqual(yield* containment.resolve(yield* Specifier.parse('/textFont[@postScriptName="SourceSerif4-Regular"]')), regular);
             assert.deepStrictEqual(containment.reference(regular), Option.some({ type: 'TextFont', specifier: '/textFont[@postScriptName="SourceSerif4-Regular"]', name: Option.some('Source Serif'), valid: true }));
-        }),
-    );
-
-    it.effect(
-        'reads the named properties of every layer in one call, a background layer among them where the document has one',
-        Effect.fnUntraced(function* () {
-            const { action, add, app, document } = yield* FakePhotoshop;
-            const photograph = add(82);
-            [document, photograph].forEach((each) => {
-                Reflect.construct(app.Layer, [27, each]);
-            });
-            const names = Schema.Struct({ layerID: Schema.Int, name: Schema.String });
-            const read = (_id: number) => Photoshop.multiGet(names, 'layer', { _ref: 'document', _id });
-            assert.deepStrictEqual(
-                [yield* read(41), yield* read(82)],
-                [
-                    [{ layerID: 27, name: 'Layer 27' }],
-                    [
-                        { layerID: 1, name: 'Layer 1' },
-                        { layerID: 27, name: 'Layer 27' },
-                    ],
-                ],
-            );
-            assert.strictEqual(action.batchPlay.mock.calls.length, 2);
-        }),
-    );
-
-    // --- [ACTIONS]
-
-    it.effect(
-        'plays a recorded step with the settings it holds, and records what each run ended with',
-        Effect.fnUntraced(function* () {
-            const { action } = yield* FakePhotoshop;
-            const applied = yield* Ref.make<readonly number[]>([]);
-            const Trim = Schema.Struct({ margin: Schema.FiniteFromString });
-            const trim = Photoshop.recordable({ name: 'Trim', method: 'playTrim', info: Trim, run: ({ margin }) => Effect.as(Ref.update(applied, Array.append(margin)), { margin: Math.min(margin, 50) }) });
-            yield* Effect.gen(function* () {
-                const { playTrim } = yield* Schema.decodeUnknownEffect(HostObject({ playTrim: HostObject.Callable }))(globalThis);
-                const play = (recorded: unknown) => Effect.tryPromise({ try: () => Promise.resolve(playTrim({}, recorded)), catch: ObjectModelError.refused('playTrim') });
-                yield* trim.run({ margin: 80 });
-                assert.deepStrictEqual(action.recordAction.mock.calls, [[{ name: 'Trim', methodName: 'playTrim' }, { margin: '50' }]]);
-                assert.deepStrictEqual(yield* play({ margin: '12' }), { margin: '12' });
-                const { cause } = yield* play({ margin: 'wide' }).pipe(Effect.asVoid, Effect.flip);
-                assert.instanceOf(cause, Schema.SchemaError);
-            }).pipe(Effect.provide(trim.layer));
-            assert.deepStrictEqual([yield* Ref.get(applied), Reflect.get(globalThis, 'playTrim'), action.recordAction.mock.calls.length], [[80, 12], undefined, 1]);
         }),
     );
 
@@ -381,8 +385,6 @@ layer(fakeUxpHost.application(FakePhotoshop, Layer.empty), { buildPerTest: true 
         }),
     );
 });
-
-// --- [CONTRACT]
 
 photoshopContract.onFake(FakePhotoshop.layer, {
     execute: Photoshop.execute,

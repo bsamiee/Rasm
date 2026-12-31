@@ -8,19 +8,28 @@ import { Markdown } from 'effect/ui/html';
 import { page, userEvent } from 'vitest/browser';
 import { RichTextCases } from '#/input/rich-text.cases';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeValue = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.toEncoded(Markdown.Document)));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const editor = page.getByRole('textbox', { name: 'Notes' });
-
 const format = (name: string) => page.getByRole('button', { name, exact: true });
 
 const click = (name: string) => Effect.promise(() => userEvent.click(format(name)));
-
-const pressed = (name: string, is: boolean) => Effect.promise(() => expect.element(format(name)).toHaveAttribute('aria-pressed', `${is}`));
-
 const type = (text: string) => Effect.promise(() => userEvent.type(editor, text));
 
-const decodeValue = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.toEncoded(Markdown.Document)));
+const paste = (types: Readonly<Record<string, string>>) =>
+    Effect.sync(() => {
+        const data = new DataTransfer();
+        Object.entries(types).forEach(([kind, value]) => data.setData(kind, value));
+        const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'clipboardData', { value: data });
+        editor.element().dispatchEvent(event);
+    });
+
+const pressed = (name: string, is: boolean) => Effect.promise(() => expect.element(format(name)).toHaveAttribute('aria-pressed', `${is}`));
 
 const shows = (html: string) =>
     Effect.promise(() =>
@@ -33,15 +42,6 @@ const shows = (html: string) =>
             )
             .toBe(html),
     );
-
-const paste = (types: Readonly<Record<string, string>>) =>
-    Effect.sync(() => {
-        const data = new DataTransfer();
-        Object.entries(types).forEach(([kind, value]) => data.setData(kind, value));
-        const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
-        Object.defineProperty(event, 'clipboardData', { value: data });
-        editor.element().dispatchEvent(event);
-    });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

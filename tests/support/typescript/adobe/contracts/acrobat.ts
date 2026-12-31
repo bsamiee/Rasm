@@ -11,6 +11,7 @@ interface Document {
     readonly getPageBox: (box: string, page: number) => readonly number[];
     readonly closeDoc: (discard?: boolean) => void;
 }
+
 declare const getField: Document['getField'];
 
 // --- [FIXTURES] ------------------------------------------------------------------------

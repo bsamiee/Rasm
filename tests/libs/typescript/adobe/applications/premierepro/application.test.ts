@@ -13,15 +13,15 @@ import { FakePremierePro } from '#/fake-premiere-pro';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const OUTPUT_FILE = { name: 'output', nativePath: '/plugin-temp/output' };
 const FINAL = Specifier.parse('/project/sequence[@guid="b2"]');
+const OUTPUT_FILE = { name: 'output', nativePath: '/plugin-temp/output' };
 
 const plan = (project: Pick<FakePremierePro['Service']['project'], 'makeAction'>, ...names: readonly string[]) => names.map((name) => ({ subject: name, action: project.makeAction(name) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 FakePremierePro.suite('PremierePro', (suite) => {
-    suite.effect('answers a script returning a sequence with its guid', () => Effect.map(PremierePro.execute("(function () { return resolve('/project/sequence[1]'); })"), (answer) => assertSome(answer, { type: 'Sequence', specifier: '/project/sequence[@guid="b2"]', valid: true, name: 'Final' })));
+    // --- [OBJECTS]
 
     suite.effect(
         'finds no project and no sequences while none is open',
@@ -50,6 +50,10 @@ FakePremierePro.suite('PremierePro', (suite) => {
             );
         }),
     );
+
+    // --- [EXECUTION]
+
+    suite.effect('answers a script returning a sequence with its guid', () => Effect.map(PremierePro.execute("(function () { return resolve('/project/sequence[1]'); })"), (answer) => assertSome(answer, { type: 'Sequence', specifier: '/project/sequence[@guid="b2"]', valid: true, name: 'Final' })));
 
     suite.effect(
         'runs every action as one transaction under its label, and fails naming those the application declined',
@@ -214,7 +218,5 @@ FakePremierePro.suite('PremierePro', (suite) => {
         }),
     );
 });
-
-// --- [CONTRACT]
 
 premiereProContract.onFake(FakePremierePro.layer, { execute: PremierePro.execute, state: FakePremierePro.useSync(({ sequences: [, sequence] }) => ({ project: 'edit', sequence: sequence.guid.toString() })) });

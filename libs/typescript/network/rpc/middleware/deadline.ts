@@ -25,8 +25,6 @@ class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/d
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeDeadline = Schema.decodeUnknownOption(Schema.Trim.check(Schema.isPattern(/^-?\d+$/v)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString), Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)));
-
 const enforce =
     (fallback: Duration.Duration, cap = fallback) =>
     <A, E, R>(headers: Headers.Headers, subject: string, run: (duration: Duration.Duration) => Effect.Effect<A, E, R>) =>
@@ -35,6 +33,8 @@ const enforce =
             Effect.filterOrFail(Duration.isGreaterThan(Duration.zero), () => RpcError.of({ _tag: 'DeadlineExceeded', duration: Duration.zero }, subject)),
             Effect.flatMap((duration) => Effect.timeoutOrElse(run(duration), { duration, orElse: () => RpcError.of({ _tag: 'DeadlineExceeded', duration }, subject) })),
         );
+
+const decodeDeadline = Schema.decodeUnknownOption(Schema.Trim.check(Schema.isPattern(/^-?\d+$/v)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString), Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

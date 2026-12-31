@@ -18,7 +18,6 @@ it.effect(
             .getByRole('img')
             .elements()
             .map((element) => element.ariaLabel);
-
         assert.deepStrictEqual(labels, ['Eli Wren', 'Online', 'علی رضایی', 'Noor', '148 more', 'Busy', 'Acme']);
         yield* Effect.promise(() => expect.element(page.getByRole('list', { name: 'Members' })).toBeVisible());
         const faults = yield* Effect.promise(() => scanAccessibility(container));
@@ -34,7 +33,6 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(AvatarCases.persian);
         const badges = [...container.querySelectorAll('.part-badge')].map((badge) => [...badge.children].map((child) => child.textContent));
-
         assert.deepStrictEqual(badges, [
             ['۹۹+', '1204 tasks'],
             ['۷', '7 notes'],
@@ -57,7 +55,6 @@ it.effect.each([{ state: 'english' }, { state: 'persian' }] as const)(
         const middle = Math.floor(pixels.height / 2);
         const groundMask = Array.makeBy(Math.floor(pixels.width), (x) => pixels.at(x, middle)).map(([red, green, blue]) => green > 250 && red < 5 && blue < 5);
         const gapCount = groundMask.filter((green, x) => green && groundMask[x - 1] !== true).length;
-
         assert.isAtLeast(gapCount, 3);
         assert.isTrue(Array.makeBy(Math.floor(pixels.width), (x) => pixels.at(x, middle)).some(([red, green, blue]) => blue > 250 && red < 5 && green < 5));
     }),
@@ -71,7 +68,6 @@ it.effect(
         assert(loaded !== undefined && failed !== undefined && missing !== undefined);
         const [loadedPixels, failedPixels] = yield* Effect.all([pixelsOf(loaded), pixelsOf(failed)]);
         const getColors = (pixels: typeof loadedPixels) => Array.dedupe(pixels.sample(2).map((pixel) => pixel.join()));
-
         assert.isTrue(loadedPixels.at(Math.floor(loadedPixels.width / 4), Math.floor(loadedPixels.height / 2)).join() === '0,0,255');
         assert.isAbove(getColors(failedPixels).length, 2);
     }),

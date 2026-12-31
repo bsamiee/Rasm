@@ -10,21 +10,20 @@ import { assert, describe, it } from 'vitest';
 
 const ROWS = [100, 10_000];
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const readRows = (node: HTMLElement) => Effect.promise(() => Promise.resolve()).pipe(Effect.map(() => ({ rows: node.querySelectorAll('[role="listitem"]').length, first: node.querySelector('[role="listitem"]')?.textContent ?? '', height: node.scrollHeight })));
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Sheet = Schema.Struct({ id: Schema.String, title: Schema.String, level: Schema.Int });
 
-const Sheets = Collection.of(Sheet, { key: 'id', title: 'title' });
-
-const SheetList = Html.component({ name: 'SheetList', props: Schema.Struct({ items: Schema.Array(Sheet) }), model: Schema.Null, message: Schema.Never, reads: Localized.reads }).make({ init: () => null, update: ($) => $.model, view: (h) => Sheets(h, { label: 'Drawing sheets', items: h.props.items }) });
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const makeSheets = (count: number) => Array.makeBy(count, (index) => Sheet.make({ id: `sheet-${index}`, title: `Sheet A-${100 + index}`, level: (index % 40) + 1 }));
 
+const Sheets = Collection.of(Sheet, { key: 'id', title: 'title' });
+const SheetList = Html.component({ name: 'SheetList', props: Schema.Struct({ items: Schema.Array(Sheet) }), model: Schema.Null, message: Schema.Never, reads: Localized.reads }).make({ init: () => null, update: ($) => $.model, view: (h) => Sheets(h, { label: 'Drawing sheets', items: h.props.items }) });
+
 const container = attachElement('div').pipe(Effect.tap((node) => Effect.sync(() => node.style.setProperty('inline-size', '480px'))));
+
+const readRows = (node: HTMLElement) => Effect.promise(() => Promise.resolve()).pipe(Effect.map(() => ({ rows: node.querySelectorAll('[role="listitem"]').length, first: node.querySelector('[role="listitem"]')?.textContent ?? '', height: node.scrollHeight })));
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

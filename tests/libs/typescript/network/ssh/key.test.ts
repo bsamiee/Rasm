@@ -7,20 +7,19 @@ import { Array, DateTime, Duration, Effect, FileSystem, Option, Path, Record, Re
 import { SecureRandom } from 'effect/crypto';
 import { ChildProcess } from 'effect/process';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const forced = { 'force-command': '/usr/bin/true' };
+const hardware = 'sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIO3t68o5H+1oR9p4H8dX7Y7b3F3A8s0y2S0t4m8Y8P8pAAAABHNzaDo=';
+const issuedAt = DateTime.makeUnsafe('2026-01-02T03:04:05Z');
+
+const pairs = Effect.all({ authority: SshKey.generate('ed25519'), other: SshKey.generate('ed25519'), subject: SshKey.generate('ed25519') }, { concurrency: 'unbounded' });
 
 const writeLine = Effect.fnUntraced(function* (line: SshKey | SshCertificate) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const file = path.join(yield* fs.makeTempDirectoryScoped(), 'key.pub');
     return yield* Effect.as(fs.writeFileString(file, `${line.toString()}\n`), file);
 });
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const issuedAt = DateTime.makeUnsafe('2026-01-02T03:04:05Z');
-const pairs = Effect.all({ authority: SshKey.generate('ed25519'), other: SshKey.generate('ed25519'), subject: SshKey.generate('ed25519') }, { concurrency: 'unbounded' });
-const hardware = 'sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIO3t68o5H+1oR9p4H8dX7Y7b3F3A8s0y2S0t4m8Y8P8pAAAABHNzaDo=';
-const forced = { 'force-command': '/usr/bin/true' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

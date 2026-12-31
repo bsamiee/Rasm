@@ -2,7 +2,7 @@ import { Array, Formatter, Match, Option, Record } from 'effect';
 import { Markdown } from 'effect/ui/html';
 import { type Attrs, type Mark, type Node, Schema } from 'prosemirror-model';
 
-// --- [SCHEMA] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readLink = (element: HTMLElement) => {
     const url = element.getAttribute('href') ?? '';
@@ -47,7 +47,7 @@ const schema = new Schema({
 
 const { nodes, marks } = schema;
 
-// --- [MARKDOWN_TO_NODES] ---------------------------------------------------------------
+// --- [MARKDOWN_TO_NODES]
 
 const createText = (value: string, activeMarks: readonly Mark[]) => (value === '' ? [] : [schema.text(value, activeMarks)]);
 
@@ -84,7 +84,7 @@ const createBlockNode = (block: Markdown.BlockEncoded): Node =>
         Island: (island) => nodes.UnsupportedBlock.create({ block: island, label: island.name }),
     });
 
-// --- [NODES_TO_MARKDOWN] ---------------------------------------------------------------
+// --- [NODES_TO_MARKDOWN]
 
 const wrappingMarks = [marks.Link, marks.InlineIsland, marks.Strong, marks.Emphasis, marks.Strikethrough];
 
@@ -105,7 +105,6 @@ const readInlines = (leaves: readonly Node[], [markType, ...innerMarkTypes] = wr
           }).flat();
 
 const readContent = ({ children }: Node) => ({ content: readInlines(children) });
-
 const readBlocks = ({ children }: Node) => ({ blocks: children.map(readBlock) });
 
 const childFields = { Paragraph: readContent, Heading: readContent, Blockquote: readBlocks, ListItem: readBlocks, List: ({ children }: Node) => ({ items: children.map(readBlock) }), CodeBlock: ({ textContent }: Node) => ({ value: textContent }), ThematicBreak: () => ({}) } satisfies {

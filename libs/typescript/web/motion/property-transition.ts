@@ -10,7 +10,6 @@ import { MotionValue } from '#/value';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Target = Schema.Struct({ to: Schema.Finite, transition: Schema.optionalKey(Transition), period: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) });
-
 const Args = Schema.Struct({ properties: Schema.Record(Schema.TemplateLiteral(['--', Schema.String]), Target), transition: Schema.optionalKey(Transition) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

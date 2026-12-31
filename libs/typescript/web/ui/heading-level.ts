@@ -5,9 +5,11 @@ import { Html } from 'effect/ui/html';
 
 const tags = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const incrementLevel = (level = 1) => Number.min(level + 1, tags.length);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const HeadingLevel = Html.component({ name: 'HeadingLevel', model: Schema.Null, message: Schema.Never, reads: { parentLevel: { provider: 'self', optional: true } }, shares: { value: ({ reads }): number => incrementLevel(reads.parentLevel), schema: Schema.Int } }).make({
     init: () => null,

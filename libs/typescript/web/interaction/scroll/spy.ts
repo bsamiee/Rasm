@@ -3,18 +3,19 @@ import { Mount } from 'effect/ui';
 import { Box } from '#/box';
 import { scrollContainers } from '#/scroll/containers';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Args = Schema.Struct({ item: Schema.String, ids: Schema.String.pipe(Schema.Array, Schema.optional), axis: Schema.optional(Box.Axis), requestedSection: Schema.optional(Schema.String) });
-
-const Event = Schema.Struct({ id: Schema.Option(Schema.String), scrolled: Schema.Boolean });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const sides = {
     block: { margin: 'scrollMarginBlockStart', extent: 'clientHeight', content: 'scrollHeight', offset: 'scrollTop', start: 'top', end: 'bottom', free: 'y' },
     inline: { margin: 'scrollMarginInlineStart', extent: 'clientWidth', content: 'scrollWidth', offset: 'scrollLeft', start: 'left', end: 'right', free: 'x' },
 } as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Args = Schema.Struct({ item: Schema.String, ids: Schema.String.pipe(Schema.Array, Schema.optional), axis: Schema.optional(Box.Axis), requestedSection: Schema.optional(Schema.String) });
+const Event = Schema.Struct({ id: Schema.Option(Schema.String), scrolled: Schema.Boolean });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const findCurrentId = (node: HTMLElement, { item, ids, axis = 'block', requestedSection }: typeof Args.Type): Option.Option<string> => {
     const allowedIds = ids && new Set(ids);

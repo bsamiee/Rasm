@@ -13,22 +13,12 @@ import type { Span } from '#/text/span';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CJK = new Set([Script.Han, Script.Hiragana, Script.Katakana, Script.Bopomofo, Script.Hangul].map((script) => script.shortName()));
-const SKIPS = { auto: ({ text, span }: ShapedText) => ScriptRun.of(text, span).some(({ code }) => !CJK.has(code)), all: Function.constTrue, none: Function.constFalse };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Row = Record.ReadonlyRecord<'anchor' | 'stroke' | 'weight', number>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const weighted = (field: 'anchor' | 'stroke') => (rows: readonly Row[]) => Math.sumPrecise(rows.map((row) => row[field] * row.weight)) / Math.sumPrecise(rows.map(Struct.get('weight')));
-const RULES = {
-    'from-font': { away: -1, centering: -1, stroke: 'underline', edge: ({ underline }) => underline.position + underline.thickness / 2, pool: weighted('anchor') },
-    alphabetic: { away: -1, centering: -1, stroke: 'underline', edge: () => 0, pool: weighted('anchor') },
-    under: { away: -1, centering: -1, stroke: 'underline', edge: ({ horizontal }) => horizontal.descender, pool: (rows) => Number.ReducerMin.combineAll(rows.map(Struct.get('anchor'))) },
-    Overline: { away: 1, centering: 1, stroke: 'underline', edge: ({ horizontal }) => horizontal.ascender, pool: (rows) => Number.ReducerMax.combineAll(rows.map(Struct.get('anchor'))) },
-    LineThrough: { away: 1, centering: 0, stroke: 'strikeout', edge: ({ strikeout }) => strikeout.position, pool: weighted('anchor') },
-} as const satisfies Record<string, { readonly away: number; readonly centering: number; readonly stroke: 'underline' | 'strikeout'; readonly edge: (metrics: FontMetrics) => number; readonly pool: (rows: readonly Row[]) => number }>;
 
 const decoration = (
     line: Line,
@@ -69,6 +59,18 @@ const decoration = (
         return [...segments, { start: last, end: band.maxX }].flatMap(({ start, end }) => (end > start ? [{ start, end, position, thickness: width }] : []));
     });
 };
+
+const SKIPS = { auto: ({ text, span }: ShapedText) => ScriptRun.of(text, span).some(({ code }) => !CJK.has(code)), all: Function.constTrue, none: Function.constFalse };
+
+const weighted = (field: 'anchor' | 'stroke') => (rows: readonly Row[]) => Math.sumPrecise(rows.map((row) => row[field] * row.weight)) / Math.sumPrecise(rows.map(Struct.get('weight')));
+
+const RULES = {
+    'from-font': { away: -1, centering: -1, stroke: 'underline', edge: ({ underline }) => underline.position + underline.thickness / 2, pool: weighted('anchor') },
+    alphabetic: { away: -1, centering: -1, stroke: 'underline', edge: () => 0, pool: weighted('anchor') },
+    under: { away: -1, centering: -1, stroke: 'underline', edge: ({ horizontal }) => horizontal.descender, pool: (rows) => Number.ReducerMin.combineAll(rows.map(Struct.get('anchor'))) },
+    Overline: { away: 1, centering: 1, stroke: 'underline', edge: ({ horizontal }) => horizontal.ascender, pool: (rows) => Number.ReducerMax.combineAll(rows.map(Struct.get('anchor'))) },
+    LineThrough: { away: 1, centering: 0, stroke: 'strikeout', edge: ({ strikeout }) => strikeout.position, pool: weighted('anchor') },
+} as const satisfies Record<string, { readonly away: number; readonly centering: number; readonly stroke: 'underline' | 'strikeout'; readonly edge: (metrics: FontMetrics) => number; readonly pool: (rows: readonly Row[]) => number }>;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

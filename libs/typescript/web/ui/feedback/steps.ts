@@ -11,8 +11,6 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const texts = translate('en', { pending: 'Not started', running: 'Running', done: 'Done', failed: 'Failed' }, { ar: { pending: 'لم يبدأ', running: 'قيد التنفيذ', done: 'تم', failed: 'فشل' }, fa: { pending: 'شروع نشده', running: 'در حال اجرا', done: 'انجام شد', failed: 'ناموفق' } });
-
 const tones = { pending: undefined, running: 'accent', done: 'success', failed: 'danger' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -39,6 +37,10 @@ interface Position extends Part<'Steps'> {
     readonly count: number;
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate('en', { pending: 'Not started', running: 'Running', done: 'Done', failed: 'Failed' }, { ar: { pending: 'لم يبدأ', running: 'قيد التنفيذ', done: 'تم', failed: 'فشل' }, fa: { pending: 'شروع نشده', running: 'در حال اجرا', done: 'انجام شد', failed: 'ناموفق' } });
+
 const ElapsedTime = Html.component({ name: 'StepsElapsed', props: Schema.Struct({ start: Schema.Finite, end: Schema.optionalKey(Schema.Finite) }), model: Schema.Struct({ now: Schema.NullOr(Schema.Finite) }), message: UiSchema.TaggedEnum({ Ticked: { now: Schema.Finite } }), reads: Localized.reads }).make({
     init: () => ({ now: null }),
     update: { Ticked: ($, { now }) => $.set({ now }) },
@@ -59,8 +61,6 @@ const ElapsedTime = Html.component({ name: 'StepsElapsed', props: Schema.Struct(
         return Part(h.time.attrs({ class: 'part-Steps-time', datetime: displayedDuration === undefined ? undefined : `PT${Duration.toSeconds(displayedDuration)}S` }), 'description').children(displayedDuration === undefined ? '' : format.duration(displayedDuration, { style: 'short' }));
     },
 });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const renderSteps = <Msg, R>(h: Localized<Msg>, key: string, steps: readonly Step<Msg, R>[], onSelect: Run<Msg, R>['onSelect']): View.Children<Msg, R> => {
     const text = texts(h.reads.locale);

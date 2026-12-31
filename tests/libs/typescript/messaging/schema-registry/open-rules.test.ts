@@ -16,17 +16,93 @@ import { protoFile } from '#/proto-file';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Newer = Schema.Struct({ sku: Schema.String, count: Schema.Int, number: Schema.String, warehouse: Schema.String });
+const Older = Schema.Struct({ sku: Schema.String, count: Schema.Int, card: Schema.String });
 const Order = Schema.Struct({ id: Schema.String, card: Schema.String.annotate({ 'confluent:tags': ['PII'] }) });
+const Parcel = Schema.Struct({ card: Schema.String, seal: Schema.Uint8Array, marks: Schema.Array(Schema.Uint8Array), lines: Schema.Array(Schema.Struct({ card: Schema.String })) });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [RULES]
+
+const conditionRule: Rule = { name: 'kept', kind: 'CONDITION', mode: RuleMode.WRITE, type: 'CUSTOM', onFailure: 'DLQ' };
+const ruleSet = { domainRules: [{ name: 'card', kind: 'TRANSFORM', mode: RuleMode.WRITEREAD, type: 'ENCRYPT', tags: ['PII'], params: { 'encrypt.kek.name': 'orders', 'encrypt.kms.type': 'local-kms', 'encrypt.kms.key.id': 'orders-key', 'encrypt.dek.expiry.days': '1' }, onFailure: 'ERROR,ERROR' }] };
+const vault = SchemaRegistry.layerMemory({ rules: { encryption: [EncryptionExecutor, FieldEncryptionExecutor], kms: [LocalKmsDriver], config: { secret: Redacted.make('kept in the vault') } } });
 
 const passThrough = (type: string): RuleExecutor => ({ configure: () => undefined, type: () => type, transform: (_context, message) => Promise.resolve(message), close: () => undefined });
+const vaultRule = (ruleFields: Partial<Rule>): Rule => ({ name: 'sealed', kind: 'CONDITION', mode: RuleMode.WRITEREAD, type: 'VAULT', ...ruleFields });
 
-const outcome = (run: Effect.Effect<unknown, SchemaRegistryError | Schema.SchemaError>) =>
-    run.pipe(
-        Effect.as('passes'),
-        Effect.catchTag('SchemaRegistryError', ({ reason, subject }) => Effect.succeed(`${reason._tag} ${subject}`)),
-    );
+// --- [FORMATS]
+
+const encryptedFormat = new JsonSchemaFormat(Order, { ruleSet });
+
+const text = { label: FieldDescriptorProto_Label.OPTIONAL, type: FieldDescriptorProto_Type.STRING };
+
+const stockOf = (...names: readonly string[]) =>
+    protoFile({
+        name: 'stock.proto',
+        messageType: [
+            { name: 'Stock', field: [...names.map((name, index) => ({ ...text, name, jsonName: name, number: index + 1 })), { name: 'lines', jsonName: 'lines', number: 9, label: FieldDescriptorProto_Label.REPEATED, type: FieldDescriptorProto_Type.MESSAGE, typeName: '.audit.Line' }] },
+            { name: 'Line', field: [{ ...text, name: 'card', jsonName: 'card', number: 1 }] },
+        ],
+    }).message('Stock');
+
+const oldStock = stockOf('sku', 'card');
+const newStock = stockOf('sku', 'number', 'warehouse');
+const tags = { 'audit.Stock.card': ['PII'], 'audit.Stock.number': ['PII'], 'audit.Line.card': ['PII'] };
+
+const taggedField = (...aliases: readonly string[]) => ({ type: 'string', 'confluent:tags': ['PII'], aliases });
+
+const olderFormat = new AvroSchemaFormat(Older, {
+    ruleSet,
+    definition: {
+        type: 'record',
+        name: 'Stock',
+        namespace: 'audit.first',
+        fields: [
+            { name: 'sku', type: 'string' },
+            { name: 'count', type: 'int' },
+            { name: 'card', ...taggedField() },
+        ],
+    },
+});
+
+const newerFormat = new AvroSchemaFormat(Newer, {
+    definition: {
+        type: 'record',
+        name: 'Stock',
+        namespace: 'audit.second',
+        fields: [
+            { name: 'number', ...taggedField('card') },
+            { name: 'count', type: 'long' },
+            { name: 'sku', type: 'string' },
+            { name: 'warehouse', type: 'string', default: 'central' },
+        ],
+    },
+});
+
+const parcel = {
+    type: 'record' as const,
+    name: 'Parcel',
+    fields: [
+        { name: 'card', ...taggedField() },
+        { name: 'seal', type: 'bytes' as const },
+        { name: 'marks', type: { type: 'array' as const, items: { type: 'fixed' as const, name: 'Mark', size: 2 } } },
+        { name: 'lines', type: { type: 'array' as const, items: { type: 'record' as const, name: 'Line', fields: [{ name: 'card', ...taggedField() }] } } },
+    ],
+};
+
+// --- [CASES]
+
+const evolutionCase = <A, B>(name: string, writer: SchemaFormat<A>, message: A, reader: SchemaFormat<B>, expected: B) => ({
+    name,
+    expected,
+    decoding: Effect.gen(function* () {
+        const { codec } = yield* SchemaRegistry;
+        const { payload } = yield* Effect.flatMap(codec(writer, { autoRegisterSchemas: true }), ({ encode }) => encode('orders', message));
+        return yield* Effect.flatMap(codec(reader), ({ decode }) => decode('orders', payload));
+    }),
+});
 
 const freeze = <A>(value: A): A => {
     const parts = Predicate.isObjectOrArray(value) && !ArrayBuffer.isView(value) ? Object.values(value) : undefined;
@@ -49,79 +125,15 @@ const forwardCase = <A extends B, B>(name: string, registeredFormat: SchemaForma
     }),
 });
 
-const evolutionCase = <A, B>(name: string, writer: SchemaFormat<A>, message: A, reader: SchemaFormat<B>, expected: B) => ({
-    name,
-    expected,
-    decoding: Effect.gen(function* () {
-        const { codec } = yield* SchemaRegistry;
-        const { payload } = yield* Effect.flatMap(codec(writer, { autoRegisterSchemas: true }), ({ encode }) => encode('orders', message));
-        return yield* Effect.flatMap(codec(reader), ({ decode }) => decode('orders', payload));
-    }),
-});
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const ruleSet = { domainRules: [{ name: 'card', kind: 'TRANSFORM', mode: RuleMode.WRITEREAD, type: 'ENCRYPT', tags: ['PII'], params: { 'encrypt.kek.name': 'orders', 'encrypt.kms.type': 'local-kms', 'encrypt.kms.key.id': 'orders-key', 'encrypt.dek.expiry.days': '1' }, onFailure: 'ERROR,ERROR' }] };
-const encryptedFormat = new JsonSchemaFormat(Order, { ruleSet });
-const vaultRule = (ruleFields: Partial<Rule>): Rule => ({ name: 'sealed', kind: 'CONDITION', mode: RuleMode.WRITEREAD, type: 'VAULT', ...ruleFields });
-const conditionRule: Rule = { name: 'kept', kind: 'CONDITION', mode: RuleMode.WRITE, type: 'CUSTOM', onFailure: 'DLQ' };
-const vault = SchemaRegistry.layerMemory({ rules: { encryption: [EncryptionExecutor, FieldEncryptionExecutor], kms: [LocalKmsDriver], config: { secret: Redacted.make('kept in the vault') } } });
-
-const text = { label: FieldDescriptorProto_Label.OPTIONAL, type: FieldDescriptorProto_Type.STRING };
-const stockOf = (...names: readonly string[]) =>
-    protoFile({
-        name: 'stock.proto',
-        messageType: [
-            { name: 'Stock', field: [...names.map((name, index) => ({ ...text, name, jsonName: name, number: index + 1 })), { name: 'lines', jsonName: 'lines', number: 9, label: FieldDescriptorProto_Label.REPEATED, type: FieldDescriptorProto_Type.MESSAGE, typeName: '.audit.Line' }] },
-            { name: 'Line', field: [{ ...text, name: 'card', jsonName: 'card', number: 1 }] },
-        ],
-    }).message('Stock');
-const oldStock = stockOf('sku', 'card');
-const newStock = stockOf('sku', 'number', 'warehouse');
-const tags = { 'audit.Stock.card': ['PII'], 'audit.Stock.number': ['PII'], 'audit.Line.card': ['PII'] };
-const taggedField = (...aliases: readonly string[]) => ({ type: 'string', 'confluent:tags': ['PII'], aliases });
-const Older = Schema.Struct({ sku: Schema.String, count: Schema.Int, card: Schema.String });
-const Newer = Schema.Struct({ sku: Schema.String, count: Schema.Int, number: Schema.String, warehouse: Schema.String });
-const olderFormat = new AvroSchemaFormat(Older, {
-    ruleSet,
-    definition: {
-        type: 'record',
-        name: 'Stock',
-        namespace: 'audit.first',
-        fields: [
-            { name: 'sku', type: 'string' },
-            { name: 'count', type: 'int' },
-            { name: 'card', ...taggedField() },
-        ],
-    },
-});
-const newerFormat = new AvroSchemaFormat(Newer, {
-    definition: {
-        type: 'record',
-        name: 'Stock',
-        namespace: 'audit.second',
-        fields: [
-            { name: 'number', ...taggedField('card') },
-            { name: 'count', type: 'long' },
-            { name: 'sku', type: 'string' },
-            { name: 'warehouse', type: 'string', default: 'central' },
-        ],
-    },
-});
-
-const Parcel = Schema.Struct({ card: Schema.String, seal: Schema.Uint8Array, marks: Schema.Array(Schema.Uint8Array), lines: Schema.Array(Schema.Struct({ card: Schema.String })) });
-const parcel = {
-    type: 'record' as const,
-    name: 'Parcel',
-    fields: [
-        { name: 'card', ...taggedField() },
-        { name: 'seal', type: 'bytes' as const },
-        { name: 'marks', type: { type: 'array' as const, items: { type: 'fixed' as const, name: 'Mark', size: 2 } } },
-        { name: 'lines', type: { type: 'array' as const, items: { type: 'record' as const, name: 'Line', fields: [{ name: 'card', ...taggedField() }] } } },
-    ],
-};
+const outcome = (run: Effect.Effect<unknown, SchemaRegistryError | Schema.SchemaError>) =>
+    run.pipe(
+        Effect.as('passes'),
+        Effect.catchTag('SchemaRegistryError', ({ reason, subject }) => Effect.succeed(`${reason._tag} ${subject}`)),
+    );
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [ENCRYPTION]
 
 it.effect(
     'encrypts a tagged field under a key of the vault, renewing it once the Effect clock passes its expiry',
@@ -139,6 +151,48 @@ it.effect(
         assert.strictEqual(yield* keyVersion, '0000000002');
     }, Effect.provide(vault)),
 );
+
+it.effect.each([
+    forwardCase('Avro', new AvroSchemaFormat(Parcel, { ruleSet, definition: parcel }), new AvroSchemaFormat(Schema.Unknown, { definition: parcel }), { card: '4111', seal: Uint8Array.of(1, 2), marks: [Uint8Array.of(3, 4)], lines: [{ card: '42' }] }),
+    forwardCase('JSON', encryptedFormat, new JsonSchemaFormat(Schema.Json), { id: 'a-1', card: '4111' }),
+    forwardCase('Protobuf', new ProtobufSchemaFormat(oldStock, { ruleSet, metadata: { tags } }), new ProtobufSchemaFormat(oldStock), fromJson(oldStock, { sku: 'w-9', card: '4111', lines: [{ card: '42' }] })),
+])(
+    'encrypts a frozen $name message, and the one it received, without writing into either',
+    Effect.fnUntraced(function* ({ forward, value }) {
+        assert.deepStrictEqual(yield* forward, value);
+    }, Effect.provide(vault)),
+);
+
+it.effect.each([
+    evolutionCase('Avro message of an older schema', olderFormat, { sku: 'w-9', count: 3, card: '4111' }, newerFormat, { sku: 'w-9', count: 3, number: '4111', warehouse: 'central' }),
+    evolutionCase('Protobuf message of an older schema', new ProtobufSchemaFormat(oldStock, { ruleSet, metadata: { tags } }), fromJson(oldStock, { sku: 'w-9', card: '4111' }), new ProtobufSchemaFormat(newStock), fromJson(newStock, { sku: 'w-9', number: '4111' })),
+    evolutionCase(
+        'Protobuf message of a newer schema',
+        new ProtobufSchemaFormat(newStock, { ruleSet, metadata: { tags } }),
+        fromJson(newStock, { sku: 'w-9', number: '4111', warehouse: 'south' }),
+        new ProtobufSchemaFormat(oldStock),
+        fromBinary(oldStock, toBinary(newStock, fromJson(newStock, { sku: 'w-9', number: '4111', warehouse: 'south' }))),
+    ),
+])(
+    'reads an encrypted $name in the fields the consumer states',
+    Effect.fnUntraced(function* ({ decoding, expected }) {
+        assert.deepStrictEqual(yield* decoding, expected);
+    }, Effect.provide(vault)),
+);
+
+it.effect(
+    'decrypts by the rules a message was written under, once the latest schema states none',
+    Effect.fnUntraced(function* () {
+        const { register, codec } = yield* SchemaRegistry;
+        const order = { id: 'a-1', card: '4111' };
+        const { payload } = yield* Effect.flatMap(codec(encryptedFormat, { autoRegisterSchemas: true }), ({ encode }) => encode('orders', order));
+        yield* register('orders-value', new JsonSchemaFormat(Order));
+        const { decode } = yield* codec(encryptedFormat, { useLatestVersion: true });
+        assert.deepStrictEqual(yield* decode('orders', payload), order);
+    }, Effect.provide(vault)),
+);
+
+// --- [EXECUTION]
 
 it.effect(
     'refuses a message its condition rejects, before anything is sent',
@@ -194,46 +248,6 @@ it.effect(
 );
 
 it.effect.each([
-    forwardCase('Avro', new AvroSchemaFormat(Parcel, { ruleSet, definition: parcel }), new AvroSchemaFormat(Schema.Unknown, { definition: parcel }), { card: '4111', seal: Uint8Array.of(1, 2), marks: [Uint8Array.of(3, 4)], lines: [{ card: '42' }] }),
-    forwardCase('JSON', encryptedFormat, new JsonSchemaFormat(Schema.Json), { id: 'a-1', card: '4111' }),
-    forwardCase('Protobuf', new ProtobufSchemaFormat(oldStock, { ruleSet, metadata: { tags } }), new ProtobufSchemaFormat(oldStock), fromJson(oldStock, { sku: 'w-9', card: '4111', lines: [{ card: '42' }] })),
-])(
-    'encrypts a frozen $name message, and the one it received, without writing into either',
-    Effect.fnUntraced(function* ({ forward, value }) {
-        assert.deepStrictEqual(yield* forward, value);
-    }, Effect.provide(vault)),
-);
-
-it.effect.each([
-    evolutionCase('Avro message of an older schema', olderFormat, { sku: 'w-9', count: 3, card: '4111' }, newerFormat, { sku: 'w-9', count: 3, number: '4111', warehouse: 'central' }),
-    evolutionCase('Protobuf message of an older schema', new ProtobufSchemaFormat(oldStock, { ruleSet, metadata: { tags } }), fromJson(oldStock, { sku: 'w-9', card: '4111' }), new ProtobufSchemaFormat(newStock), fromJson(newStock, { sku: 'w-9', number: '4111' })),
-    evolutionCase(
-        'Protobuf message of a newer schema',
-        new ProtobufSchemaFormat(newStock, { ruleSet, metadata: { tags } }),
-        fromJson(newStock, { sku: 'w-9', number: '4111', warehouse: 'south' }),
-        new ProtobufSchemaFormat(oldStock),
-        fromBinary(oldStock, toBinary(newStock, fromJson(newStock, { sku: 'w-9', number: '4111', warehouse: 'south' }))),
-    ),
-])(
-    'reads an encrypted $name in the fields the consumer states',
-    Effect.fnUntraced(function* ({ decoding, expected }) {
-        assert.deepStrictEqual(yield* decoding, expected);
-    }, Effect.provide(vault)),
-);
-
-it.effect(
-    'decrypts by the rules a message was written under, once the latest schema states none',
-    Effect.fnUntraced(function* () {
-        const { register, codec } = yield* SchemaRegistry;
-        const order = { id: 'a-1', card: '4111' };
-        const { payload } = yield* Effect.flatMap(codec(encryptedFormat, { autoRegisterSchemas: true }), ({ encode }) => encode('orders', order));
-        yield* register('orders-value', new JsonSchemaFormat(Order));
-        const { decode } = yield* codec(encryptedFormat, { useLatestVersion: true });
-        assert.deepStrictEqual(yield* decode('orders', payload), order);
-    }, Effect.provide(vault)),
-);
-
-it.effect.each([
     { label: 'that runs on writing', ruleSet: { domainRules: [vaultRule({ mode: RuleMode.WRITE })] }, outcomes: ['Configuration VAULT', 'passes'] },
     { label: 'that runs on reading', ruleSet: { domainRules: [vaultRule({ mode: RuleMode.READ })] }, outcomes: ['passes', 'Configuration VAULT'] },
     { label: 'over the encoded bytes', ruleSet: { encodingRules: [vaultRule({})] }, outcomes: ['Configuration VAULT', 'Configuration VAULT'] },
@@ -256,6 +270,8 @@ it.effect.each([
         assert.deepStrictEqual(yield* Effect.all([outcome(encode('orders', order)), outcome(decode('orders', payload))]), outcomes);
     }),
 );
+
+// --- [LIFECYCLE]
 
 it.effect(
     'configures executors with the settings of the registry under those of each codec',

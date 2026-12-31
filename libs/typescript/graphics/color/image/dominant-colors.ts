@@ -15,7 +15,16 @@ type Point = { readonly weight: number; readonly lab: number[] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const BY_WEIGHT = Order.mapInput(Number.Order, ({ weight }: { readonly weight: number }) => weight);
+const dominantColors = (bitmap: Bitmap, { count = 5 }: { readonly count?: number | undefined } = {}): Result.Result<Array.NonEmptyReadonlyArray<{ readonly color: Color; readonly share: number }>, ColorError> =>
+    Array.match(histogram(bitmap), {
+        onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: 0 }, 'pixels')),
+        onNonEmpty: (points) => {
+            const total = points.reduce((sum, { weight }) => sum + weight, 0);
+            const toShare = ({ weight, lab: [l = 0, a = 0, b = 0] }: Point) => ({ color: Color.of(spaces.OKLab, [l, a, b]), share: weight / total });
+            const [heaviest, ...others] = Array.sort(cluster(points, chooseSeeds(points, count)), Order.flip(BY_WEIGHT));
+            return Result.succeed([toShare(heaviest), ...others.filter(({ weight }) => weight > 0).map(toShare)] as const);
+        },
+    });
 
 const histogram = (bitmap: Bitmap): readonly Point[] => {
     const isEncoded = [bitmap.space, bitmap.space.base].every((space) => space instanceof RGBColorSpace);
@@ -76,16 +85,7 @@ const cluster = (points: readonly Point[], centroids: Array.NonEmptyReadonlyArra
     return inertia < previousInertia ? cluster(points, Array.map(clusters, Struct.get('lab')), inertia) : clusters;
 };
 
-const dominantColors = (bitmap: Bitmap, { count = 5 }: { readonly count?: number | undefined } = {}): Result.Result<Array.NonEmptyReadonlyArray<{ readonly color: Color; readonly share: number }>, ColorError> =>
-    Array.match(histogram(bitmap), {
-        onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: 0 }, 'pixels')),
-        onNonEmpty: (points) => {
-            const total = points.reduce((sum, { weight }) => sum + weight, 0);
-            const toShare = ({ weight, lab: [l = 0, a = 0, b = 0] }: Point) => ({ color: Color.of(spaces.OKLab, [l, a, b]), share: weight / total });
-            const [heaviest, ...others] = Array.sort(cluster(points, chooseSeeds(points, count)), Order.flip(BY_WEIGHT));
-            return Result.succeed([toShare(heaviest), ...others.filter(({ weight }) => weight > 0).map(toShare)] as const);
-        },
-    });
+const BY_WEIGHT = Order.mapInput(Number.Order, ({ weight }: { readonly weight: number }) => weight);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

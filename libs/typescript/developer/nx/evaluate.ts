@@ -8,6 +8,13 @@ import { parentPort, Worker } from 'node:worker_threads';
 import { Array, Cause, Duration, Effect, Formatter, Function, Option, Pool, Predicate, RcRef, Record, Schema, Scope, Semaphore, Struct } from 'effect';
 import { isContainedRelativePath, normalizePath } from 'nx/src/utils/path';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const workers = RcRef.make({ acquire: Effect.promise(() => import('#/workspace')).pipe(Effect.flatMap(({ NxWorkspace }) => Pool.makeWithTTL({ acquire: Effect.acquireDisposable(Effect.sync(() => new Worker(new URL(import.meta.url)))), min: 0, max: NxWorkspace.parallel(), timeToLive: Duration.infinity }))) }).pipe(
+    Scope.provide(Scope.makeUnsafe()),
+    Effect.runSync,
+);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const EvaluateError = Schema.Struct({ message: Schema.String, stack: Schema.optionalKey(Schema.String) });
@@ -18,12 +25,8 @@ const WorkerReply = Schema.Union([Schema.Struct({ ok: Schema.Literal(true), valu
 
 const decodeRequest = Schema.decodeUnknownSync(WorkerRequest);
 const decodeReply = Schema.decodeUnknownOption(WorkerReply);
-const toEvaluateError = (cause: unknown): typeof EvaluateError.Type => (Error.isError(cause) ? { message: cause.message, ...(cause.stack !== undefined && { stack: cause.stack }) } : { message: Formatter.format(cause) });
 
-const workers = RcRef.make({ acquire: Effect.promise(() => import('#/workspace')).pipe(Effect.flatMap(({ NxWorkspace }) => Pool.makeWithTTL({ acquire: Effect.acquireDisposable(Effect.sync(() => new Worker(new URL(import.meta.url)))), min: 0, max: NxWorkspace.parallel(), timeToLive: Duration.infinity }))) }).pipe(
-    Scope.provide(Scope.makeUnsafe()),
-    Effect.runSync,
-);
+const toEvaluateError = (cause: unknown): typeof EvaluateError.Type => (Error.isError(cause) ? { message: cause.message, ...(cause.stack !== undefined && { stack: cause.stack }) } : { message: Formatter.format(cause) });
 
 const nextEvent = (worker: Worker, subject: string, event: 'message' | 'exit') => Effect.tryPromise({ try: (signal): Promise<readonly unknown[]> => once(worker, event, { signal }), catch: (cause) => new Cause.UnknownError(cause, subject) });
 
@@ -88,6 +91,7 @@ Option.fromNullishOr(import.meta.main ? parentPort : null).pipe(
                     );
                 },
             });
+
             const run = Effect.fnUntraced(function* ({ module, env, source, task }: typeof WorkerRequest.Type) {
                 type Reply = Record.ReadonlyRecord<string, unknown>;
                 const loadedModule = yield* Effect.tryPromise({ try: (): Promise<Reply> => import(module), catch: toEvaluateError });
@@ -112,6 +116,7 @@ Option.fromNullishOr(import.meta.main ? parentPort : null).pipe(
                 const reportedFiles = Predicate.hasProperty(answered, 'loaded') && Array.isArray(answered.loaded) ? answered.loaded.filter(Predicate.isString) : [];
                 return { value: Struct.omit(answered, ['loaded']), loaded: Array.dedupe([...reportedFiles, ...evaluation.loaded]) };
             });
+
             port.on('message', (raw: unknown) => {
                 Effect.try({ try: () => decodeRequest(raw), catch: toEvaluateError }).pipe(
                     Effect.flatMap(run),

@@ -10,7 +10,6 @@ const drawn = (label: string, fill: string, width: number) => {
 };
 
 const before = drawn('Original', 'rgb(0 128 128)', 400);
-
 const after = drawn('Edited', 'rgb(255 160 0)', 300);
 
 const props = { label: 'Facade before and after', before, after, sizes: '400px', priority: 'visible' } as const;

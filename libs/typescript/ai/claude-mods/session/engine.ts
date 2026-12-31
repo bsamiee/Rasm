@@ -4,6 +4,10 @@ import { ModError } from '#/errors';
 import type { makeCalls } from '#/host/make-calls';
 import { SessionState } from '#/host/session-state';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const FLAG = Config.Boolean();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Specs<A> = Record.ReadonlyRecord<string, Omit<A, 'name'>>;
@@ -18,6 +22,7 @@ class Engine extends Context.Service<Engine>()('@rasm/claude-mods/session/engine
         const [tools, commands] = yield* Effect.all([registerAll(declared.tools, flow(calls.tool.register, Effect.map(Struct.get('tool')))), registerAll(declared.commands, flow(calls.command.register, Effect.map(Struct.get('command'))))], { concurrency: 'unbounded' });
         const agents = yield* registerAll(declared.agents, (spec) => Effect.map(calls.agent.register({ ...spec, ...(spec.tools !== undefined && { tools: spec.tools.map((tool) => tools[tool] ?? tool) }) }), Struct.get('agent')));
         const spawn = (args: AgentSpawnArgs) => calls.agent.spawn({ ...args, ...(args.subagentType !== undefined && { subagentType: agents[args.subagentType] ?? args.subagentType }) });
+
         const log = (text: string, options?: UiLogOptions) =>
             options === undefined
                 ? calls.session.surfaces().pipe(
@@ -25,6 +30,7 @@ class Engine extends Context.Service<Engine>()('@rasm/claude-mods/session/engine
                       Effect.flatMap((surfaces) => calls.ui.log(text, { to: Array.isReadonlyArrayEmpty(surfaces) ? 'debug' : 'transcript' })),
                   )
                 : calls.ui.log(text, options);
+
         return {
             ...calls,
             plugin: { ...calls.plugin, tools, commands, agents },
@@ -76,8 +82,7 @@ class Engine extends Context.Service<Engine>()('@rasm/claude-mods/session/engine
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeLaunched = Schema.decodeUnknownEffect(Launched);
-const flag = Config.Boolean();
-const readFlag = (value: string | undefined) => Effect.option(flag.parse(ConfigProvider.fromUnknown(value)));
+const readFlag = (value: string | undefined) => Effect.option(FLAG.parse(ConfigProvider.fromUnknown(value)));
 
 const registerAll = <Spec extends object>(specs: Record.ReadonlyRecord<string, Spec>, register: (spec: NoInfer<Spec> & { readonly name: string }) => Effect.Effect<string, ModError>) =>
     Effect.all(

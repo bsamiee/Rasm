@@ -4,11 +4,14 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const seat = { x: 'var(--seat)', translateLimit: 1 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Props = Schema.Struct({ arrangement: Arrangement, to: Schema.optionalKey(Arrangement), kind: Schema.Literals(['line', 'loop']), count: Schema.Int, position: Schema.Finite });
-
 const Message = UiSchema.TaggedEnum({ Advanced: {} });
+const Props = Schema.Struct({ arrangement: Arrangement, to: Schema.optionalKey(Arrangement), kind: Schema.Literals(['line', 'loop']), count: Schema.Int, position: Schema.Finite });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -28,8 +31,6 @@ const Deck = Html.component({ name: 'Deck', props: Props, model: Schema.Struct({
             h.button.on('click', Message.Advanced()).children('Next'),
         ),
 });
-
-const seat = { x: 'var(--seat)', translateLimit: 1 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

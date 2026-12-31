@@ -6,9 +6,8 @@ import { SchemaFormCases } from '#/input/schema-form.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const field = (name: string) => HtmlLocator.role('textbox', { name });
-
 const button = (name: string) => HtmlLocator.role('button', { name });
+const field = (name: string) => HtmlLocator.role('textbox', { name });
 
 const open = Effect.fnUntraced(function* (commit: 'submit' | 'field', refusal?: { readonly path: readonly (string | number)[]; readonly message: string }) {
     const play = yield* HtmlPlay.fromCase({ ...SchemaFormCases.whole, props: { commit, refusal } });

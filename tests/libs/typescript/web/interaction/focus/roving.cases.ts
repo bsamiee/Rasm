@@ -6,17 +6,61 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Message = UiSchema.TaggedEnum({ Reported: { event: RovingFocus.Event }, Added: {}, Removed: {}, Regrouped: {}, Retried: {} });
 const Sheet = Schema.Struct({ id: Schema.String, heading: Schema.optional(Schema.String), line: Schema.optional(Schema.Int), controls: Schema.Literals(['Rename', 'Delete', 'Note', 'Drag', 'Retry']).pipe(Schema.Array, Schema.optional) });
 
-const Message = UiSchema.TaggedEnum({ Reported: { event: RovingFocus.Event }, Added: {}, Removed: {}, Regrouped: {}, Retried: {} });
+// --- [VALUES] --------------------------------------------------------------------------
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+const SYMBOLS = { Rename: '✎', Delete: '✕', Drag: '☰', Retry: '↻' } as const;
+const changes: Record.ReadonlyRecord<string, typeof Message.Type> = { Delete: Message.Removed(), Insert: Message.Regrouped() };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const describe = RovingFocus.Event.match({ Moved: ({ id, shift, keepSelection }) => `${shift ? '+' : ''}${id}${keepSelection ? '*' : ''}`, Picked: ({ id }) => `open ${id}`, Toggled: ({ id }) => `mark ${id}`, RequestedScroll: ({ id }) => `seek ${id}` });
 
-const changes: Record.ReadonlyRecord<string, typeof Message.Type> = { Delete: Message.Removed(), Insert: Message.Regrouped() };
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-const SYMBOLS = { Rename: '✎', Delete: '✕', Drag: '☰', Retry: '↻' } as const;
+const Register = Html.component({ name: 'Register', props: Schema.Struct({ groups: Schema.Array(Schema.Array(Schema.String)), lanes: Schema.Int, wrap: Schema.optional(Schema.Boolean) }), model: Schema.Struct({ first: Schema.Int, log: Schema.Array(Schema.String) }), message: Message }).make({
+    init: () => ({ first: 0, log: [] }),
+    update: ($, message) => {
+        const lines = $.props.groups.flatMap(Array.chunksOf($.props.lanes));
+        return Message.matchOrElse(
+            message,
+            { Reported: ({ event }) => $.set({ first: RovingFocus.Event.guards.RequestedScroll(event) ? Number.clamp(lines.findIndex((ids) => ids.includes(event.id)) - 2, { minimum: 0, maximum: Number.max(0, lines.length - 8) }) : $.model.first, log: [...$.model.log, describe(event)] }) },
+            () => $.model,
+        );
+    },
+    view: (h, { first, log }) => {
+        const { groups, lanes, wrap } = h.props;
+        return h.div.children(
+            h.div
+                .attrs({ role: 'listbox', 'aria-label': 'Register' })
+                .style({ blockSize: '128px', inlineSize: `${lanes * 100}px`, overflow: 'hidden' })
+                .onMount(RovingFocus({ order: { groups, lanes }, wrap }).pipe(Mount.map((event) => Message.Reported({ event }))))
+                .children(
+                    groups
+                        .flatMap(Array.chunksOf(lanes))
+                        .slice(first, first + 8)
+                        .map((ids) =>
+                            h.div
+                                .key(ids[0])
+                                .attr('role', 'presentation')
+                                .style({ display: 'flex' })
+                                .children(
+                                    ids.map((id) =>
+                                        h.div
+                                            .key(id)
+                                            .attrs({ role: 'option', 'aria-selected': 'false', [RovingFocus.item]: id })
+                                            .style({ blockSize: '32px', inlineSize: '100px' })
+                                            .children(id),
+                                    ),
+                                ),
+                        ),
+                ),
+            h.output.attr('aria-label', 'Reports').children(log.join(' ')),
+        );
+    },
+});
 
 const SheetGrid = Html.component({
     name: 'SheetGrid',
@@ -91,53 +135,9 @@ const ToolRow = Html.component({ name: 'ToolRow', props: Schema.Struct({ width: 
         ),
 });
 
-const sheets = ['Plan', 'Section', 'Elevation', 'Detail', 'Schedule', 'Site', 'Roof'].map((id) => ({ id }));
-
 const levels = [1, 1, 2, 2, 3, 3, 1, 3, 2, 1].flatMap((count, level) => Array.makeBy(count, (at) => ({ id: `${level}.${at + 1}`, ...(at === 0 && { heading: `Level ${level}` }) })));
-
 const ragged = [5, 2, 5, 1].flatMap((length, line) => Array.makeBy(length, (at) => ({ id: `${line + 1}${at + 1}`, line })));
-
-const Register = Html.component({ name: 'Register', props: Schema.Struct({ groups: Schema.Array(Schema.Array(Schema.String)), lanes: Schema.Int, wrap: Schema.optional(Schema.Boolean) }), model: Schema.Struct({ first: Schema.Int, log: Schema.Array(Schema.String) }), message: Message }).make({
-    init: () => ({ first: 0, log: [] }),
-    update: ($, message) => {
-        const lines = $.props.groups.flatMap(Array.chunksOf($.props.lanes));
-        return Message.matchOrElse(
-            message,
-            { Reported: ({ event }) => $.set({ first: RovingFocus.Event.guards.RequestedScroll(event) ? Number.clamp(lines.findIndex((ids) => ids.includes(event.id)) - 2, { minimum: 0, maximum: Number.max(0, lines.length - 8) }) : $.model.first, log: [...$.model.log, describe(event)] }) },
-            () => $.model,
-        );
-    },
-    view: (h, { first, log }) => {
-        const { groups, lanes, wrap } = h.props;
-        return h.div.children(
-            h.div
-                .attrs({ role: 'listbox', 'aria-label': 'Register' })
-                .style({ blockSize: '128px', inlineSize: `${lanes * 100}px`, overflow: 'hidden' })
-                .onMount(RovingFocus({ order: { groups, lanes }, wrap }).pipe(Mount.map((event) => Message.Reported({ event }))))
-                .children(
-                    groups
-                        .flatMap(Array.chunksOf(lanes))
-                        .slice(first, first + 8)
-                        .map((ids) =>
-                            h.div
-                                .key(ids[0])
-                                .attr('role', 'presentation')
-                                .style({ display: 'flex' })
-                                .children(
-                                    ids.map((id) =>
-                                        h.div
-                                            .key(id)
-                                            .attrs({ role: 'option', 'aria-selected': 'false', [RovingFocus.item]: id })
-                                            .style({ blockSize: '32px', inlineSize: '100px' })
-                                            .children(id),
-                                    ),
-                                ),
-                        ),
-                ),
-            h.output.attr('aria-label', 'Reports').children(log.join(' ')),
-        );
-    },
-});
+const sheets = ['Plan', 'Section', 'Elevation', 'Detail', 'Schedule', 'Site', 'Roof'].map((id) => ({ id }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

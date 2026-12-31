@@ -4,19 +4,10 @@
   lib,
   linkFarm,
 }:
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
 linkFarm "typesetting-data" {
-  tex-hyphen = fetchFromGitHub {
-    owner = "hyphenation";
-    repo = "tex-hyphen";
-    rev = "5684c0f51c0b81133db2efbe60a408b4155a3ff5";
-    hash = "sha256-R8oqS0YhmZYu1PgGOC1w7a3v14J/wFLcBB1t7+QKSrA=";
-  };
-  mathml-core = fetchFromGitHub {
-    owner = "w3c";
-    repo = "mathml-core";
-    rev = "41fc7bb115190397debcdfe00512759cf9c354b2";
-    hash = "sha256-XLJblz6ChxtQuM1lTwoA7lGDvpBcrtHkDQcHTy95DJU=";
-  };
   apple-mappings = linkFarm "apple-mappings" (
     lib.mapAttrs
       (
@@ -41,4 +32,18 @@ linkFarm "typesetting-data" {
         TURKISH = "sha256-r84Cfe+NsQjeBgenbxquAHh6Syx6RPaKNZ2QU8UKML8=";
       }
   );
+
+  mathml-core = fetchFromGitHub {
+    owner = "w3c";
+    repo = "mathml-core";
+    rev = "41fc7bb115190397debcdfe00512759cf9c354b2";
+    hash = "sha256-XLJblz6ChxtQuM1lTwoA7lGDvpBcrtHkDQcHTy95DJU=";
+  };
+
+  tex-hyphen = fetchFromGitHub {
+    owner = "hyphenation";
+    repo = "tex-hyphen";
+    rev = "5684c0f51c0b81133db2efbe60a408b4155a3ff5";
+    hash = "sha256-R8oqS0YhmZYu1PgGOC1w7a3v14J/wFLcBB1t7+QKSrA=";
+  };
 }

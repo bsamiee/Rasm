@@ -9,18 +9,19 @@ import { TestConsole } from 'effect/testing';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rounded = Number.round(12);
 const decodeReport = Schema.decodeEffect(Comparison.Json);
 const decodeSuite = Schema.decodeSync(Suite);
+const rounded = Number.round(12);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const suiteOf = (benchmarks: (typeof Suite.Encoded)['benchmarks'], host: Partial<Suite['host']> = {}): Suite => decodeSuite({ ecosystem: 'cpp', suite: 'unit', host: { platform: 'linux', arch: 'x64', ...host }, benchmarks });
-const microThresholds = new Thresholds({ noiseFloorNs: 50, allocTolerance: 0 });
-const hostThresholds = new Thresholds({ minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15, allocTolerance: 0.01, allocToleranceBytes: 64 });
 const exactCount = { samples: [1000], budget: 'instructions', sampling: 'exact' } as const;
-const timing = (rounds: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<number>>, unit = 'ns') => suiteOf([{ name: 'hot', metrics: { wall_ns: { rounds, unit } } }]);
+const hostThresholds = new Thresholds({ minDeltaRatio: 0.08, noiseFloorNs: 1_000_000, tailRatio: 0.15, allocTolerance: 0.01, allocToleranceBytes: 64 });
+const microThresholds = new Thresholds({ noiseFloorNs: 50, allocTolerance: 0 });
+
 const measured = (duration: number): (typeof Suite.Measurement)['Encoded'] => ({ benchmarks: [{ name: 'hot', metrics: { wall_ns: { samples: [duration], unit: 'ns' } } }] });
+const suiteOf = (benchmarks: (typeof Suite.Encoded)['benchmarks'], host: Partial<Suite['host']> = {}): Suite => decodeSuite({ ecosystem: 'cpp', suite: 'unit', host: { platform: 'linux', arch: 'x64', ...host }, benchmarks });
+const timing = (rounds: Array.NonEmptyReadonlyArray<Array.NonEmptyReadonlyArray<number>>, unit = 'ns') => suiteOf([{ name: 'hot', metrics: { wall_ns: { rounds, unit } } }]);
 
 const session = Effect.fnUntraced(function* (previous?: string) {
     const fs = yield* FileSystem.FileSystem;

@@ -5,22 +5,63 @@ import { SecureRandom } from 'effect/crypto';
 import { HttpTraceContext } from 'effect/http';
 import { Assert, TestClock } from 'effect/testing';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
+const encoder = new TextEncoder();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Nesting = Schema.TaggedUnion({ Child: {}, Root: {}, Received: { trace: Schema.Literals([0, 1, 2]), root: Schema.Boolean } });
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const required = { id: 'A234-1234-1234', source: '/mycontext', type: 'com.example.someevent' };
 const parent = Tracer.externalSpan({ traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7', sampled: true });
+const required = { id: 'A234-1234-1234', source: '/mycontext', type: 'com.example.someevent' };
 const traced = CloudEvent.make({ ...required, subject: 'order/7', extensions: { traceparent: `00-${parent.traceId}-${parent.spanId}-01`, tracestate: 'vendor=value', baggage: 'tenant=acme,tier=gold' } });
-const encoder = new TextEncoder();
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+it.effect(
+    'creates an event with the clock time and a version 7 UUID',
+    Effect.fnUntraced(function* () {
+        yield* TestClock.setTime(Date.parse('2024-03-01T09:08:07Z'));
+        const generated = yield* CloudEvent.create({ source: '/mycontext', type: 'com.example.someevent' });
+        assert.match(generated.id, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/v);
+        assert.deepStrictEqual(generated.time, DateTime.makeUnsafe('2024-03-01T09:08:07.000Z'));
+    }, Effect.provide(SecureRandom.layerWebCrypto)),
+);
+
+it.effect(
+    'keeps a caller id and time over generated ones',
+    Effect.fnUntraced(function* () {
+        const fixedTime = DateTime.makeUnsafe('2022-01-02T03:04:05.000Z');
+        const explicit = yield* CloudEvent.create({ id: 'caller-id', time: fixedTime, source: '/mycontext', type: 'com.example.someevent' });
+        assert.strictEqual(explicit.id, 'caller-id');
+        assert.deepStrictEqual(explicit.time, fixedTime);
+    }, Effect.provide(SecureRandom.layerWebCrypto)),
+);
+
+it('refuses a patch that breaks a context attribute', () => {
+    const failure = CloudEvent.make(required).with({ id: '' }).pipe(Result.getFailure, Option.getOrThrow);
+    assert.deepStrictEqual([failure.reason._tag, failure.subject], ['Malformed', 'CloudEvent']);
+});
+
+it('compares events by their fields, never by content built from them', () => {
+    const data = {
+        toJSON: () => {
+            throw new Error('comparison built the body');
+        },
+    };
+    const first = CloudEvent.make({ ...required, data: Option.some(data) });
+    Assert.equals(first, CloudEvent.make({ ...required, data: Option.some(data) }));
+    Assert.notEquals(first, CloudEvent.make({ ...required, id: 'other', data: Option.some(data) }));
+});
+
+// --- [ATTRIBUTES]
 
 it.each([
     { field: 'id', value: '' },
@@ -94,6 +135,8 @@ it.each([
     assert.strictEqual(Schema.is(CloudEvent.RecommendedAttributeName)(name), recommended);
 });
 
+// --- [DATA]
+
 it.each([
     { label: 'absent data', fields: {}, expected: Option.none() },
     { label: 'raw bytes with default media type', fields: { data: Option.some(Uint8Array.of(1, 2)) }, expected: Option.some({ bytes: Uint8Array.of(1, 2), contentType: 'application/octet-stream' }) },
@@ -110,11 +153,6 @@ it('refuses a body for non-text data under a text media type', () => {
     const event = CloudEvent.make({ ...required, datacontenttype: 'text/plain', data: Option.some({ not: 'text' }) });
     const failure = event.body().pipe(Result.getFailure, Option.getOrThrow);
     assert.deepStrictEqual([failure.reason._tag, failure.subject], ['Malformed', 'data']);
-});
-
-it('refuses a patch that breaks a context attribute', () => {
-    const failure = CloudEvent.make(required).with({ id: '' }).pipe(Result.getFailure, Option.getOrThrow);
-    assert.deepStrictEqual([failure.reason._tag, failure.subject], ['Malformed', 'CloudEvent']);
 });
 
 it.each([
@@ -141,41 +179,12 @@ it.each([
     assert.deepStrictEqual([failure.reason._tag, failure.subject], ['Malformed', 'data']);
 });
 
-it('compares events by their fields, never by content built from them', () => {
-    const data = {
-        toJSON: () => {
-            throw new Error('comparison built the body');
-        },
-    };
-    const first = CloudEvent.make({ ...required, data: Option.some(data) });
-    Assert.equals(first, CloudEvent.make({ ...required, data: Option.some(data) }));
-    Assert.notEquals(first, CloudEvent.make({ ...required, id: 'other', data: Option.some(data) }));
-});
-
 it('measures attribute names, values and data in UTF-8 bytes', () => {
     const event = CloudEvent.make({ id: 'é', source: '/s', type: 't', extensions: { flag: true }, data: Option.some('€') });
     assert.deepStrictEqual(event.wireSize(), Result.succeed(ByteSize.bytes('specversion1.0id..source/stypetflagtrue"..."'.length)));
 });
 
-it.effect(
-    'creates an event with the clock time and a version 7 UUID',
-    Effect.fnUntraced(function* () {
-        yield* TestClock.setTime(Date.parse('2024-03-01T09:08:07Z'));
-        const generated = yield* CloudEvent.create({ source: '/mycontext', type: 'com.example.someevent' });
-        assert.match(generated.id, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/v);
-        assert.deepStrictEqual(generated.time, DateTime.makeUnsafe('2024-03-01T09:08:07.000Z'));
-    }, Effect.provide(SecureRandom.layerWebCrypto)),
-);
-
-it.effect(
-    'keeps a caller id and time over generated ones',
-    Effect.fnUntraced(function* () {
-        const fixedTime = DateTime.makeUnsafe('2022-01-02T03:04:05.000Z');
-        const explicit = yield* CloudEvent.create({ id: 'caller-id', time: fixedTime, source: '/mycontext', type: 'com.example.someevent' });
-        assert.strictEqual(explicit.id, 'caller-id');
-        assert.deepStrictEqual(explicit.time, fixedTime);
-    }, Effect.provide(SecureRandom.layerWebCrypto)),
-);
+// --- [TELEMETRY]
 
 it('links a received trace to the event that carried it', () => {
     const link = Option.getOrThrow(traced.spanLink());

@@ -6,22 +6,13 @@ import { Point } from '#/point';
 import { isVirtualPress } from '#/pointer/virtual-press';
 import { track } from '#/track';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const shake: Record.ReadonlyRecord<string, number> = { mouse: 4, pen: 8, touch: 8 };
-
-const pans = { inline: ['pan-y'], block: ['pan-x'], dominant: [] };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const { Axis } = Box;
 
 const Place = Schema.Struct(Struct.Record(Axis.literals, Schema.Finite));
-
 const Sample = { time: Schema.Finite, ...Point.fields, local: Point, fraction: Place, pointerType: Schema.String, ...Struct.Record(['shift', 'alt', 'ctrl', 'meta'], Schema.Boolean) };
-
 const Dragged = { ...Sample, offset: Place, velocity: Place };
-
 const Event = UiSchema.TaggedEnum({ Hovered: Sample, Exited: {}, Started: Dragged, Moved: Dragged, Ended: Dragged, Cancelled: { reason: Schema.Literals(['escape', 'interrupted', 'blur', 'disabled']) } });
 
 const Args = Schema.Struct({
@@ -47,17 +38,18 @@ interface Pressed {
 }
 
 type Press = Data.TaggedEnum<{ readonly Idle: { readonly last?: PointerEvent; readonly over: boolean; readonly space?: CoordinateSpace }; readonly Down: Pressed; readonly Moving: Pressed; readonly Escaped: Pressed; readonly Released: { readonly last: PointerEvent } }>;
+const Press = Data.taggedEnum<Press>();
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const idle = Press.Idle({ over: false });
+const pans = { inline: ['pan-y'], block: ['pan-x'], dominant: [] };
+const shake: Record.ReadonlyRecord<string, number> = { mouse: 4, pen: 8, touch: 8 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Press = Data.taggedEnum<Press>();
-
-const idle = Press.Idle({ over: false });
-
 const lastOf = (press: Press): PointerEvent | undefined => ('recent' in press ? Array.lastNonEmpty(press.recent) : press.last);
-
 const hasMoved = (last: PointerEvent | undefined, { clientX, clientY }: PointerEvent): boolean => last !== undefined && (last.clientX !== clientX || last.clientY !== clientY);
-
 const isSamePointer = (press: Press, { pointerId }: PointerEvent): press is Extract<Press, Pressed> => 'down' in press && press.down.pointerId === pointerId;
 
 const isInside = (node: Element, event: globalThis.Event, selector: string) => {
@@ -75,9 +67,8 @@ const axisOf = ({ axis }: Pick<typeof Args.Type, 'axis'>, pointerType: string) =
     return typeof axis === 'string' ? axis : bound;
 };
 
-const thresholdOf = ({ threshold }: typeof Args.Type, { pointerType }: PointerEvent): number => threshold ?? shake[pointerType] ?? 0;
-
 const touchAction = (args: Pick<typeof Args.Type, 'axis' | 'pinch'>): string => Array.match([...pans[axisOf(args, 'touch') ?? 'dominant'], ...(args.pinch === false ? [] : ['pinch-zoom'])], { onEmpty: () => 'none', onNonEmpty: Array.join(' ') });
+const thresholdOf = ({ threshold }: typeof Args.Type, { pointerType }: PointerEvent): number => threshold ?? shake[pointerType] ?? 0;
 
 // --- [FACTS]
 
@@ -129,17 +120,12 @@ const start = (reading: ReturnType<typeof measure>, pressed: Pressed) => {
 };
 
 const stop = (press: Press, reason: typeof Event.cases.Cancelled.fields.reason.Type) => ({ state: idle, emit: Press.$is('Moving')(press) ? [Event.Cancelled({ reason })] : [] });
-
 const lose = (reason: typeof Event.cases.Cancelled.fields.reason.Type) => (press: Press) => ('down' in press ? stop(press, reason) : undefined);
-
 const interrupt = (press: Press, event: PointerEvent) => (isSamePointer(press, event) ? stop(press, 'interrupted') : undefined);
-
 const settle = (press: Press) => (Press.$is('Released')(press) ? { state: Press.Idle({ last: press.last, over: false }) } : undefined);
-
 const preventDefault = (press: Press) => ('down' in press ? { state: press, consume: true } : undefined);
 
 const followsRelease = ({ button }: PointerEvent, event: MouseEvent): boolean => event.button === button && (event.type === 'contextmenu' || event.detail > 0);
-
 const afterRelease = <State extends { readonly _tag: string; readonly last?: PointerEvent }>(state: State, event: MouseEvent) => (state._tag === 'Released' && state.last !== undefined && followsRelease(state.last, event) ? { state, consume: true } : undefined);
 
 const capture = (node: HTMLElement, next: number | undefined, previous: number | undefined) => {
@@ -197,7 +183,6 @@ const ended = (node: HTMLElement, press: Pressed, event: PointerEvent, args: typ
 };
 
 const release = (node: HTMLElement, press: Press, event: PointerEvent, args: typeof Args.Type) => (isSamePointer(press, event) ? { state: Press.$is('Down')(press) ? idle : Press.Released({ last: event }), emit: Press.$is('Moving')(press) ? [ended(node, press, event, args)] : [] } : undefined);
-
 const escape = (press: Press, key: string) => (Press.$is('Moving')(press) && key === 'Escape' ? { state: Press.Escaped(press), emit: [Event.Cancelled({ reason: 'escape' })], consume: true } : undefined);
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> =>

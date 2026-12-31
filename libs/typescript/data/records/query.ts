@@ -1,9 +1,13 @@
 import { Array, BigDecimal, Bytes, DateTime, Duration, Function, HashSet, Option, Order, Predicate, Rational, Record, Schema, SchemaAST, SemVer, Struct } from 'effect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const highCodePoints = /[\u{E000}-\u{10FFFF}]/v;
+const utf8 = new TextEncoder();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Stored<A> = undefined extends A ? Exclude<A, undefined> | null : A;
-
 type Listed<A> = Exclude<A, readonly unknown[]> | Array.NonEmptyReadonlyArray<A>;
 
 type Condition<Row> = {
@@ -22,10 +26,9 @@ const Named = Schema.Record(Schema.String, Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [VALUES]
+const toOption = (value: unknown): Option.Option<unknown> => (Option.isOption(value) ? value : Option.fromNullishOr(value));
 
-const utf8 = new TextEncoder();
-const highCodePoints = /[\u{E000}-\u{10FFFF}]/v;
+// --- [ORDERING]
 
 const orderWhere =
     <A>(is: Predicate.Refinement<unknown, A>, order: Order.Order<A>): Order.Order<unknown> =>
@@ -50,7 +53,8 @@ const byValue = Order.combineAll([
     ),
 ]);
 
-const toOption = (value: unknown): Option.Option<unknown> => (Option.isOption(value) ? value : Option.fromNullishOr(value));
+const ascending = Order.flip(Option.makeOrder(Order.flip(byValue)));
+const descending = Order.flip(Option.makeOrder(byValue));
 
 // --- [CONDITIONS]
 
@@ -64,9 +68,6 @@ const bounds = Record.map({ gt: Order.isGreaterThan(byValue), gte: Order.isGreat
 const matchers = { ...bounds, not: Function.flow(matchAny, Predicate.not) };
 
 // --- [QUERY]
-
-const ascending = Order.flip(Option.makeOrder(Order.flip(byValue)));
-const descending = Order.flip(Option.makeOrder(byValue));
 
 const makeExactStruct = <const F extends Schema.Struct.Fields>(fields: F) => Named.check(Schema.isPropertyNames(Schema.Literals(Struct.keys(fields)))).pipe(Schema.decodeTo(Schema.Struct(fields)));
 

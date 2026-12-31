@@ -18,7 +18,6 @@ it.live(
         yield* expectFocus(button);
         yield* finger.release;
         yield* expectStatus('Reports', 'down held 1 up');
-
         assert.isTrue(getSelection()?.isCollapsed);
     }),
 );

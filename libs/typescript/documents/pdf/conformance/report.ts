@@ -16,7 +16,6 @@ const FAILURES = { input_io: { _tag: 'Failed', engine: ENGINE }, parser: { _tag:
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Rest = [Schema.Record(Schema.String, Schema.Unknown)] as const;
-
 const Conditions = Schema.StructWithRest(Schema.Struct({ check: Schema.NonEmptyString, op: Schema.NonEmptyString }), Rest).pipe(Schema.Array);
 
 const Profile = Schema.StructWithRest(

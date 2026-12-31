@@ -56,7 +56,6 @@ describe('TuiKeymap', () => {
 
     it('takes the name of an action or the id of a command for a key a user gives, and no other word', () => {
         type Name = keyof NonNullable<NonNullable<Parameters<typeof TuiHost.layerHeadless>[0]>['bindings']>;
-
         assertType<['accept' extends Name ? true : false, 'draft/save' extends Name ? true : false, 'acept' extends Name ? true : false]>([true, true, false]);
     });
 

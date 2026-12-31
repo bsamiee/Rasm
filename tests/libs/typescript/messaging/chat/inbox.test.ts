@@ -8,6 +8,7 @@ import { Assert, TestClock, TestConsole } from 'effect/testing';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const queue = PersistedQueue.layer.pipe(Layer.provide(PersistedQueue.layerStoreMemory));
+
 const receive = Effect.fnUntraced(function* (text: string) {
     const fake = yield* ChatTest.ChatTest;
     return { fake, event: yield* fake.userPosts(yield* fake.makeThread(), { text }) };

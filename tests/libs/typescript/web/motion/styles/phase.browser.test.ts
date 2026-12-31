@@ -72,7 +72,6 @@ it.effect.each([{ state: PhaseCases.open }, { state: PhaseCases.selected }])(
     'stands at its end where the state holds from the start, $#',
     Effect.fnUntraced(function* ({ state }) {
         const { phase, slices } = yield* open(state, 'system');
-
         assert.deepStrictEqual([phase(), slices()], [1, [1, 1, 1]]);
     }),
 );

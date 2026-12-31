@@ -6,7 +6,6 @@ import { Array, Function } from 'effect';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const spring = Transition.spring('300 millis');
-
 const omega = (2 * Math.PI) / (0.3 * 1.2);
 
 const critical = ({ from, to, velocity }: { readonly from: number; readonly to: number; readonly velocity: number }, seconds: number) => {

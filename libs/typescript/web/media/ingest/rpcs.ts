@@ -10,9 +10,9 @@ import { Rendition } from '#/rendition';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const blob = Schema.instanceOf(Blob).pipe(Transferable.schema(Array.empty));
 const count = Schema.Int.check(Schema.isGreaterThan(0));
 const { file } = MediaConversion.Event.cases.Written.fields;
-const blob = Schema.instanceOf(Blob).pipe(Transferable.schema(Array.empty));
 
 const IngestRpcs = RpcGroup.make(
     Rpc.make('ingest', {

@@ -25,6 +25,7 @@ type Output = { readonly printed: Option.Option<string>; readonly flow: ControlF
 // --- [VARIABLES]
 
 const allowed = (scope: Scope, name: string) => Option.map(scope.attributes(name).readonly, (locked) => !locked);
+
 const applyAll = <A>(scope: Scope, targets: readonly A[], apply: (prior: Scope, target: A, index: number) => { readonly scope: Scope; readonly allowed: Option.Option<boolean> }, stop = false) => {
     const start = { scope, allowed: Option.some(true), completed: 0 };
     const assign = (prior: typeof start, target: A, index: number) => {
@@ -35,6 +36,7 @@ const applyAll = <A>(scope: Scope, targets: readonly A[], apply: (prior: Scope, 
     };
     return targets.reduce((prior, target, index) => (stop && Option.contains(prior.allowed, false) ? prior : assign(prior, target, index)), start);
 };
+
 const write = (scope: Scope, target: string, value?: Parameter) => {
     const selection = scope.select(target);
     const { name, named, subscript } = selection;
@@ -45,6 +47,7 @@ const write = (scope: Scope, target: string, value?: Parameter) => {
     const put = (added: Parameter) => (added.list && subscript === undefined ? next.set(name, added) : selection.write(next, added));
     return named ? { scope: value === undefined ? clear() : put(value), allowed: Option.filter(allowed(scope, name), (writable) => !writable || !unresolved) } : { scope, allowed: Option.some(false) };
 };
+
 const namesOf = (words: readonly CommandWord[], fallback: readonly string[] = []) => (words.length === 0 ? Option.some(fallback) : Option.all(words.map(Struct.get('text'))));
 const store = (scope: Scope, names: Option.Option<readonly string[]>, value: Parameter): Scope => Option.match(names, { onNone: () => scope.invalidateVariables(value), onSome: (targets) => applyAll(scope, targets, (prior, target) => write(prior, target, value)).scope });
 
@@ -58,7 +61,9 @@ const echo = ({ args }: Invocation, context: AnalysisContext): Output => {
     });
     return { printed, flow: ControlFlow.unknownStatus(context) };
 };
+
 const literal = (piece: string, format = false) => (piece.startsWith('\\') || (format && piece.startsWith('%')) ? Record.get(escapes, piece) : Option.some(piece));
+
 const formatInteger =
     (radix: number, signed = false) =>
     (value: string) =>
@@ -66,6 +71,7 @@ const formatInteger =
             Option.liftPredicate(Number.Number(value), (number) => /^(?:[+\-]?[1-9]\d*|0)?$/v.test(value) && Number.Number.isSafeInteger(number) && (signed || number >= 0)),
             (number) => number.toString(radix),
         );
+
 const conversions: Record.ReadonlyRecord<string, (value: string) => Option.Option<string>> = {
     ...Struct.Record(['%d', '%i'], formatInteger(10, true)),
     '%s': Option.some,
@@ -75,6 +81,7 @@ const conversions: Record.ReadonlyRecord<string, (value: string) => Option.Optio
     '%x': formatInteger(16),
     '%X': flow(formatInteger(16), Option.map(String.toUpperCase)),
 };
+
 const formatOutput = (format: string, values: readonly string[]): Option.Option<readonly string[]> => {
     const [slots, pattern] = Array.mapAccum(format.matchAll(/[%\\].?|[^%\\]+/gsv), 0, (index, [token]) => {
         const convert = Option.getOrUndefined(Record.get(conversions, token));
@@ -84,6 +91,7 @@ const formatOutput = (format: string, values: readonly string[]): Option.Option<
     const rounds = slots === 0 ? 1 : Math.max(1, Math.ceil(values.length / slots));
     return Option.all(Array.makeBy(rounds, (round) => Option.map(Option.all(pattern.values().map((render) => render(round * slots))), Array.join(''))));
 };
+
 const printf = (invocation: Invocation, context: AnalysisContext): Output => {
     const { scope } = context;
     const [format, ...values] = invocation.arguments.operands.map(Struct.get('word'));
@@ -280,6 +288,7 @@ const declares: Builtin = (invocation, context, assigned) => {
         Match.orElse(() => ControlFlow.decide(result.allowed, context.with({ scope: result.scope }))),
     );
 };
+
 const unset: Builtin = (invocation, context) => {
     const { scope } = context;
     const onlyFunctions = invocation.hasFlag('-f');
@@ -318,6 +327,7 @@ const configures: Builtin = (invocation, context) =>
             return query ? ControlFlow.decide(holds, context) : ControlFlow.succeed(context, scope.configure(options.map((name) => [name, enabled])));
         },
     });
+
 const set: Builtin = ({ words: [, ...args] }, context) => {
     const { scope } = context;
     const options = Dialect.switches(args.map(({ text }) => Option.getOrElse(text, () => '')));
@@ -344,6 +354,7 @@ const leave =
         const outside = scope.dialect.isZsh ? stray : ended;
         return loops === 0 ? outside : ended.route({ zero: (next) => ControlFlow.join(left.map((loop) => ControlFlow.of({ _tag: end, level: loop }, next))) });
     };
+
 const finish =
     (channel: 'returns' | 'exits'): Builtin =>
     (invocation, context) => {
@@ -360,6 +371,7 @@ const finish =
         });
         return isStray ? ControlFlow.fail(context, Scope.failed) : ControlFlow.of(channel, context.withStatus(status));
     };
+
 const shift: Builtin = (invocation, context) => {
     const { scope } = context;
     const operands = Option.map(invocation.args, (args) => (args[0] === '--' ? args.slice(1) : args));
@@ -370,6 +382,7 @@ const shift: Builtin = (invocation, context) => {
     const shifted = scope.withPositional(Option.zipWith(scope.positional, places, (parameters, count) => parameters.slice(count)));
     return ControlFlow.decide(isShifted, context).route({ zero: () => ControlFlow.succeed(context, shifted), nonzero: () => ControlFlow.of(scope.dialect.isPosix ? 'exits' : 'nonzero', context.withStatus(ControlFlow.failure)) });
 };
+
 const test: Builtin = (invocation, context) => {
     const { scope } = context;
     const words = Option.map(invocation.args, (args) => (invocation.runs('[') ? args.slice(0, -1) : args));
@@ -382,6 +395,7 @@ const test: Builtin = (invocation, context) => {
 // --- [DISPATCH]
 
 const variableNames = (invocation: Invocation) => Option.all(invocation.arguments.words('variable').values().map(Struct.get('text')));
+
 const silent: Record.ReadonlyRecord<string, Builtin> = {
     ...Struct.Record([':', 'true'], (_: Invocation, context: AnalysisContext) => ControlFlow.succeed(context)),
     false: (_, context) => ControlFlow.fail(context),
@@ -395,6 +409,7 @@ const silent: Record.ReadonlyRecord<string, Builtin> = {
     unset,
     shift,
 };
+
 const effects: Record.ReadonlyRecord<string, Builtin> = {
     ...silent,
     ...Struct.Record(['popd', 'pushd'], (_: Invocation, context: AnalysisContext) => ControlFlow.unknownStatus(context, context.scope.set('OLDPWD', context.scope.get('PWD')).set('PWD', Parameter.unknown()))),

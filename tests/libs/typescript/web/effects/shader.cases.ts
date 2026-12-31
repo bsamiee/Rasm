@@ -40,19 +40,23 @@ const Backdrop = Html.component({ name: 'Shader', props: Schema.Struct({ look: S
             .children(h.a.attr('href', '#read').children('Harbour Library'), Shader.view(h, h.props.look, ...h.props.pictures.map((src) => h.img.attrs({ src, alt: '' })))),
 });
 
+const clear = [[{ color: 'accent-fill', alpha: 0 }, { color: 'accent-fill' }]] as const;
 const night = [[{ color: 'canvas' }, { color: 'accent-fill' }, { color: 'neutral-text' }]] as const;
+
 const pair = [
     [{ color: 'canvas' }, { color: 'accent-fill' }, { color: 'neutral-text' }],
     [{ color: 'canvas' }, { color: 'success-fill' }, { color: 'neutral-text' }],
 ] as const;
-const clear = [[{ color: 'accent-fill', alpha: 0 }, { color: 'accent-fill' }]] as const;
+
 const fallback = [Paint.Linear({ angle: 180, stops: [{ color: 'canvas' }, { color: 'accent-tint' }] })] as const;
+
 const drawing = `data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='320' height='240'><linearGradient id='g'><stop stop-color='#000'/><stop offset='1' stop-color='#fff'/></linearGradient><rect width='320' height='240' fill='url(#g)'/><circle cx='160' cy='120' r='70' fill='#fff'/></svg>")}`;
 const scene = `data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='320' height='240'><rect width='320' height='240' fill='#1c3f5e'/><circle cx='230' cy='80' r='34' fill='#f3c969'/><path d='M0 190Q90 120 170 180T320 160V240H0Z' fill='#0d2233'/></svg>")}`;
 const shape = `data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='640' height='256'><circle cx='270' cy='128' r='44'/><rect x='300' y='110' width='90' height='36' rx='18'/></svg>")}`;
-const { layer } = RenderingContext;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const { layer } = RenderingContext;
 
 const ShaderCases = Case.make(Backdrop, {
     drift: { props: { pictures: [], look: Shader.make({ program: Noise, ramp: night, fallback, params: { octaves: 2, evolution: 0.16, contrast: 1.9 }, domain: { warp: 1.6, warpScale: 0.6 } }) }, layer },

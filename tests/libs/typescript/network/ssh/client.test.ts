@@ -12,16 +12,14 @@ import { Socket } from 'effect/socket';
 import { SecondClientRequest } from '#/second-client';
 import { Sshd } from '#/sshd';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const firstLine = (handle: ChildProcessSpawner.ChildProcessHandle) => handle.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead, Effect.flatMap(Effect.fromOption));
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const listener = Array.make('sh', '-c', 'set -- $SSH_CONNECTION; echo "$4"');
-const connectionOf = Array.make('sh', '-c', 'echo "$SSH_CONNECTION"');
 const callers = Array.range(1, 8);
+const connectionOf = Array.make('sh', '-c', 'echo "$SSH_CONNECTION"');
 const handshake = Duration.toMillis(Duration.seconds(5));
+const listener = Array.make('sh', '-c', 'set -- $SSH_CONNECTION; echo "$4"');
+
+const firstLine = (handle: ChildProcessSpawner.ChildProcessHandle) => handle.stdout.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead, Effect.flatMap(Effect.fromOption));
 
 const silent = make({ host: '127.0.0.1', port: 0 }).pipe(
     Effect.map(Struct.get('address')),
@@ -32,6 +30,8 @@ const silent = make({ host: '127.0.0.1', port: 0 }).pipe(
 // --- [TESTS] ---------------------------------------------------------------------------
 
 Sshd.describe('SshClient', (it) => {
+    // --- [ROUTING]
+
     it.effect.each(['session', 'sftp', 'forward', 'dial'] as const)(
         'reports a %s on a host whose dial answers no login as unreachable',
         Effect.fnUntraced(function* (operation) {
@@ -64,6 +64,16 @@ Sshd.describe('SshClient', (it) => {
             const before = yield* Effect.flip(connection.start);
             yield* sshd.startSshd(containerPort);
             assert.deepStrictEqual([before.reason._tag, yield* run(listener)], ['Unreachable', `${containerPort}\n`]);
+        }),
+    );
+
+    it.effect(
+        'ends at the timeout of a command the dial of a host that takes the connection and answers nothing, as never started',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const { connection } = yield* sshd.client('mute', yield* silent);
+            const failure = yield* Effect.flip(connection.run(['true'], { timeout: '1 second' }));
+            assert.strictEqual(failure._tag === 'ProcessError' && failure.reason._tag, 'StartTimedOut');
         }),
     );
 
@@ -145,6 +155,17 @@ Sshd.describe('SshClient', (it) => {
     );
 
     it.effect(
+        'runs a command through the proxy command of its route',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const { run } = yield* sshd.client('proxied', { route: { _tag: 'ProxyCommand', command: ['nc', sshd.sshEndpoint.dial.host, `${sshd.sshEndpoint.dial.port}`] } });
+            assert.strictEqual(yield* run(listener), `${sshd.sshEndpoint.containerPort}\n`);
+        }),
+    );
+
+    // --- [CONFIGURATION]
+
+    it.effect(
         'reaches an alias through the jump host of a configuration that includes another file, as the OpenSSH client resolves both',
         Effect.fnUntraced(function* () {
             const [sshd, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
@@ -188,6 +209,8 @@ Sshd.describe('SshClient', (it) => {
         }),
     );
 
+    // --- [IDENTITY]
+
     it.effect(
         'logs in with a key an agent holds',
         Effect.fnUntraced(function* () {
@@ -220,6 +243,8 @@ Sshd.describe('SshClient', (it) => {
             assert.strictEqual(yield* run(['true']), 'root\n');
         }),
     );
+
+    // --- [TRUST]
 
     it.effect.each(['HostKeys', 'CertAuthority'] as const)(
         'refuses a host whose key its %s trust does not hold, and reports the failed verification',
@@ -258,13 +283,30 @@ Sshd.describe('SshClient', (it) => {
     );
 
     it.effect(
-        'runs a command through the proxy command of its route',
+        'scans the host key a server offers, and trusts that server by it',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
-            const { run } = yield* sshd.client('proxied', { route: { _tag: 'ProxyCommand', command: ['nc', sshd.sshEndpoint.dial.host, `${sshd.sshEndpoint.dial.port}`] } });
-            assert.strictEqual(yield* run(listener), `${sshd.sshEndpoint.containerPort}\n`);
+            const keys = yield* SshKey.scan(sshd.sshEndpoint.dial.host, { port: sshd.sshEndpoint.dial.port, types: ['ed25519'], timeout: handshake });
+            const { run } = yield* sshd.client('scanned', { trust: { _tag: 'HostKeys', keys } });
+            assert.deepStrictEqual([keys.map(String), yield* run(listener)], [[sshd.hostKey], `${sshd.sshEndpoint.containerPort}\n`]);
         }),
     );
+
+    it.effect(
+        'answers the key a host gives for one type where it never answers for another',
+        Effect.fnUntraced(function* () {
+            const [sshd, hangs] = yield* Effect.all([Sshd, Ref.make(true)]);
+            const server = yield* make({ host: '127.0.0.1', port: 0 });
+            const { port } = yield* Effect.fromOption(Option.liftPredicate(server.address, NetAddress.isInetAddress));
+            const carry = (from: Socket.Socket, to: Socket.Socket) => Effect.flatMap(to.writer, (writer) => Stream.runForEach(Socket.toStream(from), writer.write));
+            const answer = (inbound: Socket.Socket) => Effect.flatMap(makeNet(sshd.sshEndpoint.dial), (host) => Effect.raceFirst(carry(inbound, host), carry(host, inbound)));
+            yield* server.run((inbound) => Effect.flatMap(Ref.getAndSet(hangs, false), (first) => (first ? Effect.never : answer(inbound))).pipe(Effect.scoped, Effect.ignore)).pipe(Effect.forkScoped);
+            const keys = yield* SshKey.scan('127.0.0.1', { port, types: ['rsa', 'ed25519'], timeout: handshake });
+            assert.deepStrictEqual(keys.map(String), [sshd.hostKey]);
+        }),
+    );
+
+    // --- [MULTIPLEXING]
 
     it.effect(
         'reports the process of a live shared connection, and none once it is terminated',
@@ -293,40 +335,6 @@ Sshd.describe('SshClient', (it) => {
             );
             const failure = yield* Effect.try({ try: () => process.kill(pid, 0), catch: (cause) => ({ cause }) }).pipe(Effect.repeat(Schedule.spaced('20 millis')), Effect.flip, Effect.timeout('5 seconds'));
             assert.propertyVal(failure.cause, 'code', 'ESRCH');
-        }),
-    );
-
-    it.effect(
-        'ends at the timeout of a command the dial of a host that takes the connection and answers nothing, as never started',
-        Effect.fnUntraced(function* () {
-            const sshd = yield* Sshd;
-            const { connection } = yield* sshd.client('mute', yield* silent);
-            const failure = yield* Effect.flip(connection.run(['true'], { timeout: '1 second' }));
-            assert.strictEqual(failure._tag === 'ProcessError' && failure.reason._tag, 'StartTimedOut');
-        }),
-    );
-
-    it.effect(
-        'scans the host key a server offers, and trusts that server by it',
-        Effect.fnUntraced(function* () {
-            const sshd = yield* Sshd;
-            const keys = yield* SshKey.scan(sshd.sshEndpoint.dial.host, { port: sshd.sshEndpoint.dial.port, types: ['ed25519'], timeout: handshake });
-            const { run } = yield* sshd.client('scanned', { trust: { _tag: 'HostKeys', keys } });
-            assert.deepStrictEqual([keys.map(String), yield* run(listener)], [[sshd.hostKey], `${sshd.sshEndpoint.containerPort}\n`]);
-        }),
-    );
-
-    it.effect(
-        'answers the key a host gives for one type where it never answers for another',
-        Effect.fnUntraced(function* () {
-            const [sshd, hangs] = yield* Effect.all([Sshd, Ref.make(true)]);
-            const server = yield* make({ host: '127.0.0.1', port: 0 });
-            const { port } = yield* Effect.fromOption(Option.liftPredicate(server.address, NetAddress.isInetAddress));
-            const carry = (from: Socket.Socket, to: Socket.Socket) => Effect.flatMap(to.writer, (writer) => Stream.runForEach(Socket.toStream(from), writer.write));
-            const answer = (inbound: Socket.Socket) => Effect.flatMap(makeNet(sshd.sshEndpoint.dial), (host) => Effect.raceFirst(carry(inbound, host), carry(host, inbound)));
-            yield* server.run((inbound) => Effect.flatMap(Ref.getAndSet(hangs, false), (first) => (first ? Effect.never : answer(inbound))).pipe(Effect.scoped, Effect.ignore)).pipe(Effect.forkScoped);
-            const keys = yield* SshKey.scan('127.0.0.1', { port, types: ['rsa', 'ed25519'], timeout: handshake });
-            assert.deepStrictEqual(keys.map(String), [sshd.hostKey]);
         }),
     );
 

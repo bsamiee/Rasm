@@ -8,14 +8,9 @@ import { PluginLayout } from '#/plugin/layout';
 import { Engine } from '#/session/engine';
 import { Store } from '#/session/store';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const DIRECTORY = 'detached';
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Cleanup = Schema.TaggedUnion({ Stop: { forceKillAfter: Schema.optionalKey(Schema.Duration) }, Release: {} });
-const STOP = Cleanup.cases.Stop.make({});
 
 class Child extends DetachedProcess.extend<Child>('@rasm/claude-mods/session/detached-processes/Child')({ ...Struct.Record(['key', 'name', 'session', 'loadId'], Schema.String), owner: Schema.Struct({ pid: Schema.Int, instance: Schema.optionalKey(Schema.String) }), cleanup: Schema.optionalKey(Cleanup) }) {}
 
@@ -29,37 +24,44 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
         const loadId = yield* random.uuidV7();
         const context = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom>();
         const provide = Effect.provideContext(Context.add(context, DetachedProcess.Executable, ['node', path.join(engine.plugin.root, PluginLayout.supervisor)]));
+        const ending = yield* Ref.make(Option.none<string>());
 
         // --- [OWNERSHIP]
 
-        const ending = yield* Ref.make(Option.none<string>());
         const parent = Effect.gen(function* () {
             const pid = yield* Config.Int('CLAUDE_PID');
             const instance = yield* Effect.fromOption(yield* table.instance(pid), () => ModError.of({ _tag: 'Unconfigured', missing: ['CLAUDE_PID'] }, `process ${pid}`));
             return { pid, instance };
         });
+
         const get = (key: string) =>
             Effect.filterOrFail(
                 store.get(key, Stored),
                 (current) => !Option.exists(current, (record) => keyOf(record) !== key),
                 () => ModError.of({ _tag: 'InvalidReply' }, key),
             );
+
         const sessionKey = (key = '') => Effect.map(engine.session.id(), (session) => keyOf({ session, key }));
+
         const visit =
             <E>(use: (record: typeof Stored.Type) => Effect.Effect<Option.Option<Child>, E>) =>
             (key: string) =>
                 Effect.flatMap(get(key), Option.match({ onNone: () => Effect.succeedNone, onSome: use }));
+
         const each = <E>(prefix: string, use: (key: string) => Effect.Effect<Option.Option<Child>, E>) =>
             engine.store.keys().pipe(
                 Effect.flatMap((keys) => Effect.validate(keys.filter(String.startsWith(prefix)), use, { concurrency: 'unbounded' })),
                 Effect.map(Array.getSomes),
             );
+
         const update = (key: string, change: (current: Option.Option<typeof Stored.Type>) => Option.Option<typeof Stored.Type>) => Effect.flatMap(store.update(key, Stored, change), (changed) => Effect.fromOption(changed, () => conflict(key)));
+
         const write = <A extends typeof Stored.Type>(next: A, accepts: (current: Option.Option<typeof Stored.Type>) => boolean) =>
             Effect.as(
                 update(keyOf(next), (current) => (accepts(current) ? Option.some(next) : Option.none())),
                 next,
             );
+
         const forget = Effect.fnUntraced(function* (expected: typeof Stored.Type) {
             const key = keyOf(expected);
             const { value, version } = yield* engine.store.get(key, { isVersioned: true });
@@ -77,6 +79,7 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
                 Option.exists((current) => same(pending, current) || same(child, current)),
             );
         };
+
         const recover = Effect.fnUntraced(function* (pending: typeof Starting.Type) {
             const { cleanup, folder } = pending;
             const absent = cleanup === undefined ? !(yield* provide(DetachedProcess.pending(pending))) : yield* provide(DetachedProcess.cancel(pending));
@@ -88,6 +91,7 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
                       Effect.asSome,
                   );
         });
+
         const resolve = (record: typeof Stored.Type) => ('pid' in record ? Effect.succeedSome(record) : recover(record));
         const visible = visit((record) => (record.cleanup === undefined ? resolve(record) : Effect.succeedNone));
 
@@ -104,11 +108,13 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
             const dispose = (process: Child) => provide(Cleanup.match(held.cleanup ?? request, { Stop: (options) => process.stop(options, run), Release: () => process.release(run) })).pipe(Effect.andThen(forget(process)));
             return yield* Effect.tap(resolve(held), Option.match({ onNone: () => Effect.void, onSome: dispose }));
         });
+
         const end = (session: string, matches: (key: string) => boolean, run?: typeof engine.process.run) =>
             each(
                 keyOf({ session, key: '' }),
                 visit((record) => (matches(record.key) ? finish(record, STOP, run) : Effect.succeedNone)),
             ).pipe(Effect.asVoid);
+
         const reconcile = Effect.gen(function* () {
             const instances = yield* Cache.make({ capacity: Infinity, lookup: table.instance });
             const reconcileOwner = visit(
@@ -120,6 +126,7 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
             );
             yield* each(`${DIRECTORY}/`, reconcileOwner);
         });
+
         yield* engine.session.onEnd(({ sessionId }) => Ref.set(ending, Option.some(sessionId)).pipe(Effect.andThen(end(sessionId, Function.constTrue, engine.process.run)), Effect.timeoutOption('500 millis')));
         yield* Effect.forkScoped(Effect.ignore(reconcile, { log: 'Warn', message: 'ending orphaned processes failed' }));
 
@@ -179,13 +186,19 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
     static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(ProcessTable.layer));
 }
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DIRECTORY = 'detached';
+const STOP = Cleanup.cases.Stop.make({});
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(Stored));
-const keyOf = ({ session, key }: Pick<Child, 'key' | 'session'>) => `${DIRECTORY}/${session}/${key}`;
-const conflict = (owner: string) => ModError.of({ _tag: 'Conflict', owner }, owner);
 const same = Schema.toEquivalence(Stored);
 const sameLaunch = Schema.toEquivalence(Launch);
+
+const keyOf = ({ session, key }: Pick<Child, 'key' | 'session'>) => `${DIRECTORY}/${session}/${key}`;
+const conflict = (owner: string) => ModError.of({ _tag: 'Conflict', owner }, owner);
 const owns = (child: Child) => Option.exists<typeof Stored.Type>((record) => record.cleanup === undefined && same(child, record));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

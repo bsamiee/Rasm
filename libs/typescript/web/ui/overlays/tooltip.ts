@@ -15,12 +15,6 @@ const controlSelector = `a[href], button, summary, ${['button', 'link', 'tab', '
 
 type Keys = Parameters<typeof DisplayShortcut>[1]['keys'];
 
-const isKeys = (value: unknown): value is Keys => Predicate.isString(value);
-
-const Hint = Schema.Struct({ texts: Schema.Array(Schema.String), keys: Schema.optionalKey(Schema.declare(isKeys)), anchor: Positioning.Rect });
-
-const Message = UiSchema.TaggedEnum({ ChangedHint: { hint: Schema.NullOr(Hint) } });
-
 interface Target {
     readonly element: Element | undefined;
     readonly phase: 'waiting' | 'pressing' | 'long-press' | 'open' | 'cooldown' | 'dismissed';
@@ -33,10 +27,14 @@ interface TriggerOptions<Msg, R> extends Pick<(typeof TooltipProps)['Type'], 'si
     readonly trigger: Html.Element<Msg, R, Html.EventsOf<'button'>, HTMLButtonElement, 'button'> | Html.Element<Msg, R, Html.EventsOf<'a'>, HTMLAnchorElement, 'a'>;
 }
 
+const isKeys = (value: unknown): value is Keys => Predicate.isString(value);
+
+const Hint = Schema.Struct({ texts: Schema.Array(Schema.String), keys: Schema.optionalKey(Schema.declare(isKeys)), anchor: Positioning.Rect });
+const Message = UiSchema.TaggedEnum({ ChangedHint: { hint: Schema.NullOr(Hint) } });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const DecoratedTooltip = Part(Tooltip);
-
 const StatefulTooltip = Part(popup(Tooltip, TooltipProps.mapFields(Struct.assign(popup.fields))));
 
 const isElement = (target: EventTarget | null): target is Element => target !== null && 'closest' in target;

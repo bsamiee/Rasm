@@ -23,6 +23,7 @@ class Ui extends Context.Service<Ui>()('@rasm/claude-mods/session/ui', {
         const plugin = engine.plugin.name;
         const redraw = engine.ui.invalidate('ui.render');
         const notify = (key: string, label: string) => Effect.flatMap(engine.ui.notify(label, { key }), (result) => (result.isSent ? Effect.void : Effect.log('notification skipped').pipe(Effect.annotateLogs({ key, reason: result.reason }))));
+
         const writeBand = Effect.fnUntraced(
             function* (group: string, rows: Record.ReadonlyRecord<string, { readonly label: string; readonly onPress: Effect.Effect<unknown, object> }>) {
                 const before = yield* Ref.modify(state.bands, (groups) => [groups[group] ?? {}, Record.isEmptyReadonlyRecord(rows) ? Record.remove(groups, group) : Record.set(groups, group, rows)]);
@@ -33,13 +34,16 @@ class Ui extends Context.Service<Ui>()('@rasm/claude-mods/session/ui', {
             },
             (write) => Semaphore.withPermit(bandLock, Effect.uninterruptible(write)),
         );
+
         yield* Effect.addFinalizer(() => Effect.flatMap(Ref.get(state.bands), (groups) => Effect.forEach(Record.keys(groups), (group) => Effect.ignore(writeBand(group, {}), { log: 'Warn', message: 'band not cleared' }), { discard: true })));
+
         const raster = (box: PromptBox, decorate: (box: PromptBox) => PromptDecoration[], repaints: number): Effect.Effect<PromptPainted, ModError> =>
             Effect.filterOrElse(
                 engine.prompt.paint({ text: box.text, decorations: decorate(box) }),
                 (painted) => painted.isPainted || painted.text === box.text || repaints === 0,
                 (painted) => raster(painted, decorate, repaints - 1),
             );
+
         const openAndScroll = Effect.fnUntraced(function* (pane: PaneOpenArgs, reveal: Omit<UiScrollArgs, 'in'>) {
             const [openPanes, draws] = yield* Effect.all([engine.ui.panes(), PubSub.subscribe(state.drawnPanes)]);
             const placement = yield* engine.ui.open(pane);
@@ -48,6 +52,7 @@ class Ui extends Context.Service<Ui>()('@rasm/claude-mods/session/ui', {
             yield* placement.isPlaced && placement.origin === undefined ? Effect.andThen(whenDrawn, engine.ui.scroll({ ...reveal, in: pane.id })) : Effect.void;
             return placement;
         }, Effect.scoped);
+
         return {
             ask: Effect.fnUntraced(
                 function* <const L extends string>(question: Question<L>) {
@@ -106,6 +111,7 @@ class Ui extends Context.Service<Ui>()('@rasm/claude-mods/session/ui', {
     }),
 }) {
     static readonly layer = (panes: Parameters<typeof Ui.make>[0] = {}) => Layer.effect(this, this.make(panes));
+
     static readonly raster = (props: Omit<RasterProps, 'cells'>, cell: (column: number, row: number) => { readonly glyph: string; readonly foreground?: number | undefined; readonly background?: number | undefined }): RasterProps => {
         const columns = Math.max(0, Math.trunc(props.columns));
         const rows = Math.max(0, Math.trunc(props.rows));
@@ -121,8 +127,8 @@ class Ui extends Context.Service<Ui>()('@rasm/claude-mods/session/ui', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeQuoted = Schema.decodeOption(Schema.fromJsonString(Schema.String));
 const decodeAnswered = Schema.decodeUnknownEffect(Answered);
+const decodeQuoted = Schema.decodeOption(Schema.fromJsonString(Schema.String));
 const sameLabels = Record.makeEquivalence(Equivalence.mapInput(Equivalence.String, (row: { readonly label: string }) => row.label));
 
 const readAnswer = <L extends string>({ options, multiSelect }: Question<L>, text: string, notes: Option.Option<string>): Answer<L> => {

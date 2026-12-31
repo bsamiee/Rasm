@@ -7,9 +7,8 @@ import { NamedStates } from '#/web/named-states';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Outlives = Mount.make('Outlives', {}, (_node: HTMLElement) => Stream.fromEventListener(globalThis, 'resize').pipe(Stream.runDrain, Effect.forkDetach, Effect.as(Component.noop)));
-
 const Message = UiSchema.TaggedEnum({ Pressed: {} });
+const Outlives = Mount.make('Outlives', {}, (_node: HTMLElement) => Stream.fromEventListener(globalThis, 'resize').pipe(Stream.runDrain, Effect.forkDetach, Effect.as(Component.noop)));
 
 const Sheet = Html.component({ name: 'Sheet', props: Schema.Struct({ label: Schema.String, from: Schema.String, to: Schema.String, outlives: Schema.Boolean }), model: Schema.Struct({ pressed: Schema.Boolean }), message: Message }).make({
     init: () => ({ pressed: false }),

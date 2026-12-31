@@ -9,6 +9,10 @@ import { JsonFormat } from '#/formats/json';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class WebSocketBinding extends Data.Class<{ readonly socket: Socket.Socket; readonly format?: EventFormat | undefined }> {
+    readonly #format = this.format ?? JsonFormat;
+    readonly #encode = (event: CloudEvent) => this.#format.encode(event).pipe(Result.map(Struct.get('body')), Effect.fromResult);
+    readonly #decode = (frame: Uint8Array) => Effect.fromResult(this.#format.decode(frame));
+
     // --- [HANDSHAKE]
 
     static readonly connect = (url: string | Effect.Effect<string>, { format = JsonFormat, ...options }: { readonly format?: EventFormat | undefined } & Omit<NonNullable<Parameters<typeof Socket.makeWebSocket>[1]>, 'protocols'> = {}) =>
@@ -29,10 +33,6 @@ class WebSocketBinding extends Data.Class<{ readonly socket: Socket.Socket; read
     });
 
     // --- [EVENTS]
-
-    readonly #format = this.format ?? JsonFormat;
-    readonly #encode = (event: CloudEvent) => this.#format.encode(event).pipe(Result.map(Struct.get('body')), Effect.fromResult);
-    readonly #decode = (frame: Uint8Array) => Effect.fromResult(this.#format.decode(frame));
 
     events(): Stream.Stream<CloudEvent, Socket.SocketError | CloudEventError> {
         return Stream.mapEffect(Socket.toStream(this.socket), this.#decode);

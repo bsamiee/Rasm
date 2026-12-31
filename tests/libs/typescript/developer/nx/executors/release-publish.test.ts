@@ -13,10 +13,11 @@ import { describe, expect, vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const target = { pack: { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/lib'] }, 'nx-release-publish': { executor: 'nx:noop', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }] } };
+const hostile = ".artifacts/lib/lib-'{args.file}-{args}-$(touch PWNED).tgz";
 const independent = { projects: ['*'], projectsRelationship: 'independent' };
 const pushed = String.raw`printf '%s|%s|%s|%s\n' {args.file} {args.version} {args.tag} {args.distTag} >> published.txt`;
-const hostile = ".artifacts/lib/lib-'{args.file}-{args}-$(touch PWNED).tgz";
+const target = { pack: { executor: 'nx:noop', outputs: ['{workspaceRoot}/.artifacts/lib'] }, 'nx-release-publish': { executor: 'nx:noop', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*.tgz' }] } };
+
 const test = Workspace.it.extend(
     'publish',
     ({ workspace }) =>
@@ -37,10 +38,12 @@ const test = Workspace.it.extend(
             vi.stubEnv('BLANK_TOKEN', '');
             workspace.write({ '.gitignore': '.artifacts\n*.txt\nnode_modules\n', 'nx.json': Formatter.formatJson({ release }), 'lib/project.json': Formatter.formatJson({ name: 'lib', ...project, targets: target }), ...files }).committed(...tags);
             const graph = await workspace.graph({});
+
             const failure = await workspace
                 .execute(releasePublishExecutor, { graph, project: 'lib', target: 'nx-release-publish' }, { credentials: ['PUBLISH_TOKEN'], ...options })
                 .then(() => undefined)
                 .catch((error: unknown) => error);
+
             const record = join(workspace.root, 'published.txt');
             return {
                 failure,

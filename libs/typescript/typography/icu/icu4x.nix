@@ -13,22 +13,28 @@
   stdenv,
   vendorCargo,
 }:
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
 let
 
-  # --- [SOURCES] ------------------------------------------------------------------------
+  # --- [SOURCES]
 
   version = "2.4.1";
+
   src = fetchFromGitHub {
     owner = "unicode-org";
     repo = "icu4x";
     tag = "ind/icu_capi@${version}";
     hash = "sha256-k2rkrCeZasuMdBcMay+PGky0ek32hRCILyrimTM4xU0=";
   };
+
   cargoDeps = vendorCargo {
     pname = "icu4x";
     inherit version src;
     hash = "sha256-r7+kr6Yg84ldBSyAQz/LEMHf44r9hOZ3t4r2LdmIlcw=";
   };
+
   components = lib.concatStringsSep "," [
     "casemap"
     "locale"
@@ -37,7 +43,7 @@ let
     "segmenter"
   ];
 
-  # --- [LOCALE_DATA] --------------------------------------------------------------------
+  # --- [LOCALE_DATA]
 
   datagen = rustPlatform.buildRustPackage {
     pname = "icu4x-datagen";
@@ -46,7 +52,9 @@ let
     buildFeatures = [ "unstable" ];
     doCheck = false;
   };
+
   markers = "$(basename -s .rs.data ${src}/provider/data/{${components}}/data/*.rs.data | sed -E 's/(^|_)(.)/\\U\\2/g')";
+
   sources =
     runCommand "icu4x-sources-${version}"
       {
@@ -58,6 +66,7 @@ let
         outputHashMode = "recursive";
       }
       "ICU4X_SOURCE_CACHE=$out icu4x-datagen --format baked --markers ${markers} --locales full --out baked";
+
   data =
     runCommand "icu4x-data-${version}"
       {
@@ -73,11 +82,12 @@ let
       '';
 in
 
-# --- [PACKAGE] --------------------------------------------------------------------------
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
 stdenv.mkDerivation {
   pname = "icu4x";
   inherit version src cargoDeps;
+
   nativeBuildInputs = [
     ast-grep
     binaryen
@@ -87,6 +97,7 @@ stdenv.mkDerivation {
     rust
     rustPlatform.cargoSetupHook
   ];
+
   env = {
     ICU4X_DATA_DIR = "${data}/baked";
     RUSTFLAGS = "-Zunstable-options -Cpanic=immediate-abort -Clink-args=-zstack-size=100000";
@@ -166,6 +177,7 @@ stdenv.mkDerivation {
 
     runHook postInstall
   '';
+
   dontFixup = true;
 
   passthru = { inherit data; };

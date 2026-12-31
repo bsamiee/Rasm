@@ -13,27 +13,13 @@ import { TuiTheme } from '#/theme';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ALIGNMENTS = { start: { share: 0, flex: 'flex-start' }, center: { share: 0.5, flex: 'center' }, end: { share: 1, flex: 'flex-end' } } as const satisfies Record.ReadonlyRecord<Positioning.Align, { readonly share: number; readonly flex: string }>;
-
 const KINDS = { dialog: { modal: true, stacked: true }, popover: { modal: false, stacked: true }, toast: { modal: false, stacked: false } } as const;
+
+const stack = Atom.make<readonly Entry[]>([]).pipe(Atom.keepAlive);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Services = TuiKeymap | AtomRegistry.AtomRegistry;
-
-const Size = Schema.Struct(Struct.pick(Positioning.Rect.fields, ['width', 'height']));
-
-const Placement = Schema.TaggedUnion({
-    Aligned: Struct.Record(['horizontal', 'vertical'], Positioning.Align.pipe(Schema.withConstructorDefault(Effect.succeed('center')))),
-    Anchored: { anchor: Positioning.Rect, ...Struct.pick(Positioning.PositionerFields, ['side', 'align', 'sideOffset', 'alignOffset', 'collisionAvoidance', 'collisionPadding', 'sticky']) },
-});
-
-const Presentation = Schema.Struct({ kind: Schema.optional(Schema.Literals(Struct.keys(KINDS))), placement: Schema.optional(Placement) });
-
-const Reason = Schema.Literals(['escape-key', 'outside-press']);
-
-const Answer = Schema.declare((value): value is Effect.Effect<unknown> => Effect.isEffect(value));
-
-const Message = UiSchema.TaggedEnum({ Answered: { answer: Answer }, Measured: { size: Size } });
 
 interface Entry {
     readonly kind: keyof typeof KINDS;
@@ -58,7 +44,22 @@ declare module 'effect/ui/Command' {
     }
 }
 
-const stack = Atom.make<readonly Entry[]>([]).pipe(Atom.keepAlive);
+const Answer = Schema.declare((value): value is Effect.Effect<unknown> => Effect.isEffect(value));
+const Reason = Schema.Literals(['escape-key', 'outside-press']);
+const Size = Schema.Struct(Struct.pick(Positioning.Rect.fields, ['width', 'height']));
+
+const Placement = Schema.TaggedUnion({
+    Aligned: Struct.Record(['horizontal', 'vertical'], Positioning.Align.pipe(Schema.withConstructorDefault(Effect.succeed('center')))),
+    Anchored: { anchor: Positioning.Rect, ...Struct.pick(Positioning.PositionerFields, ['side', 'align', 'sideOffset', 'alignOffset', 'collisionAvoidance', 'collisionPadding', 'sticky']) },
+});
+
+const Message = UiSchema.TaggedEnum({ Answered: { answer: Answer }, Measured: { size: Size } });
+const Presentation = Schema.Struct({ kind: Schema.optional(Schema.Literals(Struct.keys(KINDS))), placement: Schema.optional(Placement) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const answerOverlay = Command.make('@rasm/tui/Overlay/Answer', { args: { answer: Answer } }, ({ answer }) => Effect.as(answer, Component.noop));
+const topDialog = Array.findLast<Entry>(({ kind }) => KINDS[kind].modal);
 
 const make = Effect.fnUntraced(function* (focused: () => Renderable | null) {
     const registry = yield* AtomRegistry.AtomRegistry;
@@ -111,12 +112,6 @@ const make = Effect.fnUntraced(function* (focused: () => Renderable | null) {
         }, Effect.scoped),
     };
 });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const topDialog = Array.findLast<Entry>(({ kind }) => KINDS[kind].modal);
-
-const answerOverlay = Command.make('@rasm/tui/Overlay/Answer', { args: { answer: Answer } }, ({ answer }) => Effect.as(answer, Component.noop));
 
 const trapFocus = Mount.make('@rasm/tui/Overlay/TrapFocus', { args: { id: Schema.Int } }, (node: BoxRenderable, { id }) =>
     Effect.gen(function* () {
@@ -186,7 +181,8 @@ const KeyPresses = Component.define({ name: 'KeyPresses', props: Schema.Struct({
 });
 
 class TuiOverlay extends Context.Service<TuiOverlay, Effect.Success<ReturnType<typeof make>>>()('@rasm/tui/overlay/TuiOverlay') {
-    static readonly layer = (focused: () => Renderable | null) => Layer.effect(TuiOverlay, make(focused));
+    static readonly Placement = Placement;
+    static readonly Presentation = Presentation;
 
     static readonly shared = {
         entries: UiAtom.share(
@@ -194,10 +190,6 @@ class TuiOverlay extends Context.Service<TuiOverlay, Effect.Success<ReturnType<t
             { name: 'Overlays' },
         ),
     };
-
-    static readonly Placement = Placement;
-
-    static readonly Presentation = Presentation;
 
     static readonly Root = OpenTui.component({ name: 'Overlay', model: Schema.Null, message: Message.cases.Answered, reads: { ...TuiTheme.reads, viewport: TuiScreen.shared.viewport, stack: UiAtom.share(stack, { name: 'OverlayStack' }), press: UiAtom.share(Keyboard.press, { name: 'KeyPress' }) } }).make({
         init: () => null,
@@ -228,6 +220,8 @@ class TuiOverlay extends Context.Service<TuiOverlay, Effect.Success<ReturnType<t
             );
         },
     });
+
+    static readonly layer = (focused: () => Renderable | null) => Layer.effect(TuiOverlay, make(focused));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

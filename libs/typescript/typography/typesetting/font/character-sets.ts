@@ -20,11 +20,13 @@ const Character = Schema.String.check(Schema.isPattern(/^(?:(?:0x|u\+)?[\da-f]{1
         ),
     }),
 );
+
 class CharacterSets extends Schema.Class<CharacterSets, { readonly brand: unique symbol }>('CharacterSets')({ sets: Schema.Record(Schema.String, Schema.ReadonlySet(Character)) }) {
     static readonly decode = Effect.fn('CharacterSets.decode')(function* (tsv: string) {
         const rows = yield* Stream.make(tsv).pipe(Stream.pipeThroughChannel(Csv.decodeString({ delimiter: '\t', headers: true, ignoreEmptyLines: true })), Stream.runCollect);
         return yield* Schema.decodeEffect(CharacterSets)({ sets: Record.map(Array.groupBy(rows.flatMap(Record.toEntries), Tuple.get(0)), (entries) => new Set(Array.map(entries, Tuple.get(1)).filter(Predicate.isTruthy))) });
     });
+
     static readonly exemplars = Effect.fn('CharacterSets.exemplars')(function* (language: string) {
         const { CaseMapper, CodePointSetData, ExemplarCharacters, GeneralCategory, GeneralCategoryGroup, IndicConjunctBreak, Locale, Script, ScriptWithExtensions } = yield* Effect.promise(() => import('@rasm/icu/icu4x'));
         const sets = yield* Effect.try({

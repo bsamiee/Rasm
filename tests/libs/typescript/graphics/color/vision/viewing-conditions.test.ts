@@ -7,9 +7,9 @@ import { deviations } from '#/deviations';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const SAMPLE = Color.of(spaces.XYZ_D65, [0.5706, 0.4306, 0.3196]);
-
 const AVERAGE = ViewingConditions.make({ white: Color.of(spaces.XYZ_D65, [0.9505, 1, 1.0888]), adaptingLuminance: 31.83, background: 0.2, surround: 0.2, glare: 0 });
+
+const SAMPLE = Color.of(spaces.XYZ_D65, [0.5706, 0.4306, 0.3196]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

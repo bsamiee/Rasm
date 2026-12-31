@@ -2,19 +2,21 @@ import { Cause, Effect, MutableRef, Queue, Schema, Stream, Struct } from 'effect
 import { Command, UiSchema } from 'effect/ui';
 import { WebMediaError } from '#/errors';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const restedBy = new WeakMap<EventTarget, HTMLMediaElement>();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Event = UiSchema.TaggedEnum({ Played: {}, Paused: { time: Schema.Finite }, Ended: {}, Progressed: { time: Schema.Finite }, ChangedVolume: { volume: Schema.Finite, muted: Schema.Boolean } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isAudible = (target: EventTarget | null): target is HTMLMediaElement => target instanceof HTMLMediaElement && !target.paused && !target.muted && target.volume > 0;
+
 const reports = { ended: () => Event.Ended(), pause: ({ currentTime }) => Event.Paused({ time: currentTime }), play: () => Event.Played(), timeupdate: ({ currentTime }) => Event.Progressed({ time: currentTime }), volumechange: ({ volume, muted }) => Event.ChangedVolume({ volume, muted }) } satisfies Partial<
     Record<keyof HTMLMediaElementEventMap, (player: HTMLMediaElement) => typeof Event.Type>
 >;
-
-const restedBy = new WeakMap<EventTarget, HTMLMediaElement>();
-
-const isAudible = (target: EventTarget | null): target is HTMLMediaElement => target instanceof HTMLMediaElement && !target.paused && !target.muted && target.volume > 0;
 
 const stream = (node: HTMLMediaElement) =>
     Stream.callback<typeof Event.Type>((queue) =>

@@ -14,6 +14,73 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const emptySelection = { open: false, drafts: [null, null], invalidInputs: [], partialDates: null, firstNight: null } as const;
+const epoch = DateTime.makeUnsafe(0);
+const numericDate = { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' } as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Presets<Value> = Record.ReadonlyRecord<string, (today: DateTime.Utc) => Value>;
+
+interface Common<Msg, R, Value, Selection> extends Omit<InputField<Selection, Msg, R>, 'value'> {
+    readonly value: Value | null;
+    readonly presets?: Presets<Value> | undefined;
+    readonly precision?: 'day' | 'minute' | 'second' | undefined;
+    readonly minimum?: DateTime.DateTime | undefined;
+    readonly maximum?: DateTime.DateTime | undefined;
+    readonly unavailable?: Availability | undefined;
+    readonly renderDay?: ((day: DateTime.Utc) => View.Input<Msg, R>) | undefined;
+    readonly timeZone?: DateTime.TimeZone | undefined;
+}
+
+interface Period<Day = DateTime.DateTime> {
+    readonly start: Day;
+    readonly end: Day;
+}
+
+type Options<Msg, R> = (Common<Msg, R, DateTime.DateTime, DateTime.Utc> & { readonly range?: false | undefined; readonly nights?: undefined }) | (Common<Msg, R, Period, Period<DateTime.Utc>> & { readonly range: true; readonly nights?: boolean | undefined });
+
+type Availability = (day: DateTime.Utc) => boolean | string;
+const Availability = Schema.declare((value): value is Availability => Predicate.isFunction(value)).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'the days a person may pick come from the view'), encode: SchemaGetter.succeed(null) }));
+
+const DateUnits = Schema.Literals(['year', 'month', 'day']);
+const Events = UiSchema.TaggedEnum({ Picked: { days: Schema.Array(Schema.DateTimeUtc) } });
+
+const DatePickerModel = Schema.Struct({
+    open: Schema.Boolean,
+    month: Schema.DateTimeUtc,
+    today: Schema.DateTimeUtc,
+    drafts: Schema.Array(Schema.NullOr(Schema.String)),
+    invalidInputs: Schema.Array(Schema.Int),
+    partialDates: Schema.DateTimeUtc.pipe(Schema.NullOr, Schema.Array, Schema.NullOr),
+    firstNight: Schema.NullOr(Schema.DateTimeUtc),
+});
+
+const DatePickerProps = Schema.Struct({
+    days: Schema.Array(Schema.DateTimeUtc),
+    range: Schema.Boolean,
+    nights: Schema.Boolean,
+    minimum: Schema.optional(Schema.DateTimeUtc),
+    maximum: Schema.optional(Schema.DateTimeUtc),
+    timeZone: Schema.optional(Schema.TimeZone),
+    unavailable: Schema.optional(Availability),
+    disabled: Schema.Boolean,
+    readOnly: Schema.Boolean,
+});
+
+const Messages = UiSchema.TaggedEnum({
+    Typed: { index: Schema.Int, text: Schema.String },
+    CommittedText: { index: Schema.Int },
+    RequestedOpen: {},
+    ReceivedToday: { today: Schema.DateTimeUtc },
+    RequestedClose: {},
+    RequestedMonth: { month: Schema.DateTimeUtc },
+    ChangedFirstNight: { firstNight: Schema.NullOr(Schema.DateTimeUtc) },
+    Picked: { days: Schema.Array(Schema.DateTimeUtc) },
+});
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const texts = translate(
     'en',
     {
@@ -65,57 +132,11 @@ const texts = translate(
     },
 );
 
-const numericDate = { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'UTC' } as const;
-
-const DateUnits = Schema.Literals(['year', 'month', 'day']);
+// --- [READING]
 
 const isDateUnit = Schema.is(DateUnits);
 
-const epoch = DateTime.makeUnsafe(0);
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Availability = (day: DateTime.Utc) => boolean | string;
-
-interface Period<Day = DateTime.DateTime> {
-    readonly start: Day;
-    readonly end: Day;
-}
-
-const Availability = Schema.declare((value): value is Availability => Predicate.isFunction(value)).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'the days a person may pick come from the view'), encode: SchemaGetter.succeed(null) }));
-
-const Messages = UiSchema.TaggedEnum({
-    Typed: { index: Schema.Int, text: Schema.String },
-    CommittedText: { index: Schema.Int },
-    RequestedOpen: {},
-    ReceivedToday: { today: Schema.DateTimeUtc },
-    RequestedClose: {},
-    RequestedMonth: { month: Schema.DateTimeUtc },
-    ChangedFirstNight: { firstNight: Schema.NullOr(Schema.DateTimeUtc) },
-    Picked: { days: Schema.Array(Schema.DateTimeUtc) },
-});
-
-const Events = UiSchema.TaggedEnum({ Picked: { days: Schema.Array(Schema.DateTimeUtc) } });
-
-interface Common<Msg, R, Value, Selection> extends Omit<InputField<Selection, Msg, R>, 'value'> {
-    readonly value: Value | null;
-    readonly presets?: Presets<Value> | undefined;
-    readonly precision?: 'day' | 'minute' | 'second' | undefined;
-    readonly minimum?: DateTime.DateTime | undefined;
-    readonly maximum?: DateTime.DateTime | undefined;
-    readonly unavailable?: Availability | undefined;
-    readonly renderDay?: ((day: DateTime.Utc) => View.Input<Msg, R>) | undefined;
-    readonly timeZone?: DateTime.TimeZone | undefined;
-}
-
-type Presets<Value> = Record.ReadonlyRecord<string, (today: DateTime.Utc) => Value>;
-
-type Options<Msg, R> = (Common<Msg, R, DateTime.DateTime, DateTime.Utc> & { readonly range?: false | undefined; readonly nights?: undefined }) | (Common<Msg, R, Period, Period<DateTime.Utc>> & { readonly range: true; readonly nights?: boolean | undefined });
-
-// --- [READING] -------------------------------------------------------------------------
-
 const resolveCalendar = (locale: Intl.Locale) => (Format.of(locale).dateOptions().calendar === 'persian' ? 'persian' : 'gregory');
-
 const datePattern = (locale: Intl.Locale) => Format.of(locale).dateParts(epoch, { ...numericDate, calendar: resolveCalendar(locale) });
 
 const describePattern = (locale: Intl.Locale): string =>
@@ -132,18 +153,17 @@ const parseDate = (text: string, locale: Intl.Locale): Option.Option<DateTime.Ut
     return numbers.length === DateUnits.literals.length && parts['year']?.length === 4 ? readDay(resolveCalendar(locale), Number(parts['year']), Number(parts['month']), Number(parts['day'])) : Option.none();
 };
 
-// --- [INSTANTS] ------------------------------------------------------------------------
-
-const toZoned = (instant: DateTime.DateTime, timeZone: DateTime.TimeZone | undefined): DateTime.Zoned => (DateTime.isZoned(instant) && timeZone === undefined ? instant : DateTime.setZone(instant, timeZone ?? DateTime.zoneMakeOffset(0)));
+// --- [INSTANTS]
 
 const replaceParts = (instant: DateTime.Zoned, parts: Partial<DateTime.DateTime.Parts>): DateTime.Utc => DateTime.toUtc(DateTime.makeZonedUnsafe({ ...Struct.omit(DateTime.toParts(instant), ['weekDay']), ...parts }, { timeZone: instant.zone, adjustForTimeZone: true }));
+const toZoned = (instant: DateTime.DateTime, timeZone: DateTime.TimeZone | undefined): DateTime.Zoned => (DateTime.isZoned(instant) && timeZone === undefined ? instant : DateTime.setZone(instant, timeZone ?? DateTime.zoneMakeOffset(0)));
 
 const toTimeOfDay = (instant: DateTime.Zoned): TimeOfDay => {
     const time = Temporal.PlainTime.from(DateTime.toParts(instant));
     return TimeOfDay.make(time.toString({ smallestUnit: time.second === 0 ? 'minute' : 'second' }));
 };
 
-// --- [ENTRY] ---------------------------------------------------------------------------
+// --- [ENTRY]
 
 const ReadToday = Command.make('InputDateToday', { args: { timeZone: Schema.optional(Schema.TimeZone) } }, ({ timeZone }) => Effect.map(DateTime.now, (now) => Messages.ReceivedToday({ today: DateTime.removeTime(DateTime.setZone(now, timeZone ?? DateTime.zoneMakeLocal())) })));
 
@@ -166,28 +186,6 @@ const FocusSelectedDay = Mount.make('InputDateFocusSelectedDay', {}, (popup: HTM
     ),
 );
 
-const DatePickerProps = Schema.Struct({
-    days: Schema.Array(Schema.DateTimeUtc),
-    range: Schema.Boolean,
-    nights: Schema.Boolean,
-    minimum: Schema.optional(Schema.DateTimeUtc),
-    maximum: Schema.optional(Schema.DateTimeUtc),
-    timeZone: Schema.optional(Schema.TimeZone),
-    unavailable: Schema.optional(Availability),
-    disabled: Schema.Boolean,
-    readOnly: Schema.Boolean,
-});
-
-const DatePickerModel = Schema.Struct({
-    open: Schema.Boolean,
-    month: Schema.DateTimeUtc,
-    today: Schema.DateTimeUtc,
-    drafts: Schema.Array(Schema.NullOr(Schema.String)),
-    invalidInputs: Schema.Array(Schema.Int),
-    partialDates: Schema.DateTimeUtc.pipe(Schema.NullOr, Schema.Array, Schema.NullOr),
-    firstNight: Schema.NullOr(Schema.DateTimeUtc),
-});
-
 const listDays = (start: DateTime.Utc, end: DateTime.Utc) => Array.makeBy(Math.round(Duration.toDays(DateTime.distance(start, end))), (index) => DateTime.add(start, { days: index }));
 
 const calendarDays = (month: DateTime.Utc, calendar: string, firstNight: DateTime.Utc | null) => {
@@ -196,8 +194,6 @@ const calendarDays = (month: DateTime.Utc, calendar: string, firstNight: DateTim
     const latest = DateTime.makeUnsafe(start.add({ months: 1, weeks: 1 }).epochMilliseconds);
     return listDays(DateTime.min(earliest, firstNight ?? earliest), DateTime.max(latest, firstNight ?? latest));
 };
-
-const emptySelection = { open: false, drafts: [null, null], invalidInputs: [], partialDates: null, firstNight: null } as const;
 
 const findRejection = ({ nights, minimum, maximum, unavailable = Function.constFalse }: typeof DatePickerProps.Type, selectedDays: readonly DateTime.Utc[], locale: Intl.Locale): string | undefined => {
     const labels = texts(locale);
@@ -315,7 +311,7 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
     },
 });
 
-// --- [DRAWING] -------------------------------------------------------------------------
+// --- [DRAWING]
 
 const listInstants = (value: DateTime.DateTime | Period): readonly DateTime.DateTime[] => (DateTime.isDateTime(value) ? [value] : [value.start, value.end]);
 

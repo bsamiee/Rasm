@@ -54,7 +54,6 @@ const stream = attach<typeof Args.Type, never>(
             Option.map(since, (start) => wander(now, start));
             const { x, y, proximity, presence } = Record.map(MutableRef.get(values), (value) => value.sample(now));
             const isSettled = Option.isNone(since) && [x, y, proximity, presence].every(({ settled }) => settled);
-
             Object.entries({ x: x.value, y: y.value, proximity: proximity.value, presence: presence.value, 'velocity-x': x.velocity, 'velocity-y': y.velocity }).forEach(([name, value]) => {
                 node.style.setProperty(`--pointer-${name}`, `${value}`);
             });

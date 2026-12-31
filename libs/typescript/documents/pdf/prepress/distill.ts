@@ -37,31 +37,6 @@ const Options = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeOptions = Schema.decodeEffect(Schema.toType(Options));
-
-const pdfName = (name?: string) => UndefinedOr.map(name, (value) => ({ name: value }));
-
-const parameters = ({ preset, version, colorConversion, processColorModel, violations, embedFonts, subsetFonts, images = {} }: typeof Options.Type) =>
-    Record.filter(
-        {
-            PDFSETTINGS: pdfName(preset),
-            CompatibilityLevel: version,
-            ColorConversionStrategy: pdfName(colorConversion),
-            ProcessColorModel: pdfName(processColorModel),
-            PDFACompatibilityPolicy: UndefinedOr.map(violations, (policy) => POLICIES[policy]),
-            EmbedAllFonts: embedFonts,
-            SubsetFonts: subsetFonts,
-            ...Object.fromEntries(
-                Struct.keys(images).flatMap((name) => {
-                    const kind = String.capitalize(name);
-                    const { downsample, method, resolution, filter, autoFilter } = images[name] ?? {};
-                    return Record.toEntries({ [`Downsample${kind}Images`]: downsample, [`${kind}ImageDownsampleType`]: pdfName(method), [`${kind}ImageResolution`]: resolution, [`${kind}ImageFilter`]: pdfName(filter), [`AutoFilter${kind}Images`]: autoFilter });
-                }),
-            ),
-        },
-        Predicate.isNotUndefined,
-    );
-
 const distill = Object.assign(
     Effect.fn('distill')(function* (source: PdfDocument | { readonly postScript: Uint8Array }, options: typeof Options.Type = {}) {
         const decoded = yield* decodeOptions(options).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'distilling options')));
@@ -99,6 +74,31 @@ const distill = Object.assign(
     }),
     { Options },
 );
+
+const decodeOptions = Schema.decodeEffect(Schema.toType(Options));
+
+const parameters = ({ preset, version, colorConversion, processColorModel, violations, embedFonts, subsetFonts, images = {} }: typeof Options.Type) =>
+    Record.filter(
+        {
+            PDFSETTINGS: pdfName(preset),
+            CompatibilityLevel: version,
+            ColorConversionStrategy: pdfName(colorConversion),
+            ProcessColorModel: pdfName(processColorModel),
+            PDFACompatibilityPolicy: UndefinedOr.map(violations, (policy) => POLICIES[policy]),
+            EmbedAllFonts: embedFonts,
+            SubsetFonts: subsetFonts,
+            ...Object.fromEntries(
+                Struct.keys(images).flatMap((name) => {
+                    const kind = String.capitalize(name);
+                    const { downsample, method, resolution, filter, autoFilter } = images[name] ?? {};
+                    return Record.toEntries({ [`Downsample${kind}Images`]: downsample, [`${kind}ImageDownsampleType`]: pdfName(method), [`${kind}ImageResolution`]: resolution, [`${kind}ImageFilter`]: pdfName(filter), [`AutoFilter${kind}Images`]: autoFilter });
+                }),
+            ),
+        },
+        Predicate.isNotUndefined,
+    );
+
+const pdfName = (name?: string) => UndefinedOr.map(name, (value) => ({ name: value }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

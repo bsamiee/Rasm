@@ -12,17 +12,17 @@ import { Array, Effect, Number, Option, Record, Result, Schema, Stream } from 'e
 import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const SIDE = Schema.Int.check(Schema.isBetween({ minimum: 40, maximum: 200 }));
-const GAP = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 12 }));
-const SLACK = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1000 }));
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LABELS = ['P1', 'P2', 'P3', 'P4', 'P5'] as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const outcome = Result.match({ onFailure: ({ reason }: PdfError) => reason._tag, onSuccess: () => 'Accepted' });
+const GAP = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 12 }));
+const SIDE = Schema.Int.check(Schema.isBetween({ minimum: 40, maximum: 200 }));
+const SLACK = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1000 }));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const corners = (document: PdfDocument) =>
     Stream.runCollect(
@@ -35,6 +35,8 @@ const corners = (document: PdfDocument) =>
             ),
         ),
     );
+
+const outcome = Result.match({ onFailure: ({ reason }: PdfError) => reason._tag, onSuccess: () => 'Accepted' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -8,6 +8,7 @@ import { test } from '#/xcode-workspace';
 
 const checkout = resolve(import.meta.dirname, '../../../..');
 const examples = join(checkout, 'tests/support/swift/PackageClients');
+
 const inputs = [
     '.config/cmake',
     '.config/metal-textures',
@@ -26,6 +27,7 @@ const inputs = [
     'tests/support/swift/TestSupport',
     'tests/support/swift/TestSupportTests',
 ];
+
 const omitted = new Set(['.build', '.cache', '.git', '.swiftpm', 'dist', 'node_modules', 'package.json', 'Package.resolved', 'Package.swift', 'project.json']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -74,6 +76,13 @@ const it = test.extend('client', ({ workspace, scheme }) => {
         const moved = local ? ['Sources/CoatLayout', 'Sources/Coatings'] : [];
         mkdirSync(join(provider, 'Sources'), { recursive: true });
         moved.forEach((module) => renameSync(join(root, module), join(provider, module)));
+        const layout = join(root, 'Sources/CoatLayout');
+        const headersToMove = !rendering && !local ? globSync(['module.modulemap', 'studio/*.h'], { cwd: layout }) : [];
+        headersToMove.forEach((file) => {
+            const destination = join(layout, 'include', file);
+            mkdirSync(dirname(destination), { recursive: true });
+            renameSync(join(layout, file), destination);
+        });
         const values = { CHECKOUT: relative(root, provider), HEADERS: headers, RENDERING: rendering, LOCAL: local };
         const render = (template: string) => Record.toEntries(values).reduce((body, [name, value]) => body.replaceAll(`@${name}@`, String(value)), readFileSync(join(examples, template), 'utf-8'));
         workspace.write({ [join(client, 'Package.resolved')]: Formatter.formatJson(resolution(readFileSync(join(checkout, 'Package.resolved'), 'utf-8'))), [join(client, 'Package.swift')]: render('Package.swift.in'), [join(tools, 'Package.swift')]: `${source}\n${render('Local.swift.in')}` });

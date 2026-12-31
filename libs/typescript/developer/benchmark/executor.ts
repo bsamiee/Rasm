@@ -12,12 +12,13 @@ import { Thresholds } from '#/thresholds';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ENDING = '.bench.json';
-const TAIL_LIMITS: ReadonlySet<string> = new Set(['tailRatio', 'tailSamples'] satisfies (keyof typeof Thresholds.fields)[]);
 const METAL_DIAGNOSTICS = ['MTL_DEBUG_LAYER', 'MTL_SHADER_VALIDATION', 'MTL_CAPTURE_ENABLED', 'MTL_HUD_ENABLED'];
+const TAIL_LIMITS: ReadonlySet<string> = new Set(['tailRatio', 'tailSamples'] satisfies (keyof typeof Thresholds.fields)[]);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Run = Parameters<typeof Comparison.measure<Error, NxRuntime['Services']>>[0];
+
 type Benchmarks = Pick<Run, 'ecosystem' | 'host'> & {
     readonly suites?: Array.NonEmptyReadonlyArray<string>;
     readonly outputPath?: string;
@@ -26,15 +27,14 @@ type Benchmarks = Pick<Run, 'ecosystem' | 'host'> & {
 };
 
 const limits = Record.map(Thresholds.fields, (field) => field.pipe(Schema.toType, Schema.optionalKey));
+
 const Session = Schema.Struct({
     outputPath: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Folder relative to the workspace root holding one <suite>.bench.json per suite, those of an earlier run removed as a run starts' }),
     suite: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Suite to measure among those a plugin names, else the suite name of the report, defaulting to the Nx project name' }),
     ...checkOutMergeBase.options,
 });
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-const decodeSession = Schema.decodeUnknownEffect(Session.mapFields(Struct.assign(limits)));
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const benchmarkExecutor = <const F extends Record.ReadonlyRecord<string, Schema.Top & { readonly DecodingServices: never }>>(
     { description, options, distorting = METAL_DIAGNOSTICS, thresholds = {} }: { readonly description: string; readonly options: F; readonly distorting?: readonly string[]; readonly thresholds?: typeof Thresholds.Encoded },
@@ -67,6 +67,8 @@ const benchmarkExecutor = <const F extends Record.ReadonlyRecord<string, Schema.
         yield* benchmarks === undefined ? Effect.void : compare(benchmarks, taskOptions, context);
     });
 };
+
+const decodeSession = Schema.decodeUnknownEffect(Session.mapFields(Struct.assign(limits)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

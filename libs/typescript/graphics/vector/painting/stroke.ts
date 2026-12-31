@@ -72,6 +72,7 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
 }) {
     static readonly Dash = Dash;
     static readonly Profile = Profile;
+
     static readonly Attributes = Attributes.pipe(
         Schema.decodeTo(
             Schema.toType(Stroke),
@@ -98,6 +99,7 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
     scale(factor: typeof Box.Extent.Type): Stroke {
         return Stroke.make({ ...this, width: this.width * factor, pattern: Dash.matchOrElse(this.pattern, { Dashed: (pattern) => ({ ...pattern, array: Array.map(pattern.array, Number.multiply(factor)), offset: pattern.offset * factor }) }, Function.identity) });
     }
+
     dash(path: Path): Path {
         return Dash.match(this.pattern, {
             Solid: () => path,
@@ -107,15 +109,22 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
             },
         });
     }
+
     outline(path: Path): Region {
         return outlines(this)(path);
     }
+
     parallel(path: Path, distance: number): Path {
         return Path.fromHandles(path.toHandles().flatMap((contour) => offsetPath(contour, -distance, Path.Join.options(this.join))));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const visibleDashes = (array: Array.NonEmptyReadonlyArray<number>, path: Path): Array.NonEmptyReadonlyArray<number> => {
+    const dot = Math.max(SHORTEST_DASH, Path.Tolerance.binary32(path.magnitude));
+    return Array.map(array.length % 2 === 0 ? array : Array.appendAll(array, array), (length, index) => (index % 2 === 0 ? Math.max(length, dot) : length));
+};
 
 const DASH_RANGES = {
     exact: ({ length }, { period, dashes, offset }) =>
@@ -140,11 +149,6 @@ const DASH_RANGES = {
     (typeof Dash.cases.Dashed.Type)['alignment'],
     (contour: PathMeasure['contours'][number], pattern: { readonly period: number; readonly dashes: Array.NonEmptyReadonlyArray<{ readonly lead: number; readonly on: number }>; readonly offset: number }) => readonly (readonly [from: number, to: number])[]
 >;
-
-const visibleDashes = (array: Array.NonEmptyReadonlyArray<number>, path: Path): Array.NonEmptyReadonlyArray<number> => {
-    const dot = Math.max(SHORTEST_DASH, Path.Tolerance.binary32(path.magnitude));
-    return Array.map(array.length % 2 === 0 ? array : Array.appendAll(array, array), (length, index) => (index % 2 === 0 ? Math.max(length, dot) : length));
-};
 
 const encodeAngle = Schema.encodeSync(Path.Angle);
 

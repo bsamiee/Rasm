@@ -8,15 +8,10 @@ import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 import { codeLayer } from '#/code/layer';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const RunTests = Tool.make('RunTests', { parameters: Schema.Struct({ project: Schema.String }), success: Schema.Struct({ output: Schema.String }) }).annotate(Tool.Destructive, false);
-
-const RemoveFiles = Tool.make('RemoveFiles', { parameters: Tool.EmptyParams }).annotate(Tool.Title, 'Remove files');
-
-const Tools = Toolkit.make(RunTests, RemoveFiles);
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Asked: {}, Arrived: {}, Ended: {}, Older: {}, Moved: { messageIndex: Schema.Finite, offset: Schema.Finite, unreadCount: Schema.Finite }, Answered: { approvalId: Schema.String, approved: Schema.Boolean, remember: Schema.Boolean, reason: Schema.optionalKey(Schema.String) } });
+const ReviewMessage = UiSchema.TaggedEnum({ Retried: {}, VersionSelected: { version: Schema.Int }, PreviousRequested: {} });
 
 const Props = Schema.Struct({
     messages: Schema.Array(Prompt.Message),
@@ -26,9 +21,22 @@ const Props = Schema.Struct({
     initialPosition: Schema.optionalKey(Schema.Struct({ messageIndex: Schema.Int, offset: Schema.Finite })),
 });
 
-const paragraph = (words: string) => `${words} `.repeat(24);
+// --- [FIXTURES] ------------------------------------------------------------------------
 
+const RemoveFiles = Tool.make('RemoveFiles', { parameters: Tool.EmptyParams }).annotate(Tool.Title, 'Remove files');
+const RunTests = Tool.make('RunTests', { parameters: Schema.Struct({ project: Schema.String }), success: Schema.Struct({ output: Schema.String }) }).annotate(Tool.Destructive, false);
+const Tools = Toolkit.make(RunTests, RemoveFiles);
+
+const call = (id: string, name: string, params: unknown) => Prompt.toolCallPart({ id, name, params, providerExecuted: false });
+const paragraph = (words: string) => `${words} `.repeat(24);
 const exchange = (index: number): readonly Prompt.Message[] => [Prompt.userMessage({ content: [Prompt.textPart({ text: `Question ${index}` })] }), Prompt.assistantMessage({ content: [Prompt.textPart({ text: paragraph(`Answer ${index}`) })] })];
+
+const asks = [
+    Prompt.userMessage({ content: [Prompt.textPart({ text: 'Clean up' })] }),
+    Prompt.assistantMessage({ content: [call('a', 'RunTests', { project: 'web-ui' }), Prompt.toolApprovalRequestPart({ approvalId: 'first', toolCallId: 'a' }), call('b', 'RemoveFiles', {}), Prompt.toolApprovalRequestPart({ approvalId: 'second', toolCallId: 'b' })] }),
+];
+
+const laterParts = Array.makeBy(9, (index) => [Response.makePart('text-start', { id: `${index}` }), Response.makePart('text-delta', { id: `${index}`, delta: paragraph(`Part ${index}`) })]);
 
 const pieces: Record.ReadonlyRecord<'thought' | 'step' | 'text', readonly Response.StreamPart<typeof Tools.tools>[]> = {
     thought: [Response.makePart('reasoning-start', { id: 'r' }), Response.makePart('reasoning-delta', { id: 'r', delta: 'Weighing it' })],
@@ -36,7 +44,7 @@ const pieces: Record.ReadonlyRecord<'thought' | 'step' | 'text', readonly Respon
     text: [Response.makePart('text-start', { id: 't' }), Response.makePart('text-delta', { id: 't', delta: 'It **works**' })],
 };
 
-const laterParts = Array.makeBy(9, (index) => [Response.makePart('text-start', { id: `${index}` }), Response.makePart('text-delta', { id: `${index}`, delta: paragraph(`Part ${index}`) })]);
+const thread = Array.makeBy(20, (index) => exchange(index + 10)).flat();
 
 const Page = Html.component({ name: 'ConversationPage', props: Props, model: Schema.Struct({ from: Schema.Int, messages: Schema.Array(Prompt.Message), steps: Schema.NullOr(Schema.Int), answer: Schema.String, place: Schema.String }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { messages, from, arriving } }) => ({ from, messages, steps: arriving === undefined ? null : 0, answer: '', place: '' }),
@@ -76,8 +84,6 @@ const Persian = Html.component({ name: 'PersianConversation', props: Props, mode
     view: (h) => Localized(h, { props: { locale: new Intl.Locale('fa') }, view: ({ lang, dir }) => h.div.attrs({ lang, dir }).children(Page(h, { props: h.props })) }),
 });
 
-const ReviewMessage = UiSchema.TaggedEnum({ Retried: {}, VersionSelected: { version: Schema.Int }, PreviousRequested: {} });
-
 const Review = Html.component({ name: 'ReviewedConversation', props: Schema.Struct({ messages: Schema.Array(Prompt.Message), firstMessageIndex: Schema.Int }), model: Schema.Struct({ version: Schema.Int, isSending: Schema.Boolean, requestCount: Schema.Int }), message: ReviewMessage, reads: Localized.reads }).make({
     init: () => ({ version: 1, isSending: false, requestCount: 0 }),
     update: { Retried: ($) => $.evolve({ isSending: true }), VersionSelected: ($, { version }) => $.evolve({ version }), PreviousRequested: ($) => $.evolve({ requestCount: $.model.requestCount + 1 }) },
@@ -95,15 +101,6 @@ const Review = Html.component({ name: 'ReviewedConversation', props: Schema.Stru
                 h.output.attr('aria-label', 'Requests').children(`${requestCount}`),
             ),
 });
-
-const call = (id: string, name: string, params: unknown) => Prompt.toolCallPart({ id, name, params, providerExecuted: false });
-
-const asks = [
-    Prompt.userMessage({ content: [Prompt.textPart({ text: 'Clean up' })] }),
-    Prompt.assistantMessage({ content: [call('a', 'RunTests', { project: 'web-ui' }), Prompt.toolApprovalRequestPart({ approvalId: 'first', toolCallId: 'a' }), call('b', 'RemoveFiles', {}), Prompt.toolApprovalRequestPart({ approvalId: 'second', toolCallId: 'b' })] }),
-];
-
-const thread = Array.makeBy(20, (index) => exchange(index + 10)).flat();
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

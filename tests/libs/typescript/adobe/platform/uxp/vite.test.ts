@@ -23,18 +23,19 @@ const Written = Schema.fromJsonString(Schema.Struct({ icons: Schema.Array(Row), 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeManifest = Schema.decodeEffect(UxpManifest.Json);
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const MANIFEST = { manifestVersion: 5, id: 'app.rasm.test', name: 'Test', version: '0.1.0', host: { app: 'PS', minVersion: '27.11.0' }, requiredPermissions: {} } as const;
 const COMMAND = { id: 'reset', label: 'Reset', type: 'command' } as const;
+const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 23 23" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 11.5H18.75"/></svg>';
+const LINK = { server: 'atelier', url: 'http://localhost:8080/', domain: 'ws://localhost:8080' } as const;
+const MANIFEST = { manifestVersion: 5, id: 'app.rasm.test', name: 'Test', version: '0.1.0', host: { app: 'PS', minVersion: '27.11.0' }, requiredPermissions: {} } as const;
+const MODERN = "[[1, 2].values().map((each) => each * 2).toArray(), [...new Set([1, 2]).union(new Set([3]))], Promise.withResolvers().promise instanceof Promise && Promise.try(() => 1) instanceof Promise, Iterator.from([3, 4]).reduce((sum, each) => sum + each)].join('|')";
 const PANEL = { id: 'typesetting', label: 'Typesetting', type: 'panel' } as const;
 const ROW = { path: 'art/stated.png', width: 23, height: 23, scale: [1, 2], theme: ['all'], species: ['generic'] } as const;
-const LINK = { server: 'atelier', url: 'http://localhost:8080/', domain: 'ws://localhost:8080' } as const;
-const MODERN = "[[1, 2].values().map((each) => each * 2).toArray(), [...new Set([1, 2]).union(new Set([3]))], Promise.withResolvers().promise instanceof Promise && Promise.try(() => 1) instanceof Promise, Iterator.from([3, 4]).reduce((sum, each) => sum + each)].join('|')";
-const ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 23 23" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 11.5H18.75"/></svg>';
+
 const buildPlugin = Effect.fnUntraced(function* (manifest: object, source: string, options?: { readonly link?: URL | undefined; readonly icon?: string; readonly encodings?: NonNullable<Parameters<typeof uxpVite>[0]>['encodings'] }) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const folder = yield* fs.makeTempDirectoryScoped();

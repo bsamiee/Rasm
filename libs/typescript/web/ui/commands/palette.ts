@@ -33,6 +33,44 @@ const OPTION_ATTRIBUTE = 'data-command-option';
 
 const EMPTY_PAGE = { id: '', kind: 'list', query: '', highlightedId: null, values: {}, error: null } as const;
 
+const FieldRef = Html.ref('CommandField', 'input');
+const OptionRef = Html.ref('CommandOption', 'div');
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type RegistryValue = Component.Shared.Value<typeof CommandRegistry>;
+type OfferedCommand = RegistryValue['offers'][number]['commands'][number];
+
+interface Section {
+    readonly title: string | undefined;
+    readonly commands: readonly OfferedCommand[];
+}
+
+const FormValues = Schema.Record(Schema.String, Schema.String);
+const KeyAction = Schema.Literals([...Record.keys(DEFAULT_KEYS), 'actions']);
+const KeyBinding = Schema.Struct({ hotkey: Shortcuts.Binding, action: Schema.optionalKey(KeyAction) });
+const Page = Schema.Struct({ id: Schema.String, kind: Schema.Literals(['list', 'actions', 'form']), query: Schema.String, highlightedId: Schema.NullOr(Schema.String), values: FormValues, error: Schema.NullOr(Schema.String) });
+const Placement = Schema.Literals(['dialog', 'inline']);
+const ReachableOffers = Schema.Array(Schema.Struct({ offerId: Schema.String, isScoped: Schema.Boolean }));
+
+const Message = UiSchema.TaggedEnum({
+    RequestedOpen: { offers: ReachableOffers, commandId: Schema.NullOr(Schema.String) },
+    ChangedOffers: { offers: ReachableOffers },
+    RequestedClose: {},
+    FinishedClosing: {},
+    ChangedQuery: { query: Schema.String },
+    PressedKey: { action: KeyAction, isRepeat: Schema.Boolean },
+    PressedShortcut: { hotkey: Shortcuts.Binding },
+    HighlightedOption: { id: Schema.String },
+    ClickedOption: { id: Schema.String },
+    ClickedBreadcrumb: { depth: Schema.Int },
+    PaintedClosed: { request: CommandRegistry.Message },
+});
+
+const OpenEvent = UiSchema.TaggedEnum({ ChangedOpen: { open: Schema.Boolean } });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const getTexts = translate(
     'en',
     {
@@ -69,64 +107,16 @@ const getTexts = translate(
     },
 );
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const KeyAction = Schema.Literals([...Record.keys(DEFAULT_KEYS), 'actions']);
-
-const KeyBinding = Schema.Struct({ hotkey: Shortcuts.Binding, action: Schema.optionalKey(KeyAction) });
-
-const FormValues = Schema.Record(Schema.String, Schema.String);
-
-const Page = Schema.Struct({ id: Schema.String, kind: Schema.Literals(['list', 'actions', 'form']), query: Schema.String, highlightedId: Schema.NullOr(Schema.String), values: FormValues, error: Schema.NullOr(Schema.String) });
-
-const ReachableOffers = Schema.Array(Schema.Struct({ offerId: Schema.String, isScoped: Schema.Boolean }));
-
-const Placement = Schema.Literals(['dialog', 'inline']);
-
-const Message = UiSchema.TaggedEnum({
-    RequestedOpen: { offers: ReachableOffers, commandId: Schema.NullOr(Schema.String) },
-    ChangedOffers: { offers: ReachableOffers },
-    RequestedClose: {},
-    FinishedClosing: {},
-    ChangedQuery: { query: Schema.String },
-    PressedKey: { action: KeyAction, isRepeat: Schema.Boolean },
-    PressedShortcut: { hotkey: Shortcuts.Binding },
-    HighlightedOption: { id: Schema.String },
-    ClickedOption: { id: Schema.String },
-    ClickedBreadcrumb: { depth: Schema.Int },
-    PaintedClosed: { request: CommandRegistry.Message },
-});
-
-const OpenEvent = UiSchema.TaggedEnum({ ChangedOpen: { open: Schema.Boolean } });
-
-type RegistryValue = Component.Shared.Value<typeof CommandRegistry>;
-
-type OfferedCommand = RegistryValue['offers'][number]['commands'][number];
-
-interface Section {
-    readonly title: string | undefined;
-    readonly commands: readonly OfferedCommand[];
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const FieldRef = Html.ref('CommandField', 'input');
-
-const OptionRef = Html.ref('CommandOption', 'div');
-
 const focusField = HtmlCommand.Focus.make({ ref: FieldRef }).pipe(Command.asNoop);
-
 const selectField = HtmlCommand.Select.make({ ref: FieldRef }).pipe(Command.asNoop);
-
 const revealOption = (id: string) => HtmlCommand.ScrollIntoView.make({ ref: OptionRef.at(id), options: { block: 'nearest' } }).pipe(Command.asNoop);
 
 const rootPage = ({ root = '', query = '' }: { readonly root?: string | undefined; readonly query?: string | undefined }): typeof Page.Type => ({ ...EMPTY_PAGE, id: root, query });
-
 const takeField = ({ query }: typeof Page.Type, root: typeof Page.Type) => [focusField, ...(query !== '' && query === root.query ? [selectField] : [])];
 
-// --- [LISTING]
-
 const firstChords = (hotkey: AppHotkeyBinding) => resolveHotkeys(hotkey).flatMap((resolved) => (isHotkeySequence(resolved) ? parseHotkey(resolved).slice(0, 1) : parseHotkey(resolved)));
+
+// --- [LISTING]
 
 const isTypedText = (hotkey: AppHotkeyBinding): boolean => !firstChords(hotkey).some(({ ctrl, meta, alt, key = '' }) => ctrl || meta || alt || key.length > 1);
 
@@ -329,7 +319,7 @@ const findTargetIndex = (action: typeof KeyAction.Type, isRepeat: boolean, { com
     return indexes[action] ?? highlightedIndex;
 };
 
-// --- [PALETTE]
+// --- [COMPONENTS]
 
 const Palette = Part(
     Html.component({
@@ -506,7 +496,7 @@ const Palette = Part(
                     field: p.part('input', (b) =>
                         b
                             .ref(FieldRef)
-                            .attrs({ type: 'text', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'none', spellcheck: 'false', enterkeyhint: 'go' })
+                            .attrs({ autocomplete: 'off', autocorrect: 'off', autocapitalize: 'none', spellcheck: 'false', enterkeyhint: 'go' })
                             .attrs(
                                 page.kind === 'form'
                                     ? { 'aria-invalid': page.error === null ? undefined : 'true', 'aria-describedby': page.error === null ? undefined : statusId }
@@ -566,6 +556,7 @@ const CommandPalette = <Msg, R = never>(
         placement = 'dialog',
         shortcut,
         placeholder,
+        fieldType = 'text',
         fieldLeading,
         fieldTrailing,
         descriptionPlacement = 'block',
@@ -586,6 +577,7 @@ const CommandPalette = <Msg, R = never>(
         readonly placement?: typeof Placement.Type;
         readonly shortcut?: typeof Shortcuts.Binding.Type;
         readonly placeholder?: string;
+        readonly fieldType?: 'text' | 'search' | 'url';
         readonly fieldLeading?: View.Input<Msg, R>;
         readonly fieldTrailing?: View.Input<Msg, R>;
         readonly descriptionPlacement?: 'inline' | 'block';
@@ -620,7 +612,7 @@ const CommandPalette = <Msg, R = never>(
             ((palette) => {
                 const { dialog, texts, lists, highlightedCommand, defaultCommand, kind, breadcrumbs, fieldTitle, statusText } = palette;
                 const fieldLabel = fieldTitle ?? placeholder;
-                const field = palette.field(h.input.key('field').attrs({ 'aria-label': fieldLabel ?? texts.search, placeholder: fieldLabel ?? texts.searchPlaceholder }));
+                const field = palette.field(h.input.key('field').attrs({ type: kind === 'list' ? fieldType : 'text', 'aria-label': fieldLabel ?? texts.search, placeholder: fieldLabel ?? texts.searchPlaceholder }));
                 const drawSlot = (element: () => ReturnType<Html.H<Msg>['span' | 'aside']['attr']>, ...inputs: readonly View.Input<Msg, R>[]) => Array.match(View.children(inputs), { onEmpty: () => undefined, onNonEmpty: (nodes) => View.withContent(element(), nodes) });
                 const drawOption = (list: (typeof lists)[number], command: (typeof lists)[number]['commands'][number]) => {
                     const { id, label, disabledReason, parentLabel, shortcut: commandShortcut } = command;

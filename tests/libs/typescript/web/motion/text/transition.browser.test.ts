@@ -10,14 +10,14 @@ import { TextTransitionCases } from '#/text/transition.cases';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const LAYER = '[data-moving-text]';
-
 const LENGTH = motion.slow.timing().duration;
-
 const LIMIT = { chromium: 1, firefox: 1, webkit: 1.5 }[server.browser] ?? 1;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 type Glyph = { readonly text: string; readonly x: number; readonly y: number };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const glyphsOf = (root: Element, isHidden: (node: Node, at: number) => boolean): readonly Glyph[] => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);

@@ -6,11 +6,12 @@ import { HostContract } from '#/host-contract';
 
 interface Composition {
     readonly id: number;
-    resolutionFactor: readonly number[];
     readonly layers: ArrayLike<{ readonly id: number }> & { readonly addNull: () => { readonly id: number } };
+    resolutionFactor: readonly number[];
     readonly remove: () => void;
     readonly saveFrameToPng: (seconds: number, path: string) => { readonly wait: () => void };
 }
+
 interface RenderQueueItem {
     readonly render: boolean;
     readonly status: number;
@@ -18,6 +19,7 @@ interface RenderQueueItem {
     readonly outputModule: (index: number) => { file: string; readonly templates: readonly string[] };
     readonly remove: () => void;
 }
+
 declare const require: (id: 'uxp') => typeof uxp;
 declare const resolve: (specifier: string) => { readonly id: number };
 

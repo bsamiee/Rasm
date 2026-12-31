@@ -8,35 +8,25 @@ import { Span } from '#/text/span';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const KINDS = { letter: /[\p{Alphabetic}--\p{M}]/v, number: /\p{Nd}/v } as const;
 const COMPLEX = new Set(CodePointMapData8.createLineBreak().iterRangesForValue(LineBreak.ComplexContext.toIntegerValue()));
+const FALLBACK = new LocaleFallbacker().forConfig({ priority: LocaleFallbackPriority.Language });
+const KINDS = { letter: /[\p{Alphabetic}--\p{M}]/v, number: /\p{Nd}/v } as const;
+const MANDATORY = new Set([LineBreak.MandatoryBreak, LineBreak.CarriageReturn, LineBreak.LineFeed, LineBreak.NextLine]);
+const PATTERNS = new Map<string, (typeof languages)[keyof typeof languages]>(Record.toEntries(languages));
 const SOFT_HYPHEN = '\u{AD}';
 const UNCOUNTED = /[\p{Mn}\p{P}]/v;
-const MANDATORY = new Set([LineBreak.MandatoryBreak, LineBreak.CarriageReturn, LineBreak.LineFeed, LineBreak.NextLine]);
-const FALLBACK = new LocaleFallbacker().forConfig({ priority: LocaleFallbackPriority.Language });
-const PATTERNS = new Map<string, (typeof languages)[keyof typeof languages]>(Record.toEntries(languages));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Tagged = { readonly span: Span; readonly language: Option.Option<string> };
 type Word = { readonly span: Span; readonly kind: keyof typeof KINDS };
-type Break = Data.TaggedEnum<{ Mandatory: { readonly offset: number }; Opportunity: { readonly offset: number }; Hyphenation: { readonly offset: number; readonly explicit: boolean } }>;
 
+type Break = Data.TaggedEnum<{ Mandatory: { readonly offset: number }; Opportunity: { readonly offset: number }; Hyphenation: { readonly offset: number; readonly explicit: boolean } }>;
 const Break = Data.taggedEnum<Break>();
 
 class Segmentation extends Data.Class<{ readonly text: string; readonly words: readonly Word[]; readonly breaks: readonly Break[] }> {
     static readonly Break = Break;
-    static readonly words = (text: string, tagged: readonly Tagged[], dictionaries: Option.Option<DataProvider> = Option.none()): readonly Word[] => {
-        const ends = owned(tagged, (language) => {
-            const locale = Option.match(language, { onNone: Locale.unknown, onSome: Locale.fromString });
-            return [WordSegmenter.createDictionaryWithContentLocale(locale), ...Option.toArray(dictionaries).map((provider) => WordSegmenter.createDictionaryWithContentLocaleAndProvider(provider, locale))].flatMap((segmenter) => Array.fromIterable(segmenter.segment(text)));
-        });
-        return Array.window(Array.dedupeAdjacent(ends.toSorted(Order.Number)), 2).flatMap(([start, end]) => {
-            const word = text.slice(start, end);
-            const kind = Struct.keys(KINDS).find((name) => KINDS[name].test(word));
-            return kind === undefined ? [] : [{ span: Span.between(start, end), kind }];
-        });
-    };
+
     static readonly of = Effect.fn('Segmentation.of')(function* (text: string, { language = [], style }: { readonly language?: string | readonly { readonly span: Span; readonly language: string | undefined }[]; readonly style?: Parameters<typeof ParagraphStyle.of>[0] } = {}) {
         const { lineBreak, hyphens, hyphenateLimitChars } = ParagraphStyle.of(style);
         const tagged = Predicate.isString(language) ? [{ span: Span.of(text), language: Option.some(language) }] : language.map((run) => ({ span: run.span, language: Option.fromUndefinedOr(run.language) }));
@@ -83,18 +73,34 @@ class Segmentation extends Data.Class<{ readonly text: string; readonly words: r
         return new Segmentation({ ...whole, breaks: whole.breaks.filter((point) => point._tag !== 'Hyphenation' || allowed(point.offset)) });
     });
 
+    static readonly words = (text: string, tagged: readonly Tagged[], dictionaries: Option.Option<DataProvider> = Option.none()): readonly Word[] => {
+        const ends = owned(tagged, (language) => {
+            const locale = Option.match(language, { onNone: Locale.unknown, onSome: Locale.fromString });
+            return [WordSegmenter.createDictionaryWithContentLocale(locale), ...Option.toArray(dictionaries).map((provider) => WordSegmenter.createDictionaryWithContentLocaleAndProvider(provider, locale))].flatMap((segmenter) => Array.fromIterable(segmenter.segment(text)));
+        });
+        return Array.window(Array.dedupeAdjacent(ends.toSorted(Order.Number)), 2).flatMap(([start, end]) => {
+            const word = text.slice(start, end);
+            const kind = Struct.keys(KINDS).find((name) => KINDS[name].test(word));
+            return kind === undefined ? [] : [{ span: Span.between(start, end), kind }];
+        });
+    };
+
     slice(span: Span) {
         return new Segmentation({ text: this.text, words: this.wordsIn(span), breaks: this.breaks.filter(({ offset }) => span.start < offset && offset <= span.end) });
     }
+
     scripts(span?: Span) {
         return ScriptRun.of(this.text, span);
     }
+
     overlapping(span: Span): readonly Word[] {
         return LOCATED(this.words).overlapping(span);
     }
+
     wordsIn(span: Span): readonly Word[] {
         return this.overlapping(span).map((word) => ({ ...word, span: word.span.clip(span) }));
     }
+
     expandToWords(span: Span): Span {
         const located = LOCATED(this.words);
         const words = span.length === 0 ? Option.toArray(located.at(span.start)) : located.overlapping(span);
@@ -104,12 +110,14 @@ class Segmentation extends Data.Class<{ readonly text: string; readonly words: r
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const LOCATED = Function.memoize(Span.locate<Word>);
 const HYPHENATOR = Function.memoize(createHyphenator);
+const LOCATED = Function.memoize(Span.locate<Word>);
+
 const owned = (tagged: readonly Tagged[], segment: (language: Option.Option<string>) => readonly number[]): readonly number[] => {
     const owners = Span.locate(tagged);
     return Array.dedupe([Option.none<string>(), ...tagged.map(Struct.get('language'))]).flatMap((language) => segment(language).filter((offset) => Equal.equals(Option.flatMap(owners.at(offset - 1), Struct.get('language')), language)));
 };
+
 const patternsOf = (tag: string) => {
     const locale = new Intl.Locale(tag);
     const maximized = locale.maximize();

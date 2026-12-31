@@ -5,6 +5,8 @@ import { fonts } from '#/fonts';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const BOUNDS_EXAMPLE = sampleFont({ tables: { opbd: [1, 0, 0, 0, 0, 16, 24, 0, -50, 5, 55, -5, -10, 15, 0, 0], lcar: [1, 0, 0, 8, 1, 1, 16, 0, 2, 250, 500] } });
+
 const SUBSTITUTIONS = sampleFont({
     tables: {
         GSUB: [
@@ -107,7 +109,6 @@ const SUBSTITUTIONS = sampleFont({
         ],
     },
 });
-const BOUNDS_EXAMPLE = sampleFont({ tables: { opbd: [1, 0, 0, 0, 0, 16, 24, 0, -50, 5, 55, -5, -10, 15, 0, 0], lcar: [1, 0, 0, 8, 1, 1, 16, 0, 2, 250, 500] } });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -148,6 +149,14 @@ fonts.suite('Layout', (methods) => {
         'unsets the features each enabled one of $features excludes unless the caller sets them',
         Effect.fnUntraced(function* ({ features, settings }) {
             assert.deepStrictEqual((yield* fonts.open(SUBSTITUTIONS)).layout.unsetMutuallyExclusive(features), settings);
+        }),
+    );
+
+    methods.effect(
+        'leaves the other features alone when a request turns on one the font lacks',
+        Effect.fnUntraced(function* () {
+            const { layout } = yield* fonts.open(SUBSTITUTIONS);
+            assert.deepStrictEqual([layout.mutuallyExclusive('tnum'), layout.unsetMutuallyExclusive({ c2sc: 1 })], [[], { c2sc: 1 }]);
         }),
     );
 
@@ -222,16 +231,7 @@ fonts.suite('Layout', (methods) => {
         'reads the lcar ligature carets of glyph $glyph as em-relative offsets $carets',
         Effect.fnUntraced(function* ({ glyph, carets }, testContext) {
             const face = yield* fonts.open(BOUNDS_EXAMPLE);
-
             testContext.expect(face.at().ligatureCarets(glyph)).toStrictEqual(carets);
-        }),
-    );
-
-    methods.effect(
-        'leaves the other features alone when a request turns on one the font lacks',
-        Effect.fnUntraced(function* () {
-            const { layout } = yield* fonts.open(SUBSTITUTIONS);
-            assert.deepStrictEqual([layout.mutuallyExclusive('tnum'), layout.unsetMutuallyExclusive({ c2sc: 1 })], [[], { c2sc: 1 }]);
         }),
     );
 });

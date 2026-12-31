@@ -11,14 +11,18 @@ import { Socket } from 'effect/socket';
 import { TestClock, TestConsole } from 'effect/testing';
 import { TestPeer } from '#/transport/test-peer';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ORIGIN = 'http://app.example';
-const { path, listen } = TestPeer;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Device = RpcGroup.make(Rpc.make('instance', { success: Schema.String }), Rpc.make('watch', { success: Schema.String, stream: true }), Rpc.make('crash'));
-
 const Step = Schema.TaggedUnion({ Connect: { key: Schema.Natural }, Leave: { key: Schema.Natural }, Close: { key: Schema.Natural } });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const { path, listen } = TestPeer;
 
 const devicesByName = PeerRegistry.make(Device, { path, origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }), identity: { schema: Schema.Struct({ name: Schema.String, instance: Schema.String }), key: Struct.get('name') } });
 

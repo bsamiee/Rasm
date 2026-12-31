@@ -6,6 +6,16 @@ import { Effect, Record, Result } from 'effect';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const SIZE = 64;
+
+const pixelsOf = Effect.fnUntraced(function* (svg: string) {
+    const image = new Image(SIZE, SIZE);
+    image.src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+    yield* Effect.promise(() => image.decode());
+    const context = yield* Effect.fromNullishOr(new OffscreenCanvas(SIZE, SIZE).getContext('2d'));
+    context.drawImage(image, 0, 0, SIZE, SIZE);
+    return new Uint32Array(context.getImageData(0, 0, SIZE, SIZE).data.buffer);
+});
+
 const DRAWINGS = {
     'class-on-root': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="a"><style>.a{fill:#c00}</style><path d="M2 2H12V22H2Z"/></svg>',
     'type-of-root': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><style>svg{fill:#0a0}svg>path{stroke:#00c}</style><path d="M4 4H20V12H4Z"/></svg>',
@@ -18,17 +28,6 @@ const DRAWINGS = {
     'animation-held-half-way': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><style>@keyframes move{from{transform:none}to{transform:translate(12px,12px)}}.a{animation:move 2s linear -1s paused both}</style><path class="a" d="M2 2H10V10H2Z"/></svg>',
     'animation-of-one-name': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><style>@keyframes move{0%{fill:#f00}100%{fill:#00f}}.a{animation:move 2s linear -1s paused both}</style><path class="a" d="M2 2H22V22H2Z"/></svg>',
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const pixelsOf = Effect.fnUntraced(function* (svg: string) {
-    const image = new Image(SIZE, SIZE);
-    image.src = `data:image/svg+xml,${encodeURIComponent(svg)}`;
-    yield* Effect.promise(() => image.decode());
-    const context = yield* Effect.fromNullishOr(new OffscreenCanvas(SIZE, SIZE).getContext('2d'));
-    context.drawImage(image, 0, 0, SIZE, SIZE);
-    return new Uint32Array(context.getImageData(0, 0, SIZE, SIZE).data.buffer);
-});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -7,7 +7,6 @@ import { Case } from 'effect/ui/testing';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Pointed: { row: Schema.Option(Schema.String) }, Stepped: {}, Frozen: {} });
-
 const SheetMessage = UiSchema.TaggedEnum({ Pointed: { sheet: Schema.Option(Schema.String) } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------

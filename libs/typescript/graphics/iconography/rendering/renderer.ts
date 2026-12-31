@@ -25,9 +25,6 @@ class Renderer extends Context.Service<
 >()('@rasm/iconography/rendering/renderer') {
     static readonly Rendition = Rendition;
 
-    static readonly pngs = <const Sizes extends readonly number[]>(icon: IconFamily, sizes: Sizes, { frame = (width) => Frame.cases.Square.make({ width }), ...rendition }: Omit<typeof Rendition.Type, 'frame'> & { readonly frame?: (size: number) => Frame } = {}) =>
-        Renderer.use(({ png }) => Effect.forEach(sizes, (size: number) => Effect.map(png(icon, { ...rendition, frame: frame(size) }), (bytes) => ({ size, bytes })), { concurrency: 'unbounded' }));
-
     static readonly driver = <Options extends readonly [options?: unknown], E, R>(make: ((...options: Options) => Effect.Effect<Renderer['Service'], E, R>) & ((options: Options[0]) => Effect.Effect<Renderer['Service'], E, R>)) => ({
         layer: (...options: Options) => Layer.effect(Renderer, make(...options)),
         layerConfig: (options: Config.Config<Options[0]>) =>
@@ -36,6 +33,9 @@ class Renderer extends Context.Service<
                 Effect.flatMap(options, (settings: Options[0]) => make(settings)),
             ),
     });
+
+    static readonly pngs = <const Sizes extends readonly number[]>(icon: IconFamily, sizes: Sizes, { frame = (width) => Frame.cases.Square.make({ width }), ...rendition }: Omit<typeof Rendition.Type, 'frame'> & { readonly frame?: (size: number) => Frame } = {}) =>
+        Renderer.use(({ png }) => Effect.forEach(sizes, (size: number) => Effect.map(png(icon, { ...rendition, frame: frame(size) }), (bytes) => ({ size, bytes })), { concurrency: 'unbounded' }));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

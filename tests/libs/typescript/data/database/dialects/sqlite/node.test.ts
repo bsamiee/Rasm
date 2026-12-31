@@ -13,18 +13,19 @@ import { relationalCases } from '#/relational-cases';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const amounts = { id: Schema.Int, amount: Schema.Finite };
+
+const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { fulltext: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
+const emptied = Table.make('empty_legacy', amounts, { retype: ['amount'] });
 const keyed = Table.make('keyed', { code: Schema.String, label: Schema.String }, { key: ['code'], withoutRowid: true });
 const keyedWithRowid = Table.make('keyed', { code: Schema.String, label: Schema.String }, { key: ['code'] });
-const loose = Table.make('loose', { id: Schema.String, count: Schema.Int });
 const legacy = Table.make('legacy', { id: Schema.String, count: Schema.Int, body: Schema.fromJsonString(Schema.Struct({ camelKey: Schema.Finite })) }, { retype: ['count', 'body'] });
-const amounts = { id: Schema.Int, amount: Schema.Finite };
-const emptied = Table.make('empty_legacy', amounts, { retype: ['amount'] });
-const used = Table.make('used', amounts, { retype: ['amount'], renamedFrom: 'used_legacy' });
-const settings = Table.make('settings', { id: Schema.String, flag: Schema.BooleanFromBit, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })) });
-const records = Table.make('_cf_records', { id: Schema.String });
-const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { fulltext: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
+const loose = Table.make('loose', { id: Schema.String, count: Schema.Int });
 const readings = Table.make('readings', { id: Schema.String, sensorName: Schema.Literals(['north', 'south']), level: Schema.Int.check(Schema.isGreaterThan(0)) }, { defaults: { level: 1 }, previousNames: { sensorName: 'sensor' }, retired: ['level'], indexes: [{ columns: ['sensorName', 'level'] }] });
+const records = Table.make('_cf_records', { id: Schema.String });
+const settings = Table.make('settings', { id: Schema.String, flag: Schema.BooleanFromBit, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })) });
 const stories = Table.make('stories', articles.schema.fields, { renamedFrom: 'articles', fulltext: { columns: ['title'], tokenizer: Table.Tokenizer.Trigram() } });
+const used = Table.make('used', amounts, { retype: ['amount'], renamedFrom: 'used_legacy' });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -36,7 +37,7 @@ const sqlite = {
     reference: 787,
     isolated: 4,
 };
-const settingsRow = { id: 'a', flag: 1, body: '{"plan":"pro"}' };
+
 const domains = [
     { field: 'flag', invalidValue: 2 },
     { field: 'body', invalidValue: 'not JSON' },
@@ -46,6 +47,8 @@ const released = [
     `CREATE TABLE "readings" /* {"origin":"readings","generation":0} */ ("id" /* {"origin":"id","generation":0,"digest":"b97f245654879cf7b0d00d2b2b51afa759281465e96133ca8d751845ab3886b2"} */ TEXT NOT NULL,"sensor_name" /* {"origin":"sensor","generation":0,"digest":"b9e0409f29cd9845c237d5a0dbfc218a324c592cc4c232ade0f0eabc8fc4c116"} */ TEXT NOT NULL CHECK ("sensor_name" IN ('north', 'south')),"level" /* {"origin":"level","generation":1,"digest":"9cc1d9564a2c31e2292fb918b7d914f0bdde975ff471b71879c52b3cb86716b4"} */ INTEGER NOT NULL DEFAULT 1 CHECK ("level" BETWEEN -9007199254740991 AND 9007199254740991 AND "level" > 0),PRIMARY KEY ("id")) STRICT`,
     `CREATE INDEX "readings_sensor_name_level" ON "readings" ("sensor_name","level")`,
 ];
+
+const settingsRow = { id: 'a', flag: 1, body: '{"plan":"pro"}' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

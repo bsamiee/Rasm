@@ -11,9 +11,12 @@ import { organizeFiles } from '#/sample-plugin/hooks/organize-files';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const TRANSFER = 4 * 1024 * 1024;
+
 const { evaluate, runsAfter } = PluginSession;
+
 const decodeId = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.FiniteFromString }));
 const decodeText = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.String }));
+
 const files = Effect.all([FileSystem.FileSystem, Path.Path, PluginSession]);
 const serve = <E, R>(routes: Layer.Layer<never, E, R>) => HttpRouter.serve(routes, { disableListenLog: true, disableLogger: true });
 

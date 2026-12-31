@@ -4,7 +4,7 @@ import { OriginPolicy } from '@rasm/http/policy/origin';
 import { Array, Effect, Function, type Record } from 'effect';
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from 'effect/http';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const refusal = (check: Effect.Effect<void, HttpError, HttpServerRequest.HttpServerRequest>, { method = 'GET', headers }: { readonly method?: string; readonly headers: Record.ReadonlyRecord<string, string> }) =>
     check.pipe(Effect.match({ onFailure: ({ reason }) => reason, onSuccess: Function.constUndefined }), Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request('https://app.example/submit', { method, headers: { host: 'app.example', ...headers } }))));

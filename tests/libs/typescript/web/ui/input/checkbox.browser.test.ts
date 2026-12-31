@@ -10,9 +10,8 @@ import { CheckboxCases } from '#/input/checkbox.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const layers = page.getByRole('checkbox', { name: 'All layers' });
-
 const grid = page.getByRole('switch', { name: 'Show grid' });
+const layers = page.getByRole('checkbox', { name: 'All layers' });
 
 const press = (target: { readonly element: () => Element }) => Effect.promise(() => userEvent.click(target.element()));
 

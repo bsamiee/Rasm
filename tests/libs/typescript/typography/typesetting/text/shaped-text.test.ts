@@ -20,7 +20,9 @@ const OS2_WORDS = new Map([
     [10, 500],
     [12, 375],
 ]);
+
 const OS2 = Array.makeBy(39, (word) => OS2_WORDS.get(word) ?? 0);
+
 const FONT = sampleFont({
     glyphs: [
         { name: 'A', unicode: 0x41, advance: 625, right: 500, top: 750 },
@@ -33,7 +35,9 @@ const FONT = sampleFont({
     ],
     tables: { kern: [0, 1, 0, 20, 1, 1, 6, 0, 0, 1, 2, -250], 'OS/2': OS2 },
 });
+
 const FACE = fonts.open(FONT);
+
 const SUPERIORS = sampleFont({
     glyphs: [
         { name: 'a', unicode: 0x61, advance: 500, right: 375, top: 500 },
@@ -41,6 +45,7 @@ const SUPERIORS = sampleFont({
     ],
     tables: { GSUB: [1, 0, 10, 30, 44, 1, 'DFLT', 8, 4, 0, 0, 0xff_ff, 1, 0, 1, 'sups', 8, 0, 1, 0, 1, 4, 1, 0, 1, 8, 1, 6, 1, 1, 1, 1], 'OS/2': OS2 },
 });
+
 const rectangle = ([left, bottom, right, top]: readonly [number, number, number, number]) => [Point.of(left, bottom), Point.of(right, bottom), Point.of(right, top), Point.of(left, top), Point.of(left, bottom)];
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -269,7 +274,6 @@ fonts.suite('ShapedText', (methods) => {
             const face = yield* FACE;
             const original = face.at({ size: 20 }).shape(text).glyphs;
             const shifted = face.at({ size: 20, marks: { x: 0.125, y: 0.25 } }).shape(text).glyphs;
-
             context.expect(Array.zipWith(shifted, original, (after, before) => [after.xOffset - before.xOffset, after.yOffset - before.yOffset])).toStrictEqual([
                 [0, 0],
                 [context.expect.closeTo(2.5, 12), context.expect.closeTo(-5, 12)],

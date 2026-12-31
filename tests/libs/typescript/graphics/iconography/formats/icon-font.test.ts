@@ -11,9 +11,10 @@ import { parse } from 'opentype.js';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const ADAPTIVE = Schema.decodeSync(IconTheme)({ color: { light: '#000000', dark: '#ffffff' }, parts: { accent: { fill: { light: '#1a66e6', dark: '#66b3ff' } } } });
 const CURRENT = Ink.Paint.cases.Current.make({});
 const LIGHT = Schema.decodeSync(IconTheme)({ color: '#000000', parts: { accent: { fill: '#1a66e6' } } });
-const ADAPTIVE = Schema.decodeSync(IconTheme)({ color: { light: '#000000', dark: '#ffffff' }, parts: { accent: { fill: { light: '#1a66e6', dark: '#66b3ff' } } } });
+
 const inkOf = (...layers: readonly { readonly d: string; readonly paint: typeof Ink.Paint.Type; readonly opacity?: number }[]) =>
     Ink.make({ canvas: Box.make({ x: 0, y: 0, width: 24, height: 24 }), layers: layers.map(({ d, paint, opacity = 1 }) => Ink.Layer.cases.Fill.make({ region: Region.of(Schema.decodeSync(Path.Svg)(d)), paint, opacity })) });
 
@@ -22,8 +23,8 @@ const writeFont = (...request: Parameters<typeof iconFont>) => Result.getOrThrow
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('iconFont', () => {
-    const star = inkOf({ d: 'M4 4H20V12H4Z', paint: CURRENT });
     const home = inkOf({ d: 'M2 2H12V22H2Z', paint: CURRENT }, { d: 'M12 2H22V22H12Z', paint: Ink.Paint.cases.Part.make({ name: 'accent' }) });
+    const star = inkOf({ d: 'M4 4H20V12H4Z', paint: CURRENT });
 
     it('writes the same bytes for the same icons, dated to the epoch of the format', () => {
         const first = writeFont({ star }, { family: 'Icons', theme: LIGHT });

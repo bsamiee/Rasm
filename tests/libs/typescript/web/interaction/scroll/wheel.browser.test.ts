@@ -6,9 +6,8 @@ import { WheelCases } from '#/scroll/wheel.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const sheets = page.getByRole('region', { name: 'Sheets' });
-
 const notes = page.getByTestId('notes');
+const sheets = page.getByRole('region', { name: 'Sheets' });
 
 const turn = (over: typeof sheets, ...deltas: readonly Pick<WheelEventInit, 'deltaX' | 'deltaY' | 'deltaMode'>[]) => deltas.map((delta) => !over.element().dispatchEvent(new WheelEvent('wheel', { ...delta, bubbles: true, cancelable: true })));
 

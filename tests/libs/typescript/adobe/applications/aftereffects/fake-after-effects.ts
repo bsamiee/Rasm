@@ -18,8 +18,8 @@ class CompItem {
     readonly layers: { readonly 1: { readonly id: number; readonly containingComp: CompItem }; readonly length: 1 };
     readonly time: number;
     readonly frames: { readonly time: number; readonly path: string; readonly resolution: readonly number[] }[] = [];
-    readonly #files: Map<string, ArrayBuffer>;
     resolutionFactor: readonly [number, number];
+    readonly #files: Map<string, ArrayBuffer>;
 
     constructor(files: Map<string, ArrayBuffer>, id: number, layerId: number, preview: { readonly time: number; readonly resolution: readonly [number, number] }) {
         this.#files = files;
@@ -44,9 +44,11 @@ class CompItem {
         };
     }
 }
+
 class FolderItem {
     readonly id = 99;
 }
+
 class FootageItem {
     readonly id = 98;
 }
@@ -54,7 +56,13 @@ class FootageItem {
 class RenderQueueItem {
     readonly templates = ['Best Settings', 'Draft Settings'];
     readonly comp: CompItem;
+    template = 'Best Settings';
+    timeSpanStart = 0;
+    timeSpanDuration = 9;
+    skipFrames = 0;
+    status: number = RQItemStatus.NEEDS_OUTPUT;
     readonly #queue: RenderQueue;
+
     readonly #module = {
         templates: ['Lossless', 'Alpha Only'],
         template: 'Lossless',
@@ -66,17 +74,12 @@ class RenderQueueItem {
             this.path = file;
             this.queueItem();
         },
-        queueItem: () => this.report('QUEUED'),
         applyTemplate(template: string) {
             Object.assign(this, { template, path: '' });
             return true;
         },
+        queueItem: () => this.report('QUEUED'),
     };
-    template = 'Best Settings';
-    timeSpanStart = 0;
-    timeSpanDuration = 9;
-    skipFrames = 0;
-    status: number = RQItemStatus.NEEDS_OUTPUT;
 
     constructor(queue: RenderQueue, comp: CompItem) {
         this.#queue = queue;
@@ -88,9 +91,11 @@ class RenderQueueItem {
         const { timeSpanStart, timeSpanDuration, skipFrames } = this;
         return { composition: this.comp.id, file, renderSettings: this.template, outputModule: template, timeSpanStart, timeSpanDuration, skipFrames };
     }
+
     get render() {
         return this.status === RQItemStatus.QUEUED;
     }
+
     set render(render: boolean) {
         this.#queue.assertStopped();
         this.status = [render ? RQItemStatus.QUEUED : RQItemStatus.UNQUEUED].find(() => this.#module.file !== '') ?? RQItemStatus.NEEDS_OUTPUT;
@@ -100,16 +105,19 @@ class RenderQueueItem {
         Object.assign(this, { template, timeSpanStart: 0, timeSpanDuration: 9, skipFrames: 0 });
         return true;
     }
+
     outputModule(index: 1) {
         return { 1: this.#module }[index];
     }
-    report(status: keyof typeof RQItemStatus) {
-        this.status = RQItemStatus[status];
-    }
+
     remove() {
         this.#queue.assertStopped();
         this.#queue.queuedItems.splice(this.#queue.queuedItems.indexOf(this), 1);
         return true;
+    }
+
+    report(status: keyof typeof RQItemStatus) {
+        this.status = RQItemStatus[status];
     }
 }
 
@@ -117,6 +125,7 @@ class RenderQueue {
     readonly queuedItems: RenderQueueItem[] = [];
     readonly films: RenderQueueItem['film'][] = [];
     readonly sent: { readonly start: boolean; readonly films: readonly RenderQueueItem['film'][] }[] = [];
+
     readonly items = {
         add: (comp: CompItem) => {
             const item = new RenderQueueItem(this, comp);
@@ -124,11 +133,12 @@ class RenderQueue {
             return item;
         },
     };
-    readonly #files: Map<string, ArrayBuffer>;
-    readonly #defer: (work: () => void) => unknown;
+
     end: keyof typeof RQItemStatus = 'DONE';
     lastError = '';
     rendering = false;
+    readonly #defer: (work: () => void) => unknown;
+    readonly #files: Map<string, ArrayBuffer>;
 
     constructor(files: Map<string, ArrayBuffer>, defer: (work: () => void) => unknown) {
         this.#files = files;
@@ -138,6 +148,7 @@ class RenderQueue {
     get numItems() {
         return this.queuedItems.length;
     }
+
     get statuses() {
         return this.queuedItems.map(Struct.get('status'));
     }
@@ -145,13 +156,16 @@ class RenderQueue {
     assertStopped() {
         return Option.liftPredicate(this, ({ rendering }) => !rendering).pipe(Option.getOrThrowWith(() => new Error('Can not change the render queue while it renders')));
     }
+
     item(index: number) {
         return this.queuedItems[index - 1];
     }
+
     queueInAME(start: boolean) {
         this.sent.push({ start, films: this.queuedItems.filter(Struct.get('render')).map(Struct.get('film')) });
         return true;
     }
+
     renderAsync() {
         const queued = this.queuedItems.filter(Struct.get('render'));
         this.rendering = queued.length > 0;
@@ -163,10 +177,12 @@ class RenderQueue {
         });
         return this.rendering;
     }
+
     stopRendering() {
         this.#report('USER_STOPPED');
         return true;
     }
+
     #report(end: RenderQueue['end']) {
         const rendered = this.queuedItems.filter(({ status }) => status === RQItemStatus.RENDERING);
         const films = end === 'DONE' ? rendered.map(Struct.get('film')) : [];

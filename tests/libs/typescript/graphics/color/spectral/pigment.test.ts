@@ -8,14 +8,13 @@ import { deviations } from '#/deviations';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const neutral = (reflectance: number) => Spectrum.make({ start: 380, step: 10, values: Array.makeBy(41, Function.constant(reflectance)) });
 const spectrum = (values: Spectrum['values']) => Spectrum.make({ start: 400, step: 20, values });
-
 const pigment = (absorption: Spectrum['values'], scattering: Spectrum['values']) => Pigment.make({ absorption: spectrum(absorption), scattering: spectrum(scattering) });
 
-const neutral = (reflectance: number) => Spectrum.make({ start: 380, step: 10, values: Array.makeBy(41, Function.constant(reflectance)) });
-const YELLOW = Pigment.fromColor(Color.of(spaces.sRGB, [1, 1, 0]));
 const BLUE = Pigment.fromColor(Color.of(spaces.sRGB, [0, 0, 1]));
 const PALE = Pigment.fromColor(Color.of(spaces.sRGB, [0.95, 0.95, 0.95]));
+const YELLOW = Pigment.fromColor(Color.of(spaces.sRGB, [1, 1, 0]));
 
 const MASSTONE = spectrum([0.25, 0.5]);
 const TINT = spectrum([0.5, 0.75]);

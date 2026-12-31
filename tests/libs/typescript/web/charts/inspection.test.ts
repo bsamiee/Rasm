@@ -7,9 +7,16 @@ import { scaleLinear } from '@tanstack/charts/scales/linear';
 import { createChartScene, defineChart } from '@tanstack/charts/scene';
 import { Array, Function, MutableRef, Option, Schema } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const size = { width: 400, height: 300 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const monthly = (window: readonly [number, number]) => {
+    const definition = defineChart({ marks: [lineY(Array.range(1, 30), { x: (day) => day, y: (day) => day * 10 })], scales: { x: { scale: scaleLinear, viewport: { domain: window } }, y: { scale: scaleLinear } }, focus: 'nearest-x' });
+    return new ChartInspection(createChartScene(definition, size), definition, { extensions: new Set(), positions: Function.constant([]) });
+};
 
 const stacked = () => {
     const definition = defineChart({
@@ -22,11 +29,6 @@ const stacked = () => {
         scales: { x: { scale: () => scaleBand<string>() }, y: { scale: scaleLinear } },
         focus: 'nearest-x',
     });
-    return new ChartInspection(createChartScene(definition, size), definition, { extensions: new Set(), positions: Function.constant([]) });
-};
-
-const monthly = (window: readonly [number, number]) => {
-    const definition = defineChart({ marks: [lineY(Array.range(1, 30), { x: (day) => day, y: (day) => day * 10 })], scales: { x: { scale: scaleLinear, viewport: { domain: window } }, y: { scale: scaleLinear } }, focus: 'nearest-x' });
     return new ChartInspection(createChartScene(definition, size), definition, { extensions: new Set(), positions: Function.constant([]) });
 };
 

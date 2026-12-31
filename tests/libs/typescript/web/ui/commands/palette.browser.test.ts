@@ -15,23 +15,19 @@ const UNDECIDABLE_REASONS = new Set(['Element content contains only non-text cha
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const field = page.getByRole('combobox', { name: 'Search' });
-
 const palette = page.getByRole('dialog', { name: 'Commands' });
 
-const getOption = (name: string) => page.getByRole('option', { name, exact: true });
-
 const getLabel = (row: Element | null) => row?.querySelector('.part-text > span')?.textContent;
+const getLabels = () => page.getByRole('option').elements().map(getLabel);
+const getOption = (name: string) => page.getByRole('option', { name, exact: true });
 
 const getHighlightedLabel = () => {
     const id = field.element().getAttribute('aria-activedescendant');
     return id === null ? undefined : getLabel(document.getElementById(id));
 };
 
-const getLabels = () => page.getByRole('option').elements().map(getLabel);
-
-const expectHighlighted = (name: string) => Effect.promise(() => expect.poll(getHighlightedLabel).toBe(name));
-
 const expectClosed = Effect.promise(() => expect.element(palette).not.toBeInTheDocument());
+const expectHighlighted = (name: string) => Effect.promise(() => expect.poll(getHighlightedLabel).toBe(name));
 
 const scanPalette = Effect.promise(() => scanAccessibility(palette.element())).pipe(Effect.map((found) => found.filter(({ outcome, reasons }) => outcome === 'violations' || !reasons.every((reason) => UNDECIDABLE_REASONS.has(reason)))));
 

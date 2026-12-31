@@ -12,7 +12,6 @@ import { PdfObject } from '#/object';
 type Access = Parameters<Parameters<PdfDocument['use']>[1]>;
 
 const Boundary = Schema.Literals(Struct.keys({ MediaBox: true, CropBox: true, BleedBox: true, TrimBox: true, ArtBox: true } as const satisfies Record<PageBox, true>));
-
 const Rotation = Schema.Literals([0, 90, 180, 270]);
 
 class Page {
@@ -31,6 +30,14 @@ class Page {
         this.#recording = recording;
     }
 
+    get index(): number {
+        return this.#locate();
+    }
+
+    get label(): string {
+        return this.#load().getLabel();
+    }
+
     use<A>(run: (page: PDFPage, ...access: readonly [...Access, content: PDFPage | DisplayList]) => A, reason?: PdfError['reason']): Effect.Effect<A, PdfError> {
         return Effect.suspend(() => {
             const { index } = this;
@@ -47,15 +54,7 @@ class Page {
         });
     }
 
-    get index(): number {
-        return this.#locate();
-    }
-
     // --- [GEOMETRY]
-
-    boundary(box: PageBox): Box {
-        return Box.fromTuple(this.#load().getBounds(box));
-    }
 
     get boundaries(): Record<PageBox, Box> {
         return Record.fromIterableWith(Boundary.literals, (box) => [box, this.boundary(box)]);
@@ -79,14 +78,8 @@ class Page {
         return Rotation.literals.find((angle) => (rotation - angle) % 360 === 0) ?? 0;
     }
 
-    get label(): string {
-        return this.#load().getLabel();
-    }
-
-    rotate(angle: Exclude<Rotate, 0>): Effect.Effect<void, PdfError> {
-        return this.use((page) => {
-            page.getObject().put('Rotate', (this.rotation + angle) % 360);
-        });
+    boundary(box: PageBox): Box {
+        return Box.fromTuple(this.#load().getBounds(box));
     }
 
     setBoundaries(boundaries: Partial<Readonly<Record<PageBox, Box>>>): Effect.Effect<void, PdfError> {
@@ -96,6 +89,12 @@ class Page {
                 page.getObject(),
                 Record.map<string, Box, unknown>(boundaries, (box) => box.transform(transform).toTuple()),
             );
+        });
+    }
+
+    rotate(angle: Exclude<Rotate, 0>): Effect.Effect<void, PdfError> {
+        return this.use((page) => {
+            page.getObject().put('Rotate', (this.rotation + angle) % 360);
         });
     }
 

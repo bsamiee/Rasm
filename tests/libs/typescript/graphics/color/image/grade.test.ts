@@ -5,19 +5,20 @@ import { spaces } from 'colorjs.io/fn';
 import { Array, Result, Schema } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { Matrix, WhiteBalance, Decision, Curves, HueCurves, GamutCompression, ToneMap, GradientMap } = Grade.Step.cases;
-
 const { Neutral, Aces, Reinhard, Filmic, Display } = Grade.ToneCurve.cases;
 
 const Stored = Schema.toCodecJson(Grade);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const applySteps = (steps: Grade['steps'], space: Color['space'], coords: readonly [number, number, number]) => Grade.make({ steps }).transform()(Color.of(space, coords)).coords;
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const DECISION = { slope: [1.2, 0.9, 1.1], offset: [0.02, -0.03, 0.05], power: [1.1, 0.95, 1.3], saturation: 1.4 } as const;
-
-const applySteps = (steps: Grade['steps'], space: Color['space'], coords: readonly [number, number, number]) => Grade.make({ steps }).transform()(Color.of(space, coords)).coords;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

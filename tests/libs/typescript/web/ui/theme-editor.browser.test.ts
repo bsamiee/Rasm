@@ -12,9 +12,8 @@ import '@rasm/web-ui/styles/ui.css';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const paper = ThemeDocument.make({ id: 'paper', name: 'Paper', rules: { radius: { popup: 0.25 } } });
-
 const ink = ThemeDocument.make({ id: 'ink', name: 'Ink', rules: {} });
+const paper = ThemeDocument.make({ id: 'paper', name: 'Paper', rules: { radius: { popup: 0.25 } } });
 
 const Settings = Html.component({ name: 'Settings', model: Schema.Option(ThemeDocument), message: ThemeEditor.events }).make({
     init: () => Option.none(),
@@ -26,11 +25,10 @@ const Settings = Html.component({ name: 'Settings', model: Schema.Option(ThemeDo
         ),
 });
 
-const press = (locator: Locator) => Effect.promise(() => locator.click());
-
 const button = (name: string) => page.getByRole('button', { name, exact: true });
-
 const option = (name: string) => page.getByRole('option', { name, exact: true });
+
+const press = (locator: Locator) => Effect.promise(() => locator.click());
 
 const openSettings = Effect.fnUntraced(function* () {
     const container = yield* attachElement('div');
@@ -101,7 +99,6 @@ it.live(
         yield* Effect.promise(() => userEvent.keyboard('No Such Family'));
         yield* press(option('Create “No Such Family”'));
         yield* Effect.promise(() => expect.element(note).toBeVisible());
-
         const text = page.getByRole('group', { name: 'Fonts' });
         yield* Effect.forEach(['No Such Family', 'system-ui', 'sans-serif'], (family) => press(text.getByRole('button', { name: `Remove ${family}` }).first()));
         yield* Effect.promise(() => expect.element(button('Reset Text')).not.toBeInTheDocument());

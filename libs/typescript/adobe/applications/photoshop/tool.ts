@@ -8,9 +8,10 @@ import { Photoshop } from '#/application';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Value = boolean | number | string;
 type Path = Array.NonEmptyReadonlyArray<string>;
 type Point = readonly [x: number, y: number, pressure?: number];
+type Value = boolean | number | string;
+
 interface Drawing {
     readonly document: Document;
     readonly points: Array.NonEmptyReadonlyArray<Point>;
@@ -20,6 +21,7 @@ interface Drawing {
     readonly feather: number | undefined;
     readonly antiAlias: boolean | undefined;
 }
+
 interface DrawingMethod {
     readonly member: string;
     readonly takes: { readonly modifiers: boolean; readonly soft: boolean };
@@ -35,6 +37,7 @@ class PhotoshopTool extends Data.Class<Effect.Success<typeof Photoshop.activeToo
     options() {
         return Effect.map(this.#readOptions(), (descriptor) => listOptions(descriptor, []));
     }
+
     set(path: Path, value: Value) {
         const { id } = this;
         return this.#readOptions().pipe(
@@ -43,6 +46,7 @@ class PhotoshopTool extends Data.Class<Effect.Success<typeof Photoshop.activeToo
             Effect.asVoid,
         );
     }
+
     draw({ points, modifiers = [], feather, antiAlias }: { readonly points: Array.NonEmptyReadonlyArray<Point>; readonly modifiers?: readonly ('option' | 'shift')[] | undefined; readonly feather?: number | undefined; readonly antiAlias?: boolean | undefined }) {
         const { classId, label } = this;
         return Effect.gen(function* () {
@@ -83,6 +87,7 @@ class PhotoshopTool extends Data.Class<Effect.Success<typeof Photoshop.activeToo
 // --- [OPTIONS]
 
 const isDescriptor = Schema.is(Descriptor);
+
 const readOption = Match.type<unknown>().pipe(
     Match.withReturnType<{ readonly kind: 'choice' | 'measure' | 'number' | 'text' | 'toggle'; readonly value: Value; readonly encode: (to: Value) => unknown }>(),
     Match.when(Match.boolean, (value) => ({ kind: 'toggle', value, encode: identity })),
@@ -92,11 +97,13 @@ const readOption = Match.type<unknown>().pipe(
     Match.when(Schema.is(Schema.Struct({ _enum: Schema.String, _value: Schema.String })), ({ _enum, _value: value }) => ({ kind: 'choice', value, encode: (_value) => ({ _enum, _value }) })),
     Match.option,
 );
+
 const listOptions = (descriptor: typeof Descriptor.Type, parentPath: readonly string[]): readonly ({ readonly path: Path } & Omit<Option.Option.Value<ReturnType<typeof readOption>>, 'encode'>)[] =>
     Record.toEntries(Struct.omit(descriptor, ['_obj'])).flatMap(([key, value]) => {
         const path = Array.append(parentPath, key);
         return Option.match(readOption(value), { onSome: ({ kind, value: option }) => [{ path, kind, value: option }], onNone: () => (isDescriptor(value) ? listOptions(value, path) : []) });
     });
+
 const replaceOption = (descriptor: typeof Descriptor.Type, [key, ...rest]: Path, to: Value): Result.Result<typeof Descriptor.Type, SearchError | ObjectModelError> => {
     const { _obj: owner, ...options } = descriptor;
     const value = options[key];
@@ -117,9 +124,11 @@ const replaceOption = (descriptor: typeof Descriptor.Type, [key, ...rest]: Path,
 // --- [STROKES]
 
 const decodeBounds = Schema.decodeUnknownEffect(Schema.declare((input: unknown): input is Bounds => Schema.is(Schema.Struct(Struct.Record(['left', 'top', 'right', 'bottom'], Schema.Finite)))(input)));
+
 const drawWith = (member: string, takes: DrawingMethod['takes'], draw: (drawing: Drawing) => Promise<unknown>): DrawingMethod => ({ member, takes, draw: (drawing) => Effect.tryPromise({ try: () => draw(drawing), catch: ObjectModelError.refused(member) }) });
-const selectSoft = (member: 'selectRectangle' | 'selectEllipse' | 'selectPolygon', draw: (drawing: Drawing) => Promise<unknown>) => drawWith(`Selection.${member}`, { modifiers: true, soft: true }, draw);
 const selectLine = (member: 'selectRow' | 'selectColumn', draw: (drawing: Drawing) => Promise<unknown>) => drawWith(`Selection.${member}`, { modifiers: true, soft: false }, draw);
+const selectSoft = (member: 'selectRectangle' | 'selectEllipse' | 'selectPolygon', draw: (drawing: Drawing) => Promise<unknown>) => drawWith(`Selection.${member}`, { modifiers: true, soft: true }, draw);
+
 const drawingMethods = ({ app, constants }: Pick<Photoshop['Service'], 'app' | 'constants'>): Record.ReadonlyRecord<string, DrawingMethod> => {
     const polygon = selectSoft('selectPolygon', ({ document, points, mode, feather, antiAlias }) =>
         document.selection.selectPolygon(

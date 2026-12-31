@@ -28,12 +28,13 @@ const Options = Schema.Struct({
 const Model = Schema.TaggedUnion({ Idle: {}, Dragging: { grabOffset: Point, result: Snapping.Result } });
 
 const Message = UiSchema.TaggedEnum({ Started: { pointer: Point }, Dragged: { pointer: Point, scale: Schema.Finite, autoPanVelocity: Point }, Ended: {}, Cancelled: {}, PressedArrow: { direction: Point, delta: Point } });
-
 const Events = UiSchema.TaggedEnum({ Dragged: { ids: Schema.Array(Schema.String), delta: Point }, Moved: { ids: Schema.Array(Schema.String), delta: Point, targetId: Schema.Option(Schema.String) } });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const idle = Model.cases.Idle.make({});
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Handle = Mount.makeStream('MoveHandle', { args: { move: Move.Args, ...Struct.pick(Options.fields, ['autoPan', 'step', 'largeStep']) } }, (node: HTMLElement, initial, changes) => {
     const latest = MutableRef.make(initial);

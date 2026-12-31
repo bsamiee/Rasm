@@ -20,6 +20,17 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const { nodes, marks } = RichTextDocument.schema;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface InputRichText<Msg, R = never> extends InputField<Markdown.Document, Msg, R> {
+    readonly placeholder?: string | undefined;
+    readonly formats?: readonly (typeof Format.Type)[] | undefined;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const texts = translate(
     'en',
     { formatting: 'Formatting', bold: 'Bold', italic: 'Italic', underline: 'Underline', strikethrough: 'Strikethrough', code: 'Inline code', heading: 'Heading', bullets: 'Bulleted list', numbers: 'Numbered list', quote: 'Quote', clear: 'Clear formatting' },
@@ -29,9 +40,7 @@ const texts = translate(
     },
 );
 
-const { nodes, marks } = RichTextDocument.schema;
-
-// --- [FORMATS] -------------------------------------------------------------------------
+// --- [FORMATS]
 
 const markButton = (icon: typeof Bold, shortcut: string, mark: Mark) => ({ icon, shortcut, mark, run: toggleMark(mark.type, mark.attrs, { removeWhenPresent: false, includeWhitespace: true }) });
 
@@ -96,20 +105,11 @@ const getActiveFormats = (state: EditorState) => {
     return [...active, ...Struct.keys(blocks).filter((key) => blocks[key].active(state))];
 };
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 const Format = Schema.Literals(Struct.keys(buttons));
-
 const Event = UiSchema.TaggedEnum({ Updated: { value: Markdown.Document }, Committed: { value: Markdown.Document }, ChangedFormats: { formats: Schema.Array(Format) } });
-
 const Args = Schema.Struct({ value: Markdown.Document, placeholder: Schema.optional(Schema.String), isEditable: Schema.Boolean, formatRequest: Schema.NullOr(Schema.Struct({ format: Format, id: Schema.Int })) });
 
-interface InputRichText<Msg, R = never> extends InputField<Markdown.Document, Msg, R> {
-    readonly placeholder?: string | undefined;
-    readonly formats?: readonly (typeof Format.Type)[] | undefined;
-}
-
-// --- [PLUGINS] -------------------------------------------------------------------------
+// --- [PLUGINS]
 
 const keymapPlugin = keymap({
     ...Record.fromEntries(Record.values(buttons).flatMap(({ shortcut, run }) => (shortcut === undefined ? [] : [[shortcut, run] as const]))),
@@ -136,7 +136,7 @@ const markdownInputRules = inputRules({
     ],
 });
 
-// --- [EDITOR] --------------------------------------------------------------------------
+// --- [EDITOR]
 
 const isSameDocument = Schema.toEquivalence(Markdown.Document);
 

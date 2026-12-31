@@ -12,7 +12,6 @@ it.effect(
             Effect.acquireRelease(Ref.set(running, true), () => Ref.set(running, false)),
             { url: () => 'http://localhost' },
         );
-
         const project = {
             provide: (_key: string, value: unknown) => {
                 structuredClone(value);

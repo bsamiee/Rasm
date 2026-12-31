@@ -40,14 +40,16 @@ describe(Intersection, () => {
         );
     });
 
-    it('meets a path once where it comes back to its own start', () => {
-        const bow = Path.fromPolygons([[Point.zero, Point.of(10, 0), Point.of(10, 10), Point.zero, Point.of(-10, 10), Point.of(-10, 0)]]);
-        assert.deepStrictEqual(
-            Intersection.selfIntersections(bow)
-                .filter(Intersection.isAnyOf(['Crossing', 'Endpoint']))
-                .map(({ point }) => point),
-            [Point.zero],
-        );
+    it('finds both ends of a run two lines share', () => {
+        const overlaps = Intersection.between(line(0, 0, 12, 0), line(8, 0, 18, 0));
+        assert.lengthOf(overlaps, 1);
+        const overlap = overlaps.find(Intersection.guards.Overlap);
+        assert.isDefined(overlap);
+        const { start, end } = overlap;
+        assert.deepStrictEqual([start.point, end.point], [Point.of(8, 0), Point.of(12, 0)]);
+        assert.closeTo(start.first.t, 2 / 3, 1e-9);
+        assert.closeTo(end.second.t, 2 / 5, 1e-9);
+        assert.deepStrictEqual([start.second.t, end.first.t], [0, 1]);
     });
 
     it('keeps the runs two paths share in turn with the points they cross at', () => {
@@ -69,15 +71,26 @@ describe(Intersection, () => {
         assert.deepStrictEqual(places, Array.range(0, 39));
     });
 
-    it('measures the clearance of two outlines at the points that face each other', () => {
-        const disk = Path.fromShape({ _tag: 'Circle', cx: 0, cy: 0, r: 5 });
-        const wall = Path.fromPolygons([[Point.of(20, -30), Point.of(8, 0), Point.of(20, 30)]], { closed: false });
-        const { distance, first, second } = Option.getOrThrow(Intersection.clearance(disk, wall));
-        assert.closeTo(distance, 3, 1e-6);
-        assert.closeTo(Point.distance(first.point, Point.of(5, 0)), 0, 1e-6);
-        assert.deepStrictEqual(second.point, Point.of(8, 0));
-        assert.strictEqual(Option.getOrThrow(Intersection.clearance(disk, line(-9, 0, 9, 0))).distance, 0);
-        assert.deepStrictEqual(Intersection.clearance(disk, Path.empty), Option.none());
+    it.each([
+        { contour: 'the crossing of a bowtie, its joints left out', path: Path.fromPolygons([[Point.zero, Point.of(10, 10), Point.of(10, 0), Point.of(0, 10)]]), expected: [{ _tag: 'Crossing', point: Point.of(5, 5), first: { contour: 0, segment: 0, t: 0.5 }, second: { contour: 0, segment: 2, t: 0.5 } }] },
+        {
+            contour: 'the cusp of a cubic',
+            path: Path.fromCommands([Path.Command.Move({ to: Point.zero }), Path.Command.Cubic({ control1: Point.of(3, 1), control2: Point.of(0, 1), to: Point.of(3, 0) })]),
+            expected: [{ _tag: 'Degenerate', point: Point.of(1.5, 0.75), first: { contour: 0, segment: 0, t: 0.5 }, second: { contour: 0, segment: 0, t: 0.5 } }],
+        },
+        { contour: 'nothing in a square', path: Path.fromPolygons([[Point.zero, Point.of(10, 0), Point.of(10, 10), Point.of(0, 10)]]), expected: [] },
+    ] as const)('finds $contour within one path', ({ path, expected }) => {
+        assert.deepStrictEqual(Intersection.selfIntersections(path), expected);
+    });
+
+    it('meets a path once where it comes back to its own start', () => {
+        const bow = Path.fromPolygons([[Point.zero, Point.of(10, 0), Point.of(10, 10), Point.zero, Point.of(-10, 10), Point.of(-10, 0)]]);
+        assert.deepStrictEqual(
+            Intersection.selfIntersections(bow)
+                .filter(Intersection.isAnyOf(['Crossing', 'Endpoint']))
+                .map(({ point }) => point),
+            [Point.zero],
+        );
     });
 
     it('meets a circle at the points a curve crosses it, a joint once', () => {
@@ -93,27 +106,14 @@ describe(Intersection, () => {
         );
     });
 
-    it('finds both ends of a run two lines share', () => {
-        const overlaps = Intersection.between(line(0, 0, 12, 0), line(8, 0, 18, 0));
-        assert.lengthOf(overlaps, 1);
-        const overlap = overlaps.find(Intersection.guards.Overlap);
-        assert.isDefined(overlap);
-        const { start, end } = overlap;
-        assert.deepStrictEqual([start.point, end.point], [Point.of(8, 0), Point.of(12, 0)]);
-        assert.closeTo(start.first.t, 2 / 3, 1e-9);
-        assert.closeTo(end.second.t, 2 / 5, 1e-9);
-        assert.deepStrictEqual([start.second.t, end.first.t], [0, 1]);
-    });
-
-    it.each([
-        { contour: 'the crossing of a bowtie, its joints left out', path: Path.fromPolygons([[Point.zero, Point.of(10, 10), Point.of(10, 0), Point.of(0, 10)]]), expected: [{ _tag: 'Crossing', point: Point.of(5, 5), first: { contour: 0, segment: 0, t: 0.5 }, second: { contour: 0, segment: 2, t: 0.5 } }] },
-        {
-            contour: 'the cusp of a cubic',
-            path: Path.fromCommands([Path.Command.Move({ to: Point.zero }), Path.Command.Cubic({ control1: Point.of(3, 1), control2: Point.of(0, 1), to: Point.of(3, 0) })]),
-            expected: [{ _tag: 'Degenerate', point: Point.of(1.5, 0.75), first: { contour: 0, segment: 0, t: 0.5 }, second: { contour: 0, segment: 0, t: 0.5 } }],
-        },
-        { contour: 'nothing in a square', path: Path.fromPolygons([[Point.zero, Point.of(10, 0), Point.of(10, 10), Point.of(0, 10)]]), expected: [] },
-    ] as const)('finds $contour within one path', ({ path, expected }) => {
-        assert.deepStrictEqual(Intersection.selfIntersections(path), expected);
+    it('measures the clearance of two outlines at the points that face each other', () => {
+        const disk = Path.fromShape({ _tag: 'Circle', cx: 0, cy: 0, r: 5 });
+        const wall = Path.fromPolygons([[Point.of(20, -30), Point.of(8, 0), Point.of(20, 30)]], { closed: false });
+        const { distance, first, second } = Option.getOrThrow(Intersection.clearance(disk, wall));
+        assert.closeTo(distance, 3, 1e-6);
+        assert.closeTo(Point.distance(first.point, Point.of(5, 0)), 0, 1e-6);
+        assert.deepStrictEqual(second.point, Point.of(8, 0));
+        assert.strictEqual(Option.getOrThrow(Intersection.clearance(disk, line(-9, 0, 9, 0))).distance, 0);
+        assert.deepStrictEqual(Intersection.clearance(disk, Path.empty), Option.none());
     });
 });

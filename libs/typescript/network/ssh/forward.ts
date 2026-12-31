@@ -8,7 +8,6 @@ const Listener = Schema.Union([Schema.HostPortFromString, Streamlocal, Schema.to
 const DialTarget = Schema.Union([TargetPort, Streamlocal, Schema.toType(TargetPort), Schema.toType(Streamlocal)]);
 
 const Forward = Schema.TaggedUnion({ Local: { bind: Listener, connect: DialTarget }, Remote: { bind: Listener, connect: DialTarget }, Dynamic: { bind: Schema.Union([TargetPort, Schema.toType(TargetPort)]) } });
-
 type Forward = typeof Forward.Type;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

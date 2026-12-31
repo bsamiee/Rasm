@@ -7,7 +7,6 @@ const DIRECTIONS = { LTR: { level: 0, start: 'left', end: 'right' }, RTL: { leve
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type TextDirection = keyof typeof DIRECTIONS;
-
 const TextDirection = Object.assign(Schema.Literals(Struct.keys(DIRECTIONS)), {
     ofLevel: (level: number): TextDirection => (level % 2 === 0 ? 'LTR' : 'RTL'),
     level: (direction: TextDirection) => DIRECTIONS[direction].level,

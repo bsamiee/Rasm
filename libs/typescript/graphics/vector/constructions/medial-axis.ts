@@ -5,14 +5,16 @@ import { Path } from '#/path';
 import { Point } from '#/primitives/point';
 import { Region } from '#/region';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BY_RADIUS = Order.Struct({ radius: Number.Order });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Options = typeof Options.Type;
-
 const Disk = Schema.Struct({ center: Point, radius: Schema.Finite });
-
 const Branch = Schema.Struct({ path: Path, disks: Schema.Array(Disk), salience: Schema.Option(Schema.Finite) });
 
+type Options = typeof Options.Type;
 const Options = Schema.Struct({
     ...Struct.Record(['maxCurviness', 'maxLength', 'simplifyTolerance', 'minBezLength', 'angleIncrement'], Schema.optionalKey(Schema.Finite)),
     simplify: Schema.optionalKey(Schema.Boolean),
@@ -28,9 +30,11 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
     get skeleton(): Path {
         return Path.concat(...this.branches.map(Struct.get('path')));
     }
+
     get radius(): Option.Option<{ readonly min: number; readonly max: number; readonly mean: number }> {
         return Array.match(this.disks.map(Struct.get('radius')), { onEmpty: Option.none, onNonEmpty: (radii) => Option.some({ min: Array.min(radii, Number.Order), max: Array.max(radii, Number.Order), mean: Number.sumAll(radii) / radii.length }) });
     }
+
     get widest(): Option.Option<typeof Disk.Type> {
         return Option.map(Option.liftPredicate(this.disks, Array.isReadonlyArrayNonEmpty), (disks) => Array.max(disks, BY_RADIUS));
     }
@@ -38,6 +42,7 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
     pruneScaleAxis(scale: number): Result.Result<MedialAxis, VectorError> {
         return MedialAxis.of(this.region, { ...this.options, applySat: true, satScale: scale });
     }
+
     simplify(tolerance: typeof Path.Tolerance.Type): Result.Result<MedialAxis, VectorError> {
         return computeAxis(this.region, this.options, (mat) => simplifyMat(mat, tolerance));
     }
@@ -45,10 +50,8 @@ class MedialAxis extends Schema.Class<MedialAxis, { readonly brand: unique symbo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const BY_RADIUS = Order.Struct({ radius: Number.Order });
-
-const decodeOptions = Schema.decodeResult(Options);
 const decodeDisk = Schema.decodeResult(Disk);
+const decodeOptions = Schema.decodeResult(Options);
 
 const axisError = VectorError.from({ _tag: 'InvalidArgument' }, 'medial axis');
 

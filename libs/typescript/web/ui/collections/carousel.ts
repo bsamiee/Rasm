@@ -11,17 +11,7 @@ import { Part } from '#/part';
 
 const slideId = 'data-slide';
 
-const texts = translate(
-    'en',
-    { carousel: 'carousel', slide: 'slide', slides: 'Slides', previous: 'Previous slide', next: 'Next slide' },
-    { ar: { carousel: 'عرض شرائح', slide: 'شريحة', slides: 'الشرائح', previous: 'الشريحة السابقة', next: 'الشريحة التالية' }, fa: { carousel: 'نمایش اسلاید', slide: 'اسلاید', slides: 'اسلایدها', previous: 'اسلاید قبلی', next: 'اسلاید بعدی' } },
-);
-
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const Message = UiSchema.TaggedEnum({ Scrolled: { id: Schema.String }, Requested: { id: Schema.String } });
-
-const Events = UiSchema.TaggedEnum({ ChangedCurrent: { id: Schema.String } });
 
 interface Carousel<Msg, R = never> {
     readonly key?: string | undefined;
@@ -35,7 +25,16 @@ interface Carousel<Msg, R = never> {
     readonly leading?: View.Input<Msg, R>;
 }
 
+const Message = UiSchema.TaggedEnum({ Scrolled: { id: Schema.String }, Requested: { id: Schema.String } });
+const Events = UiSchema.TaggedEnum({ ChangedCurrent: { id: Schema.String } });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate(
+    'en',
+    { carousel: 'carousel', slide: 'slide', slides: 'Slides', previous: 'Previous slide', next: 'Next slide' },
+    { ar: { carousel: 'عرض شرائح', slide: 'شريحة', slides: 'الشرائح', previous: 'الشريحة السابقة', next: 'الشريحة التالية' }, fa: { carousel: 'نمایش اسلاید', slide: 'اسلاید', slides: 'اسلایدها', previous: 'اسلاید قبلی', next: 'اسلاید بعدی' } },
+);
 
 const measureOffset = (node: HTMLElement, slide: Element): number => {
     const isMirrored = node.matches(':dir(rtl)');
@@ -135,8 +134,6 @@ const CarouselState = Html.component({
         };
     },
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Carousel = <Msg, R = never>(h: Html.H<Msg>, { key, label, slides, current, onCurrent, slidesPerView = 1, dots = false, wrap = false, leading }: Carousel<Msg, R>) =>
     CarouselState(h, {

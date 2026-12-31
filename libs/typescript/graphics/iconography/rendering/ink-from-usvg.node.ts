@@ -30,6 +30,8 @@ const inkFromUsvg = (root: usvg.Group, master: Master, design: Option.Option<Tra
         Result.map((layers) => Ink.make({ canvas: master.viewBox, layers, tolerance: ARC_TOLERANCE })),
     );
 
+// --- [LAYERS]
+
 const groupLayers = (group: usvg.Group, scope: Scope): Layers => {
     using resources = new DisposableStack();
     const refuse = (variant: string | undefined) => (variant === undefined ? Result.void : Result.fail(IconographyError.of({ _tag: 'Unsupported', format: 'svg', variant }, scope.subject)));
@@ -73,23 +75,6 @@ const pictureLayers = (image: Extract<usvg.Node, { readonly kind: 'image' }>, { 
         return Ink.Layer.cases.Fill.make({ region: clipRegion(region, clips), paint: Ink.Paint.cases.Server.make({ kind: 'image' }), opacity });
     });
 
-const clipRegion = (region: Region, clips: readonly Region[]): Region => Array.match(clips, { onEmpty: () => region, onNonEmpty: (all) => region.combine(all, 'intersection') });
-
-const clipsOf = (clip: usvg.ClipPath | null, owner: usvg.Group, scope: Scope): Result.Result<readonly Region[], IconographyError> => {
-    using resources = new DisposableStack();
-    return Option.match(Option.fromNullOr(clip), {
-        onNone: () => Result.succeed([]),
-        onSome: (clipPath) =>
-            Result.gen(function* () {
-                const transform = transformOf(resources.use(clipPath.transform()))
-                    .compose(transformOf(resources.use(owner.absTransform())))
-                    .compose(scope.transform);
-                const layers = yield* groupLayers(resources.use(clipPath.root()), { ...scope, transform, opacity: 1, clips: [], surface: Ink.Layer.cases.Fill, isExact: false });
-                return [Region.unionAll(layers.map(Ink.regionOf)), ...(yield* clipsOf(resources.use(clipPath.clipPath()), owner, scope))];
-            }),
-    });
-};
-
 const pathLayers = (path: usvg.Path, scope: Scope): Layers => {
     using resources = new DisposableStack();
     const transform = transformOf(resources.use(path.absTransform())).compose(scope.transform);
@@ -119,8 +104,28 @@ const pathLayers = (path: usvg.Path, scope: Scope): Layers => {
     );
 };
 
-const transformOf = (matrix: tiny_skia.Transform): Transform => Transform.make(Struct.renameKeys(matrix.toObject(), { sx: 'a', ky: 'b', kx: 'c', sy: 'd', tx: 'e', ty: 'f' }));
+// --- [CLIPS]
 
+const clipsOf = (clip: usvg.ClipPath | null, owner: usvg.Group, scope: Scope): Result.Result<readonly Region[], IconographyError> => {
+    using resources = new DisposableStack();
+    return Option.match(Option.fromNullOr(clip), {
+        onNone: () => Result.succeed([]),
+        onSome: (clipPath) =>
+            Result.gen(function* () {
+                const transform = transformOf(resources.use(clipPath.transform()))
+                    .compose(transformOf(resources.use(owner.absTransform())))
+                    .compose(scope.transform);
+                const layers = yield* groupLayers(resources.use(clipPath.root()), { ...scope, transform, opacity: 1, clips: [], surface: Ink.Layer.cases.Fill, isExact: false });
+                return [Region.unionAll(layers.map(Ink.regionOf)), ...(yield* clipsOf(resources.use(clipPath.clipPath()), owner, scope))];
+            }),
+    });
+};
+
+const clipRegion = (region: Region, clips: readonly Region[]): Region => Array.match(clips, { onEmpty: () => region, onNonEmpty: (all) => region.combine(all, 'intersection') });
+
+// --- [GEOMETRY]
+
+const transformOf = (matrix: tiny_skia.Transform): Transform => Transform.make(Struct.renameKeys(matrix.toObject(), { sx: 'a', ky: 'b', kx: 'c', sy: 'd', tx: 'e', ty: 'f' }));
 const uniformScale = ({ a, b, c, d }: Transform): Option.Option<number> => (a * a + b * b === c * c + d * d && a * c + b * d === 0 ? Option.some(Math.hypot(a, b)) : Option.none());
 
 const commandOf = Match.type<tiny_skia.PathSegment>().pipe(

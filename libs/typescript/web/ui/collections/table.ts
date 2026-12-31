@@ -13,6 +13,10 @@ import { Part } from '#/part';
 
 const descendingFirst: Record.ReadonlyRecord<string, boolean> = { Flag: true, Instant: true, Number: true, Choice: false, Choices: false, Text: false };
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Width = Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite, step: Schema.Finite });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const texts = translate(
@@ -71,8 +75,6 @@ const texts = translate(
         },
     },
 );
-
-const Width = Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite, step: Schema.Finite });
 
 const ColumnResize = Mount.makeStream('ColumnResize', { args: Width }, (node: HTMLElement, initial, changes): Stream.Stream<number | null> => {
     const measure = () => node.closest('th')?.getBoundingClientRect().width ?? 0;

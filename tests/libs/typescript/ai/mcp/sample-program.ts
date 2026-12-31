@@ -10,9 +10,14 @@ import { Tool, Toolkit } from 'effect/ai';
 import { HttpRouter, HttpServerResponse } from 'effect/http';
 import { ChildProcessSpawner } from 'effect/process';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const Count = Context.Reference<number>('test/mcp/program/count', { defaultValue: () => 0 });
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+class Quit extends Context.Service<Quit, Deferred.Deferred<void>>()('@rasm/test-mcp/sample-program/Quit') {}
+
 const Tools = Toolkit.make(
     Tool.make('set_count', { parameters: Schema.Struct({ count: Schema.Int }), success: Schema.Int, dependencies: [Handle] }),
     Tool.make('get_count', { success: Schema.Int, dependencies: [Handle] }),
@@ -21,7 +26,6 @@ const Tools = Toolkit.make(
     Tool.make('child_folders', { description: 'Folders a child process reads from its environment', success: Schema.String, failure: Schema.ErrorInstance() }),
     Tool.make('quit', { success: Schema.String }),
 );
-class Quit extends Context.Service<Quit, Deferred.Deferred<void>>()('@rasm/test-mcp/sample-program/Quit') {}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -45,6 +49,7 @@ const tools = Server.toolkit(Tools).pipe(
     Layer.merge(HttpRouter.add('GET', '/health', HttpServerResponse.text('up'))),
     Layer.provideMerge(Layer.effect(Quit, Deferred.make<void>())),
 );
+
 const registrations = Config.Boolean('broken').pipe(
     Config.withDefault(false),
     Effect.map((broken) => (broken ? Layer.effect(Quit, Effect.fail(new Cause.IllegalArgumentError('sample failed to open'))) : tools)),

@@ -9,17 +9,19 @@ import { Mp3OutputFormat, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
 import { sampleMedia } from '#/sample-media.browser';
 import { samplePicture } from '#/sample-picture.browser';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const options = { ladder: Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 64 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/jpeg' }] }) } as const;
-
-const solid = (width: number, height: number, fill: string) => samplePicture(width, height, [[fill, 0, 0]]);
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const colorOf = Effect.fnUntraced(function* (blob: Blob) {
     const { sample } = yield* DecodedImage.decode(blob, 'poster');
     const [red = 0, green = 0, blue = 0] = (yield* sample({ maxSize: 1, colorSpace: 'srgb' })).data;
     return { red: red > 200, green: green > 200, blue: blue > 200 };
 }, Effect.scoped);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const options = { ladder: Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 64 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/jpeg' }] }) } as const;
+
+const solid = (width: number, height: number, fill: string) => samplePicture(width, height, [[fill, 0, 0]]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

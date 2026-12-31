@@ -3,13 +3,10 @@ import { Corpus } from '@rasm/quran/corpus';
 import { Array, Effect } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const outline = ({ ayahs }: Pick<Corpus, 'ayahs'>) => ayahs.map(({ reference, text }) => [...reference, text]);
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const csv = (header: string, rows: readonly (readonly (number | string)[])[]) => [header, ...rows.map((row) => row.map((field) => `"${String(field).replaceAll('"', '""')}"`).join(','))].join('\n');
+const outline = ({ ayahs }: Pick<Corpus, 'ayahs'>) => ayahs.map(({ reference, text }) => [...reference, text]);
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

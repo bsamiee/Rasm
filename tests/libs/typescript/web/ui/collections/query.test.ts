@@ -3,12 +3,13 @@ import { RecordQuery } from '@rasm/records/query';
 import { CollectionQuery } from '@rasm/web-ui/collections/query';
 import { Array, Schema } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Order = Schema.Struct({ id: Schema.String, status: Schema.Literals(['paid', 'pending']), total: Schema.Finite, placed: Schema.optionalKey(Schema.DateTimeUtcFromString) });
 
-const { empty } = CollectionQuery;
+// --- [FIXTURES] ------------------------------------------------------------------------
 
+const { empty } = CollectionQuery;
 const names = ['id', 'status', 'total'];
 
 // --- [TESTS] ---------------------------------------------------------------------------

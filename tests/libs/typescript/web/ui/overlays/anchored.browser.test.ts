@@ -11,18 +11,14 @@ import { AnchoredCases } from '#/overlays/anchored.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const button = (name: string) => page.getByRole('button', { name, exact: true });
+const readHints = () => [...document.querySelectorAll<HTMLElement>('.part-Tooltip-popup')].filter((tooltip) => tooltip.checkVisibility()).map((tooltip) => [...tooltip.children].map((child) => child.firstElementChild?.textContent ?? child.textContent));
 
 const hover = (locator: Locator) => Effect.promise(() => locator.hover());
 
-const expectVisible = (locator: Locator) => Effect.promise(() => expect.element(locator).toBeVisible());
-
 const expectHidden = (locator: Locator) => Effect.promise(() => expect.poll(() => locator.query()?.checkVisibility() ?? false).toBe(false));
-
-const readHints = () => [...document.querySelectorAll<HTMLElement>('.part-Tooltip-popup')].filter((tooltip) => tooltip.checkVisibility()).map((tooltip) => [...tooltip.children].map((child) => child.firstElementChild?.textContent ?? child.textContent));
-
 const expectHint = (...texts: readonly unknown[]) => Effect.promise(() => expect.poll(readHints).toStrictEqual([texts]));
-
 const expectNoHint = () => Effect.promise(() => expect.poll(readHints).toStrictEqual([]));
+const expectVisible = (locator: Locator) => Effect.promise(() => expect.element(locator).toBeVisible());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -66,9 +62,7 @@ it.live(
         yield* pointer({ coords: { x: 2, y: 2 } }, at(6, 6));
         yield* nextFrame;
         yield* pointer(at(8, 8));
-
         yield* Effect.promise(() => expect.poll(() => trigger.matches(':hover')).toBe(true));
-
         yield* pressButton('Lock');
         yield* expectHidden(page.getByRole('dialog', { name: 'Lock' }));
     }),
@@ -113,19 +107,14 @@ it.live(
     Effect.fnUntraced(function* () {
         yield* openCase(AnchoredCases.page);
         yield* hover(button('Undo'));
-
         yield* expectHint('Undo', expect.stringMatching(/Z$/v));
-
         yield* hover(button('Save'));
         yield* expectNoHint();
         yield* hover(button('Remove'));
-
         yield* expectHint('Nothing is selected');
-
         yield* hover(page.getByText('Section', { exact: true }));
         yield* expectNoHint();
         yield* hover(page.getByText('Courtyard section through the north stair'));
-
         yield* expectHint('Courtyard section through the north stair');
     }),
 );
@@ -138,9 +127,7 @@ it.live(
         yield* expectNoHint();
         yield* Effect.sync(() => button('Bold').element().focus());
         yield* keyboard('{Tab}');
-
         yield* expectHint('Undo', expect.stringMatching(/Z$/v));
-
         yield* keyboard('{Escape}');
         yield* expectNoHint();
         yield* hover(button('Undo'));
@@ -163,15 +150,11 @@ it.live(
                     .dispatchEvent(new PointerEvent(type, { pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true, composed: true })),
             );
         yield* touch('Remove', 'pointerdown');
-
         yield* expectHint('Nothing is selected');
-
         yield* Effect.promise(() => userEvent.click(document.body, { position: { x: 5, y: 5 }, force: true }));
         yield* expectNoHint();
         yield* touch('Undo', 'pointerdown');
-
         yield* expectHint('Undo', expect.stringMatching(/Z$/v));
-
         yield* touch('Undo', 'pointerup');
         const click = new MouseEvent('click', { bubbles: true, cancelable: true });
         yield* Effect.sync(() => button('Undo').element().dispatchEvent(click));

@@ -1,17 +1,13 @@
 import { Pattern } from '@rasm/web-effects/pattern';
 import { Array, Effect, Record, Schema } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const token = (name: string) => Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed(`var(--color-${name})`)));
-
-const steps = (scale: string, count: number): readonly string[] => Array.makeBy(count, (index) => `var(--color-${scale}-${index + 1}, var(--color-neutral-text))`);
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Paints = Schema.Array(Schema.String);
 
+const steps = (scale: string, count: number): readonly string[] => Array.makeBy(count, (index) => `var(--color-${scale}-${index + 1}, var(--color-neutral-text))`);
 const ramp = (scale: string, count: number) => Paints.pipe(Schema.withConstructorDefault(Effect.succeed(steps(scale, count))));
-
-// --- [TYPES] ---------------------------------------------------------------------------
+const token = (name: string) => Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed(`var(--color-${name})`)));
 
 class ChartTheme extends Schema.Class<ChartTheme, { readonly brand: unique symbol }>('ChartTheme')({
     foreground: token('neutral-text'),

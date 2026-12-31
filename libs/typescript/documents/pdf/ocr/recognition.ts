@@ -21,6 +21,7 @@ import { Page } from '#/page';
 const CODES = 2 ** 8;
 const NAME = 'GlyphLess';
 const COMPONENT = /^(?:uni(?<sequence>(?:[\dA-F]{4})+)|u(?<single>[\dA-F]{4,6}))$/v;
+
 const CMAP = {
     head: ['/CIDInit /ProcSet findresource begin', '12 dict begin', 'begincmap', '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def', '/CMapName /Adobe-Identity-UCS def', '/CMapType 2 def', '1 begincodespacerange', '<00> <ff>', 'endcodespacerange'],
     tail: ['endcmap', 'CMapName currentdict /CMap defineresource pop', 'end', 'end'],
@@ -32,13 +33,9 @@ const CMAP = {
 type Glyphs = { readonly font: PDFObject; readonly glyphs: readonly string[] };
 
 const Options = Schema.Struct({ ...Struct.omit(Raster.Options.fields, ['transparent']), languages: Schema.Array(Locale), pages: TextLayout.SearchOptions.fields.pages });
-
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-
 const Word = Schema.Struct({ text: Schema.NonEmptyString, quad: Quad, confidence: Unit, isJoined: Schema.optionalKey(Schema.Boolean) });
-
 const Line = Schema.Struct({ words: Schema.NonEmptyArray(Word), confidence: Unit });
-
 const Cell = Schema.Struct({ ...TextLayout.Block.cases.Table.fields.cells.value.fields, lines: Schema.Array(Line) });
 
 const Block = Schema.TaggedUnion({
@@ -111,8 +108,6 @@ class Recognition extends Schema.Class<Recognition, { readonly brand: unique sym
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const passages = Block.matchOrElse({ List: ({ items }): readonly (readonly (typeof Line.Type)[])[] => items, Table: ({ cells }) => cells.map(Struct.get('lines')) }, ({ lines }) => [lines]);
-
-// --- [TEXT_LAYER]
 
 const hex = (value: number, digits: number): string => value.toString(16).padStart(digits, '0');
 

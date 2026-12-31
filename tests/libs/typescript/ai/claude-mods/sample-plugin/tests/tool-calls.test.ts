@@ -11,8 +11,9 @@ const Uses = Schema.Struct({ value: Schema.Array(Schema.Struct({ tool: Schema.St
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeUses = Schema.decodeUnknownSync(Uses);
 const decodeTask = Schema.decodeUnknownSync(Schema.Struct({ task: Schema.String }));
+const decodeUses = Schema.decodeUnknownSync(Uses);
+
 const readUses = async ($: Engine) => {
     const { value } = decodeUses(await operate($, 'ToolCalls.read'));
     return value;
@@ -21,7 +22,9 @@ const readUses = async ($: Engine) => {
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const NONE = { _tag: 'None' };
+
 const changed = (path: string) => ({ changes: [{ path, removed: false }], opaque: false });
+
 const ANSWERS: readonly { readonly answer: string; readonly call: ToolCallArgs & { readonly tool: string }; readonly result: ToolCallResult; readonly facts: object }[] = [
     { answer: 'a write', call: { tool: 'Write', file_path: '/colors/one', content: 'blue' }, result: { result: { filePath: '/colors/one' } }, facts: changed('/colors/one') },
     { answer: 'an edit staged for review', call: { tool: 'Edit', file_path: '/colors/two', old_string: 'blue', new_string: 'red' }, result: { result: { filePath: '/colors/two', staged: true } }, facts: { opaque: false } },

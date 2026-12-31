@@ -10,44 +10,28 @@ import { MotionToken } from '#/token';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const WHOLE_PIXEL = 1;
-
-const STILL = { x: 0, y: 0 };
-
-const RESTING = { slides: [], rolls: [], entries: [], colors: [] };
-
 const FORCED_COLORS = '(forced-colors: active)';
+const RESTING = { slides: [], rolls: [], entries: [], colors: [] };
+const STILL = { x: 0, y: 0 };
+const WHOLE_PIXEL = 1;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Args = Schema.Struct({ transition: Schema.optionalKey(MotionToken), ...TextSegmentation.Matching.fields, enter: Schema.optionalKey(Presence.Keyframe), exit: Schema.optionalKey(Presence.Keyframe) });
-
-type Span = ReturnType<TextSegmentation['letters']>[number];
-
-type Place = (rect: DOMRect) => DOMRect;
-
-type Slice = Span & { readonly node: Text; readonly path: readonly Element[]; readonly color: string };
-
 type Moment = { readonly startTime: number };
-
+type Place = (rect: DOMRect) => DOMRect;
+type Span = ReturnType<TextSegmentation['letters']>[number];
 type Motion = { readonly slides: readonly (Moment & Point)[]; readonly rolls: readonly (Moment & { readonly steps: number })[]; readonly entries: readonly Moment[]; readonly colors: readonly (Moment & { readonly from: string; readonly to: string })[] };
-
+type Slice = Span & { readonly node: Text; readonly path: readonly Element[]; readonly color: string };
 type Word = Span & { readonly rect: DOMRect };
-
 type Line = Span & { readonly words: Array.NonEmptyReadonlyArray<Word> };
-
 type PlacedUnit = Span & { readonly rect: DOMRect; readonly line: Line; readonly color: string; readonly faces: number; readonly motion: Motion; readonly exitOffset: Point | undefined };
-
+type Session = ReturnType<typeof createSession>;
 type Snapshot = { readonly layout: Layout; readonly screen: DOMRect; readonly origin: DOMRect };
 
-type Session = ReturnType<typeof createSession>;
+const Args = Schema.Struct({ transition: Schema.optionalKey(MotionToken), ...TextSegmentation.Matching.fields, enter: Schema.optionalKey(Presence.Keyframe), exit: Schema.optionalKey(Presence.Keyframe) });
 
 class Passage extends Data.Class<{ readonly slices: readonly Slice[] }> {
     readonly #owners = this.slices.flatMap(({ text }, index) => Array.replicate(index, text.length));
-
-    #owner(offset: number) {
-        return this.#owners[offset - (this.slices[0]?.start ?? 0)] ?? -1;
-    }
 
     slicesOf({ start, text }: Span): readonly Slice[] {
         return this.slices.slice(this.#owner(start), this.#owner(start + text.length - 1) + 1);
@@ -82,11 +66,14 @@ class Passage extends Data.Class<{ readonly slices: readonly Slice[] }> {
         });
         return { element: createSpan(...assemble(slices)), passage: new Passage({ slices }) };
     }
+
+    #owner(offset: number) {
+        return this.#owners[offset - (this.slices[0]?.start ?? 0)] ?? -1;
+    }
 }
 
 class Layout extends Data.Class<{ readonly segmentation: TextSegmentation; readonly passage: Passage; readonly words: ReadonlyMap<number, Word>; readonly lines: readonly Line[]; readonly screen: DOMRect; readonly box: DOMRect; readonly moving: readonly (Span & { readonly motion: Motion })[] }> {
     readonly #lines = new Map(this.lines.flatMap((line) => line.words.map(({ start }) => [start, line] as const)));
-
     readonly #motions = new Map(this.moving.flatMap(({ start, text, motion }) => Array.makeBy(text.length, (index) => [start + index, motion] as const)));
 
     wordAt({ start, text }: Span): DOMRect | undefined {
@@ -112,9 +99,7 @@ class Layout extends Data.Class<{ readonly segmentation: TextSegmentation; reado
 // --- [GEOMETRY]
 
 const centerOf = ({ left, top, width, height }: DOMRect): Point => ({ x: left + width / 2, y: top + height / 2 });
-
 const subtract = (from: Point, to: Point): Point => ({ x: from.x - to.x, y: from.y - to.y });
-
 const translateRect = ({ x, y, width, height }: DOMRect, delta: Point) => new DOMRect(x + delta.x, y + delta.y, width, height);
 
 const unionOf = (rects: readonly DOMRect[]) => {
@@ -123,11 +108,8 @@ const unionOf = (rects: readonly DOMRect[]) => {
     return new DOMRect(left, top, Number.ReducerMax.combineAll(rects.map(({ right }) => right)) - left, Number.ReducerMax.combineAll(rects.map(({ bottom }) => bottom)) - top);
 };
 
-const isApart = ({ x, y }: Point) => Math.max(Math.abs(x), Math.abs(y)) * devicePixelRatio >= WHOLE_PIXEL;
-
 const intersects = (left: DOMRect, right: DOMRect) => left.left < right.right && right.left < left.right && left.top < right.bottom && right.top < left.bottom;
-
-const ancestorsOf = (node: Node): readonly Element[] => Array.unfold(node instanceof Element ? node : node.parentElement, (each) => Option.map(Option.fromNullishOr(each), (element) => [element, element.parentElement]));
+const isApart = ({ x, y }: Point) => Math.max(Math.abs(x), Math.abs(y)) * devicePixelRatio >= WHOLE_PIXEL;
 
 const viewportOf = ({ defaultView }: Document): DOMRect => {
     const { innerWidth, innerHeight } = defaultView ?? globalThis;
@@ -149,8 +131,9 @@ const planeOf = (node: HTMLElement): { readonly place: Place; readonly view: DOM
     };
 };
 
-// --- [MEASURING]
+// --- [MEASUREMENT]
 
+const ancestorsOf = (node: Node): readonly Element[] => Array.unfold(node instanceof Element ? node : node.parentElement, (each) => Option.map(Option.fromNullishOr(each), (element) => [element, element.parentElement]));
 const textsIn = (node: Node, layer: Element): readonly Text[] => [...node.childNodes].flatMap((child) => (child instanceof Text ? [child] : Array.filter([child], (each) => each !== layer).flatMap((each) => textsIn(each, layer))));
 
 const layoutOf = ({ node, layer }: Session, previous: Layout | undefined, { place } = planeOf(node)): Layout => {
@@ -200,7 +183,7 @@ const capture = (session: Session): void => {
     MutableRef.update(session.snapshot, (snapshot) => (isPlain(session, screen) ? undefined : { screen, origin: session.layer.getBoundingClientRect(), layout: snapshot?.layout.screen.width === screen.width && snapshot.layout.screen.height === screen.height ? snapshot.layout : layoutOf(session, snapshot?.layout) }));
 };
 
-// --- [DRAWING]
+// --- [PIECES]
 
 const createSpan = (...children: readonly Node[]) => {
     const element = document.createElement('span');
@@ -257,7 +240,7 @@ const clipToUnit = (rect: DOMRect, neighbors: readonly DOMRect[], { element, box
     return view;
 };
 
-// --- [CHANGING]
+// --- [PIPELINE]
 
 const read = (session: Session, snapshot: Snapshot) => {
     const { node } = session;
@@ -311,7 +294,6 @@ const stage = ({ session: { node, layer }, previousLines, currentLines }: Return
 };
 
 const isNear = Array.makeEquivalence<Moment & Point>((left, right) => left.startTime === right.startTime && Math.abs(left.x - right.x) <= WHOLE_PIXEL && Math.abs(left.y - right.y) <= WHOLE_PIXEL);
-
 const isSame = Array.makeEquivalence<Moment & { readonly from?: string }>((left, right) => left.startTime === right.startTime && left.from === right.from);
 
 const isJoined = (left: PlacedUnit, right: PlacedUnit) =>
@@ -454,6 +436,8 @@ const showPlainText = (session: Session): void => {
     clear(session);
     MutableRef.set(session.snapshot, undefined);
 };
+
+// --- [MOUNT]
 
 const watchOf = Function.memoize((document: Document) => {
     const sessions = new Map<Node, Session>();

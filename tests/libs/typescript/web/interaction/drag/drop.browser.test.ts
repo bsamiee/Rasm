@@ -5,41 +5,41 @@ import { Array, Effect, FiberMap } from 'effect';
 import { page, userEvent } from 'vitest/browser';
 import { DragDropCases } from '#/drag/drop.cases';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const microtask = Effect.promise(() => Promise.resolve());
+const settle = Effect.promise(() => document.body.animate([], 100).finished);
+
+const start = 'board: Draft Review Issued | Draft: Plan Section Detail | Review: Roof | Issued: ';
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const grip = (name: string) => page.getByRole('button', { name: `Move ${name}`, exact: true });
+const partOf = (name: string) => document.querySelector(`[data-drag-drop-item="${name}"], [data-drag-drop-zone="${name}"]`) ?? document.body;
 
 const middle = (element: Element, across = 0.5, down = 0.5) => {
     const { left, top, width, height } = element.getBoundingClientRect();
     return { x: left + width * across, y: top + height * down };
 };
 
-const handleOf = (name: string) => {
-    const element = grip(name).element();
-    assert.instanceOf(element, HTMLElement);
-    return element;
+const carryFile = (name: string, type: string) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(['0'], name, { type }));
+    return (on: string, event: 'dragenter' | 'dragleave' | 'dragover' | 'drop', across?: number, down?: number) =>
+        Effect.sync(() => {
+            const { x, y } = middle(partOf(on), across, down);
+            partOf(on).dispatchEvent(new DragEvent(event, { dataTransfer, bubbles: true, cancelable: true, clientX: x, clientY: y }));
+        });
 };
-
-const partOf = (name: string) => document.querySelector(`[data-drag-drop-item="${name}"], [data-drag-drop-zone="${name}"]`) ?? document.body;
-
-const open = Effect.fnUntraced(function* (state: (typeof DragDropCases)[keyof typeof DragDropCases]) {
-    const opened = yield* openCase(state);
-    yield* Effect.addFinalizer(() => opened.pointer({ keys: '[/MouseLeft]' }));
-    return {
-        ...opened,
-        to: (name: string, across?: number, down?: number) => opened.pointer({ coords: middle(partOf(name), across, down) }),
-        grab: (name: string, across?: number, down?: number) => opened.pointer({ coords: middle(partOf(name), across, down), keys: '[MouseLeft>]' }),
-        press: (name: string) => opened.pointer({ coords: middle(grip(name).element()), keys: '[MouseLeft>]' }),
-        release: opened.pointer({ keys: '[/MouseLeft]' }),
-        aims: (text: string | RegExp) => opened.expectStatus('Aim', text),
-        lists: (text: string | RegExp) => opened.expectStatus('Lists', text),
-        logs: (text: string | RegExp) => opened.expectStatus('Log', text),
-    };
-});
 
 const click = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
 
-const microtask = Effect.promise(() => Promise.resolve());
+const clickInPlace = (name: string) =>
+    Effect.sync(() => {
+        page.getByRole('button', { name, exact: true })
+            .element()
+            .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
 
 const drawBeforeTasks = Effect.gen(function* () {
     const fork = yield* FiberMap.makeRuntime<never, number>();
@@ -70,26 +70,26 @@ const drawBeforeTasks = Effect.gen(function* () {
     });
 });
 
-const carryFile = (name: string, type: string) => {
-    const dataTransfer = new DataTransfer();
-    dataTransfer.items.add(new File(['0'], name, { type }));
-    return (on: string, event: 'dragenter' | 'dragleave' | 'dragover' | 'drop', across?: number, down?: number) =>
-        Effect.sync(() => {
-            const { x, y } = middle(partOf(on), across, down);
-            partOf(on).dispatchEvent(new DragEvent(event, { dataTransfer, bubbles: true, cancelable: true, clientX: x, clientY: y }));
-        });
+const handleOf = (name: string) => {
+    const element = grip(name).element();
+    assert.instanceOf(element, HTMLElement);
+    return element;
 };
 
-const clickInPlace = (name: string) =>
-    Effect.sync(() => {
-        page.getByRole('button', { name, exact: true })
-            .element()
-            .dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-const settle = Effect.promise(() => document.body.animate([], 100).finished);
-
-const start = 'board: Draft Review Issued | Draft: Plan Section Detail | Review: Roof | Issued: ';
+const open = Effect.fnUntraced(function* (state: (typeof DragDropCases)[keyof typeof DragDropCases]) {
+    const opened = yield* openCase(state);
+    yield* Effect.addFinalizer(() => opened.pointer({ keys: '[/MouseLeft]' }));
+    return {
+        ...opened,
+        to: (name: string, across?: number, down?: number) => opened.pointer({ coords: middle(partOf(name), across, down) }),
+        grab: (name: string, across?: number, down?: number) => opened.pointer({ coords: middle(partOf(name), across, down), keys: '[MouseLeft>]' }),
+        press: (name: string) => opened.pointer({ coords: middle(grip(name).element()), keys: '[MouseLeft>]' }),
+        release: opened.pointer({ keys: '[/MouseLeft]' }),
+        aims: (text: string | RegExp) => opened.expectStatus('Aim', text),
+        lists: (text: string | RegExp) => opened.expectStatus('Lists', text),
+        logs: (text: string | RegExp) => opened.expectStatus('Log', text),
+    };
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -330,7 +330,6 @@ it.live(
         yield* keyboard(`{Enter}${'{ArrowDown}'.repeat(12)}`);
         yield* aims('Review/R14');
         const { bottom } = partOf('Review').getBoundingClientRect();
-
         assert.isAtMost(partOf('R14').getBoundingClientRect().bottom, bottom + 1);
 
         yield* Effect.sync(() =>

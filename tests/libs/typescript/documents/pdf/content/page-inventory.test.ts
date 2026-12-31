@@ -15,7 +15,6 @@ const drawPage = Effect.fnUntraced(function* (content: string, resources: (docum
 });
 
 const IMAGE = { Type: 'XObject', Subtype: 'Image', Width: 20, Height: 10, ColorSpace: 'DeviceRGB', BitsPerComponent: 8 };
-
 const JPEG = new Pixmap(ColorSpace.DeviceRGB, [0, 0, 1, 1], false).asJPEG(80).slice();
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -14,9 +14,7 @@ import { FindBarCases } from '#/input/find-bar.cases';
 const pattern = page.getByRole('textbox', { name: 'Find', exact: true });
 
 const hasStatus = (text: string) => Effect.promise(() => expect.element(page.getByRole('status').first()).toHaveTextContent(text));
-
 const readHighlight = (name: string) => Array.fromIterable(CSS.highlights.get(name) ?? []).flatMap((range) => (range instanceof Range ? [range.cloneContents().textContent] : []));
-
 const highlights = (name: string, texts: readonly string[]) => Effect.promise(() => vi.waitFor(() => expect(readHighlight(name)).toStrictEqual(texts)));
 
 // --- [TESTS] ---------------------------------------------------------------------------

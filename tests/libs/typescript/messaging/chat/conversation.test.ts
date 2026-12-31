@@ -12,15 +12,10 @@ const Said = Schema.Struct({ isBot: Schema.Boolean, text: Schema.Literals(['', '
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const file = (name: string, content: readonly number[] = [65, 66]) => ({ name, contentType: 'text/plain', content: Uint8Array.from(content) });
-const user = (text: string, ...files: readonly Prompt.FilePart[]) => Prompt.userMessage({ content: [Prompt.textPart({ text }), ...files] });
 const plainFormat = { formatUserMessage: ({ text }: { readonly text: string }) => text };
 
-const open = Effect.fnUntraced(function* (kind?: Parameters<ChatTest.ChatTest['Service']['makeThread']>[0]) {
-    const fake = yield* ChatTest.ChatTest;
-    const thread = yield* fake.makeThread(kind);
-    return { fake, thread, conversation: new Conversation({ thread }), texts: Effect.map(fake.messages(thread), (messages) => messages.map(({ text }) => text)) };
-});
+const file = (name: string, content: readonly number[] = [65, 66]) => ({ name, contentType: 'text/plain', content: Uint8Array.from(content) });
+const user = (text: string, ...files: readonly Prompt.FilePart[]) => Prompt.userMessage({ content: [Prompt.textPart({ text }), ...files] });
 
 const asking = Layer.effect(
     LanguageModel.LanguageModel,
@@ -29,6 +24,12 @@ const asking = Layer.effect(
         streamText: () => Stream.make({ type: 'text-start', id: 't' } as const, { type: 'text-delta', id: 't', delta: 'I need to review it' } as const, { type: 'text-end', id: 't' } as const, { type: 'tool-call', id: 't9', name: 'review', params: { document: '9' } } as const),
     }),
 );
+
+const open = Effect.fnUntraced(function* (kind?: Parameters<ChatTest.ChatTest['Service']['makeThread']>[0]) {
+    const fake = yield* ChatTest.ChatTest;
+    const thread = yield* fake.makeThread(kind);
+    return { fake, thread, conversation: new Conversation({ thread }), texts: Effect.map(fake.messages(thread), (messages) => messages.map(({ text }) => text)) };
+});
 
 const openApprovals = Effect.fnUntraced(function* (options?: Parameters<typeof Conversation.layerApprovals>[1]) {
     const decisions = yield* Ref.make(Array.empty<readonly [typeof Conversation.Decision.Type, Prompt.ToolMessage]>());

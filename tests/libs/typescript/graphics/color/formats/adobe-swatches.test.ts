@@ -7,13 +7,11 @@ import { Result, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const palette = (swatch: Omit<Parameters<typeof Palette.Swatch.make>[0], 'name'>) => Palette.make({ swatches: [Palette.Swatch.make({ name: 'A', ...swatch })] });
+const GRAY = [1, 0, 16, 2, 0x41, 0, 0x47_72, 0x61_79, 0x3f_00, 0, 2];
 
 const bigEndian = (words: readonly number[]) => Uint8Array.from(words.flatMap((word) => [word >> 8, word & 0xff]));
-
 const exchange = (blocks: number, ...words: readonly number[]) => bigEndian([0x41_53, 0x45_46, 1, 0, 0, blocks, ...words]);
-
-const GRAY = [1, 0, 16, 2, 0x41, 0, 0x47_72, 0x61_79, 0x3f_00, 0, 2];
+const palette = (swatch: Omit<Parameters<typeof Palette.Swatch.make>[0], 'name'>) => Palette.make({ swatches: [Palette.Swatch.make({ name: 'A', ...swatch })] });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

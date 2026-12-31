@@ -6,10 +6,13 @@ import { Array, Context, Duration, Effect, ErrorReporter, Layer, MutableRef, Num
 import { HttpBody, HttpClient, HttpIncomingMessage, HttpRouter, HttpServer } from 'effect/http';
 import { OpenRpc, Rpc, RpcClient, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const ErrorResponse = Schema.Struct({ error: Schema.Struct({ code: Schema.Int, message: Schema.String, data: Schema.Struct({ message: Schema.optionalKey(Schema.String) }) }) });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const Catalog = RpcGroup.make(Rpc.make('find', { error: RpcError.JsonRpc }));
-const ErrorResponse = Schema.Struct({ error: Schema.Struct({ code: Schema.Int, message: Schema.String, data: Schema.Struct({ message: Schema.optionalKey(Schema.String) }) }) });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

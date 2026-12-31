@@ -19,11 +19,11 @@ const PositiveByteSize = Schema.ByteSize.check(Schema.makeIsGreaterThan({ order:
 const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));
 
 const Policy = Schema.Struct({ size: PositiveByteSize, age: PositiveDuration, backups: Schema.Int.check(Schema.isGreaterThan(0)) });
-const isBusy = Schema.is(Schema.Struct({ errcode: Schema.Literal(SQLITE_BUSY) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodePolicy = Schema.decodeEffect(Policy);
+const isBusy = Schema.is(Schema.Struct({ errcode: Schema.Literal(SQLITE_BUSY) }));
 
 const RotatingFile = {
     Size: Schema.Trim.pipe(Schema.decodeTo(Schema.Union([Schema.ByteSizeFromString, PositiveIntString.pipe(Schema.decodeTo(Schema.BigIntFromString), Schema.decodeTo(Schema.ByteSizeFromBigInt))])), Schema.decodeTo(PositiveByteSize)),

@@ -7,13 +7,13 @@ import { Rendition } from '#/rendition';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type DrawOptions = { readonly crop?: { readonly aspect: number; readonly focalPoint?: typeof Rendition.FocalPoint.Type } | undefined; readonly colorSpace?: PredefinedColorSpace | undefined; readonly resizeQuality?: ResizeQuality | undefined };
+type EncodeOptions = Omit<(typeof Rendition.Format.cases)['image/jxl']['Type'], 'mime'>;
 type Mime = (typeof Rendition.Format.Type)['mime'];
 
-type EncodeOptions = Omit<(typeof Rendition.Format.cases)['image/jxl']['Type'], 'mime'>;
-
-type DrawOptions = { readonly crop?: { readonly aspect: number; readonly focalPoint?: typeof Rendition.FocalPoint.Type } | undefined; readonly colorSpace?: PredefinedColorSpace | undefined; readonly resizeQuality?: ResizeQuality | undefined };
-
 class DecodedImage {
+    static readonly Encoders = Context.Reference<Partial<Record.ReadonlyRecord<Mime, Effect.Effect<(pixels: ImageData, encoding: EncodeOptions) => Promise<ArrayBuffer>, WebMediaError>>>>('@rasm/web-media/ingest/decoded-image/Encoders', { defaultValue: () => ({}) });
+
     readonly bitmap: ImageBitmap;
     readonly subject: string;
     readonly #unreadable: (cause?: unknown) => WebMediaError;
@@ -24,7 +24,8 @@ class DecodedImage {
         this.#unreadable = WebMediaError.from({ _tag: 'Unreadable' }, subject);
     }
 
-    static readonly Encoders = Context.Reference<Partial<Record.ReadonlyRecord<Mime, Effect.Effect<(pixels: ImageData, encoding: EncodeOptions) => Promise<ArrayBuffer>, WebMediaError>>>>('@rasm/web-media/ingest/decoded-image/Encoders', { defaultValue: () => ({}) });
+    static readonly decode = (source: ImageBitmapSource, subject: string, options?: ImageBitmapOptions): Effect.Effect<DecodedImage, WebMediaError, Scope.Scope> =>
+        Effect.acquireRelease(Effect.tryPromise({ try: () => createImageBitmap(source, options), catch: WebMediaError.from({ _tag: 'Unreadable' }, subject) }), (bitmap) => Effect.sync(() => bitmap.close())).pipe(Effect.map((bitmap) => new DecodedImage(bitmap, subject)));
 
     static readonly #isCanvasFormat = Record.map(Rendition.Format.cases, (_format, type) =>
         Effect.tryPromise({
@@ -46,9 +47,6 @@ class DecodedImage {
         const isCanvasFormat = yield* Effect.filter(Struct.keys(DecodedImage.#isCanvasFormat), (type) => DecodedImage.#isCanvasFormat[type], { concurrency: 'unbounded' });
         return new Set([...isCanvasFormat, ...Struct.keys(yield* DecodedImage.Encoders)]);
     });
-
-    static readonly decode = (source: ImageBitmapSource, subject: string, options?: ImageBitmapOptions): Effect.Effect<DecodedImage, WebMediaError, Scope.Scope> =>
-        Effect.acquireRelease(Effect.tryPromise({ try: () => createImageBitmap(source, options), catch: WebMediaError.from({ _tag: 'Unreadable' }, subject) }), (bitmap) => Effect.sync(() => bitmap.close())).pipe(Effect.map((bitmap) => new DecodedImage(bitmap, subject)));
 
     readonly #draw = Effect.fnUntraced({ self: this }, function* (width: number, { crop, colorSpace = 'display-p3', resizeQuality = 'high' }: DrawOptions) {
         const { bitmap, subject } = this;

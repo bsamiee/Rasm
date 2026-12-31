@@ -11,7 +11,6 @@ import { ControlsCases } from '#/kit/controls.cases';
 const amount = page.getByRole('textbox', { name: 'Amount' });
 
 const focus = (role: 'checkbox' | 'radio', name: string) => Effect.sync(() => page.getByRole(role, { name }).element().focus());
-
 const press = (role: 'button' | 'checkbox', name: string) => Effect.promise(() => userEvent.click(page.getByRole(role, { name })));
 
 // --- [TESTS] ---------------------------------------------------------------------------

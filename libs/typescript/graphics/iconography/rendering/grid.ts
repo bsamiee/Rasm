@@ -12,9 +12,7 @@ const Opacity = Ink.Layer.cases.Fill.fields.opacity;
 const Ends = Schema.Struct({ cap: Path.Cap, join: Path.Join });
 
 const Style = Schema.TaggedUnion({ Outline: {}, Silhouette: { secondaryOpacity: Schema.OptionFromOptionalKey(Opacity) } });
-
 const Keyline = Schema.TaggedUnion({ Circle: { center: Point, radius: Positive }, Rect: { box: Box, radius: Box.Extent } });
-
 const Finding = Schema.TaggedUnion({ Canvas: { received: Box.Size }, SafeArea: { ink: Box }, StrokeWidth: { received: Schema.Finite }, StrokeEnds: Ends.fields, OffSubdivision: { coordinate: Schema.Finite }, Fill: {}, Opacity: { received: Opacity }, Text: {}, Keyline: { overflow: Box.Extent } });
 
 class IconGrid extends Schema.Class<IconGrid, { readonly brand: unique symbol }>('IconGrid')({

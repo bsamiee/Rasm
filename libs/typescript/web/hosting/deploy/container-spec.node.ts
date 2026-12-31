@@ -9,16 +9,16 @@ import { ReservedNames } from '#/reserved-names';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MOUNT = '/data';
-const databaseFiles: ReadonlySet<App['env'][string]['_tag']> = new Set(['Sqlite', 'Kv', 'Queue', 'Workflow', 'DurableObject'] as const);
 const ARCH_MAP = { amd64: 'x64', arm64: 'arm64' } as const;
+const databaseFiles: ReadonlySet<App['env'][string]['_tag']> = new Set(['Sqlite', 'Kv', 'Queue', 'Workflow', 'DurableObject'] as const);
+const MOUNT = '/data';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodePort = Schema.decodeEffect(Schema.Port.check(Schema.isGreaterThan(0)));
 const decodeChecksum = Schema.decodeEffect(Schema.String.check(Schema.isPattern(/^sha256:[0-9a-f]{64}$/v)));
-const decodeVersion = Schema.decodeEffect(Schema.SemVerFromString);
+const decodePort = Schema.decodeEffect(Schema.Port.check(Schema.isGreaterThan(0)));
 const decodeUrl = Schema.decodeEffect(Schema.URLFromString);
+const decodeVersion = Schema.decodeEffect(Schema.SemVerFromString);
 
 const containerSpec = Effect.fn('containerSpec')(function* ({
     app,

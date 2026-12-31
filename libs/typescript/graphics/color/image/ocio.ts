@@ -11,15 +11,13 @@ import { Lut } from '#/image/lut';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RAMPS = Color.channelRamps(256);
-
 const NATIVE = Record.keys(colorSpace).filter((id) => Predicate.isNotNull(colorspace(id)));
+const RAMPS = Color.channelRamps(256);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Written = { readonly path: string; readonly text: string };
-
 type Reference = NonNullable<Parameters<typeof colorspace>[1]>;
+type Written = { readonly path: string; readonly text: string };
 
 const Looks = Schema.Record(Schema.NonEmptyString, Schema.instanceOf(Lut));
 
@@ -65,13 +63,6 @@ const rebase = (reference: Reference) =>
         return { document, colorspaces };
     });
 
-const findBuiltin = Function.memoize((space: ColorSpace) => {
-    const samples = Float64Array.from(RAMPS.flat());
-    const tolerances = colorSpace['lab-d65'].range.map(([low, high]) => conformance.tolerance * (high - low));
-    const labReferences = RAMPS.flatMap((rgb) => Color.convert(rgb, space, spaces.Lab_D65));
-    return Array.findFirst(NATIVE, (id) => colorSpace[id]['lab-d65'](samples).every((expected, index) => Math.abs(expected - (labReferences[index] ?? Number.NaN)) <= (tolerances[index % tolerances.length] ?? 0)));
-});
-
 const describeSpace = (document: Document, space: ColorSpace): Result.Result<{ readonly name: string; readonly entries: readonly YAMLMap[]; readonly files: readonly Written[] }, ColorError> =>
     Option.match(findBuiltin(space), {
         onSome: (name) => Result.succeed({ name, entries: [], files: [] }),
@@ -91,6 +82,15 @@ const describeSpace = (document: Document, space: ColorSpace): Result.Result<{ r
             }),
     });
 
+const findBuiltin = Function.memoize((space: ColorSpace) => {
+    const samples = Float64Array.from(RAMPS.flat());
+    const tolerances = colorSpace['lab-d65'].range.map(([low, high]) => conformance.tolerance * (high - low));
+    const labReferences = RAMPS.flatMap((rgb) => Color.convert(rgb, space, spaces.Lab_D65));
+    return Array.findFirst(NATIVE, (id) => colorSpace[id]['lab-d65'](samples).every((expected, index) => Math.abs(expected - (labReferences[index] ?? Number.NaN)) <= (tolerances[index % tolerances.length] ?? 0)));
+});
+
+const isRgb = (space: ColorSpace) => space instanceof RGBColorSpace;
+
 // --- [TRANSFORMS]
 
 const toCubeFile = (lut: Lut, title?: string): Written => {
@@ -107,18 +107,18 @@ const rangeTransforms = (bounds: Lut['lattice']['range']) => {
 
 const groupTransforms = (document: Document, children: readonly Node[]) => (Predicate.isTupleOf(children, 1) ? children[0] : createTransform(document, 'GroupTransform', { children }));
 
+// --- [NODES]
+
 const createTagged = (document: Document, tag: string, fields: object) => Object.assign(document.createNode(fields), { tag });
-
 const createTransform = (document: Document, tag: string, fields: object): Node => Object.assign(document.createNode(fields, { flow: true }), { tag });
-
 const text = (map: YAMLMap, key: string) => decodeScalar(map.get(key)).value;
 
-const isRgb = (space: ColorSpace) => space instanceof RGBColorSpace;
+// --- [DECODERS]
 
-const decodeLooks = Schema.decodeResult(Looks, { onExcessProperty: 'error' });
-const decodeScalar = Schema.decodeUnknownSync(Schema.Struct({ value: Schema.String }));
-const decodeMap = Schema.decodeUnknownResult(Schema.instanceOf(YAMLMap));
 const decodeColorspaces = Schema.decodeUnknownResult(Schema.instanceOf(YAMLSeq<YAMLMap>));
+const decodeLooks = Schema.decodeResult(Looks, { onExcessProperty: 'error' });
+const decodeMap = Schema.decodeUnknownResult(Schema.instanceOf(YAMLMap));
+const decodeScalar = Schema.decodeUnknownSync(Schema.Struct({ value: Schema.String }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

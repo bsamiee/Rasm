@@ -19,17 +19,17 @@ import { TreemapCases } from '#/treemap.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const paintOf = (shape: SVGGraphicsElement) => {
-    const { fill, fillOpacity, opacity } = getComputedStyle(shape);
-    return Effect.map(Effect.fromResult(Color.parse(fill)), (paint) => paint.withAlpha((paint.alpha ?? 0) * globalThis.Number(fillOpacity) * globalThis.Number(opacity)));
-};
-
 const behind = (text: SVGTextElement) => {
     const { x, y, width, height } = text.getBBox();
     const middle = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(text.getScreenCTM() ?? new DOMMatrix());
     return [...(text.ownerSVGElement?.querySelectorAll<SVGGeometryElement>('path, rect, circle') ?? [])].filter(
         (shape) => shape.closest('defs') === null && getComputedStyle(shape).fill !== 'none' && (shape.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 && shape.isPointInFill(middle.matrixTransform(shape.getScreenCTM()?.inverse())),
     );
+};
+
+const paintOf = (shape: SVGGraphicsElement) => {
+    const { fill, fillOpacity, opacity } = getComputedStyle(shape);
+    return Effect.map(Effect.fromResult(Color.parse(fill)), (paint) => paint.withAlpha((paint.alpha ?? 0) * globalThis.Number(fillOpacity) * globalThis.Number(opacity)));
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -53,14 +53,11 @@ it.live.each(
         const { container } = yield* drawn;
         container.style.setProperty('margin', '1em');
         yield* Effect.promise(() => userEvent.click(container.querySelector('summary') ?? container));
-
         const found = yield* Effect.promise(() => scanAccessibility(container));
         const page = yield* Effect.fromResult(Color.parse(getComputedStyle(container.ownerDocument.documentElement).backgroundColor));
         const contrasts = yield* Effect.forEach(container.querySelectorAll<SVGTextElement>('svg text'), (text) => Effect.zipWith(paintOf(text), Effect.forEach(behind(text), paintOf), (ink, layers) => ink.contrast(Array.reduce(layers, page, (under, layer) => layer.compositeOver(under)))));
-
         const outlined = [...container.querySelectorAll('svg text')].map((text) => getComputedStyle(text)).filter(({ stroke }) => stroke !== 'none');
         const edges = yield* Effect.forEach(outlined, ({ fill, stroke }) => Effect.zipWith(Effect.fromResult(Color.parse(fill)), Effect.fromResult(Color.parse(stroke)), (ink, edge) => ink.contrast(edge)));
-
         assert.deepStrictEqual(
             found.filter(({ rule, outcome, target }) => !(rule === 'color-contrast' && outcome === 'incomplete' && target.startsWith('text'))),
             [],

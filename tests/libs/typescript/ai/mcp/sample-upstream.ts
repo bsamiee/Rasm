@@ -7,6 +7,9 @@ import { McpProtocol, McpSchema, McpServer } from 'effect/ai';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const protocols = Array.filter(Record.values(McpProtocol), ({ protocolVersion }) => protocolVersion === process.argv[2]);
+
+const template = McpServer.resource`sample://notes/${McpSchema.param('id', Schema.String)}`({ name: 'note', content: (_, id) => Effect.succeed(`note ${id}`) });
+
 const tools = Layer.unwrap(
     Effect.map(Ref.make(0), (listings) => {
         const heldOverListings = Ref.get(listings).pipe(Effect.flatMap((start) => Ref.get(listings).pipe(Effect.repeat({ until: (count) => count > start + 12, schedule: Schedule.spaced('1 millis') }))));
@@ -17,7 +20,7 @@ const tools = Layer.unwrap(
         });
     }),
 );
-const template = McpServer.resource`sample://notes/${McpSchema.param('id', Schema.String)}`({ name: 'note', content: (_, id) => Effect.succeed(`note ${id}`) });
+
 const server = Layer.merge(tools, template).pipe(
     Layer.provideMerge(Array.match(protocols, { onEmpty: () => Layer.empty, onNonEmpty: (spoken) => McpServer.layerStdio({ name: 'sample-upstream', version: '1.0.0', protocols: spoken }) })),
     Layer.provide([McpServer.McpServer.layer, layer, Layer.succeed(Logger.LogToStderr, true)]),

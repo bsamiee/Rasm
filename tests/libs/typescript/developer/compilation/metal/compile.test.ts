@@ -7,9 +7,11 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Schema } from 'effect';
 import { expect } from 'vitest';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const COMPILER = fileURLToPath(import.meta.resolve('@rasm/compilation/metal/compile'));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = Workspace.it.extend('compiler', ({ workspace }) => {
     const at = (path: string) => join(workspace.root, path);
@@ -48,11 +50,13 @@ done > "$(printf '%s\\n' "$@" | tail -n 1)"
     });
     const output = 'out/library.metallib';
     const state = () => ({ library: compiler.read(output), calls: compiler.read('links.log').trim().split('\n').length });
+
     const link = async (edit: Parameters<Workspace['write']>[0], extra: readonly string[] = [], env?: NodeJS.ProcessEnv) => {
         workspace.write(edit);
         await compiler.run(['--link', 'test-toolchain', workspace.root, compiler.at(output), '-mmacosx-version-min=27.0', '--config', 'link.cfg', ...extra, '--', compiler.at('first.air'), compiler.at('second.air')], env);
         return state();
     };
+
     const expected = (calls: number, options: string, second = 'air-two-edited') => ({ calls, library: `-mmacosx-version-min=27.0\n--config\n${options}\nair-one\n${second}\n` });
     const cold = expected(1, '-O1', 'air-two');
     const recorded = expected(4, '-O2\n-frecord-sources');

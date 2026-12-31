@@ -12,6 +12,7 @@ import { Effect, Number, Schema } from 'effect';
 const editedLines: Readonly<Record<number, string>> = { 3: 'LINE 3', 30: '++ 30' };
 
 const createLines = (count: number, line = (index: number) => `line ${index}`) => `${Array.from({ length: count }, (_, index) => line(index + 1)).join('\n')}\n`;
+const summary = (patch: string) => CodeDiff.parsePatch(patch).map(({ before, after, status, isBinary, additions, deletions }) => ({ before, after, status, isBinary, additions, deletions }));
 
 const changedFolder = Effect.map(temporaryFolder({ 'long.ts': createLines(40), 'a b/c d.ts': 'one\n', 'سلام.md': 'x\n', 'old.ts': createLines(20), 'gone.ts': 'a\n-- b\n', 'picture.bin': Uint8Array.of(0, 1, 2), 'b/tab\tand "quote".ts': 'a\n', 'run.sh': 'a\n', 'kept.ts': createLines(30) }), (folder) => {
     const git = (...args: readonly string[]) => execFileSync('git', ['-c', 'user.name=a', '-c', 'user.email=a@example.com', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: folder, encoding: 'utf-8' });
@@ -35,8 +36,6 @@ const changedFolder = Effect.map(temporaryFolder({ 'long.ts': createLines(40), '
     return git;
 });
 
-const summary = (patch: string) => CodeDiff.parsePatch(patch).map(({ before, after, status, isBinary, additions, deletions }) => ({ before, after, status, isBinary, additions, deletions }));
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('a Git patch', () => {
@@ -53,7 +52,6 @@ describe('a Git patch', () => {
                 const lineCounts = git('diff', '--cached', '-M', '-C', '--numstat', '-z').split('\0').slice(0, -1);
                 const files = summary(git('diff', '--cached', '-M', '-C', ...form));
                 const total = (side: 'inserted' | 'deleted') => Number.sumAll(lineCounts.map((row) => globalThis.Number(/^(?<inserted>\d+)\t(?<deleted>\d+)\t/v.exec(row)?.groups?.[side] ?? 0)));
-
                 assert.sameDeepMembers(
                     files.map(({ before, after, status }) => [status, before, after]),
                     [
@@ -91,7 +89,6 @@ describe('a Git patch', () => {
                 const patch = git('diff', '--cached', '-M', '-C');
                 const partialPatch = CodeDiff.parsePatch(patch.slice(0, Math.floor(fraction * patch.length)).replace(/\n[^\n]*$/v, '\n'));
                 const completePatch = CodeDiff.parsePatch(patch);
-
                 partialPatch.forEach(({ hunks }, file) => hunks.forEach(({ rows }, hunk) => assert.deepStrictEqual(rows, completePatch[file]?.hunks[hunk]?.rows.slice(0, rows.length))));
             },
             Effect.scoped,

@@ -4,6 +4,10 @@ import { serveModel } from '@rasm/testing-claude-mods/serve-model';
 import { Context, Deferred, Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { PluginSession } from '#/plugin-session';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeParts = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Array(Schema.String) }));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 class Desk extends Context.Service<Desk>()('@rasm/test-claude-mods/session/engine.test/Desk', {
@@ -17,8 +21,6 @@ class Desk extends Context.Service<Desk>()('@rasm/test-claude-mods/session/engin
         return { file, session: yield* PluginSession.make({ plugin: 'sample-plugin', home, env }) };
     }),
 }) {}
-
-const decodeParts = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Array(Schema.String) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -11,11 +11,13 @@ import { FontFace } from '#/font/face';
 
 const GLYPH_IDS = { renumber: SubsetFlags.DEFAULT, retain: SubsetFlags.RETAIN_GIDS } as const;
 const SHAPED = { substitution: ['morx', 'mort'], positioning: ['kerx', 'kern'] } as const;
-const CONTAINERS = { sfnt: (sfnt: Uint8Array) => sfnt, woff2: (sfnt: Uint8Array, codec: Woff2Codec): Uint8Array => codec.encode(sfnt).data } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const CONTAINERS = { sfnt: (sfnt: Uint8Array) => sfnt, woff2: (sfnt: Uint8Array, codec: Woff2Codec): Uint8Array => codec.encode(sfnt).data } as const;
+
 const decodePlan = Schema.decodeEffect(FontFace.SubsetPlan);
+
 const FontSubset = Effect.gen(function* () {
     const subsetter = yield* Effect.tryPromise({ try: () => Subsetter.instantiate(), catch: TypesettingError.from({ _tag: 'Unsupported' }, 'HarfBuzz subsetter') });
     const codec = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => createWoff2Codec(), catch: TypesettingError.from({ _tag: 'Unsupported' }, 'WOFF2 encoder') }));

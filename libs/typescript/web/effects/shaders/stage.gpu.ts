@@ -12,11 +12,9 @@ interface AsUniform extends Struct.Lambda {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const uniform = Struct.lambda<AsUniform>((value) => (Predicate.isNumber(value) ? d.f32 : d.vec2f));
-
 const print = (entry: TgpuVertexFn | TgpuFragmentFn): string => `#version 300 es\nprecision highp float;precision highp int;precision highp sampler2D;${tgpu.resolve([entry], { ...dualGlOptions()[entry.shell.entryPoint], unstable_minify: true })}`;
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+const uniform = Struct.lambda<AsUniform>((value) => (Predicate.isNumber(value) ? d.f32 : d.vec2f));
 
 const triangle = tgpu.vertexFn({ in: { index: d.builtin.vertexIndex }, out: { position: d.builtin.position } })(({ index }) => {
     'use gpu';

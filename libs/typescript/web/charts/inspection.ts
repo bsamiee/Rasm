@@ -9,7 +9,6 @@ import { ChartWindow } from '#/scene/window';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ENDS = { Home: 0, End: -1 };
-
 const MOVES = { ArrowLeft: ['x', -1], ArrowRight: ['x', 1], ArrowUp: ['y', -1], ArrowDown: ['y', 1] } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -20,44 +19,31 @@ interface Reading<D, X extends ChartValue, Y extends ChartValue> extends Pick<Ch
 }
 
 class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
-    static readonly move = (key: string) => Record.get<string>(key)(MOVES);
-
     static readonly Key = Schema.Literals([...Struct.keys(MOVES), ...Struct.keys(ENDS)]);
-
-    static readonly Value = Schema.Union([Schema.String, Schema.Finite, Schema.Date]);
-
     static readonly Position = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
-
+    static readonly Value = Schema.Union([Schema.String, Schema.Finite, Schema.Date]);
     static readonly Axes = Schema.Literals([...Struct.keys(this.Position.fields), 'xy']);
-
     static readonly Interval = Schema.Struct(Struct.Record(Struct.keys(this.Position.fields), Schema.optionalKey(Schema.Tuple([this.Value, this.Value]))));
-
     static readonly Target = Schema.Struct({ value: this.Value, key: Schema.optionalKey(Schema.String) });
+
+    static readonly move = (key: string) => Record.get<string>(key)(MOVES);
 
     static target({ value, points: [first] }: { readonly value: ChartValue; readonly points: readonly ChartPoint[] }): typeof ChartInspection.Target.Type {
         return { value, ...(first !== undefined && { key: first.key }) };
     }
 
     readonly axis: 'x' | 'y';
-
+    readonly range: ChartWindow;
     readonly scene: ChartScene<D, X, Y>;
 
-    readonly #points: readonly ChartPoint<D, X, Y>[];
-
     readonly #alike: (point: ChartPoint<D, X, Y>) => readonly ChartPoint<D, X, Y>[];
-
-    readonly range: ChartWindow;
-
     readonly #missing: () => readonly Reading<D, X, Y>[];
-
     readonly #ordered: boolean;
-
+    readonly #points: readonly ChartPoint<D, X, Y>[];
     readonly #reach: number;
-
     readonly #strategy: ChartFocusStrategy<D, X, Y>;
 
     #gaps: readonly Reading<D, X, Y>[] | undefined;
-
     #stops: readonly Reading<D, X, Y>[] | undefined;
 
     constructor(
@@ -94,6 +80,11 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
         const walked = () => this.#strategy.navigation(this.#points).map((point) => this.#read(point));
         this.#stops ??= this.#ordered ? walked() : Array.sortWith([...walked(), ...this.#empty], (reading) => reading[this.axis], Number.Order);
         return this.#stops;
+    }
+
+    get #empty(): readonly Reading<D, X, Y>[] {
+        this.#gaps ??= this.#missing();
+        return this.#gaps;
     }
 
     probe(position: typeof ChartInspection.Position.Type): Option.Option<Reading<D, X, Y>> {
@@ -179,20 +170,15 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
         return { x: rangeOf('x'), y: rangeOf('y') };
     }
 
-    #read(point: ChartPoint<D, X, Y>): Reading<D, X, Y> {
-        return { value: point[`${this.axis}Value`], points: this.#strategy.group(this.#alike(point), { point }), x: point.x, y: point.y };
-    }
-
-    get #empty(): readonly Reading<D, X, Y>[] {
-        this.#gaps ??= this.#missing();
-        return this.#gaps;
-    }
-
     #inPlot(position: number): boolean {
         const {
             whole: [start, end],
         } = this.range.bounds(this.axis);
         return Number.between(position, { minimum: Math.floor(start), maximum: Math.ceil(end) });
+    }
+
+    #read(point: ChartPoint<D, X, Y>): Reading<D, X, Y> {
+        return { value: point[`${this.axis}Value`], points: this.#strategy.group(this.#alike(point), { point }), x: point.x, y: point.y };
     }
 }
 

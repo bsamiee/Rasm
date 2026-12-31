@@ -14,18 +14,20 @@ import { QuranError } from '#/errors';
 
 const MUSHAF_RIWAYAH = { bazzi: 'Bazzi', duri: 'Douri', hafs: 'Hafs', qalun: 'Qalun', qunbul: 'Qunbul', shubah: 'Shuba', susi: 'Sousi', warsh: 'Warsh' } as const satisfies Record.ReadonlyRecord<string, RiwayaName>;
 const PARTS = [...partNames, 'hizb'] as const;
+const REFERENCE_ORDER: Order.Order<typeof Reference.Type> = Order.Tuple([Order.Number, Order.Number]);
 const SELECTION = new RegExp(String.raw`^\s*(?:(?<part>${PARTS.join('|')})\s*(?<number>\d+)|(?<surah>.+?))(?:(?:\s*:\s*|\s+)(?<from>\d+)(?:\s*(?<open>\p{Pd})\s*(?:(?:(?<last>\d+)\s*:\s*)?(?<to>\d+))?)?)?\s*$`, 'iv');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const headers = <F extends Schema.Struct.Fields>(row: Schema.Struct<F>) => Schema.Struct(Struct.Record(Struct.keys(row.fields), Schema.String));
-const AyahRow = Schema.Struct({ surah: Digits.Numeral, number: Digits.Numeral, text: Schema.String });
-const SurahRow = Schema.Struct({ number: Digits.Numeral, name: Schema.String });
 const Ordinal = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+const AyahRow = Schema.Struct({ surah: Digits.Numeral, number: Digits.Numeral, text: Schema.String });
 const Bounds = Schema.Struct({ from: Schema.optional(Ordinal), to: Schema.optional(Ordinal) });
+const Languages = Schema.Literals(languages).pipe(Schema.Array, Schema.optional);
 const Reference = Schema.Tuple([Ordinal, Ordinal]);
 const Riwayah = Schema.Literals(Record.values(MUSHAF_RIWAYAH));
-const Languages = Schema.Literals(languages).pipe(Schema.Array, Schema.optional);
+const SurahRow = Schema.Struct({ number: Digits.Numeral, name: Schema.String });
+
+const headers = <F extends Schema.Struct.Fields>(row: Schema.Struct<F>) => Schema.Struct(Struct.Record(Struct.keys(row.fields), Schema.String));
 
 class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Corpus')(
     Schema.Struct({
@@ -46,13 +48,17 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
 ) {
     static readonly Columns = Schema.Struct({ ayahs: headers(AyahRow), surahs: headers(SurahRow) });
     static readonly RenderOptions = Schema.Struct({ marks: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literals(['waqf', 'division', 'sajdah', 'sajdah_line', 'sah', 'raised_dot'] as const satisfies readonly MarkKind[]).pipe(Schema.Array, Schema.mutable)])), lines: Schema.optionalKey(Schema.Boolean) });
+
     static readonly Source = Schema.TaggedUnion({
         Csv: { ayahs: Schema.String, surahs: Schema.String, columns: Corpus.Columns, riwayah: Schema.optional(Riwayah), languages: Languages },
         Mushaf: { json: Schema.optional(Schema.String), render: Schema.optional(Corpus.RenderOptions), pages: Schema.optional(Schema.Boolean), languages: Languages },
     });
+
     static readonly Reference = Reference;
     static readonly Selection = Schema.TaggedUnion({ Surah: { surah: Schema.String, ...Bounds.fields }, Part: { part: Schema.Literals(PARTS), number: Ordinal, ...Bounds.fields }, Range: { from: Reference, to: Reference } });
+
     static readonly #format = Corpus.Selection.match({ Surah: ({ surah, from, to }) => `${surah}${formatBounds({ from, to })}`, Part: ({ part, number, from, to }) => `${part} ${number}${formatBounds({ from, to })}`, Range: ({ from, to }) => `${from.join(':')}-${to.join(':')}` });
+
     static readonly SelectionFromString = Schema.String.pipe(
         Schema.decodeTo(Corpus.Selection, {
             decode: SchemaGetter.transform((text) => {
@@ -66,9 +72,17 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
         }),
     );
 
+    readonly #ayahs = new Map(
+        globalThis.Array.from(
+            Map.groupBy(this.ayahs, ({ reference }) => reference[0]),
+            ([surah, ayahs]) => [surah, { references: ayahs.map(Struct.get('reference')), verses: new Map(ayahs.map((ayah) => [ayah.reference[1], ayah] as const)) }] as const,
+        ),
+    );
+
+    readonly #counting = Option.map(this.riwayah, countingOf);
+
     // --- [DECODING]
 
-    static readonly #make = (input: Parameters<typeof Corpus.makeEffect>[0]) => Effect.mapError(Corpus.makeEffect(input), (issue) => new Schema.SchemaError(issue));
     static readonly decode = Corpus.Source.match({
         Csv: Effect.fn('Corpus.decode')(function* ({ ayahs, surahs, columns, riwayah, languages: preferredLanguages }) {
             const [ayahRows, surahRows, namesOf] = yield* Effect.all([decodeRows(AyahRow, ayahs, columns.ayahs), decodeRows(SurahRow, surahs, columns.surahs), surahNames(preferredLanguages)]);
@@ -107,16 +121,9 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
         }),
     });
 
-    // --- [LOOKUPS]
+    static readonly #make = (input: Parameters<typeof Corpus.makeEffect>[0]) => Effect.mapError(Corpus.makeEffect(input), (issue) => new Schema.SchemaError(issue));
 
-    static readonly #rank = SearchMatcher.default.rank({ fields: { modern: { value: ({ modern }: Corpus['ayahs'][number]) => Option.toArray(Option.map(modern, Array.join('\n'))), initials: false }, text: { value: Struct.get('text'), initials: false } } });
-    readonly #ayahs = new Map(
-        globalThis.Array.from(
-            Map.groupBy(this.ayahs, ({ reference }) => reference[0]),
-            ([surah, ayahs]) => [surah, { references: ayahs.map(Struct.get('reference')), verses: new Map(ayahs.map((ayah) => [ayah.reference[1], ayah] as const)) }] as const,
-        ),
-    );
-    readonly #counting = Option.map(this.riwayah, countingOf);
+    // --- [LOOKUPS]
 
     surah(name: string) {
         return lookup(this.surahs, { subject: 'surah', name, names: ({ names, number }) => Array.append(names, String(number)) });
@@ -158,19 +165,9 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
         }));
     }
 
-    // --- [COUNTING]
+    static readonly #rank = SearchMatcher.default.rank({ fields: { modern: { value: ({ modern }: Corpus['ayahs'][number]) => Option.toArray(Option.map(modern, Array.join('\n'))), initials: false }, text: { value: Struct.get('text'), initials: false } } });
 
-    readonly #referencesOf = (part: (typeof PARTS)[number], number: number): Effect.Effect<readonly (typeof Reference.Type)[], SearchError> =>
-        Option.match(this.#counting, {
-            onNone: () => (part === 'surah' ? Effect.succeed(this.#ayahs.get(number)?.references ?? []) : refuseUncounted(part)()),
-            onSome: (quran) => {
-                const { unit, each } = part === 'hizb' ? { unit: 'rubAlHizb' as const, each: quran.meta.numRubAlHizbs / quran.meta.numHizbs } : { unit: part, each: 1 };
-                return Effect.try({
-                    try: () => Array.makeBy(each, (index) => (number - 1) * each + index + 1).flatMap((unitNumber) => Array.fromIterable(quran.ayahsInPart(unit, unitNumber))),
-                    catch: () => SearchError.of({ _tag: 'Missing' }, `${part} in ${quran.riwayaName}`, undefined, { query: String(number), candidates: Array.chunksOf(quran.generatePartBlocks(unit) ?? [], each).map((_, index) => String(index + 1)) }),
-                });
-            },
-        });
+    // --- [COUNTING]
 
     select(selection: typeof Corpus.Selection.Type) {
         return Corpus.Selection.match(selection, {
@@ -192,6 +189,14 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
         );
     }
 
+    position(reference: typeof Reference.Type): Effect.Effect<AyahMeta, SearchError> {
+        return Effect.map(this.#locate(reference), ({ quran, verse }) => quran.getAyahMeta(quran.findAyahIdBySurah(...verse)));
+    }
+
+    convert(reference: typeof Reference.Type, to: typeof Riwayah.Type): Effect.Effect<SurahAyahSegment, SearchError> {
+        return Effect.map(this.#locate(reference), ({ quran, verse }) => convertAyahSpan(...verse, quran.riwayaName, to));
+    }
+
     readonly #locate = (reference: typeof Reference.Type) =>
         Effect.fromOption(this.#counting, refuseUncounted('ayahs')).pipe(
             Effect.flatMap((quran) => {
@@ -200,13 +205,17 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
             }),
         );
 
-    position(reference: typeof Reference.Type): Effect.Effect<AyahMeta, SearchError> {
-        return Effect.map(this.#locate(reference), ({ quran, verse }) => quran.getAyahMeta(quran.findAyahIdBySurah(...verse)));
-    }
-
-    convert(reference: typeof Reference.Type, to: typeof Riwayah.Type): Effect.Effect<SurahAyahSegment, SearchError> {
-        return Effect.map(this.#locate(reference), ({ quran, verse }) => convertAyahSpan(...verse, quran.riwayaName, to));
-    }
+    readonly #referencesOf = (part: (typeof PARTS)[number], number: number): Effect.Effect<readonly (typeof Reference.Type)[], SearchError> =>
+        Option.match(this.#counting, {
+            onNone: () => (part === 'surah' ? Effect.succeed(this.#ayahs.get(number)?.references ?? []) : refuseUncounted(part)()),
+            onSome: (quran) => {
+                const { unit, each } = part === 'hizb' ? { unit: 'rubAlHizb' as const, each: quran.meta.numRubAlHizbs / quran.meta.numHizbs } : { unit: part, each: 1 };
+                return Effect.try({
+                    try: () => Array.makeBy(each, (index) => (number - 1) * each + index + 1).flatMap((unitNumber) => Array.fromIterable(quran.ayahsInPart(unit, unitNumber))),
+                    catch: () => SearchError.of({ _tag: 'Missing' }, `${part} in ${quran.riwayaName}`, undefined, { query: String(number), candidates: Array.chunksOf(quran.generatePartBlocks(unit) ?? [], each).map((_, index) => String(index + 1)) }),
+                });
+            },
+        });
 
     // --- [TEXT]
 
@@ -235,9 +244,6 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
         });
     }
 
-    static readonly #engines = MutableHashMap.empty<TajweedOptions, Tajweed>();
-    static readonly #labels = Function.memoize((rules: ConstructorParameters<typeof Tajweed>[0]) => new Map(rules.hukums.map(({ id, label }) => [id, label])));
-
     tajweed(reference: typeof Reference.Type, { scheme, ...options }: TajweedOptions & { readonly scheme?: Scheme | undefined } = {}): Effect.Effect<readonly (Span & Partial<Pick<SchemeSpan, 'classId' | 'color' | 'priority'>> & { readonly label: Label | undefined })[], SearchError | QuranError> {
         return Effect.gen({ self: this }, function* () {
             yield* Option.contains(this.riwayah, 'Hafs') ? Effect.void : SearchError.of({ _tag: 'Missing' }, 'riwayah with tajweed rules', undefined, { query: Option.getOrUndefined(this.riwayah), candidates: ['Hafs'] });
@@ -256,21 +262,27 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
             return (scheme === undefined ? spans : tajweed.applyScheme(text, spans, scheme)).map((span) => ({ ...span, label: labels.get(span.hukumId) }));
         });
     }
+
+    static readonly #engines = MutableHashMap.empty<TajweedOptions, Tajweed>();
+    static readonly #labels = Function.memoize((rules: ConstructorParameters<typeof Tajweed>[0]) => new Map(rules.hukums.map(({ id, label }) => [id, label])));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const REFERENCE_ORDER: Order.Order<typeof Reference.Type> = Order.Tuple([Order.Number, Order.Number]);
-
+const countingOf = (riwayah: RiwayaName) => QuranRiwaya.create(getListsOfRiwaya(riwayah));
+const decodeRows = <F extends Schema.Struct.Fields>(row: Schema.Struct<F>, text: string, columns: { readonly [K in keyof F]: string }) => Stream.make(text).pipe(Stream.pipeThroughChannel(Csv.decodeSchemaString(row.pipe(Schema.encodeKeys(columns)))({ headers: true, ignoreEmptyLines: true })), Stream.runCollect);
+const formatBounds = ({ from, to }: typeof Bounds.Type) => (from === undefined && to === undefined ? '' : `:${from ?? 1}${from === to ? '' : `-${to ?? ''}`}`);
+const isRuleCorpus = (value: unknown): value is ConstructorParameters<typeof Tajweed>[0] => Predicate.hasProperty(value, 'rules');
+const refuseUncounted = (subject: string) => SearchError.from({ _tag: 'Missing' }, `riwayah counting ${subject}`, { candidates: Riwayah.literals });
 const rulesUnreadable = QuranError.from({ _tag: 'Unreadable' }, 'tajweed rules');
 
-const isRuleCorpus = (value: unknown): value is ConstructorParameters<typeof Tajweed>[0] => Predicate.hasProperty(value, 'rules');
-
-const refuseUncounted = (subject: string) => SearchError.from({ _tag: 'Missing' }, `riwayah counting ${subject}`, { candidates: Riwayah.literals });
-
-const countingOf = (riwayah: RiwayaName) => QuranRiwaya.create(getListsOfRiwaya(riwayah));
-
-const formatBounds = ({ from, to }: typeof Bounds.Type) => (from === undefined && to === undefined ? '' : `:${from ?? 1}${from === to ? '' : `-${to ?? ''}`}`);
+const printedParts = (line: Mushaf['pages'][number]['lines'][number]) => {
+    const starts = Array.dedupe([line.start, ...line.ayahs.map(({ start }) => Math.max(line.start, start))]);
+    return starts.map((start, index) => {
+        const ayah = line.mushaf.ayahAt(start);
+        return { text: line.mushaf.span(start, starts[index + 1] ?? line.end), reference: Option.map(Option.fromNullOr(ayah), ({ surah, number }) => [surah.number, number] as const) };
+    });
+};
 
 const surahNames = (preferredLanguages: readonly (typeof languages)[number][] = []) =>
     Effect.forEach([...preferredLanguages, 'ar' as const, 'en' as const], (language) => Effect.tryPromise({ try: () => getSurahNamesAsync(language), catch: QuranError.from({ _tag: 'Unreadable' }, `surah names in ${language}`) }), { concurrency: 'unbounded' }).pipe(
@@ -282,16 +294,6 @@ const surahNames = (preferredLanguages: readonly (typeof languages)[number][] = 
             return Array.dedupe(Array.appendAll(Array.prependAll(sourceNames, preferred.flat()), standard.flat()));
         }),
     );
-
-const printedParts = (line: Mushaf['pages'][number]['lines'][number]) => {
-    const starts = Array.dedupe([line.start, ...line.ayahs.map(({ start }) => Math.max(line.start, start))]);
-    return starts.map((start, index) => {
-        const ayah = line.mushaf.ayahAt(start);
-        return { text: line.mushaf.span(start, starts[index + 1] ?? line.end), reference: Option.map(Option.fromNullOr(ayah), ({ surah, number }) => [surah.number, number] as const) };
-    });
-};
-
-const decodeRows = <F extends Schema.Struct.Fields>(row: Schema.Struct<F>, text: string, columns: { readonly [K in keyof F]: string }) => Stream.make(text).pipe(Stream.pipeThroughChannel(Csv.decodeSchemaString(row.pipe(Schema.encodeKeys(columns)))({ headers: true, ignoreEmptyLines: true })), Stream.runCollect);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -7,6 +7,9 @@
   vendorCargo,
   wasm-bindgen-cli_0_2_126,
 }:
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 stdenv.mkDerivation (final: {
   pname = "page-validation";
   version = "0.14.1";

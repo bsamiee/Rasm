@@ -15,37 +15,15 @@ import { Localized } from '#/localized';
 import { lowerBound } from '#/lower-bound';
 import { Part } from '#/part';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ApprovalRef = Renderer.ref<HTMLDivElement>('TranscriptApproval');
+const MessageRef = Renderer.ref<HTMLElement>('TranscriptMessage');
+const ViewportRef = Renderer.ref<HTMLDivElement>('TranscriptViewport');
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ScrollPosition = Schema.Struct({ messageIndex: Schema.Int, offset: Schema.Finite, unreadCount: Schema.Int });
-
-const InitialPosition = Schema.Union([Schema.Literals(['end', 'last-question']), ScrollPosition.mapFields(Struct.omit(['unreadCount']))]);
-
-const Approval = Schema.Struct({ approved: Schema.optionalKey(Schema.Boolean), remember: Schema.Boolean, reason: Schema.String });
-
-const ApprovalResponse = Schema.Struct({ approvalId: Schema.String, approved: Schema.Boolean, reason: Schema.optionalKey(Approval.fields.reason), remember: Approval.fields.remember });
-
-const Message = UiSchema.TaggedEnum({
-    MessagesChanged: { hasNewTurn: Schema.Boolean, isComplete: Schema.Boolean },
-    Scrolled: { first: Schema.Finite, last: Schema.Finite, firstOffset: Schema.Finite, atEnd: Schema.Boolean, scrolling: Schema.Boolean },
-    StartRendered: {},
-    ContentPressed: {},
-    EndRequested: {},
-    ApprovalEdited: { approvalId: ApprovalResponse.fields.approvalId, changes: Approval.mapFields(Struct.omit(['approved'])).mapFields(Struct.map(Schema.optionalKey)) },
-    ApprovalSubmitted: Struct.pick(ApprovalResponse.fields, ['approvalId', 'approved']),
-    RetryPressed: { messageIndex: Schema.Int },
-});
-
-const Events = UiSchema.TaggedEnum({ ApprovalSubmitted: ApprovalResponse.fields, PositionChanged: ScrollPosition.fields, StartReached: {}, RetryPressed: { messageIndex: Schema.Int } });
-
 type ConversationMessage = Prompt.UserMessage | Prompt.AssistantMessage;
-
-interface ToolLabels<Msg, R> {
-    readonly children?: () => View.Input<Msg, R>;
-    readonly running: string;
-    readonly done: string;
-    readonly failed?: string;
-}
 
 interface MessageDetails<Msg> {
     readonly author?: { readonly name: string; readonly src?: string };
@@ -53,6 +31,13 @@ interface MessageDetails<Msg> {
     readonly delivery?: 'waiting' | 'sending' | 'sent' | 'read' | { readonly error: string; readonly onRetry: Msg };
     readonly sources?: readonly (Response.DocumentSourcePart | Response.UrlSourcePart)[];
     readonly versions?: { readonly index: number; readonly count: number; readonly onSelect: (index: number) => Msg };
+}
+
+interface ToolLabels<Msg, R> {
+    readonly children?: () => View.Input<Msg, R>;
+    readonly running: string;
+    readonly done: string;
+    readonly failed?: string;
 }
 
 interface TranscriptOptions<Msg, R, T extends Record.ReadonlyRecord<string, Tool.Any>> {
@@ -76,50 +61,25 @@ interface TranscriptOptions<Msg, R, T extends Record.ReadonlyRecord<string, Tool
     readonly onApprovalResponse?: (response: typeof ApprovalResponse.Type) => Msg;
 }
 
+const Approval = Schema.Struct({ approved: Schema.optionalKey(Schema.Boolean), remember: Schema.Boolean, reason: Schema.String });
+const ApprovalResponse = Schema.Struct({ approvalId: Schema.String, approved: Schema.Boolean, reason: Schema.optionalKey(Approval.fields.reason), remember: Approval.fields.remember });
+const ScrollPosition = Schema.Struct({ messageIndex: Schema.Int, offset: Schema.Finite, unreadCount: Schema.Int });
+const InitialPosition = Schema.Union([Schema.Literals(['end', 'last-question']), ScrollPosition.mapFields(Struct.omit(['unreadCount']))]);
+
+const Events = UiSchema.TaggedEnum({ ApprovalSubmitted: ApprovalResponse.fields, PositionChanged: ScrollPosition.fields, StartReached: {}, RetryPressed: { messageIndex: Schema.Int } });
+
+const Message = UiSchema.TaggedEnum({
+    MessagesChanged: { hasNewTurn: Schema.Boolean, isComplete: Schema.Boolean },
+    Scrolled: { first: Schema.Finite, last: Schema.Finite, firstOffset: Schema.Finite, atEnd: Schema.Boolean, scrolling: Schema.Boolean },
+    StartRendered: {},
+    ContentPressed: {},
+    EndRequested: {},
+    ApprovalEdited: { approvalId: ApprovalResponse.fields.approvalId, changes: Approval.mapFields(Struct.omit(['approved'])).mapFields(Struct.map(Schema.optionalKey)) },
+    ApprovalSubmitted: Struct.pick(ApprovalResponse.fields, ['approvalId', 'approved']),
+    RetryPressed: { messageIndex: Schema.Int },
+});
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [MESSAGES]
-
-const approvalOf = (approvals: Record.ReadonlyRecord<string, typeof Approval.Type>, id: string): typeof Approval.Type => Option.getOrElse(Record.get(approvals, id), () => ({ remember: false, reason: '' }));
-
-const toMessages = (streamParts: readonly Response.AnyPart[]): readonly Prompt.Message[] => {
-    const toolCallIds = new Set(streamParts.flatMap((part) => (part.type === 'tool-call' ? [part.id] : [])));
-    const endParts = new Map(
-        streamParts.flatMap((part): readonly (readonly [key: string, endPart: Response.AnyPart | undefined])[] =>
-            Match.value(part).pipe(
-                Match.discriminators('type')({
-                    'text-start': ({ id }) => [[`text ${id}`, Response.makePart('text-end', { id })] as const],
-                    'text-end': ({ id }) => [[`text ${id}`, undefined] as const],
-                    'reasoning-start': ({ id }) => [[`reasoning ${id}`, Response.makePart('reasoning-end', { id })] as const],
-                    'reasoning-end': ({ id }) => [[`reasoning ${id}`, undefined] as const],
-                    'tool-params-start': ({ id, name }) => (toolCallIds.has(id) ? [] : [[`tool ${id}`, Response.makePart('tool-call', { id, name, params: undefined, providerExecuted: false })] as const]),
-                }),
-                Match.orElse(() => []),
-            ),
-        ),
-    );
-    return Prompt.fromResponseParts([...streamParts, ...endParts.values().flatMap((part) => Array.fromNullishOr(part))]).content;
-};
-
-const groupTurns = (messages: readonly Prompt.Message[], firstMessageIndex: number) => {
-    const entries = messages.flatMap((message, offset) => (message.role === 'system' ? [] : [{ message, index: firstMessageIndex + offset }]));
-    return Iterator.from(Iterable.groupWith(entries, (_, { message }) => message.role !== 'user'))
-        .map((turn) => ({ key: `${turn[0].index}`, index: turn[0].index, question: turn[0].message, messages: turn }))
-        .toArray();
-};
-
-const parseDocument = Function.memoize((part: Prompt.TextPart | Prompt.ReasoningPart) => MarkdownParser.parseMarkdownLenient(part.text).document);
-
-const toFileUrl = ({ data, mediaType }: Prompt.FilePart): string =>
-    Match.value(data).pipe(
-        Match.when(Predicate.isString, (text) => (URL.canParse(text) ? text : `data:${mediaType};base64,${text}`)),
-        Match.when(Predicate.isUint8Array, (bytes) => `data:${mediaType};base64,${Base64.encode(bytes)}`),
-        Match.orElse(({ href }) => href),
-    );
-
-const countAfter = (indexes: readonly number[], index: number): number => indexes.length - lowerBound(indexes.length, (position) => (indexes[position] ?? index) <= index);
-
-// --- [TEXTS]
 
 const translations = translate(
     'en',
@@ -217,13 +177,47 @@ const translations = translate(
     },
 );
 
-// --- [THREAD]
+// --- [MESSAGES]
 
-const ViewportRef = Renderer.ref<HTMLDivElement>('TranscriptViewport');
+const approvalOf = (approvals: Record.ReadonlyRecord<string, typeof Approval.Type>, id: string): typeof Approval.Type => Option.getOrElse(Record.get(approvals, id), () => ({ remember: false, reason: '' }));
+const countAfter = (indexes: readonly number[], index: number): number => indexes.length - lowerBound(indexes.length, (position) => (indexes[position] ?? index) <= index);
 
-const MessageRef = Renderer.ref<HTMLElement>('TranscriptMessage');
+const groupTurns = (messages: readonly Prompt.Message[], firstMessageIndex: number) => {
+    const entries = messages.flatMap((message, offset) => (message.role === 'system' ? [] : [{ message, index: firstMessageIndex + offset }]));
+    return Iterator.from(Iterable.groupWith(entries, (_, { message }) => message.role !== 'user'))
+        .map((turn) => ({ key: `${turn[0].index}`, index: turn[0].index, question: turn[0].message, messages: turn }))
+        .toArray();
+};
 
-const ApprovalRef = Renderer.ref<HTMLDivElement>('TranscriptApproval');
+const parseDocument = Function.memoize((part: Prompt.TextPart | Prompt.ReasoningPart) => MarkdownParser.parseMarkdownLenient(part.text).document);
+
+const toFileUrl = ({ data, mediaType }: Prompt.FilePart): string =>
+    Match.value(data).pipe(
+        Match.when(Predicate.isString, (text) => (URL.canParse(text) ? text : `data:${mediaType};base64,${text}`)),
+        Match.when(Predicate.isUint8Array, (bytes) => `data:${mediaType};base64,${Base64.encode(bytes)}`),
+        Match.orElse(({ href }) => href),
+    );
+
+const toMessages = (streamParts: readonly Response.AnyPart[]): readonly Prompt.Message[] => {
+    const toolCallIds = new Set(streamParts.flatMap((part) => (part.type === 'tool-call' ? [part.id] : [])));
+    const endParts = new Map(
+        streamParts.flatMap((part): readonly (readonly [key: string, endPart: Response.AnyPart | undefined])[] =>
+            Match.value(part).pipe(
+                Match.discriminators('type')({
+                    'text-start': ({ id }) => [[`text ${id}`, Response.makePart('text-end', { id })] as const],
+                    'text-end': ({ id }) => [[`text ${id}`, undefined] as const],
+                    'reasoning-start': ({ id }) => [[`reasoning ${id}`, Response.makePart('reasoning-end', { id })] as const],
+                    'reasoning-end': ({ id }) => [[`reasoning ${id}`, undefined] as const],
+                    'tool-params-start': ({ id, name }) => (toolCallIds.has(id) ? [] : [[`tool ${id}`, Response.makePart('tool-call', { id, name, params: undefined, providerExecuted: false })] as const]),
+                }),
+                Match.orElse(() => []),
+            ),
+        ),
+    );
+    return Prompt.fromResponseParts([...streamParts, ...endParts.values().flatMap((part) => Array.fromNullishOr(part))]).content;
+};
+
+// --- [VIEW]
 
 const Thread = Part(
     Html.component({
@@ -343,8 +337,6 @@ const Thread = Part(
     }),
 );
 
-// --- [VIEW]
-
 function Transcript<Msg, R = never, T extends Record.ReadonlyRecord<string, Tool.Any> = Record.ReadonlyRecord<string, Tool.Any>>(h: Localized<Msg>, options: TranscriptOptions<Msg, R, T>): View.Child<Msg, R>;
 function Transcript<Msg, R>(
     h: Localized<Msg>,
@@ -377,14 +369,12 @@ function Transcript<Msg, R>(
             Option.flatMap(getTool(name), ({ annotations }) => Context.getOption(annotations, Tool.Title)),
             () => name,
         );
-
     const renderFile = (part: Prompt.FilePart): View.Children<Msg, R>[number] => {
         const url = toFileUrl(part);
         const badge = Part(h.span, 'badge', { tone: 'neutral' }).children(part.fileName ?? part.mediaType);
         const link = url.startsWith('http') && Markdown.isAllowedUrl(url) ? h.a.attr('href', url).children(badge) : badge;
         return part.mediaType.startsWith('image/') ? h.img.attrs({ class: 'part-Transcript-image', src: url, alt: part.fileName ?? text.image, loading: 'lazy' }) : link;
     };
-
     const renderToolCall = (call: Prompt.ToolCallPart): View.Children<Msg, R>[number] => {
         const result = toolResults.get(call.id);
         const describeTool = call.params === undefined ? undefined : Option.getOrUndefined(Record.get(tools, call.name));
@@ -398,7 +388,6 @@ function Transcript<Msg, R>(
         const attributes = { class: 'part-Transcript-toolCall', 'data-status': status };
         return labels.children === undefined ? h.p.key(call.id).attrs(attributes).children(title) : Part(h.details.key(call.id).attrs(attributes), 'disclosure').children(h.summary.children(title), h.div.children(labels.children()));
     };
-
     const renderReasoning = (part: Prompt.ReasoningPart, id: string): View.Children<Msg, R>[number] => {
         const isActive = isStreaming && part === lastPart;
         return Part(h.details.key(id).attrs({ class: 'part-Transcript-reasoning', 'data-active': isActive ? '' : undefined }), 'disclosure').children(
@@ -412,7 +401,6 @@ function Transcript<Msg, R>(
             h.div.attr('dir', 'auto').children(renderDocument(part, id)),
         );
     };
-
     const renderVersions = ({ index, count, onSelect }: NonNullable<MessageDetails<Msg>['versions']>): View.Children<Msg, R> => {
         const step = (next: number, title: string, icon: typeof ChevronLeft) => {
             const available = next >= 0 && next < count;
@@ -423,20 +411,15 @@ function Transcript<Msg, R>(
         };
         return [step(index - 1, text.previousVersion, ChevronLeft), h.span.children(Localized.text(h.reads.locale).position({ position: index + 1, count })), step(index + 1, text.nextVersion, ChevronRight)];
     };
-
     const renderText = (part: Prompt.TextPart): View.Children<Msg, R>[number] => (Predicate.hasProperty(part.options, 'mention') ? Part(h.span.class('part-Transcript-mention'), 'badge', { tone: 'accent' }).children(part.text) : part.text);
-
     const renderUserPart = (part: Prompt.UserMessagePart): View.Children<Msg, R>[number] => (part.type === 'file' ? renderFile(part) : renderText(part));
-
     const getRetryMessage = (index: number): Msg | undefined => {
         const message = allMessages[index - firstMessageIndex];
         const { delivery }: MessageDetails<Msg> = message?.role === 'user' || message?.role === 'assistant' ? describeMessage(message, index) : {};
         return Predicate.isObject(delivery) ? delivery.onRetry : undefined;
     };
-
     const getToolName = (id: string) => toolCalls.get(id)?.name ?? id;
     const getApprovalQuestion = ({ toolCallId }: Prompt.ToolApprovalRequestPart): string => text.approvalQuestion(getToolTitle(getToolName(toolCallId)));
-
     return Thread(h, {
         ...(key !== undefined && { key }),
         props: {
@@ -458,7 +441,6 @@ function Transcript<Msg, R>(
         view: (thread) => {
             const getApproval = (approvalId: string): boolean | undefined => approvalResponses.get(approvalId)?.approved ?? thread.getDecision(approvalId);
             const pendingApproval = responseParts.find((part): part is Prompt.ToolApprovalRequestPart => part.type === 'tool-approval-request' && getApproval(part.approvalId) === undefined);
-
             const renderApproval = (request: Prompt.ToolApprovalRequestPart): View.Children<Msg, R>[number] => {
                 const { approvalId, toolCallId } = request;
                 const toolName = getToolName(toolCallId);
@@ -480,7 +462,6 @@ function Transcript<Msg, R>(
                             : h.p.attr('role', 'status').children(outcome),
                     );
             };
-
             const renderAssistantPart = (part: Prompt.AssistantMessagePart, id: string): View.Children<Msg, R>[number] =>
                 Match.value(part).pipe(
                     Match.discriminators('type')({
@@ -492,7 +473,6 @@ function Transcript<Msg, R>(
                     }),
                     Match.orElse(() => undefined),
                 );
-
             const renderFooter = (message: ConversationMessage, index: number, { delivery, sources = [], versions }: MessageDetails<Msg>): View.Children<Msg, R> => [
                 sources.length === 0
                     ? undefined
@@ -509,7 +489,6 @@ function Transcript<Msg, R>(
                         isStreaming && index === firstMessageIndex + allMessages.length - 1 ? undefined : actions?.(message, index),
                     ),
             ];
-
             const renderMessage = (message: ConversationMessage, index: number): View.Children<Msg, R>[number] => {
                 const details: MessageDetails<Msg> = describeMessage(message, index);
                 const time = details.createdAt === undefined ? undefined : text.time(details.createdAt);
@@ -522,7 +501,6 @@ function Transcript<Msg, R>(
                     .attrs({ 'data-role': message.role, 'aria-label': [authorName, ...Array.fromNullishOr(time)].join(', ') })
                     .children(header, message.role === 'user' ? h.div.attrs({ class: 'part-Transcript-bubble', dir: 'auto' }).children(message.content.map(renderUserPart)) : message.content.map((part, partIndex) => renderAssistantPart(part, `${index}-${partIndex}`)), renderFooter(message, index, details));
             };
-
             const renderTurn = (turnIndex: number) =>
                 Array.fromNullishOr(turns[turnIndex]).map((turn) =>
                     thread.item({ element: thread.turn(h.li.key(turn.key), turn.key), index: turnIndex }).children(
@@ -530,7 +508,6 @@ function Transcript<Msg, R>(
                         turn.messages.map(({ message, index }) => (message.role === 'tool' ? undefined : renderMessage(message, index))),
                     ),
                 );
-
             return h.div
                 .class('part-Transcript')
                 .children(

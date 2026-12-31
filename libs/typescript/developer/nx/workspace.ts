@@ -44,6 +44,7 @@ const MACHINE_VARIABLES: ReadonlySet<string> = new Set([
     'GITHUB_RUN_ATTEMPT',
     'RUNNER_TEMP',
 ]);
+
 const PLATFORMS = { darwin: /(?<!\p{L})(?:apple|darwin|ios|mac(?:catalyst|osx?)?|osx|tvos)(?!\p{L})/iv, linux: /(?<!\p{L})(?:many|musl)?linux/iv, win32: /(?<!\p{L})win(?:dows)?(?!\p{L})/iv } as const;
 const STORE_PATH = /^\/nix\/store\/[0-9a-df-np-sv-z]{32}-[^\/]+(?:\/|$)/v;
 
@@ -61,15 +62,16 @@ const decodePackageManifest = Schema.decodeUnknownResult(Schema.Struct({ name: S
 const decodePlatform = Schema.decodeUnknownOption(Platform);
 const decodePlacement = Schema.decodeUnknownOption(Placement);
 const decodeSettings = Schema.decodeUnknownSync(Schema.Struct({ cacheDirectory: Schema.optionalKey(Schema.NonEmptyString) }));
+
 const calling = () => Option.all({ system: decodePlatform(process.env['CALLER_PLATFORM'] ?? platform), remote: Option.some(Array.getSomes((process.env['REMOTE_PLATFORMS'] ?? '').split(' ').map((name) => decodePlatform(name)))), commands: Option.fromUndefinedOr(process.env['NAVGAN_HAND_BACK']) });
 
-Reflect.deleteProperty(process.env, 'NAVGAN_ROUTE');
-
 const locateManifest = UndefinedOr.liftThrowable(findPackageJSON);
+
 const findManifest = (specifier: string, base?: string | URL) => {
     const file = locateManifest(specifier, base);
     return file !== undefined && basename(file) === 'package.json' ? file : undefined;
 };
+
 const findName =
     <Name extends string>(spellings: Record.ReadonlyRecord<Name, RegExp>) =>
     (text: string): Option.Option<Name> =>
@@ -77,14 +79,17 @@ const findName =
             Record.findFirst(spellings, (spelling) => spelling.test(text)),
             ([name]) => name,
         );
+
 const isContained = (rel: string): boolean => win32.parse(rel).root === '' && isContainedRelativePath(rel);
 const normalizeRoot = (root: string): string => posix.normalize(normalizePath(root)).replace(/\/$/v, '') || '.';
 const ancestors = (path: string): readonly string[] => Array.unfold(isAbsolute(path) ? path : normalizeRoot(path), (p) => Option.liftPredicate((isAbsolute(p) ? dirname : posix.dirname)(p), (parent) => parent !== p).pipe(Option.map((parent) => [parent, parent] as const)));
+
 const decode = <S extends Schema.Top, I = S['Encoded']>(schema: S, file: string, { parse = Result.succeed, options }: { readonly parse?: (input: I) => Result.Result<unknown, unknown>; readonly options?: SchemaAST.ParseOptions } = {}) => {
     const decodeValue = Schema.decodeUnknownEffect(schema);
     const undecodable = NxError.undecodable(file);
     return (input: I): Effect.Effect<S['Type'], NxError, S['DecodingServices']> => Result.match(parse(input), { onFailure: (cause) => Effect.fail(undecodable(cause)), onSuccess: (parsed) => Effect.mapError(decodeValue(parsed, options), undecodable) });
 };
+
 const readPackageManifest = (moduleUrl: string) =>
     Result.fromNullishOr(findManifest(moduleUrl), () => NxError.of({ _tag: 'Missing', expected: 'package.json' }, moduleUrl)).pipe(
         Result.flatMap((m) => decodePackageManifest(createRequire(moduleUrl)(m))),
@@ -213,6 +218,10 @@ const NxWorkspace = {
         return Array.reduce(edits, text, (edited, [path, value]) => applyEdits(edited, modify(edited, [...path], value, { ...options, formattingOptions })));
     },
 } as const;
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+Reflect.deleteProperty(process.env, 'NAVGAN_ROUTE');
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

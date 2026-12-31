@@ -16,6 +16,23 @@ import { LogRecord } from '#/logs/record';
 import { OperationMetrics } from '#/metrics/operation';
 import { Telemetry } from '#/telemetry';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const INSTRUMENTATIONS = {
+    webVitals: { signal: 'logs', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/web-vitals').then(Struct.get('WebVitalsInstrumentation')) },
+    errors: { signal: 'logs', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/errors').then(Struct.get('ErrorsInstrumentation')) },
+    fetch: { signal: 'traces', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/fetch').then(Struct.get('FetchInstrumentation')) },
+    xhr: { signal: 'traces', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/xhr').then(Struct.get('XhrInstrumentation')) },
+    documentLoad: { signal: 'traces', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/document-load').then(({ DocumentLoadInstrumentation }) => DocumentLoadInstrumentation.bind(undefined, {})) },
+    navigation: { signal: 'logs', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/navigation').then(Struct.get('NavigationInstrumentation')) },
+    navigationTiming: { signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/navigation-timing').then(({ NavigationTimingInstrumentation }) => NavigationTimingInstrumentation.bind(undefined, {})) },
+    resourceTiming: { signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/resource-timing').then(Struct.get('ResourceTimingInstrumentation')) },
+    elementTiming: { signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/element-timing').then(({ ElementTimingInstrumentation }) => ElementTimingInstrumentation.bind(undefined, {})) },
+    userAction: { signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/user-action').then(Struct.get('UserActionInstrumentation')) },
+    longAnimationFrame: { signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/long-animation-frame').then(Struct.get('LongAnimationFrameInstrumentation')) },
+    console: { signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/console').then(Struct.get('ConsoleInstrumentation')) },
+} as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type ExportConfig = NonNullable<LogsConfig['exportConfig']>;
@@ -53,10 +70,6 @@ const positive = flow(Option.fromUndefinedOr<Duration.Input | undefined>, Option
 
 const withoutSecrets = flow(Url.setUsername(''), Url.setPassword(''), Url.setHash(''));
 
-const attempt = <A>(subject: string, run: (signal: AbortSignal) => Promise<A>) => Effect.tryPromise({ try: run, catch: (cause) => new Cause.UnknownError(cause, `${subject} failed`) }).pipe(Effect.tapError(Effect.logWarning), Effect.option);
-
-const when = <A>(isWanted: boolean, subject: string, run: () => Promise<A>) => (isWanted ? attempt(subject, run) : Effect.succeedNone);
-
 const parseUrl = Effect.fnUntraced(function* (option: string, raw: string, origin: string | undefined) {
     const url = Option.liftPredicate(raw.trim(), String.isNonEmpty).pipe(
         Option.flatMap((address) => Result.getSuccess(Url.fromString(address, origin))),
@@ -67,20 +80,21 @@ const parseUrl = Effect.fnUntraced(function* (option: string, raw: string, origi
     return url;
 });
 
-const INSTRUMENTATIONS = {
-    webVitals: { signal: 'logs', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/web-vitals').then(Struct.get('WebVitalsInstrumentation')) },
-    errors: { signal: 'logs', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/errors').then(Struct.get('ErrorsInstrumentation')) },
-    fetch: { signal: 'traces', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/fetch').then(Struct.get('FetchInstrumentation')) },
-    xhr: { signal: 'traces', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/xhr').then(Struct.get('XhrInstrumentation')) },
-    documentLoad: { signal: 'traces', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/document-load').then(({ DocumentLoadInstrumentation }) => DocumentLoadInstrumentation.bind(undefined, {})) },
-    navigation: { signal: 'logs', enabled: true, load: () => import('@opentelemetry/browser-instrumentation/experimental/navigation').then(Struct.get('NavigationInstrumentation')) },
-    navigationTiming: { signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/navigation-timing').then(({ NavigationTimingInstrumentation }) => NavigationTimingInstrumentation.bind(undefined, {})) },
-    resourceTiming: { signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/resource-timing').then(Struct.get('ResourceTimingInstrumentation')) },
-    elementTiming: { signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/element-timing').then(({ ElementTimingInstrumentation }) => ElementTimingInstrumentation.bind(undefined, {})) },
-    userAction: { signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/user-action').then(Struct.get('UserActionInstrumentation')) },
-    longAnimationFrame: { signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/long-animation-frame').then(Struct.get('LongAnimationFrameInstrumentation')) },
-    console: { signal: 'logs', enabled: false, load: () => import('@opentelemetry/browser-instrumentation/experimental/console').then(Struct.get('ConsoleInstrumentation')) },
-} as const;
+const resolveExports = Effect.fnUntraced(function* ({ baseUrl, headers, ...options }: BrowserOptions, origin: string | undefined) {
+    const signals = { logs: options.logs ?? {}, traces: options.traces ?? {}, metrics: options.metrics ?? {} };
+    const base = yield* UndefinedOr.match(baseUrl, { onUndefined: () => Effect.succeedNone, onDefined: (url) => parseUrl('baseUrl', url, origin) });
+    const urls = yield* Effect.all(
+        Record.map(signals, (config: false | ExportConfig, signal) => {
+            const inherited = Option.map(base, (url) => Url.setPathname(url, `${url.pathname.replace(/(?<!\/)\/+$/v, '')}/v1/${signal}`));
+            return Effect.map(config === false ? Effect.succeedNone : UndefinedOr.match(config.url, { onUndefined: () => Effect.succeed(inherited), onDefined: (url) => parseUrl(`${signal}.url`, url, origin) }), Option.map(Struct.get('href')));
+        }),
+    );
+    const common = Headers.fromInput(headers);
+    return { signals, urls, mergeHeaders: (signalHeaders: Headers.Input = {}) => Headers.setAll(common, signalHeaders) };
+});
+
+const attempt = <A>(subject: string, run: (signal: AbortSignal) => Promise<A>) => Effect.tryPromise({ try: run, catch: (cause) => new Cause.UnknownError(cause, `${subject} failed`) }).pipe(Effect.tapError(Effect.logWarning), Effect.option);
+const when = <A>(isWanted: boolean, subject: string, run: () => Promise<A>) => (isWanted ? attempt(subject, run) : Effect.succeedNone);
 
 const loadInstrumentation = (load: () => Promise<new (config: object) => Instrumentation>, { ignoreUrls = [], ...config }: { readonly ignoreUrls?: readonly (string | RegExp)[] }, { exportUrls, ...shared }: { readonly exportUrls: readonly string[]; readonly sanitizeUrl: (url: string) => string }) =>
     load().then((Loaded) => new Loaded({ applyCustomAttributes: (_: unknown, thrown: unknown) => ({ [ATTR_ERROR_TYPE]: OperationMetrics.errorType(Cause.fail(thrown)) }), ...shared, ...config, ignoreUrls: [...exportUrls, ...ignoreUrls] }));
@@ -100,18 +114,7 @@ const claimGlobal = (api: { readonly disable: () => void }, register: () => bool
         (registration) => Effect.sync(() => (Option.exists(registration, (owner) => owner === current()) ? api.disable() : undefined)),
     ).pipe(Effect.map(Option.isSome));
 
-const resolveExports = Effect.fnUntraced(function* ({ baseUrl, headers, ...options }: BrowserOptions, origin: string | undefined) {
-    const signals = { logs: options.logs ?? {}, traces: options.traces ?? {}, metrics: options.metrics ?? {} };
-    const base = yield* UndefinedOr.match(baseUrl, { onUndefined: () => Effect.succeedNone, onDefined: (url) => parseUrl('baseUrl', url, origin) });
-    const urls = yield* Effect.all(
-        Record.map(signals, (config: false | ExportConfig, signal) => {
-            const inherited = Option.map(base, (url) => Url.setPathname(url, `${url.pathname.replace(/(?<!\/)\/+$/v, '')}/v1/${signal}`));
-            return Effect.map(config === false ? Effect.succeedNone : UndefinedOr.match(config.url, { onUndefined: () => Effect.succeed(inherited), onDefined: (url) => parseUrl(`${signal}.url`, url, origin) }), Option.map(Struct.get('href')));
-        }),
-    );
-    const common = Headers.fromInput(headers);
-    return { signals, urls, mergeHeaders: (signalHeaders: Headers.Input = {}) => Headers.setAll(common, signalHeaders) };
-});
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const exportClient = (isAllowed: () => boolean, timeout?: Duration.Input) =>
     HttpClient.HttpClient.pipe(

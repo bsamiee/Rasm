@@ -18,7 +18,6 @@ interface Prose<Msg, R, InlineR> extends Markdown.ViewConfig<Msg, R, InlineR> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const getText = (content: readonly Markdown.Inline[]): string => content.map((inline) => ('value' in inline ? inline.value : '') + ('content' in inline ? getText(inline.content) : '')).join('');
-
 const hasLink = (content: readonly Markdown.Inline[]): boolean => content.some((inline) => inline._tag === 'Link' || ('content' in inline && hasLink(inline.content)));
 
 const getHeadings: (block: Markdown.Block) => readonly Markdown.Heading[] = Match.type<Markdown.Block>().pipe(

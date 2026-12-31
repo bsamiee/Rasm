@@ -5,7 +5,7 @@ import { Effect, Result } from 'effect';
 import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const MEDIA = Box.make({ x: 10, y: 20, width: 220, height: 160 });
 

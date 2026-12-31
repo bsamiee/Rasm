@@ -10,6 +10,7 @@ import type { TableDefinition } from '#/schema/table-definition';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Rows = Effect.Effect<readonly SqlConnection.Row[], SqlError.SqlError>;
+
 interface Plan extends Record.ReadonlyRecord<'preamble' | 'statements' | 'concurrent', readonly Statement.Statement<object>[]> {
     readonly runConcurrent: Effect.Effect<void, SqlError.SqlError>;
     readonly undeclared: {
@@ -20,6 +21,7 @@ interface Plan extends Record.ReadonlyRecord<'preamble' | 'statements' | 'concur
         readonly references: readonly { readonly table: string; readonly columns: readonly string[]; readonly target: string }[];
     };
 }
+
 interface TableContext {
     readonly sql: SqlClient.SqlClient;
     readonly name: string;
@@ -33,6 +35,7 @@ interface TableContext {
     readonly insertInto: (body: string, ...clauses: readonly Statement.Fragment[]) => Statement.Statement<SqlConnection.Row>;
     readonly find: (body: string) => Statement.Statement<SqlConnection.Row>;
 }
+
 interface Capabilities {
     readonly writes: {
         readonly batched: boolean;
@@ -104,8 +107,6 @@ class SqlDialect<out Capability extends keyof Capabilities = never> extends Cont
         readonly maintain?: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError.SqlError>;
     }
 >()('@rasm/database/sql-dialect/SqlDialect') {
-    declare readonly '~capability': Capability;
-
     static readonly withCapabilities = <Supported extends keyof Capabilities>() => Context.Service<SqlDialect<Supported>, SqlDialect['Service'] & Required<Pick<Capabilities, Supported>>>(SqlDialect.key);
 
     static readonly driver = <I, S extends SqlClient.SqlClient, C, E, R, A, E2, R2>(tag: Context.Key<I, S>, make: (config: C) => Effect.Effect<S, E, R>, dialect: (client: S) => Effect.Effect<Context.Context<A>, E2, R2>) => {
@@ -118,6 +119,8 @@ class SqlDialect<out Capability extends keyof Capabilities = never> extends Cont
             ).pipe(Layer.provideMerge(Reactivity.layer));
         return { layer: (config: C) => layer(Effect.succeed(config)), layerConfig: (config: Config.Config<C>) => layer(config) };
     };
+
+    declare readonly '~capability': Capability;
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

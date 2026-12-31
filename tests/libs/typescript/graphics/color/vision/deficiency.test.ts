@@ -9,8 +9,8 @@ import { deviations } from '#/deviations';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const RED = Color.of(spaces.sRGB, [0.9, 0.15, 0.1]);
 const GRAY = Color.of(spaces.sRGB, [0.5, 0.5, 0.5]);
+const RED = Color.of(spaces.sRGB, [0.9, 0.15, 0.1]);
 
 const PROTANOPIA = Deficiency.cases.Dichromacy.make({ cone: 'L' });
 

@@ -9,11 +9,12 @@ import { WebStoreItem } from '#/web-store/item';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const PUBLISHER_PATH = `${new URL(WebStoreClient.dashboardUrl).pathname}/:publisher`;
-const ITEM_PATTERN = new URLPattern({ pathname: `${PUBLISHER_PATH}/:item([a-p]{32}){/*}?` });
 const HOME_PATTERN = new URLPattern({ pathname: `${PUBLISHER_PATH}{/*}?` });
+const ITEM_PATTERN = new URLPattern({ pathname: `${PUBLISHER_PATH}/:item([a-p]{32}){/*}?` });
+
+const IMAGES = ['Store icon', 'Screenshot', 'Small promo tile', 'Marquee promo tile'] as const;
 const MODAL_SELECTOR = '[aria-modal=true]';
 const SAVE_DRAFT = 'Save draft';
-const IMAGES = ['Store icon', 'Screenshot', 'Small promo tile', 'Marquee promo tile'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -147,8 +148,10 @@ class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly p
 
 const isDatum = Schema.is(WebStoreItem.fields.dataUsage.value);
 const isInput = (role: string) => role === 'textbox' || role === 'combobox';
+
 const decodeStatus = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Status: ', Schema.String]));
 const statusOf = (controls: readonly AccessibilityNode[]) => Array.findFirst(controls, ({ name }) => Option.map(decodeStatus(name), ([, status]) => status));
+
 const imageOf = (alt: string) => `img[alt=${Formatter.formatJson(alt)}]`;
 
 const pixels = Effect.fnUntraced(function* (bytes: ArrayBuffer | Uint8Array, source: string) {

@@ -9,6 +9,11 @@ import { Localized } from '#/localized';
 import { Overflow } from '#/overflow';
 import { Part } from '#/part';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const fieldValue = 'field';
+const menuValue = 'menu';
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Field<Msg, R> = Html.VoidElement<Msg, R, Html.EventsOf<'input'>, HTMLInputElement, 'input'>;
@@ -24,13 +29,7 @@ interface Options<Msg, R> extends Part {
 
 const Layout = Schema.Literals(['full', 'collapsed']);
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const fieldValue = 'field';
-
-const menuValue = 'menu';
-
-// --- [STATE] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isCollapsed = Schema.is(Layout.pick(['collapsed']));
 
@@ -48,8 +47,6 @@ const ToolbarState = Part(
         },
     }),
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ActionToolbar = <Msg, R = never>(h: Html.H<Msg>, { key, label, axis = 'inline', actions, trailing, grows, ...styles }: Options<Msg, R>): View.Child<Msg, R | AtomRegistry.AtomRegistry> => {
     const tools = actions.map((tool, index) => {

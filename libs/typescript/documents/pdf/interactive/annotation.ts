@@ -15,6 +15,7 @@ import type { Page } from '#/page';
 const ENDINGS = { None: true, Square: true, Circle: true, Diamond: true, OpenArrow: true, ClosedArrow: true, Butt: true, ROpenArrow: true, RClosedArrow: true, Slash: true } as const satisfies Record<PDFAnnotationLineEndingStyle, true>;
 const BORDERS = { Solid: true, Dashed: true, Beveled: true, Inset: true, Underline: true } as const satisfies Record<PDFAnnotationBorderStyle, true>;
 const EFFECTS = { None: true, Cloudy: true } as const satisfies Record<PDFAnnotationBorderEffect, true>;
+
 const INTENTS = {
     FreeTextCallout: { subtype: 'FreeText', engine: 'FreeTextCallout' },
     FreeTextTypeWriter: { subtype: 'FreeText', engine: 'FreeTextTypeWriter' },
@@ -26,6 +27,7 @@ const INTENTS = {
     StampImage: { subtype: 'Stamp', engine: 'StampImage' },
     StampSnapshot: { subtype: 'Stamp', engine: 'StampSnapshot' },
 } as const satisfies Record<string, { readonly subtype: PDFAnnotationType; readonly engine: NonNullable<PDFAnnotationIntent> }>;
+
 const FLAGS = {
     Invisible: ({ IS_INVISIBLE }) => IS_INVISIBLE,
     Hidden: ({ IS_HIDDEN }) => IS_HIDDEN,
@@ -38,16 +40,21 @@ const FLAGS = {
     ToggleNoView: ({ IS_TOGGLE_NO_VIEW }) => IS_TOGGLE_NO_VIEW,
     LockedContents: ({ IS_LOCKED_CONTENTS }) => IS_LOCKED_CONTENTS,
 } satisfies Record<string, (statics: typeof PDFAnnotation) => number>;
+
 const JUSTIFICATION = { Left: 0, Center: 1, Right: 2 } as const;
 const BY_QUADDING = new Map<number, keyof typeof JUSTIFICATION>(Struct.keys(JUSTIFICATION).map((key) => [JUSTIFICATION[key], key]));
 const BY_INTENT = new Map<ReturnType<PDFAnnotation['getIntent']>, keyof typeof INTENTS>(Struct.keys(INTENTS).map((key) => [INTENTS[key].engine, key]));
+
 const IMAGES = { None: ({ REDACT_IMAGE_NONE }) => REDACT_IMAGE_NONE, Remove: ({ REDACT_IMAGE_REMOVE }) => REDACT_IMAGE_REMOVE, Pixels: ({ REDACT_IMAGE_PIXELS }) => REDACT_IMAGE_PIXELS, UnlessInvisible: ({ REDACT_IMAGE_UNLESS_INVISIBLE }) => REDACT_IMAGE_UNLESS_INVISIBLE } satisfies Record<
     string,
     (statics: typeof PDFPage) => number
 >;
+
 const LINE_ART = { None: ({ REDACT_LINE_ART_NONE }) => REDACT_LINE_ART_NONE, Covered: ({ REDACT_LINE_ART_REMOVE_IF_COVERED }) => REDACT_LINE_ART_REMOVE_IF_COVERED, Touched: ({ REDACT_LINE_ART_REMOVE_IF_TOUCHED }) => REDACT_LINE_ART_REMOVE_IF_TOUCHED } satisfies Record<string, (statics: typeof PDFPage) => number>;
 const TEXT = { Remove: ({ REDACT_TEXT_REMOVE }) => REDACT_TEXT_REMOVE, None: ({ REDACT_TEXT_NONE }) => REDACT_TEXT_NONE } satisfies Record<string, (statics: typeof PDFPage) => number>;
-const SPACES = { 1: ({ DeviceGray }) => DeviceGray, 3: ({ DeviceRGB }) => DeviceRGB, 4: ({ DeviceCMYK }) => DeviceCMYK } satisfies Record<(typeof Color.Type)['length'], (spaces: typeof ColorSpace) => ColorSpace>;
+
+const COMMON = ['contents', 'name', 'flags', 'color', 'opacity', 'language', 'modified'] as const;
+const MARKUP = [...COMMON, 'author', 'subject', 'created', 'popup', 'richContents'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -64,11 +71,8 @@ interface Optional extends Struct.Lambda {
 }
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-
 const Color = Schema.Union([Schema.Tuple([Unit]), Schema.Tuple([Unit, Unit, Unit]), Schema.Tuple([Unit, Unit, Unit, Unit])]);
-
 const Ending = Schema.Literals(Struct.keys(ENDINGS));
-
 const CalloutLine = Schema.Union([Schema.Tuple([Point, Point]), Schema.Tuple([Point, Point, Point])]);
 
 const StampContent = Schema.TaggedUnion({
@@ -78,16 +82,6 @@ const StampContent = Schema.TaggedUnion({
 });
 
 const Stamp = Schema.Struct({ content: StampContent, placement: Box.NonEmpty, opacity: Schema.optionalKey(Unit), angle: Schema.optionalKey(Schema.Finite), behind: Schema.optionalKey(Schema.Boolean), group: Schema.optionalKey(Schema.Int) });
-
-const isColor = Schema.is(Color);
-const isCalloutLine = Schema.is(CalloutLine);
-const isQuad = Schema.is(Quad);
-
-const text = (value: string | null): Option.Option<string> => Option.filter(Option.fromNullOr(value), String.isNonEmpty);
-
-const color = (value: AnnotColor): Option.Option<typeof Color.Type> => Option.liftPredicate(value, isColor);
-
-const readDate = (annotation: PDFAnnotation, key: 'CreationDate' | 'M', date: () => Date): Option.Option<DateTime.Utc> => (annotation.getObject().get(key).isNull() ? Option.none() : Option.some(DateTime.fromDateUnsafe(date())));
 
 const field = <S extends Schema.Top>(schema: S, access: Access<S['Type']>) => ({ schema, ...access });
 
@@ -174,16 +168,10 @@ const FIELDS = {
 
 type Values = { readonly [K in keyof typeof FIELDS]: (typeof FIELDS)[K]['schema']['Type'] };
 
-const ACCESS: { readonly [K in keyof Values]: Access<Values[K]> } = FIELDS;
-
 const optional = Struct.lambda<Optional>((row) => Schema.optionalKey(row.schema));
-
 const fields = <const Keys extends readonly (keyof typeof FIELDS)[]>(keys: Keys) => Struct.map(Struct.pick(FIELDS, keys), optional);
-
 const intents = <const S extends PDFAnnotationType>(subtype: S) => Schema.optionalKey(Schema.Literals(Struct.keys(INTENTS).filter((intent): intent is { readonly [K in keyof typeof INTENTS]: (typeof INTENTS)[K]['subtype'] extends S ? K : never }[keyof typeof INTENTS] => INTENTS[intent].subtype === subtype)));
 
-const COMMON = ['contents', 'name', 'flags', 'color', 'opacity', 'language', 'modified'] as const;
-const MARKUP = [...COMMON, 'author', 'subject', 'created', 'popup', 'richContents'] as const;
 const ICON_FIELDS = fields([...MARKUP, 'rect', 'icon']);
 
 const CASES = {
@@ -204,7 +192,6 @@ const CASES = {
 } satisfies Record<Exclude<PDFAnnotationType, 'Widget' | 'Link' | 'Popup'>, Schema.Struct.Fields>;
 
 const Variants = Schema.TaggedUnion(CASES);
-const KEYS: Partial<Record<PDFAnnotationType, readonly (keyof Values)[]>> = Record.fromIterableWith(Struct.keys(CASES), (type) => [type, Struct.keys(ACCESS).filter((key) => Object.hasOwn(CASES[type], key))]);
 
 const Annotation = Object.assign(Variants, {
     StampContent,
@@ -285,9 +272,19 @@ const Annotation = Object.assign(Variants, {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isColor = Schema.is(Color);
+const isCalloutLine = Schema.is(CalloutLine);
+const isQuad = Schema.is(Quad);
 const decodeStamp = Schema.decodeEffect(Schema.toType(Stamp));
-
 const decodeAnnotation = Schema.decodeUnknownEffect(Schema.toType(Variants));
+
+const SPACES = { 1: ({ DeviceGray }) => DeviceGray, 3: ({ DeviceRGB }) => DeviceRGB, 4: ({ DeviceCMYK }) => DeviceCMYK } satisfies Record<(typeof Color.Type)['length'], (spaces: typeof ColorSpace) => ColorSpace>;
+const ACCESS: { readonly [K in keyof Values]: Access<Values[K]> } = FIELDS;
+const KEYS: Partial<Record<PDFAnnotationType, readonly (keyof Values)[]>> = Record.fromIterableWith(Struct.keys(CASES), (type) => [type, Struct.keys(ACCESS).filter((key) => Object.hasOwn(CASES[type], key))]);
+
+const text = (value: string | null): Option.Option<string> => Option.filter(Option.fromNullOr(value), String.isNonEmpty);
+const color = (value: AnnotColor): Option.Option<typeof Color.Type> => Option.liftPredicate(value, isColor);
+const readDate = (annotation: PDFAnnotation, key: 'CreationDate' | 'M', date: () => Date): Option.Option<DateTime.Utc> => (annotation.getObject().get(key).isNull() ? Option.none() : Option.some(DateTime.fromDateUnsafe(date())));
 
 const readAnnotations = Effect.fnUntraced(function* (page: Page) {
     const read = yield* page.use((loaded, _, library) =>

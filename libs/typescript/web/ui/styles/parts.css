@@ -1,4 +1,4 @@
-/* --- [CONTROLS] --------------------------------------------------------------------- */
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
     :is(.part-affix, .part-badge, .part-button, .part-inputGroup, .part-item) { display: inline-flex; gap: var(--control-gap); align-items: center; padding-inline: var(--control-padding-inline); font-size: var(--control-font-size); line-height: var(--control-leading); letter-spacing: var(--control-tracking); }

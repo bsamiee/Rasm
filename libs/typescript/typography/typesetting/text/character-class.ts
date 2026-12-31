@@ -3,11 +3,12 @@ import { Option, Record, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 const EAST_ASIAN = [Script.Bopomofo, Script.Han, Script.Hangul, Script.Hiragana, Script.Katakana, Script.KhitanSmallScript, Script.Nushu, Script.Tangut, Script.Yi];
+const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 const FIXED = new Set([EastAsianWidth.Fullwidth, EastAsianWidth.Halfwidth, EastAsianWidth.Wide]);
 const LETTERS = GeneralCategoryGroup.letter().union(GeneralCategoryGroup.mark());
 const SYMBOLS = GeneralCategoryGroup.punctuation().union(GeneralCategory.OtherNumber.toGroup()).union(GeneralCategoryGroup.symbol().intersection(GeneralCategory.ModifierSymbol.toGroup().complement()));
+
 const CLASSES = {
     'ideographic-space': ({ codePoint }) => codePoint === 0x30_00,
     'middle-dot': ({ codePoint }) => [0xb7, 0x20_27, 0x30_fb].includes(codePoint),
@@ -31,7 +32,7 @@ const CLASSES = {
                 ))),
     numeral: ({ category, width }) => category === GeneralCategory.DecimalNumber && !FIXED.has(width),
 } as const satisfies Record<string, (point: { readonly codePoint: number; readonly category: GeneralCategory; readonly width: EastAsianWidth; readonly script: Script; readonly fullwidth: boolean; readonly language: Option.Option<string> }) => boolean>;
-const DRAWN = { closing: ({ advance, right }) => right <= advance / 2, opening: ({ advance, left }) => left >= advance / 2, 'middle-dot': ({ advance, left, right }) => right - left <= advance / 2 && left >= advance / 4 } as const satisfies Partial<Record<keyof typeof CLASSES, (ink: Ink) => boolean>>;
+
 const INKED: Partial<Record<keyof typeof CLASSES | 'other', { readonly allowed: readonly (keyof typeof DRAWN)[]; readonly otherwise: keyof typeof CLASSES | 'other' }>> = {
     opening: { allowed: ['opening'], otherwise: 'narrow-opening' },
     closing: { allowed: ['closing'], otherwise: 'narrow-closing' },
@@ -54,6 +55,10 @@ const CharacterClass = Schema.Literals([...Struct.keys(CLASSES), 'other']).pipe(
         },
     }),
 );
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const DRAWN = { closing: ({ advance, right }) => right <= advance / 2, opening: ({ advance, left }) => left >= advance / 2, 'middle-dot': ({ advance, left, right }) => right - left <= advance / 2 && left >= advance / 4 } as const satisfies Partial<Record<keyof typeof CLASSES, (ink: Ink) => boolean>>;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

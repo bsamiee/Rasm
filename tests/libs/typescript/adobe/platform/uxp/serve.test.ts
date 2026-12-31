@@ -23,8 +23,9 @@ const encodeFrame = Schema.encodeEffect(Wire);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const PHOTOSHOP = { appId: 'PS', appName: 'Photoshop', appVersion: '27.11.0' };
 const ILLUSTRATOR = { appId: 'AI', appName: 'Illustrator', appVersion: '29.0.0' };
+const PHOTOSHOP = { appId: 'PS', appName: 'Photoshop', appVersion: '27.11.0' };
+
 const writeInstallation = Effect.fnUntraced(function* (port: string | number) {
     const [path, home] = yield* Effect.all([
         Path.Path,
@@ -32,6 +33,7 @@ const writeInstallation = Effect.fnUntraced(function* (port: string | number) {
     ]);
     return { home, plugin: path.join(home, 'plugin') };
 });
+
 const developerTools = Effect.gen(function* () {
     const [socket, requests, changes, watching, logs] = yield* Effect.all([Deferred.make<Socket.Writer>(), Queue.unbounded<typeof Request.Type>(), Queue.unbounded<FileSystem.WatchEvent>(), Deferred.make<void>(), Queue.unbounded<string>()]);
     const route = HttpRouter.add('GET', '/socket/cli', (request) =>

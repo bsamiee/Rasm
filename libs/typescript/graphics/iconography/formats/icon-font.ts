@@ -10,15 +10,15 @@ import { Font, Glyph, Path } from '#opentype';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MAX_GLYPHS = 0xff_ff;
-const MAX_COMPONENTS = 64;
 const HEAD = 0x68_65_61_64;
+const MAX_COMPONENTS = 64;
+const MAX_GLYPHS = 0xff_ff;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Entry = Data.TaggedEnum<{ Part: { readonly name: string; readonly role: keyof Pick<typeof IconTheme.Part.Type, 'fill' | 'stroke'>; readonly opacity: number }; Fixed: { readonly color: Color; readonly opacity: number } }>;
-
 const Entry = Data.taggedEnum<Entry>();
+
 const Codepoint = Schema.Int.check(Schema.makeFilter((point: number) => Option.exists(Option.liftThrowable(String.fromCodePoint)(point), (text) => /^\p{Co}$/v.test(text)), { expected: 'Private Use Area code point' }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

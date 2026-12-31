@@ -9,18 +9,21 @@ import { InputField } from '#/input/field';
 import { UnsavedChangesGuard } from '#/input/unsaved-changes-guard';
 import { Localized } from '#/localized';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const FormRef = Html.ref('SchemaForm', 'form');
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Path = Schema.Array(Schema.Union([Schema.String, Schema.Natural]));
+type Codecs = Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>;
 
+const Path = Schema.Array(Schema.Union([Schema.String, Schema.Natural]));
 type Path = typeof Path.Type;
 
 const Issues = Schema.Array(Schema.Struct({ path: Path, message: Schema.String }));
-
 const Values = Schema.Record(Schema.String, Schema.Unknown);
 
 const Draft = Schema.Struct({ value: Values, rowIds: Schema.HashMap(Path, Schema.Array(Schema.Natural)), nextRowId: Schema.Natural, edited: Schema.HashSet(Path), revealed: Schema.HashSet(Path), issues: Issues, isSubmitted: Schema.Boolean });
-
 type Draft = typeof Draft.Type;
 
 const Edit = UiSchema.TaggedEnum({
@@ -31,8 +34,31 @@ const Edit = UiSchema.TaggedEnum({
     Removed: { path: Path, index: Schema.Natural },
     Moved: { path: Path, index: Schema.Natural, by: Schema.Literals([-1, 1]) },
 });
-
 type Edit = typeof Edit.Type;
+
+const FormEvents = UiSchema.TaggedEnum({ Submitted: { value: Schema.Unknown, skipped: Schema.Array(Schema.String) }, ChangedDraft: { draft: Draft } });
+
+const FormMessage = UiSchema.TaggedEnum({
+    Edited: { edit: Edit },
+    Requested: { request: UnsavedChangesGuard.Request },
+    Received: { value: Values },
+    Restored: { draft: Draft },
+    Accepted: {},
+    Refused: { issues: Issues },
+    Stepped: { by: Schema.Literals([-1, 1]), skips: Schema.Boolean },
+    Focused: { path: Schema.Array(Schema.PropertyKey) },
+});
+type FormMessage = typeof FormMessage.Type;
+
+const FormModel = Schema.Struct({ draft: Draft, saved: Values, sent: Schema.NullOr(Schema.Struct({ draft: Draft, fields: Schema.Array(Schema.String) })), step: Schema.Natural, skipped: Schema.Array(Schema.String) });
+type FormModel = typeof FormModel.Type;
+
+interface DraftField<Value, Msg> extends Omit<InputField<Value, Msg>, 'onUpdate' | 'onCommit'> {
+    readonly key: string;
+    readonly definition: RecordFields[string];
+    readonly onUpdate: (value: unknown) => Msg;
+    readonly onCommit: (value: unknown) => Msg;
+}
 
 interface FormAction<Msg> extends ListItem<Msg> {
     readonly id: string;
@@ -59,14 +85,16 @@ type Opened<S, Msg> = S extends { readonly literals: readonly (infer Value)[] }
             ? Opened<Inner, Msg>
             : unknown;
 
-interface DraftField<Value, Msg> extends Omit<InputField<Value, Msg>, 'onUpdate' | 'onCommit'> {
-    readonly key: string;
-    readonly definition: RecordFields[string];
-    readonly onUpdate: (value: unknown) => Msg;
-    readonly onCommit: (value: unknown) => Msg;
-}
-
 type FormField<S extends Schema.Top, Msg> = DraftField<NonNullable<S['Type']>, Msg> & Opened<S, Msg>;
+
+interface FieldContext<Msg> {
+    readonly send: (edit: Edit) => Msg;
+    readonly draft: Draft;
+    readonly locale: Intl.Locale | undefined;
+    readonly issues: typeof Issues.Type;
+    readonly warnings: typeof Issues.Type;
+    readonly isBusy: (path: Path) => boolean;
+}
 
 interface Form<Fields extends Schema.Struct.Fields, Msg> {
     readonly fields: FormFields<Fields, Msg>;
@@ -85,7 +113,7 @@ interface Options {
     readonly steps?: 'each' | readonly { readonly title: string; readonly fields: readonly string[]; readonly optional?: boolean }[] | undefined;
 }
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const text = translate(
     'en',
@@ -96,6 +124,13 @@ const text = translate(
     },
 );
 
+const isSame = (a: unknown, b: unknown): boolean => (a instanceof Blob || b instanceof Blob ? a === b : Equal.equals(a, b));
+
+const toItems = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+const toRecord = (value: unknown): Record.ReadonlyRecord<string, unknown> => (Predicate.isReadonlyObject(value) ? value : {});
+
+// --- [DRAFT]
+
 const keepRevealed = ({ isRevealed }: { readonly isRevealed: boolean }) => isRevealed;
 
 const revealRules: Record.ReadonlyRecord<NonNullable<Options['mode']>, Readonly<Record<'Updated' | 'Committed' | 'Blurred', (state: { readonly isEdited: boolean; readonly isRevealed: boolean }) => boolean>>> = {
@@ -104,18 +139,6 @@ const revealRules: Record.ReadonlyRecord<NonNullable<Options['mode']>, Readonly<
     submit: { Updated: Function.constFalse, Committed: Function.constFalse, Blurred: keepRevealed },
     edited: { Updated: Function.constFalse, Committed: Function.constTrue, Blurred: ({ isEdited, isRevealed }) => isEdited || isRevealed },
 };
-
-const FormRef = Html.ref('SchemaForm', 'form');
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [DRAFT]
-
-const toItems = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
-
-const toRecord = (value: unknown): Record.ReadonlyRecord<string, unknown> => (Predicate.isReadonlyObject(value) ? value : {});
-
-const isSame = (a: unknown, b: unknown): boolean => (a instanceof Blob || b instanceof Blob ? a === b : Equal.equals(a, b));
 
 const createDraft = (value: Record.ReadonlyRecord<string, unknown> = {}): Draft => ({ value, rowIds: HashMap.empty(), nextRowId: 0, edited: HashSet.empty(), revealed: HashSet.empty(), issues: [], isSubmitted: false });
 
@@ -135,11 +158,9 @@ const lensAt = (path: Path): Optic.Lens<unknown, unknown> =>
         .reduce<Optic.Lens<unknown, unknown>>((outer, inner) => outer.compose(inner), Optic.id<unknown>());
 
 const identify = ({ rowIds }: Draft, path: Path): Path => path.reduce<Path>((id, segment) => Array.append(id, Predicate.isNumber(segment) ? (Option.getOrUndefined(HashMap.get(rowIds, id))?.[segment] ?? segment) : segment), []);
-
 const locate = ({ rowIds }: Draft, id: Path): Option.Option<Path> => Option.all(id.map((segment, depth) => (Predicate.isNumber(segment) ? Option.match(HashMap.get(rowIds, id.slice(0, depth)), { onNone: () => Option.some(segment), onSome: Array.findFirstIndex((rowId) => rowId === segment) }) : Option.some(segment))));
 
 const listIssues = (draft: Draft): typeof Issues.Type => draft.issues.flatMap(({ path: id, message }) => Option.toArray(Option.map(locate(draft, id), (path) => ({ path, message }))));
-
 const dropIssues = (issues: typeof Issues.Type, ...ids: readonly Path[]) => issues.filter(({ path }) => !ids.some((id) => Equal.equals(id, path)));
 
 const forget = (draft: Draft, id: Path): Draft => {
@@ -205,15 +226,6 @@ const formatIssue = Function.memoize(({ required }: ReturnType<typeof text>) => 
 
 // --- [FIELDS]
 
-interface FieldContext<Msg> {
-    readonly send: (edit: Edit) => Msg;
-    readonly draft: Draft;
-    readonly locale: Intl.Locale | undefined;
-    readonly issues: typeof Issues.Type;
-    readonly warnings: typeof Issues.Type;
-    readonly isBusy: (path: Path) => boolean;
-}
-
 const listMessages = (issues: typeof Issues.Type, path: Path) => issues.filter((issue) => Equal.equals(issue.path, path)).map(Struct.get('message'));
 
 const describeField = <Msg>(context: FieldContext<Msg>, definition: RecordFields[string], value: unknown, path: Path, label = definition.title): DraftField<unknown, Msg> => {
@@ -274,37 +286,14 @@ const describeField = <Msg>(context: FieldContext<Msg>, definition: RecordFields
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const isWork = (work: unknown): work is (change: { readonly value: unknown; readonly changed: Record.ReadonlyRecord<string, unknown> }) => Command.Unmatched<unknown, unknown, never, 'Effect'> => Predicate.isFunction(work);
-
 const isIssueMapper = (toIssues: unknown): toIssues is (error: unknown) => readonly StandardSchema.StandardSchemaV1.Issue[] => Predicate.isFunction(toIssues);
-
 const isSubmit = (submit: unknown): submit is (value: unknown, details: { readonly skipped: readonly string[] }) => unknown => Predicate.isFunction(submit);
+const isWork = (work: unknown): work is (change: { readonly value: unknown; readonly changed: Record.ReadonlyRecord<string, unknown> }) => Command.Unmatched<unknown, unknown, never, 'Effect'> => Predicate.isFunction(work);
 
 const unsaved = <F>(isCallback: Predicate.Refinement<unknown, F>, expected: string) =>
     Schema.declare((value: unknown): value is F | undefined => value === undefined || isCallback(value), { expected, toCodecJson: () => Schema.link<F | undefined>()(Schema.Null, SchemaTransformation.transform<F | undefined, null>({ decode: () => undefined, encode: () => null })) });
 
 const FormProps = Schema.Struct({ id: Schema.String, title: Schema.optional(Schema.String), value: Schema.optional(Values), draft: Schema.optional(Draft), commit: Schema.Literals(['submit', 'field']), save: unsaved(isWork, 'a save'), toIssues: unsaved(isIssueMapper, 'a mapping of errors to issues') });
-
-const FormEvents = UiSchema.TaggedEnum({ Submitted: { value: Schema.Unknown, skipped: Schema.Array(Schema.String) }, ChangedDraft: { draft: Draft } });
-
-const FormMessage = UiSchema.TaggedEnum({
-    Edited: { edit: Edit },
-    Requested: { request: UnsavedChangesGuard.Request },
-    Received: { value: Values },
-    Restored: { draft: Draft },
-    Accepted: {},
-    Refused: { issues: Issues },
-    Stepped: { by: Schema.Literals([-1, 1]), skips: Schema.Boolean },
-    Focused: { path: Schema.Array(Schema.PropertyKey) },
-});
-
-type FormMessage = typeof FormMessage.Type;
-
-const FormModel = Schema.Struct({ draft: Draft, saved: Values, sent: Schema.NullOr(Schema.Struct({ draft: Draft, fields: Schema.Array(Schema.String) })), step: Schema.Natural, skipped: Schema.Array(Schema.String) });
-
-type FormModel = typeof FormModel.Type;
-
-type Codecs = Record.ReadonlyRecord<string, Schema.ConstraintCodec<unknown, unknown>>;
 
 const SchemaForm = {
     of: <const Fields extends Codecs>(schema: Schema.Struct<Fields>, view: (h: Localized<FormMessage>, form: Form<Fields, FormMessage>) => readonly View.Input<FormMessage>[], { mode = 'edited', warnings, steps }: Options = {}) => {
@@ -330,12 +319,10 @@ const SchemaForm = {
                 Match.orElse(({ draft, saved }) => (findChangedNames(normalizeValue(draft.value), saved).length > 0 ? 'edited' : 'saved')),
             ),
         );
-
         function describeFields(context: FieldContext<FormMessage>): FormFields<Fields, FormMessage> & Record.ReadonlyRecord<string, DraftField<unknown, FormMessage>>;
         function describeFields(context: FieldContext<FormMessage>): unknown {
             return Record.map(fieldDefinitions, (definition, name) => describeField(context, definition, context.draft.value[name], [name]));
         }
-
         const FormComponent = Html.component({ name: 'SchemaForm', props: FormProps, model: FormModel, message: FormMessage, events: FormEvents, reads: Localized.reads }).make({
             init: ({ props }) => ({ draft: props.draft ?? createDraft(props.value), saved: normalizeValue(props.value ?? {}), sent: null, step: 0, skipped: [] }),
             onPropsChange: ({ value = {}, draft }, previous) => {
@@ -442,7 +429,6 @@ const SchemaForm = {
                     .children(...view(h, form), h.button.key('implicit-submit').attrs({ type: 'submit', hidden: '', tabindex: '-1' }));
             },
         });
-
         type Value = Schema.Struct<Fields>['Type'];
         function renderForm<Msg, E = never, R = never>(
             h: Html.H<Msg>,

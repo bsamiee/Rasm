@@ -12,19 +12,19 @@ const people = [
     { type: 'person', value: 'alan', label: 'Alan', description: 'person', source: '@alan' },
 ];
 
+const triggers = [{ sign: '@' }];
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Reported: { event: TextEditor.Event }, Asked: {} });
-
 const Model = Schema.Struct({ value: TokenText, selection: TokenText.Span, query: Schema.NullOr(Schema.Struct({ text: Schema.String, start: Schema.Natural, end: Schema.Natural, below: Schema.Boolean })), index: Schema.Natural, sent: Schema.Array(Schema.String) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const spend = (work: number) => Number.sumAll(Array.makeBy(work, Math.sqrt));
-
 const findPeople = (query: string) => people.filter(({ value }) => value.startsWith(query));
-
 const offered = ({ query }: typeof Model.Type) => (query === null ? [] : findPeople(query.text));
+
+const spend = (work: number) => Number.sumAll(Array.makeBy(work, Math.sqrt));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -82,8 +82,6 @@ const MessageDraft = Html.component({ name: 'MessageDraft', props: Schema.Struct
             );
     },
 });
-
-const triggers = [{ sign: '@' }];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

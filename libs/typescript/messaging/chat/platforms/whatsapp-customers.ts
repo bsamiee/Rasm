@@ -19,6 +19,7 @@ class WhatsAppCustomers extends Context.Service<WhatsAppCustomers>()('@rasm/chat
         const [chat, whatsApp, customers, windows, writing] = yield* Effect.all([Chat.Chat, WhatsAppChat.WhatsAppChat, latestByThread(storeId, Customer), latestByThread(`${storeId}/windows`, Window, windowDuration), Semaphore.make(1)]);
 
         const resolve = (thread: ChatThread.ChatThread) => Effect.map(customers.get(thread), Option.match({ onNone: () => thread, onSome: Struct.get('thread') }));
+
         const remaining = Effect.fnUntraced(function* (thread: ChatThread.ChatThread) {
             const [window, now] = yield* Effect.all([windows.get(thread), DateTime.now]);
             return window.pipe(
@@ -29,15 +30,18 @@ class WhatsAppCustomers extends Context.Service<WhatsAppCustomers>()('@rasm/chat
         });
 
         const keepWindow = (thread: ChatThread.ChatThread, window: typeof Window.Type) => Effect.flatMap(resolve(thread), (current) => windows.keep([[current, window]]));
+
         const keepRefusal = Effect.fnUntraced(function* (thread: ChatThread.ChatThread, at: DateTime.Utc) {
             const holder = yield* customers.get(thread);
             const address = Option.match(holder, { onNone: () => thread, onSome: (customer) => (hasUsedAddress(customer, thread, at) ? customer.thread : thread) });
             yield* windows.keep([[address, { isOpen: false, at }]]);
         });
+
         const keepSender = Effect.fnUntraced(function* (thread: ChatThread.ChatThread, timestamp: DateTime.Utc) {
             const hasMoved = Option.exists(yield* customers.get(thread), (customer) => !ChatThread.equals(customer.thread, thread));
             yield* hasMoved ? customers.keep([[thread, { thread, addresses: [{ thread, at: timestamp }], reportedAt: timestamp, at: timestamp }]]) : Effect.void;
         });
+
         const gatherClaims = Effect.fnUntraced(function* (
             claims: readonly (typeof Claim.Type)[],
             owners: readonly (typeof Customer.Type)[],
@@ -47,6 +51,7 @@ class WhatsAppCustomers extends Context.Service<WhatsAppCustomers>()('@rasm/chat
             const mergedClaims = latestClaims([...claims, ...mergedOwners.flatMap(({ addresses }) => addresses)]);
             return Equal.equals(mergedClaims, claims) ? { claimHolders, owners: mergedOwners } : yield* gatherClaims(mergedClaims, mergedOwners);
         });
+
         const keepCustomer = Effect.fnUntraced(function* (report: Omit<typeof Customer.Type, 'addresses' | 'reportedAt'>, previous: Pick<WhatsAppUpdate.UserIdChanged, 'previousPhone' | 'previousUserId'>) {
             const { phoneNumberId } = yield* Effect.fromOption(WhatsAppChat.parts(report.thread));
             const reportedThreads = Array.dedupe([report.thread, ...[report.userId, report.phone, previous.previousUserId, previous.previousPhone].flatMap(Array.fromNullishOr).map((user) => WhatsAppChat.thread({ phoneNumberId, user }))]);
@@ -64,6 +69,7 @@ class WhatsAppCustomers extends Context.Service<WhatsAppCustomers>()('@rasm/chat
             });
             yield* isRepeated ? Effect.void : move;
         });
+
         const closeWindow = (thread: ChatThread.ChatThread) => Effect.flatMap(DateTime.now, (now) => writing.withPermit(keepWindow(thread, { isOpen: false, at: now })));
 
         return {
@@ -105,25 +111,30 @@ class WhatsAppCustomers extends Context.Service<WhatsAppCustomers>()('@rasm/chat
         };
     }),
 }) {
-    static readonly layer = (options?: CustomersOptions) => Layer.effect(this, this.make(options));
     static readonly isOutsideWindow = ({ reason }: ChatError.ChatError) => isOutsideWindow(reason);
+    static readonly layer = (options?: CustomersOptions) => Layer.effect(this, this.make(options));
 }
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const byReport = Order.mapInput(DateTime.Order, ({ reportedAt }: { readonly reportedAt: DateTime.Utc }) => reportedAt);
+const latestWindow = Option.makeReducer(Combiner.max(Order.mapInput(DateTime.Order, (window: typeof Window.Type) => window.at)));
+const windowDuration = Duration.hours(24);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const windowDuration = Duration.hours(24);
-const latestWindow = Option.makeReducer(Combiner.max(Order.mapInput(DateTime.Order, (window: typeof Window.Type) => window.at)));
+const hasUsedAddress = (customer: Pick<typeof Customer.Type, 'thread' | 'phone' | 'addresses'>, thread: ChatThread.ChatThread, timestamp: DateTime.Utc) =>
+    ChatThread.equals(customer.thread, thread) || Option.exists(WhatsAppChat.parts(thread), ({ id }) => id === customer.phone) || customer.addresses.some((claim) => ChatThread.equals(claim.thread, thread) && DateTime.isLessThanOrEqualTo(timestamp, claim.at));
+
 const identityOf = ({ thread, phone, userId, addresses }: Omit<typeof Customer.Type, 'at' | 'reportedAt'>) => ({ thread, phone, userId, addresses: HashSet.fromIterable(addresses.map((claim) => claim.thread)) });
+const isOutsideWindow = (reason?: ChatError.ChatErrorReason) => reason?._tag === 'Forbidden' && reason.detail === WhatsAppChat.outsideWindow;
+const isSuperseded = ({ thread, addresses }: typeof Customer.Type, claims: readonly (typeof Claim.Type)[]) => addresses.some((address) => ChatThread.equals(address.thread, thread) && claims.some((claim) => ChatThread.equals(claim.thread, thread) && DateTime.isGreaterThanOrEqualTo(claim.at, address.at)));
+
 const latestClaims = (claims: readonly (typeof Claim.Type)[]) =>
     Array.dedupeWith(
         Array.sortWith(claims, (claim) => claim.at, Order.flip(DateTime.Order)),
         (claim: typeof Claim.Type, other: typeof Claim.Type) => ChatThread.equals(claim.thread, other.thread),
     );
-const isSuperseded = ({ thread, addresses }: typeof Customer.Type, claims: readonly (typeof Claim.Type)[]) => addresses.some((address) => ChatThread.equals(address.thread, thread) && claims.some((claim) => ChatThread.equals(claim.thread, thread) && DateTime.isGreaterThanOrEqualTo(claim.at, address.at)));
-const hasUsedAddress = (customer: Pick<typeof Customer.Type, 'thread' | 'phone' | 'addresses'>, thread: ChatThread.ChatThread, timestamp: DateTime.Utc) =>
-    ChatThread.equals(customer.thread, thread) || Option.exists(WhatsAppChat.parts(thread), ({ id }) => id === customer.phone) || customer.addresses.some((claim) => ChatThread.equals(claim.thread, thread) && DateTime.isLessThanOrEqualTo(timestamp, claim.at));
-const byReport = Order.mapInput(DateTime.Order, ({ reportedAt }: { readonly reportedAt: DateTime.Utc }) => reportedAt);
-const isOutsideWindow = (reason?: ChatError.ChatErrorReason) => reason?._tag === 'Forbidden' && reason.detail === WhatsAppChat.outsideWindow;
 
 const latestByThread = Effect.fnUntraced(function* <A extends { readonly at: DateTime.Utc }, I>(storeId: string, codec: Schema.Codec<A, I>, timeToLive: Duration.Input = Duration.infinity) {
     class ThreadKey extends Persistable.Class<{ payload: { readonly thread: ChatThread.ChatThread } }>()('ThreadKey', { primaryKey: ({ thread }) => ChatThread.toString(thread), success: codec }) {}

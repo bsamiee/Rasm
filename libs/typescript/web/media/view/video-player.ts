@@ -12,29 +12,21 @@ import { LoadState } from '#/view/load-state';
 import { Picture } from '#/view/picture';
 import { Playback } from '#/view/playback';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const localization = translate('en', { motion: 'Background motion' }, { fa: { motion: 'حرکت پس‌زمینه' }, ar: { motion: 'حركة الخلفية' } });
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Presentation = Schema.TaggedUnion({ Inline: { label: Schema.NonEmptyString, controls: Schema.Literals(['native', 'skin']) }, Background: {}, Still: { alt: Alt } });
-
 const Source = Schema.TaggedUnion({ Progressive: { src: Schema.String }, Hls: { src: Schema.String } });
-
 const Track = Schema.Struct({ kind: Schema.Literals(['captions', 'subtitles', 'descriptions']), src: Schema.String, srclang: Schema.NonEmptyString, label: Schema.NonEmptyString });
-
 const Extent = Schema.Struct({ width: Schema.Finite, density: Schema.Finite });
-
 const Message = UiSchema.TaggedEnum({ ...LoadState.cases, Revealed: { extent: Extent }, LoadedSkin: {}, DeclinedSkin: {}, Blocked: {}, Heard: { event: Playback }, PreferredMotion: { reduced: Schema.Boolean }, ToggledMotion: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const VideoPlayerElement = Html.customElement({ tag: 'video-player' });
-
-const VideoSkinElement = Html.customElement({ tag: 'video-skin' });
+const localization = translate('en', { motion: 'Background motion' }, { fa: { motion: 'حرکت پس‌زمینه' }, ar: { motion: 'حركة الخلفية' } });
 
 const SkinTextElement = Html.customElement({ tag: 'media-i18n' });
+const VideoPlayerElement = Html.customElement({ tag: 'video-player' });
+const VideoSkinElement = Html.customElement({ tag: 'video-skin' });
 
 const skinModules = Effect.tryPromise({ try: () => Promise.all([import('@videojs/html/video/player'), import('@videojs/html/video/skin'), import('@videojs/html/i18n')]), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@videojs/html') });
 

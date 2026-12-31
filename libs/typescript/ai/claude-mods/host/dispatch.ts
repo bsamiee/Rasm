@@ -32,6 +32,7 @@ class Dispatch extends Context.Service<Dispatch>()('@rasm/claude-mods/host/dispa
         );
 
         const provide = <X, E>(effect: Effect.Effect<X, E, Mod<A, S>['Services']>): Effect.Effect<X, E> => Effect.updateContext(effect, (caller: Context.Context<never>) => Context.merge(caller, context));
+
         const handle = (effect: Effect.Effect<unknown, object, Mod<A, S>['Services']>, e: unknown) =>
             runPromise(Effect.catchCause(effect, (cause) => Effect.logWarning('element handler failed', cause).pipe(Effect.annotateLogs(Predicate.isReadonlyObject(e) ? Struct.pick(e, ['element', 'component', 'requestId', 'surface']) : {}))));
 
@@ -50,6 +51,7 @@ class Dispatch extends Context.Service<Dispatch>()('@rasm/claude-mods/host/dispa
                         ),
                 });
             });
+
         const drawBand = (e: Frozen<RenderInput<'AbovePrompt'>>, proceed: Proceed<Frozen<RenderInput<'AbovePrompt'>>, RenderElement>) =>
             Effect.flatMap(Ref.get(bands), (groups) =>
                 Array.match(e.props.hasSurvey ? [] : Record.toEntries(Record.fromEntries(Record.values(groups).flatMap(Record.toEntries))), {

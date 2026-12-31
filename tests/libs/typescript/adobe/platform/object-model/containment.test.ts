@@ -6,21 +6,10 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { Effect, Fiber, Option, Struct } from 'effect';
 import { vi } from 'vitest';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const NAME_KEY = { name: ({ name }: { readonly name?: string }) => name };
-const ID_KEY = { id: ({ id }: { readonly id: unknown }) => id };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const resolve = (containment: Containment, specifier: string) =>
-    Specifier.parse(specifier).pipe(
-        Effect.orDie,
-        Effect.flatMap((parsed) => containment.resolve(parsed)),
-    );
-const refuse = (containment: Containment, specifier: string) => resolve(containment, specifier).pipe(Effect.flip, Effect.map(Struct.pick(['_tag', 'reason', 'subject', 'query', 'candidates'])));
-
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const ID_KEY = { id: ({ id }: { readonly id: unknown }) => id };
+const NAME_KEY = { name: ({ name }: { readonly name?: string }) => name };
 
 const FIRST = { typename: 'Page', name: 'i', parent: (): object => COVER };
 const SECOND = { typename: 'Page', name: 'ii', parent: (): object => COVER };
@@ -30,6 +19,7 @@ const ART = { typename: 'Layer', name: 'Art', layers: [INK], parent: (): object 
 const COVER = { typename: 'Document', name: 'cover.indd', pages: { length: 3, 1: FIRST, 2: SECOND, 3: UNNAMED }, layers: [ART] };
 const PLAN = { typename: 'Document', name: 'Plan "B" to print]', pages: { length: 0 }, layers: [] };
 const APPLICATION = { documents: [COVER, PLAN] };
+
 const DOCUMENTS = new Containment(APPLICATION, {
     document: Containment.kind({ items: ({ documents }: typeof APPLICATION) => documents, key: NAME_KEY }),
     page: Containment.kind({ items: ({ pages }: { readonly pages: ArrayLike<{ readonly name?: string; readonly parent: () => object }> }) => pages, base: 1, key: NAME_KEY, owner: ({ parent }) => parent() }),
@@ -39,6 +29,14 @@ const DOCUMENTS = new Containment(APPLICATION, {
 class Swatch {
     readonly name = 'Copper';
 }
+
+const resolve = (containment: Containment, specifier: string) =>
+    Specifier.parse(specifier).pipe(
+        Effect.orDie,
+        Effect.flatMap((parsed) => containment.resolve(parsed)),
+    );
+
+const refuse = (containment: Containment, specifier: string) => resolve(containment, specifier).pipe(Effect.flip, Effect.map(Struct.pick(['_tag', 'reason', 'subject', 'query', 'candidates'])));
 
 const unavailable = (): never => {
     throw new Error('host unavailable');
@@ -143,6 +141,7 @@ describe('Containment of a host that answers its collections as promises', () =>
     const footage = { name: 'Footage', getId: () => 'b1', getParentBin: (): object => project, getItems: () => Promise.resolve([clip]) };
     const project = { name: 'Reel', getItems: (): Promise<readonly (typeof clip | typeof footage)[]> => Promise.resolve([footage]) };
     const byId = { id: ({ getId }: { readonly getId: () => string }) => getId() };
+
     const bins = new Containment(
         { getActiveProject: () => Promise.resolve(project) },
         {

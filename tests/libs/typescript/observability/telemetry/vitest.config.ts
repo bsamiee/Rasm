@@ -5,9 +5,14 @@ import { Array, Cause, Effect, Formatter, Result, Schema, Struct, UndefinedOr, f
 import { ProtobufDescriptor, ProtobufMessage } from 'effect/protobuf';
 import type { Plugin } from 'vite';
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Metrics = Schema.Struct({ resources: Schema.Struct({ scopes: Schema.Struct({ metrics: Schema.Struct({ name: Schema.String, sum: Schema.optionalKey(Schema.Struct({ points: Schema.Struct({ value: Schema.Finite }).pipe(Schema.Array) })) }).pipe(Schema.Array) }).pipe(Schema.Array) }).pipe(Schema.Array) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const nested = (name: string, number: number, type_name: string, label: 1 | 3 = 3) => ({ name, number, label, type: 11 as const, type_name });
+
 const otlp = ProtobufDescriptor.make([
     {
         name: 'metrics.proto',
@@ -23,15 +28,11 @@ const otlp = ProtobufDescriptor.make([
     },
 ]);
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Metrics = Schema.Struct({ resources: Schema.Struct({ scopes: Schema.Struct({ metrics: Schema.Struct({ name: Schema.String, sum: Schema.optionalKey(Schema.Struct({ points: Schema.Struct({ value: Schema.Finite }).pipe(Schema.Array) })) }).pipe(Schema.Array) }).pipe(Schema.Array) }).pipe(Schema.Array) });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const readCounts = flow(ProtobufMessage.decode(UndefinedOr.getOrThrow(Result.getOrThrow(otlp).getMessage('Request'))), Result.getOrThrow, Schema.decodeUnknownSync(Metrics), ({ resources }) =>
     resources.flatMap(({ scopes }) => scopes.flatMap(Struct.get('metrics'))).flatMap(({ name, sum }) => (sum?.points ?? []).filter(({ value }) => value !== 0).map(({ value }) => ({ name, value }))),
 );
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const collector: Plugin = {
     name: 'otlp-collector',
@@ -54,7 +55,5 @@ const collector: Plugin = {
         });
     },
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 export default vitestConfig(import.meta.dirname, { projects: { browser: { plugins: [collector], resolve: { alias: { '@opentelemetry/api': fileURLToPath(import.meta.resolve('@opentelemetry/api')) } } } } });

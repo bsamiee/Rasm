@@ -14,21 +14,17 @@ import { Picture } from '#/view/picture';
 const FULL_SHARES = { before: 100, after: 0 };
 const MIDPOINT = (FULL_SHARES.before + FULL_SHARES.after) / 2;
 
-const proportions = (shares: readonly { readonly label: string; readonly share: number }[], format: Format) => format.list(shares.map(({ label, share }) => `${label} ${format.number(share / FULL_SHARES.before, { style: 'percent' })}`));
-
-const localization = translate('en', { divider: 'Divider', proportions }, { fa: { divider: 'خط جداکننده', proportions }, ar: { divider: 'الخط الفاصل', proportions } });
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Side = Schema.Struct({ still: Picture.Still, label: Schema.NonEmptyString });
-
-const Share = Schema.Finite.check(Schema.isBetween({ minimum: FULL_SHARES.after, maximum: FULL_SHARES.before }));
-
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
-
+const Share = Schema.Finite.check(Schema.isBetween({ minimum: FULL_SHARES.after, maximum: FULL_SHARES.before }));
+const Side = Schema.Struct({ still: Picture.Still, label: Schema.NonEmptyString });
 const Message = UiSchema.TaggedEnum({ Pressed: { touch: Schema.Option(Point) }, Moved: { share: Share }, Settled: { drag: Schema.Literals(['none', 'moving']) }, Cancelled: {}, Dropped: {}, Reported: { name: Schema.Literals(Struct.keys(FULL_SHARES)), failed: Schema.Boolean } });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const proportions = (shares: readonly { readonly label: string; readonly share: number }[], format: Format) => format.list(shares.map(({ label, share }) => `${label} ${format.number(share / FULL_SHARES.before, { style: 'percent' })}`));
+const localization = translate('en', { divider: 'Divider', proportions }, { fa: { divider: 'خط جداکننده', proportions }, ar: { divider: 'الخط الفاصل', proportions } });
 
 const Comparison = Html.component({
     name: 'Comparison',

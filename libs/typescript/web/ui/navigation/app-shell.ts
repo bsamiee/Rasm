@@ -11,23 +11,7 @@ import type { Localized } from '#/localized';
 import { Part } from '#/part';
 import { Preference } from '#/preference';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const texts = translate(
-    'en',
-    { skip: 'Skip to content', skipTo: ({ label }: { readonly label: string }) => `Skip to ${label}`, loading: 'Loading page' },
-    { ar: { skip: 'تخطَّ إلى المحتوى', skipTo: ({ label }) => `تخطَّ إلى ${label}`, loading: 'جارٍ تحميل الصفحة' }, fa: { skip: 'رفتن به محتوا', skipTo: ({ label }) => `رفتن به ${label}`, loading: 'در حال بارگیری صفحه' } },
-);
-
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const Form = Schema.Literals(['expanded', 'rail', 'hidden']);
-
-const Sidebar = Schema.Struct({ forms: Schema.NonEmptyArray(Form), width: Schema.String });
-
-const Props = Schema.Struct({ current: Schema.optional(Schema.String), path: Schema.Literals(['address', 'own']), loadingDelay: Schema.Duration, minimum: Schema.String, sidebars: Schema.Record(Schema.String, Sidebar) });
-
-const Message = UiSchema.TaggedEnum({ ToggledOverlay: { name: Schema.String, open: Schema.Boolean }, ChangedForm: { name: Schema.String }, ChangedCurrent: {}, ChangedLoading: { loading: Schema.Boolean } });
 
 interface SidebarOptions<Msg, R> extends Partial<typeof Sidebar.Type> {
     readonly label: string;
@@ -36,13 +20,43 @@ interface SidebarOptions<Msg, R> extends Partial<typeof Sidebar.Type> {
     readonly children: View.Input<Msg, R>;
 }
 
+const Form = Schema.Literals(['expanded', 'rail', 'hidden']);
+
+const Sidebar = Schema.Struct({ forms: Schema.NonEmptyArray(Form), width: Schema.String });
+const Props = Schema.Struct({ current: Schema.optional(Schema.String), path: Schema.Literals(['address', 'own']), loadingDelay: Schema.Duration, minimum: Schema.String, sidebars: Schema.Record(Schema.String, Sidebar) });
+
+const Message = UiSchema.TaggedEnum({ ToggledOverlay: { name: Schema.String, open: Schema.Boolean }, ChangedForm: { name: Schema.String }, ChangedCurrent: {}, ChangedLoading: { loading: Schema.Boolean } });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const landmarksOf = (node: Element) => [...node.querySelectorAll<HTMLElement>('[data-landmark]')].filter((landmark) => landmark.closest('[data-app-shell]') === node && landmark.checkVisibility());
-
-const scrollerOf = (node: Element) => scrollContainers(node).find(({ free, element }) => free.y || element === node.ownerDocument.scrollingElement)?.element;
+// --- [MOUNT]
 
 const barOf = (node: Element) => node.querySelector(':scope > [data-pinned]') ?? node.querySelector(':scope > header');
+const landmarksOf = (node: Element) => [...node.querySelectorAll<HTMLElement>('[data-landmark]')].filter((landmark) => landmark.closest('[data-app-shell]') === node && landmark.checkVisibility());
+const scrollerOf = (node: Element) => scrollContainers(node).find(({ free, element }) => free.y || element === node.ownerDocument.scrollingElement)?.element;
+
+const followFocus = (node: HTMLElement, signal: AbortSignal) => {
+    const lastFocused = new WeakMap<HTMLElement, HTMLElement>();
+    const move = (offset: 1 | -1) => {
+        const landmarks = landmarksOf(node);
+        const current = landmarks.findIndex((landmark) => landmark.contains(node.ownerDocument.activeElement));
+        const next = landmarks[ListNavigation.step(current, landmarks.length - 1, offset)];
+        const previous = next === undefined ? undefined : lastFocused.get(next);
+        (previous?.checkVisibility() === true && next?.contains(previous) === true ? previous : next)?.focus();
+    };
+    node.addEventListener(
+        'focusin',
+        ({ target }) => {
+            Option.gen(function* () {
+                const element = yield* Option.liftPredicate(target, (value) => value instanceof HTMLElement);
+                const landmark = yield* Array.findFirst(landmarksOf(node), (region) => region.contains(element));
+                return lastFocused.set(landmark, element);
+            });
+        },
+        { signal },
+    );
+    return Shortcuts.listen({ next: { hotkey: 'F6' }, previous: { hotkey: 'Shift+F6' } }, { accepts: () => isForeground(node), act: (id) => move(id === 'next' ? 1 : -1) });
+};
 
 const followLayout = (node: HTMLElement) =>
     Effect.acquireRelease(
@@ -109,29 +123,6 @@ const followScroll = (node: HTMLElement, signal: AbortSignal) => {
     );
 };
 
-const followFocus = (node: HTMLElement, signal: AbortSignal) => {
-    const lastFocused = new WeakMap<HTMLElement, HTMLElement>();
-    const move = (offset: 1 | -1) => {
-        const landmarks = landmarksOf(node);
-        const current = landmarks.findIndex((landmark) => landmark.contains(node.ownerDocument.activeElement));
-        const next = landmarks[ListNavigation.step(current, landmarks.length - 1, offset)];
-        const previous = next === undefined ? undefined : lastFocused.get(next);
-        (previous?.checkVisibility() === true && next?.contains(previous) === true ? previous : next)?.focus();
-    };
-    node.addEventListener(
-        'focusin',
-        ({ target }) => {
-            Option.gen(function* () {
-                const element = yield* Option.liftPredicate(target, (value) => value instanceof HTMLElement);
-                const landmark = yield* Array.findFirst(landmarksOf(node), (region) => region.contains(element));
-                return lastFocused.set(landmark, element);
-            });
-        },
-        { signal },
-    );
-    return Shortcuts.listen({ next: { hotkey: 'F6' }, previous: { hotkey: 'Shift+F6' } }, { accepts: () => isForeground(node), act: (id) => move(id === 'next' ? 1 : -1) });
-};
-
 const Follow = Mount.makeStream('AppShellFollow', { args: { loadingDelay: Props.fields.loadingDelay } }, (node: HTMLElement, _args, changes) =>
     Effect.gen(function* () {
         const signal = yield* Effect.abortSignal;
@@ -185,11 +176,11 @@ const Follow = Mount.makeStream('AppShellFollow', { args: { loadingDelay: Props.
     }).pipe(Effect.provideService(Scheduler.PreventSchedulerYield, true), Stream.unwrap),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const forms = Preference.of('AppShell', { schema: Schema.Record(Schema.String, Form), initial: {} });
+// --- [STATE]
 
 const formOf = (sidebar: typeof Sidebar.Type, chosen: typeof Form.Type | undefined) => sidebar.forms.find((form) => form === chosen) ?? sidebar.forms[0];
+
+const forms = Preference.of('AppShell', { schema: Schema.Record(Schema.String, Form), initial: {} });
 
 const Frame = Part(
     Html.component({ name: 'AppShell', props: Props, model: Schema.Struct({ overlay: Schema.NullOr(Schema.String), loading: Schema.Boolean }), message: Message, reads: { forms }, restore: false }).make({
@@ -241,6 +232,14 @@ const Frame = Part(
             };
         },
     }),
+);
+
+// --- [RENDERING]
+
+const texts = translate(
+    'en',
+    { skip: 'Skip to content', skipTo: ({ label }: { readonly label: string }) => `Skip to ${label}`, loading: 'Loading page' },
+    { ar: { skip: 'تخطَّ إلى المحتوى', skipTo: ({ label }) => `تخطَّ إلى ${label}`, loading: 'جارٍ تحميل الصفحة' }, fa: { skip: 'رفتن به محتوا', skipTo: ({ label }) => `رفتن به ${label}`, loading: 'در حال بارگیری صفحه' } },
 );
 
 const LoadingLine = Part(Progress);

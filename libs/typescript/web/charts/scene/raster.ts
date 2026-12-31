@@ -5,12 +5,10 @@ import { SceneSeries } from '#/scene/series';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Focus = Schema.declare((value): value is ChartFocusState => Predicate.hasProperty(value, 'primary'));
 const Scene = Schema.declare((value): value is ChartScene => Predicate.hasProperty(value, 'nodes'));
 
-const Focus = Schema.declare((value): value is ChartFocusState => Predicate.hasProperty(value, 'primary'));
-
 const messages = { Unavailable: {} } as const;
-
 const Message = UiSchema.TaggedEnum(messages);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -10,14 +10,11 @@ import { EditorCases } from '#/code/editor.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const code = 'const a = 1;\nconst b = {\n    c: a,\n};';
-
-const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
+const mod = navigator.platform.startsWith('Mac') ? 'Meta' : 'Control';
 
 const click = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
-
 const pane = (name: string) => page.getByRole('textbox', { name });
-
-const mod = navigator.platform.startsWith('Mac') ? 'Meta' : 'Control';
+const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
 
 const open = Effect.fnUntraced(function* (state: Parameters<typeof openCase>[0]) {
     const opened = yield* openCase(state);

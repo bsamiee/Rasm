@@ -9,6 +9,11 @@ import { NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { GenericContainer, Wait } from 'testcontainers';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SSH_PORT = 22;
+const reserved = Array.range(2201, 2216);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 declare module 'vitest' {
@@ -18,9 +23,6 @@ declare module 'vitest' {
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const SSH_PORT = 22;
-const reserved = Array.range(2201, 2216);
 
 const start = Effect.gen(function* () {
     const [fs, path, spawner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);

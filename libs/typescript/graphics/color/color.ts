@@ -36,28 +36,27 @@ import { ColorError } from '#/errors';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const POWERLESS = 1e-5;
+
 const HSL_SPACES: ReadonlySet<ColorSpace> = new Set([spaces.HSL, spaces.HSL_P3, spaces.HSL_REC2020]);
 const XYZ_SPACES: ReadonlySet<ColorSpace> = new Set([spaces.XYZ_D65, spaces.XYZ_D50, spaces.XYZ_ABS_D65]);
+
 const HUES = ['shorter', 'longer', 'increasing', 'decreasing', 'raw'] as const satisfies readonly NonNullable<RangeOptions['hue']>[];
-const inSpace = (space: ColorSpace) => Function.memoize((color: Color) => ({ space, coords: color.components(space), alpha: color.alpha }));
-const xyz = inSpace(spaces.XYZ_D65);
-const srgb = inSpace(spaces.sRGB);
-const oklab = inSpace(spaces.OKLab);
+
 const CONTRAST_ALGORITHMS = {
     WCAG21: (bg: Color, fg: Color) => contrastWCAG21(xyz(bg), xyz(fg)),
     APCA: (bg: Color, fg: Color) => finite(contrastAPCA(srgb(bg), srgb(fg))) ?? 0,
     ...Record.map({ Michelson: contrastMichelson, Weber: contrastWeber, Lstar: contrastLstar, DeltaPhi: contrastDeltaPhi }, (measure) => (bg: Color, fg: Color) => measure(bg.toPlain(), fg.toPlain())),
 } as const satisfies Record<Algorithms, (bg: Color, fg: Color) => number>;
 
+const BY_FITNESS = Order.mapInput(Order.Tuple([Boolean.Order, Number.Order]), ({ margin, distance }: { readonly margin: number; readonly distance: number }) => [margin < 1, margin >= 1 ? distance : -margin] as const);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type ContrastRequirement = typeof Color.ContrastRequirement.Type;
+type ContrastOptions = { readonly requirement?: ContrastRequirement | undefined; readonly view?: ((color: Color) => Color) | undefined };
 type Mapping = (Omit<ToGamutOptions, 'space'> & { readonly space?: ColorSpace; readonly gamut?: never }) | { readonly gamut: keyof typeof Color.gamuts; readonly method: GamutMapMethod; readonly space?: never };
 
 const UnitInterval = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-
-type ContrastRequirement = typeof Color.ContrastRequirement.Type;
-
-type ContrastOptions = { readonly requirement?: ContrastRequirement | undefined; readonly view?: ((color: Color) => Color) | undefined };
 
 const relativeTo = (space: RGBColorSpace, boundary: ColorGamut, models: { readonly okhsl?: ColorSpace; readonly okhsv?: ColorSpace } = {}) => {
     const { id: base, name } = spaces.OKLCH;
@@ -98,7 +97,6 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     alpha: Schema.NullOr(UnitInterval).pipe(Schema.withConstructorDefault(Effect.succeed(1))),
 }) {
     static readonly UnitInterval = UnitInterval;
-
     static readonly ContrastRequirement = Schema.Struct(Struct.Record(Struct.keys(CONTRAST_ALGORITHMS), Schema.optionalKey(Schema.Finite)));
 
     static readonly Css = Schema.String.pipe(
@@ -114,33 +112,14 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     );
 
     static readonly Input = Schema.Union([Schema.toType(Color), Color.Css]);
-
     static readonly AdaptationTransform = Schema.String.check(Schema.makeFilter((id) => Record.has(CATs, id), { expected: 'registered chromatic adaptation transform id' })).pipe(Schema.brand('AdaptationTransform'));
-
     static readonly DifferenceMethod = Schema.String.pipe(Schema.refine((method): method is Methods => Predicate.hasProperty(deltaEMethods, `deltaE${method}`), { expected: 'colorjs deltaE method' }));
-
     static readonly Interpolation = Schema.Struct({ space: Schema.optionalKey(Color.fields.space), hue: Schema.optionalKey(Schema.Literals(HUES)), premultiplied: Schema.optionalKey(Schema.Boolean) });
 
     static readonly gamuts = { sRGB: relativeTo(spaces.sRGB, sRGBGamut, { okhsl: spaces.Okhsl, okhsv: spaces.Okhsv }), P3: relativeTo(spaces.P3, DisplayP3Gamut), A98RGB: relativeTo(spaces.A98RGB, A98RGBGamut), REC_2020: relativeTo(spaces.REC_2020, Rec2020Gamut) };
-
     static readonly Gamut = Schema.Literals(Struct.keys(Color.gamuts));
-
     static readonly contrastRequirements = { body: { WCAG21: 7, APCA: 75 }, text: { WCAG21: 4.5, APCA: 60 }, large: { WCAG21: 3, APCA: 45 }, ui: { WCAG21: 3, APCA: 30 } } as const satisfies Record<string, ContrastRequirement>;
-
     static readonly jnd = 0.02;
-
-    static readonly isUnmet = ({ required, reached }: { readonly required: number; readonly reached: number }): boolean => toPrecision(reached, defaults.precision) < required;
-
-    static readonly clampUnit = Number.clamp({ minimum: 0, maximum: 1 });
-
-    static readonly of = (space: ColorSpace, coords: Color['coords'], alpha: Color['alpha'] = 1) => Color.make({ space, coords, alpha });
-
-    static readonly black = Color.of(spaces.sRGB, [0, 0, 0]);
-
-    static readonly white = Color.of(spaces.sRGB, [1, 1, 1]);
-
-    static readonly fromPlain = ({ space, coords, alpha = 1 }: { readonly space: ColorSpace; readonly coords: readonly (number | null | undefined)[]; readonly alpha?: number | null | undefined }): Color =>
-        Color.make({ space, coords: [finite(coords[0]), finite(coords[1]), finite(coords[2])], alpha: alpha === null ? null : Color.clampUnit(finite(alpha) ?? 1) }, { disableChecks: true });
 
     static readonly rgbBasis = [
         [1, 0, 0],
@@ -148,15 +127,24 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         [0, 0, 1],
     ] as const;
 
+    static readonly of = (space: ColorSpace, coords: Color['coords'], alpha: Color['alpha'] = 1) => Color.make({ space, coords, alpha });
+    static readonly black = Color.of(spaces.sRGB, [0, 0, 0]);
+    static readonly white = Color.of(spaces.sRGB, [1, 1, 1]);
+
+    static readonly fromPlain = ({ space, coords, alpha = 1 }: { readonly space: ColorSpace; readonly coords: readonly (number | null | undefined)[]; readonly alpha?: number | null | undefined }): Color =>
+        Color.make({ space, coords: [finite(coords[0]), finite(coords[1]), finite(coords[2])], alpha: alpha === null ? null : Color.clampUnit(finite(alpha) ?? 1) }, { disableChecks: true });
+
+    static readonly parse = (input: string): Result.Result<Color, ColorError> => Result.try({ try: () => Color.fromPlain(getColor(input.trim())), catch: ColorError.from({ _tag: 'Parse' }, input) });
+
+    static readonly isUnmet = ({ required, reached }: { readonly required: number; readonly reached: number }): boolean => toPrecision(reached, defaults.precision) < required;
+    static readonly clampUnit = Number.clamp({ minimum: 0, maximum: 1 });
+    static readonly convert = (coords: Color['coords'], from: ColorSpace, into: ColorSpace): [number, number, number] => missingToZero(from.to(into, [...coords]));
+
     static readonly channelRamps = (levels: number): Array.NonEmptyReadonlyArray<readonly [red: number, green: number, blue: number]> => {
         const directions = [...Color.rgbBasis, [1, 1, 1]] as const;
         const shares = Array.makeBy(levels, (step) => zdiv(step, levels - 1));
         return Array.flatMap(shares, (level) => Array.map(directions, ([r, g, b]) => [r * level, g * level, b * level] as const));
     };
-
-    static readonly parse = (input: string): Result.Result<Color, ColorError> => Result.try({ try: () => Color.fromPlain(getColor(input.trim())), catch: ColorError.from({ _tag: 'Parse' }, input) });
-
-    // --- [MIXING]
 
     static readonly blend = (layers: Array.NonEmptyReadonlyArray<Color>, mode?: Parameters<typeof blend>[1]): Color => {
         useMode(modeRgb);
@@ -193,6 +181,40 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         };
     };
 
+    static readonly gamutMapping = Match.fn((mapping: Mapping, _space: ColorSpace) => mapping).pipe(
+        Match.withReturnType<(plain: PlainColorObject) => PlainColorObject>(),
+        Match.when({ gamut: Match.defined }, ({ gamut, method }) => {
+            const { boundary, space } = Color.gamuts[gamut];
+            return (plain) => ({ space, coords: spaces.XYZ_D65.to(space, missingToZero(gamutMapOKLCH(Color.convert(plain.coords, plain.space, spaces.OKLCH), boundary, XYZ, [0, 0, 0], method))), alpha: plain.alpha });
+        }),
+        Match.orElse(({ space, ...rest }, _mapping, fallback) => {
+            const target = space ?? fallback;
+            return (plain) => {
+                const coords = plain.space.to(target, plain.coords);
+                return target.inGamut(coords, { epsilon: 0 }) ? { space: target, coords, alpha: plain.alpha } : to(toGamut(plain, { ...rest, space: target.gamutSpace }), target);
+            };
+        }),
+    );
+
+    static readonly solve = <A>(curve: (position: number) => A, accepts: (value: A) => boolean, { start, end, samples = 1, resolution = 10 ** -defaults.precision }: { readonly start: number; readonly end: number; readonly samples?: number | undefined; readonly resolution?: number | undefined }): Option.Option<A> => {
+        const positionOf = (sample: number) => start + ((end - start) * sample) / samples;
+        const refine = (fail: number, pass: number, best: A, width: number): A => {
+            const middle = (pass + fail) / 2;
+            const probe = curve(middle);
+            const [low, high, closest] = accepts(probe) ? ([fail, middle, probe] as const) : ([middle, pass, best] as const);
+            return width / 2 <= resolution || middle === fail || middle === pass ? closest : refine(low, high, closest, width / 2);
+        };
+        return Option.orElse(Option.liftPredicate(curve(start), accepts), () => Iterable.findFirst(Iterable.range(1, samples), (sample) => Option.map(Option.liftPredicate(curve(positionOf(sample)), accepts), (reached) => refine(positionOf(sample - 1), positionOf(sample), reached, 1 / samples))));
+    };
+
+    static readonly mostReadable = (backdrops: Array.NonEmptyReadonlyArray<Color>, { candidates = [Color.black, Color.white], ...reading }: ContrastOptions & { readonly candidates?: Array.NonEmptyReadonlyArray<Color> | undefined } = {}): Color =>
+        Array.max(
+            candidates,
+            Order.mapInput(Number.Order, (candidate) => candidate.margin(backdrops, reading)),
+        );
+
+    // --- [MIXING]
+
     mix(other: Color, { ratio = 0.5, progression = Function.identity, ...interpolation }: typeof Color.Interpolation.Type & { readonly ratio?: number | undefined; readonly progression?: ((ratio: number) => number) | undefined } = {}): Color {
         return Color.interpolate(this, other, interpolation)(progression(ratio));
     }
@@ -208,9 +230,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         });
     }
 
-    // --- [CONVERSIONS]
-
-    static readonly convert = (coords: Color['coords'], from: ColorSpace, into: ColorSpace): [number, number, number] => missingToZero(from.to(into, [...coords]));
+    // --- [CONVERSION]
 
     toPlain(): PlainColorObject {
         return { space: this.space, coords: [...this.coords], alpha: this.alpha };
@@ -232,21 +252,6 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return this.to(spaces.sRGB).toCss({ format: 'hex', inGamut: true, collapse: false });
     }
 
-    static readonly gamutMapping = Match.fn((mapping: Mapping, _space: ColorSpace) => mapping).pipe(
-        Match.withReturnType<(plain: PlainColorObject) => PlainColorObject>(),
-        Match.when({ gamut: Match.defined }, ({ gamut, method }) => {
-            const { boundary, space } = Color.gamuts[gamut];
-            return (plain) => ({ space, coords: spaces.XYZ_D65.to(space, missingToZero(gamutMapOKLCH(Color.convert(plain.coords, plain.space, spaces.OKLCH), boundary, XYZ, [0, 0, 0], method))), alpha: plain.alpha });
-        }),
-        Match.orElse(({ space, ...rest }, _mapping, fallback) => {
-            const target = space ?? fallback;
-            return (plain) => {
-                const coords = plain.space.to(target, plain.coords);
-                return target.inGamut(coords, { epsilon: 0 }) ? { space: target, coords, alpha: plain.alpha } : to(toGamut(plain, { ...rest, space: target.gamutSpace }), target);
-            };
-        }),
-    );
-
     toGamut(mapping: Mapping = {}): Color {
         return Color.fromPlain(Color.gamutMapping(mapping, this.space)(this.toPlain()));
     }
@@ -255,7 +260,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return Color.fromPlain({ space: spaces.XYZ_D65, coords: adapt(from.components(spaces.XYZ_D65), target.components(spaces.XYZ_D65), this.components(spaces.XYZ_D65), { method }), alpha: this.alpha });
     }
 
-    // --- [MEASUREMENTS]
+    // --- [MEASUREMENT]
 
     inGamut(space: ColorSpace = this.space, epsilon?: number): boolean {
         return space.inGamut(this.space.to(space, [...this.coords]), epsilon === undefined ? undefined : { epsilon });
@@ -326,7 +331,7 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         return equals(this.toPlain(), other.toPlain());
     }
 
-    // --- [TRANSITIONS]
+    // --- [ADJUSTMENT]
 
     withAlpha(alpha: Color['alpha']): Color {
         return alpha === this.alpha ? this : Color.make({ ...this, alpha }, { disableChecks: alpha === null || Number.between(alpha, { minimum: 0, maximum: 1 }) });
@@ -360,25 +365,6 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
         const steps = 2 ** bits - 1;
         return Color.fromPlain({ space, coords: this.components(space).map((component) => Math.round(component * steps) / steps), alpha: this.alpha });
     }
-
-    // --- [SOLVING]
-
-    static readonly solve = <A>(curve: (position: number) => A, accepts: (value: A) => boolean, { start, end, samples = 1, resolution = 10 ** -defaults.precision }: { readonly start: number; readonly end: number; readonly samples?: number | undefined; readonly resolution?: number | undefined }): Option.Option<A> => {
-        const positionOf = (sample: number) => start + ((end - start) * sample) / samples;
-        const refine = (fail: number, pass: number, best: A, width: number): A => {
-            const middle = (pass + fail) / 2;
-            const probe = curve(middle);
-            const [low, high, closest] = accepts(probe) ? ([fail, middle, probe] as const) : ([middle, pass, best] as const);
-            return width / 2 <= resolution || middle === fail || middle === pass ? closest : refine(low, high, closest, width / 2);
-        };
-        return Option.orElse(Option.liftPredicate(curve(start), accepts), () => Iterable.findFirst(Iterable.range(1, samples), (sample) => Option.map(Option.liftPredicate(curve(positionOf(sample)), accepts), (reached) => refine(positionOf(sample - 1), positionOf(sample), reached, 1 / samples))));
-    };
-
-    static readonly mostReadable = (backdrops: Array.NonEmptyReadonlyArray<Color>, { candidates = [Color.black, Color.white], ...reading }: ContrastOptions & { readonly candidates?: Array.NonEmptyReadonlyArray<Color> | undefined } = {}): Color =>
-        Array.max(
-            candidates,
-            Order.mapInput(Number.Order, (candidate) => candidate.margin(backdrops, reading)),
-        );
 
     withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { gamut, extreme, ...reading }: ContrastOptions & { readonly gamut?: ColorSpace | undefined; readonly extreme?: number | undefined } = {}): Result.Result<Color, ColorError> {
         const lightnessOf = (color: Color) => Color.clampUnit(color.components(spaces.OKLCH)[0]);
@@ -416,9 +402,14 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
     }
 }
 
+const RGB_GAMUTS = [...Record.values(Color.gamuts).map(({ space }) => space), spaces.ProPhoto];
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const BY_FITNESS = Order.mapInput(Order.Tuple([Boolean.Order, Number.Order]), ({ margin, distance }: { readonly margin: number; readonly distance: number }) => [margin < 1, margin >= 1 ? distance : -margin] as const);
+const inSpace = (space: ColorSpace) => Function.memoize((color: Color) => ({ space, coords: color.components(space), alpha: color.alpha }));
+const xyz = inSpace(spaces.XYZ_D65);
+const srgb = inSpace(spaces.sRGB);
+const oklab = inSpace(spaces.OKLab);
 
 const share = ({ reached, required }: { readonly reached: number; readonly required: number }) => reached / required;
 const BY_SHARE = Order.mapInput(Number.Order, share);
@@ -428,7 +419,6 @@ const readMinimums = Function.memoize((requirement: ContrastRequirement) => Stru
 const hardLight = (backdrop: number, source: number) => (source <= 0.5 ? 2 * backdrop * source : 1 - 2 * (1 - backdrop) * (1 - source));
 
 const missingToZero = ([first, second, third]: readonly (number | null | undefined)[]): [number, number, number] => [first ?? 0, second ?? 0, third ?? 0];
-
 const finite = (value: number | null | undefined): number | null => (Predicate.isNumber(value) && Number.Number.isFinite(value) ? value : null);
 
 const polarBounds = Function.memoize((space: ColorSpace): readonly [number, number] => {
@@ -467,8 +457,6 @@ const carryForward = (color: Color, space: ColorSpace): Color => {
 };
 
 const fillMissing = ({ coords: [first, second, third], alpha }: Color, { coords: [x, y, z], alpha: opacity }: Color) => ({ coords: [first ?? x, second ?? y, third ?? z], alpha: alpha ?? opacity });
-
-const RGB_GAMUTS = [...Record.values(Color.gamuts).map(({ space }) => space), spaces.ProPhoto];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

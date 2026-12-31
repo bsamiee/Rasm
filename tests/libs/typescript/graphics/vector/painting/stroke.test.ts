@@ -8,8 +8,9 @@ import { Array, Number, Option, Result, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const LINE = Path.fromShape({ _tag: 'Line', x1: 0, y1: 0, x2: 20, y2: 0 });
 const BEND = Path.fromPolygons([[Point.zero, Point.of(10, 0), Point.of(10, 10)]], { closed: false });
+const LINE = Path.fromShape({ _tag: 'Line', x1: 0, y1: 0, x2: 20, y2: 0 });
+
 const TAPERED = Stroke.make({
     width: 4,
     profile: Stroke.Profile.cases.Variable.make({

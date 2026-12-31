@@ -69,7 +69,6 @@ it.live(
         );
         const strides = Array.zipWith(seen, seen.slice(1), (before, after) => before.x - after.x);
         const edges = seen.map(({ end }) => end);
-
         assert.isAbove(Number.sumAll(strides), 30);
         assert.isAtLeast(Number.ReducerMin.combineAll(strides), -0.2);
         assert.isAtMost(Number.ReducerMax.combineAll(strides), 2);
@@ -83,7 +82,6 @@ it.live(
         const { ends, feed } = yield* drawLive;
         yield* Effect.forEach(Array.range(1, 8), (second) => Effect.andThen(feed(Array.makeBy(second, (index) => (index + 1) * 500)), frame(1000)), { discard: true });
         const [newest = 0, edge = 0] = ends();
-
         assert.isAtMost(edge - newest, 30);
     }),
 );
@@ -103,7 +101,6 @@ it.live(
         yield* inView(container, true);
         assert.isTrue(yield* moves);
         const [newest = 0, edge = 0] = ends();
-
         assert.approximately(newest, edge, 12);
     }),
 );
@@ -116,7 +113,6 @@ it.live(
         const before = ends().at(-1) ?? 0;
         yield* feed([120_000, 121_000]);
         yield* frame(100);
-
         assert.approximately(ends().at(-1) ?? 0, before, 12);
     }),
 );
@@ -129,7 +125,6 @@ it.live(
         const before = badge();
         yield* feed([500], before + 10);
         const values = yield* Effect.forEach(Array.range(1, 80), () => Effect.map(frame(16), badge));
-
         assert.isAbove(values.filter((value) => value > before + 1 && value < before + 9).length, 3);
         assert.approximately(values.at(-1) ?? 0, before + 10, 0.01);
     }),
@@ -149,7 +144,6 @@ it.live(
         yield* press('Pause updates');
         assert.deepStrictEqual([yield* moves, told()], [false, 'Paused']);
         yield* press('Resume updates');
-
         assert.deepStrictEqual([yield* moves, told()], [true, 'Resumed']);
     }),
 );
@@ -164,7 +158,6 @@ it.live(
         yield* frame(800);
         assert.strictEqual(line(), drawn);
         yield* frame(400);
-
         assert.notStrictEqual(line(), drawn);
     }),
 );
@@ -178,7 +171,6 @@ it.live(
         assert.match(surface.getAttribute('aria-valuetext') ?? '', / rising$/v);
         surface.focus();
         yield* keys('{Home}');
-
         assert.notMatch(surface.getAttribute('aria-valuetext') ?? '', /falling|rising/v);
     }),
 );
@@ -194,7 +186,6 @@ it.live(
         yield* frame(16);
         const firstTicks = new Set(ticks('x').map(({ text }) => text));
         yield* Effect.forEach(Array.range(1, 20), (last) => Effect.andThen(feed(Array.range(1, last).map((second) => second * 1000)), frame(1000)), { discard: true });
-
         assert.isFalse(farther.disabled);
         assert.isNotEmpty(line());
         assert.isEmpty(ticks('x').filter(({ text }) => firstTicks.has(text)));

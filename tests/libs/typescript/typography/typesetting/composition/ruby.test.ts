@@ -5,6 +5,10 @@ import { Paragraph } from '@rasm/typesetting/paragraph';
 import { Array, Effect, Order } from 'effect';
 import { fonts } from '#/fonts';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const RUN_ORDER = Order.mapInput(Order.Struct({ x: Order.Number, y: Order.Number }), ({ xs, y }: { readonly xs: readonly number[]; readonly y: number }) => ({ x: xs[0] ?? 0, y }));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const RUBY_FONT = sampleFont({
@@ -14,8 +18,8 @@ const RUBY_FONT = sampleFont({
         ...[0x6f_22, 0x5b_57, 0x30_4b, 0x30_93, 0x31_0f].map((unicode) => ({ name: `uni${unicode.toString(16).toUpperCase()}`, unicode, advance: 1000, right: 1000, top: 800, bottom: -100 })),
     ],
 });
+
 const RUBY_FACE = fonts.open(RUBY_FONT);
-const RUN_ORDER = Order.mapInput(Order.Struct({ x: Order.Number, y: Order.Number }), ({ xs, y }: { readonly xs: readonly number[]; readonly y: number }) => ({ x: xs[0] ?? 0, y }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

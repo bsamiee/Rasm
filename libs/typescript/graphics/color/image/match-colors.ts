@@ -12,6 +12,16 @@ const GOLDEN = (Math.sqrt(5) - 1) / 2;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const matchColors = (source: Bitmap, reference: Bitmap, { resolution = 1 / 0xff }: { readonly resolution?: number | undefined } = {}): Result.Result<Grade, ColorError> =>
+    Result.map(Result.all([distribution(source, resolution), distribution(reference, resolution)]), ([from, to]) => {
+        const spread = squareRootOf(from.covariance, Number.max(resolution ** 2, Number.Number.EPSILON));
+        const inverseRoot = inverse(spread);
+        const transportMatrix = inverseRoot.mmul(squareRootOf(spread.mmul(to.covariance).mmul(spread))).mmul(inverseRoot);
+        const offset = Matrix.sub(to.mean, transportMatrix.mmul(from.mean));
+        const row = (index: number) => [transportMatrix.get(index, 0), transportMatrix.get(index, 1), transportMatrix.get(index, 2)] as const;
+        return Grade.make({ steps: [Grade.Step.cases.Matrix.make({ space: spaces.OKLab, rows: [row(0), row(1), row(2)], offset: [offset.get(0, 0), offset.get(1, 0), offset.get(2, 0)] })] });
+    });
+
 const distribution = (bitmap: Bitmap, resolution: number) => {
     const { width, height, data } = bitmap;
     const order: readonly string[] = bitmap.channels.order;
@@ -53,16 +63,6 @@ const squareRootOf = (symmetric: Matrix, minimum = 0): Matrix => {
     const { realEigenvalues, eigenvectorMatrix } = new EigenvalueDecomposition(symmetric, { assumeSymmetric: true });
     return eigenvectorMatrix.mmul(Matrix.diag(realEigenvalues.map((value) => Math.sqrt(Number.max(value, minimum))))).mmul(eigenvectorMatrix.transpose());
 };
-
-const matchColors = (source: Bitmap, reference: Bitmap, { resolution = 1 / 0xff }: { readonly resolution?: number | undefined } = {}): Result.Result<Grade, ColorError> =>
-    Result.map(Result.all([distribution(source, resolution), distribution(reference, resolution)]), ([from, to]) => {
-        const spread = squareRootOf(from.covariance, Number.max(resolution ** 2, Number.Number.EPSILON));
-        const inverseRoot = inverse(spread);
-        const transportMatrix = inverseRoot.mmul(squareRootOf(spread.mmul(to.covariance).mmul(spread))).mmul(inverseRoot);
-        const offset = Matrix.sub(to.mean, transportMatrix.mmul(from.mean));
-        const row = (index: number) => [transportMatrix.get(index, 0), transportMatrix.get(index, 1), transportMatrix.get(index, 2)] as const;
-        return Grade.make({ steps: [Grade.Step.cases.Matrix.make({ space: spaces.OKLab, rows: [row(0), row(1), row(2)], offset: [offset.get(0, 0), offset.get(1, 0), offset.get(2, 0)] })] });
-    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

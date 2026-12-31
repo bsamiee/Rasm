@@ -6,14 +6,20 @@ import type { SceneNode } from '@tanstack/charts/types';
 import { Array, Number, Schema } from 'effect';
 import { compileScene } from '#/fixtures/compile-scene';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const size = { width: 640, height: 360 };
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 const Row = Schema.Struct({ from: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 7 })), to: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 7 })), count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 90 })) });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const diagram = (rows: readonly (typeof Row.Type)[]) => flowDiagram(rows, { theme: ChartTheme.make({}), source: ({ from }) => `Stage ${from}`, target: ({ to }) => `Stage ${to}`, value: ({ count }) => count });
 
+const linksOf = ({ leaves }: ReturnType<typeof compileScene>) => leaves.flatMap(({ node }) => ((node.kind === 'area' || node.kind === 'polyline') && node.interaction?.point !== undefined ? [{ node, point: node.interaction.point }] : []));
+const drawnAs = (compiled: ReturnType<typeof compileScene>, kind: SceneNode['kind']) => linksOf(compiled).filter(({ node }) => node.kind === kind);
 const thickness = (node: SceneNode) => (node.kind === 'area' ? Math.abs((node.points[0]?.[1] ?? 0) - (node.points.at(-1)?.[1] ?? 0)) : (node.style?.strokeWidth ?? 0));
 
 const inside = (node: SceneNode): readonly (readonly [number, number])[] => {
@@ -21,10 +27,6 @@ const inside = (node: SceneNode): readonly (readonly [number, number])[] => {
     const middle = Array.zipWith(outline.slice(0, outline.length / 2), outline.toReversed(), ([x, top], [, bottom]) => [x, (top + bottom) / 2] as const);
     return Array.zipWith(middle, middle.slice(1), ([x1, y1], [x2, y2]) => [(x1 + x2) / 2, (y1 + y2) / 2] as const).filter((_place, index) => (middle[index]?.[0] ?? 0) !== middle[index + 1]?.[0]);
 };
-
-const linksOf = ({ leaves }: ReturnType<typeof compileScene>) => leaves.flatMap(({ node }) => ((node.kind === 'area' || node.kind === 'polyline') && node.interaction?.point !== undefined ? [{ node, point: node.interaction.point }] : []));
-
-const drawnAs = (compiled: ReturnType<typeof compileScene>, kind: SceneNode['kind']) => linksOf(compiled).filter(({ node }) => node.kind === kind);
 
 const assertEveryRow = (rows: readonly (typeof Row.Type)[]) => {
     const compiled = compileScene(diagram(rows), size);

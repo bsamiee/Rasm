@@ -9,15 +9,20 @@ import { MacEncodings } from '#/generated/mac-encodings';
 
 const LEADING_ZERO = /^(?<sign>-?)0\./v;
 const NON_ALPHANUMERIC = /[^0-9A-Za-z]/gv;
+
+const UTF16 = new TextDecoder('utf-16be');
 const UTF8_ENCODER = new TextEncoder();
+
 const FIXED = 2 ** 16;
 const POSTSCRIPT_LIMIT = 127;
 const UNDETERMINED = 'und';
 const ENGLISH = new Intl.Locale('en').maximize();
+
 const UNICODE = 0;
 const MACINTOSH = 1;
 const WINDOWS = 3;
 const WINDOWS_UNICODE = new Set([0, 1, 10]);
+
 const MAC_SCRIPTS = new Map<number, keyof typeof MacEncodings>([
     [0, 'ROMAN'],
     [1, 'JAPANESE'],
@@ -30,7 +35,9 @@ const MAC_SCRIPTS = new Map<number, keyof typeof MacEncodings>([
     [35, 'TURKISH'],
     [37, 'ICELAND'],
 ]);
+
 const ROMAN_LANGUAGES = new Map<number, keyof typeof MacEncodings>([[15, 'ICELAND'], [17, 'TURKISH'], [18, 'CROATIAN'], [37, 'ROMANIAN'], ...[24, 25, 26, 27, 28, 36, 38, 39, 40].map((language) => [language, 'CENTEURO'] as const)]);
+
 const PAIRS = new Map<keyof typeof MacEncodings, TextDecoder>([
     ['JAPANESE', new TextDecoder('shift_jis')],
     ['CHINTRAD', new TextDecoder('big5')],
@@ -44,6 +51,7 @@ type NameRecord = Record.ReadonlyRecord<'platformId' | 'encodingId' | 'languageI
 
 class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyMap<string, string>> }> {
     static readonly ids = { family: [16, 1], style: [17, 2], fullName: [4], version: [5], postscriptName: [6], prefix: [25] } as const satisfies Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<number>>;
+
     static readonly formatCoordinate = (value: number) => {
         const unit = BigDecimal.fromNumberUnsafe(FIXED);
         const fixed = BigDecimal.fromNumberUnsafe(Math.round(value * FIXED));
@@ -54,12 +62,14 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
             String.replace(LEADING_ZERO, '$<sign>.'),
         );
     };
+
     static readonly #Descriptor = Schema.TemplateLiteralParser([
         Schema.String.check(Schema.makeFilter((text) => Number.isFinite(Number(text)) && FontNames.formatCoordinate(Number(text)) === text, { expected: '16.16 coordinate in its shortest decimal spelling' })).pipe(
             Schema.decodeTo(Schema.Finite, { decode: SchemaGetter.Number(), encode: SchemaGetter.transform(FontNames.formatCoordinate) }),
         ),
         Tag,
     ]);
+
     static readonly Generated = Schema.TemplateLiteralParser([
         Schema.String.check(Schema.isPattern(/^[^_]+$/v)),
         '_',
@@ -70,6 +80,7 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
             encode: SchemaGetter.transform(({ prefix, variations }) => [prefix, '_', Record.collect(variations, (tag, value) => [value, tag] as const)] as const),
         }),
     );
+
     static readonly of = (handle: Face, records: readonly NameRecord[]) =>
         new FontNames({
             strings: new Map(
@@ -92,7 +103,9 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
                     .map(([id, languageRecords]) => [id, new Map(Array.dedupeWith(languageRecords, (left, right) => left.language === right.language).map(({ language, text }) => [language, text] as const))] as const),
             ),
         });
+
     static readonly #locale = Option.liftThrowable((tag: string) => new Intl.Locale(tag).maximize());
+
     static readonly #localized = Function.memoize((names: ReadonlyMap<string, string>) => {
         const localized = new Map(Array.fromIterable(names).flatMap(([tag, value]) => Option.toArray(FontNames.#locale(tag)).map((locale) => [locale, value] as const)));
         return { available: [...localized.keys()], localized };
@@ -101,6 +114,7 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
     find(kind: keyof typeof FontNames.ids, language?: string) {
         return Array.findFirst(FontNames.ids[kind], (id) => this.findById(id, language));
     }
+
     findById(id: number | undefined, language?: string) {
         return Option.flatMapNullishOr(Option.fromUndefinedOr(id), (key) => this.strings.get(key)).pipe(
             Option.flatMap((byLanguage) => {
@@ -113,12 +127,14 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
             }),
         );
     }
+
     prefix() {
         return Option.orElse(this.find('prefix'), () => this.find('family')).pipe(
             Option.map((prefix) => prefix.replaceAll(NON_ALPHANUMERIC, '')),
             Option.filter(String.isNonEmpty),
         );
     }
+
     namedInstance({ subfamilyNameId, postscriptNameId }: ReturnType<Face['namedInstances']>[number]) {
         return Effect.gen({ self: this }, function* () {
             const style = this.findById(subfamilyNameId);
@@ -127,6 +143,7 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
             return { names: { postscriptName, fullName: Option.map(Option.all([this.find('family'), style]), Array.join(' ')), style }, keys: Array.getSomes([postscriptName, Option.map(Option.all([this.find('postscriptName'), Option.map(style, (styleName) => styleName.replaceAll(' ', '-'))]), Array.join('_'))]) };
         });
     }
+
     generated(style: string | Record.ReadonlyRecord<string, number>) {
         return Digest.Digest.use((digest) =>
             Option.flatMap(this.prefix(), (prefix) => Option.map(Predicate.isString(style) ? Option.some(`${prefix}-${style.replaceAll(NON_ALPHANUMERIC, '')}`) : Schema.encodeOption(FontNames.Generated)({ prefix, variations: style }), (name) => ({ prefix, name }))).pipe(
@@ -146,8 +163,8 @@ class FontNames extends Data.Class<{ readonly strings: ReadonlyMap<number, Reado
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const UTF16 = new TextDecoder('utf-16be');
 const utf16 = (data: Uint8Array) => UTF16.decode(data);
+
 const MAC = Record.map(MacEncodings, ({ characters, leads }, script) => {
     const pairs = Option.fromUndefinedOr(PAIRS.get(script));
     return (data: Uint8Array) =>
@@ -155,6 +172,7 @@ const MAC = Record.map(MacEncodings, ({ characters, leads }, script) => {
             Option.match(Option.all({ pairs, lead }), { onSome: ({ pairs: decoder, lead: first }) => [Option.none(), decoder.decode(Uint8Array.of(first, byte))] as const, onNone: () => (leads.has(byte) ? ([Option.some(byte), ''] as const) : ([Option.none(), characters.charAt(byte)] as const)) }),
         )[1].join('');
 });
+
 const PLATFORMS = new Map<number, (record: NameRecord) => Option.Option<(data: Uint8Array) => string>>([
     [UNICODE, () => Option.some(utf16)],
     [MACINTOSH, ({ encodingId, languageId }) => Option.map(Option.fromUndefinedOr(MAC_SCRIPTS.get(encodingId)), (script) => MAC[script === 'ROMAN' ? (ROMAN_LANGUAGES.get(languageId) ?? script) : script])],

@@ -10,7 +10,7 @@ import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
 import { Cause, Duration, Effect, FileSystem, Record, Struct } from 'effect';
 import { createBuilder, type InlineConfig } from 'vite';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const build = Effect.fnUntraced(function* (app: App, worker: NonNullable<Parameters<typeof hostedApp>[1]['worker']>, config: InlineConfig = {}, files: Readonly<Record<string, string>> = {}) {
     const fs = yield* FileSystem.FileSystem;

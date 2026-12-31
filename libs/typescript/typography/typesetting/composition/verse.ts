@@ -14,8 +14,10 @@ const SIDES = { start: 0, center: 0.5, end: 1 } as const;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct({ measure: Box.Extent, layouts: Schema.NonEmptyArray(Schema.Union([Schema.Struct({ gap: Box.Extent }), Schema.Struct({ indent: Box.Extent, sides: Schema.NonEmptyArray(Schema.Literals(Struct.keys(SIDES))).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(['start', 'end']))) })])) });
+
 class Verse extends Data.Class<{ readonly width: number; readonly hemistichs: Array.NonEmptyReadonlyArray<{ readonly line: Line; readonly row: number; readonly baseline: number; readonly indents: Record.ReadonlyRecord<'start' | 'end', number> }> }> {
     static readonly Options = Options;
+
     static readonly of = (hemistichs: Array.NonEmptyReadonlyArray<Paragraph>, options: (typeof Options)['Encoded']) => {
         const { measure, layouts } = decodeOptions(options);
         const widest = Number.ReducerMax.combineAll(hemistichs.map((hemistich) => hemistich.measure(Infinity).width));

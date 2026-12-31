@@ -19,6 +19,17 @@ import { pageTexts } from '#/page-texts';
 import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Step = Schema.TaggedUnion({
+    Insert: { width: Schema.Literals([400, 500]) },
+    Turn: { page: Schema.Natural },
+    Arrange: { order: Schema.NonEmptyArray(Schema.Natural).check(Schema.isMaxLength(5)) },
+    Name: { title: Schema.Literals(['Plan', 'Schnitt', 'نقشه']) },
+    Write: { member: Schema.Literals(['bytes', 'save']) },
+    Reopen: {},
+});
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const embeddedPrograms = (document: PdfDocument) =>
@@ -31,38 +42,47 @@ const embeddedPrograms = (document: PdfDocument) =>
 
 const outcome = (opening: ReturnType<typeof PdfDocument.open>) => Effect.match(opening, { onFailure: ({ reason }) => reason, onSuccess: ({ indices }) => indices.length });
 
+const review = Effect.fnUntraced(function* (source: PdfDocument) {
+    const document = yield* PdfDocument.open(yield* source.save());
+    yield* readWithQpdf(document);
+    const attachments = yield* Attachment.list(document);
+    const pages = yield* Stream.runCollect(
+        document.pages(
+            Effect.fnUntraced(function* (page) {
+                const { text } = yield* TextLayout.of(page);
+                const comments = yield* Annotation.list(page);
+                const links = yield* Link.list(page);
+                return { label: page.label, text: text.split(/\n+/v).filter(Boolean), comments: comments.filter(Annotation.guards.Text).map(({ contents }) => contents), links: links.map(({ destination }) => destination) };
+            }),
+        ),
+    );
+    return {
+        pages,
+        fields: (yield* FormField.list(document)).map((field) => (FormField.guards.Text(field) ? [field.name, field.value, ...field.widgets.map(({ page }) => page)] : field)),
+        outline: yield* OutlineItem.read(document),
+        tags: yield* StructureElement.read(document),
+        files: yield* Effect.forEach(attachments, ({ name }) => Effect.map(Attachment.read(document, name), (bytes) => [name, new TextDecoder().decode(bytes)])),
+        layers: (yield* OptionalContent.read(document)).groups.map(({ name, visible }) => [name, visible]),
+    };
+});
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const PASSWORDS = { userPassword: 'user', ownerPassword: 'owner' };
 const WITHHELD = { ...PASSWORDS, permissions: new Set(PdfDocument.Permission.literals.filter((permission) => permission !== 'edit')) };
 
-const locked = (protection: NonNullable<(typeof PdfDocument.SaveOptions.Type)['protection']>, ...lines: readonly string[]) => Effect.flatMap(samplePdf(...lines.map((line) => ({ lines: [line] }))), (document) => document.save({ protection }));
-
-const writeLayers = Effect.fnUntraced(function* (name: string, configure: (visible: PDFObject, hidden: PDFObject) => object) {
-    const document = yield* samplePdf({ lines: [name] });
-    yield* document.use('layers', (pdf) => {
-        const visible = pdf.addObject({ Type: 'OCG', Name: pdf.newString(`${name} shown`) });
-        const hidden = pdf.addObject({ Type: 'OCG', Name: pdf.newString(`${name} hidden`) });
-        pdf.getTrailer()
-            .get('Root')
-            .put('OCProperties', { OCGs: [visible, hidden], ...configure(visible, hidden) });
-    });
-    return document;
-});
-
 const WIDTHS = Array.make(100, 200, 300);
-
 const unsigned = Effect.flatMap(samplePdf(...WIDTHS.map((width) => ({ width }))), (document) => document.save());
-
 const untitled = Effect.tap(PdfDocument.create, (document) => Effect.forEach(WIDTHS, (width) => document.insert({ width, height: 100 })));
-
 const originalFile = Effect.flatMap(unsigned, (bytes) => PdfDocument.open(bytes));
+
 const startDocument = Effect.fnUntraced(function* ({ file, title = 'Untitled', password, isAppendOnly = false }: { readonly file?: typeof unsigned; readonly title?: string; readonly password?: string; readonly isAppendOnly?: boolean }) {
     const open = (bytes: Uint8Array) => PdfDocument.open(bytes, password === undefined ? {} : { password });
     const bytes = yield* file ?? Effect.succeed(new Uint8Array());
     const document = yield* file === undefined ? untitled : open(bytes);
     return { document, open, password, isAppendOnly, start: { pages: Array.map(WIDTHS, (width) => ({ width, turn: 0 })), title, bytes } };
 });
+
 const SOURCES = {
     created: startDocument({ title: '' }),
     untitled: startDocument({ title: '', file: Effect.flatMap(untitled, (document) => document.bytes) }),
@@ -81,14 +101,7 @@ const SOURCES = {
     }),
 };
 
-const Step = Schema.TaggedUnion({
-    Insert: { width: Schema.Literals([400, 500]) },
-    Turn: { page: Schema.Natural },
-    Arrange: { order: Schema.NonEmptyArray(Schema.Natural).check(Schema.isMaxLength(5)) },
-    Name: { title: Schema.Literals(['Plan', 'Schnitt', 'نقشه']) },
-    Write: { member: Schema.Literals(['bytes', 'save']) },
-    Reopen: {},
-});
+const locked = (protection: NonNullable<(typeof PdfDocument.SaveOptions.Type)['protection']>, ...lines: readonly string[]) => Effect.flatMap(samplePdf(...lines.map((line) => ({ lines: [line] }))), (document) => document.save({ protection }));
 
 const reviewed = Effect.fnUntraced(function* (name: string) {
     const document = yield* samplePdf(...['First', 'Second', 'Third'].map((line) => ({ lines: [`${name} ${line}`] })));
@@ -129,28 +142,16 @@ const reviewed = Effect.fnUntraced(function* (name: string) {
     return document;
 });
 
-const review = Effect.fnUntraced(function* (source: PdfDocument) {
-    const document = yield* PdfDocument.open(yield* source.save());
-    yield* readWithQpdf(document);
-    const attachments = yield* Attachment.list(document);
-    const pages = yield* Stream.runCollect(
-        document.pages(
-            Effect.fnUntraced(function* (page) {
-                const { text } = yield* TextLayout.of(page);
-                const comments = yield* Annotation.list(page);
-                const links = yield* Link.list(page);
-                return { label: page.label, text: text.split(/\n+/v).filter(Boolean), comments: comments.filter(Annotation.guards.Text).map(({ contents }) => contents), links: links.map(({ destination }) => destination) };
-            }),
-        ),
-    );
-    return {
-        pages,
-        fields: (yield* FormField.list(document)).map((field) => (FormField.guards.Text(field) ? [field.name, field.value, ...field.widgets.map(({ page }) => page)] : field)),
-        outline: yield* OutlineItem.read(document),
-        tags: yield* StructureElement.read(document),
-        files: yield* Effect.forEach(attachments, ({ name }) => Effect.map(Attachment.read(document, name), (bytes) => [name, new TextDecoder().decode(bytes)])),
-        layers: (yield* OptionalContent.read(document)).groups.map(({ name, visible }) => [name, visible]),
-    };
+const writeLayers = Effect.fnUntraced(function* (name: string, configure: (visible: PDFObject, hidden: PDFObject) => object) {
+    const document = yield* samplePdf({ lines: [name] });
+    yield* document.use('layers', (pdf) => {
+        const visible = pdf.addObject({ Type: 'OCG', Name: pdf.newString(`${name} shown`) });
+        const hidden = pdf.addObject({ Type: 'OCG', Name: pdf.newString(`${name} hidden`) });
+        pdf.getTrailer()
+            .get('Root')
+            .put('OCProperties', { OCGs: [visible, hidden], ...configure(visible, hidden) });
+    });
+    return document;
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------

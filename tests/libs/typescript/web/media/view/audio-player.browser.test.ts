@@ -59,7 +59,6 @@ it.effect.each([{ language: 'en' }, { language: 'fa' }])(
         yield* stands(0.5);
         const drawn = yield* pixelsOf(waveform);
         const middle = Math.trunc(drawn.height / 2);
-
         assert.notDeepEqual(drawn.at(Math.trunc(width * 0.3), middle), drawn.at(Math.trunc(width * 0.7), middle));
         assert.deepStrictEqual(drawn.at(Math.trunc(width * 0.3), middle), drawn.at(Math.trunc(width * 0.45), middle));
 

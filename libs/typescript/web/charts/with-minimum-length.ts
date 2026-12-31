@@ -9,18 +9,6 @@ const TOUCHING = 0.01;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const share = (sizes: readonly number[], least: number) => {
-    const whole = Number.sumAll(sizes);
-    const floor = Math.min(least, whole / sizes.length);
-    const settle = (raised: ReadonlySet<number>): readonly number[] => {
-        const rest = Number.sumAll(sizes.filter((_size, index) => !raised.has(index)));
-        const next = sizes.map((size, index) => (raised.has(index) ? floor : (size * (whole - floor * raised.size)) / rest));
-        const shortIndexes = new Set(next.flatMap((size, index) => (raised.has(index) || size < floor ? [index] : [])));
-        return shortIndexes.size === raised.size ? next : settle(shortIndexes);
-    };
-    return settle(new Set());
-};
-
 const forwardOf = (axis: 'x' | 'y', { scales }: MarkRenderContext) => {
     const { domain = [], map } = scales[axis] ?? {};
     const [first = 0, last = 1] = domain.map(globalThis.Number);
@@ -33,6 +21,18 @@ const measure = (rect: SceneRect, point: ChartPoint, surface: MarkRenderContext)
     const size = rect[side];
     const direction = size === 0 ? forwardOf(axis, surface) : Math.sign(point[axis] - low - size / 2);
     return { rect, point, axis, side, size, direction, column: `${from}:${direction}`, foot: direction > 0 ? low : low + size };
+};
+
+const share = (sizes: readonly number[], least: number) => {
+    const whole = Number.sumAll(sizes);
+    const floor = Math.min(least, whole / sizes.length);
+    const settle = (raised: ReadonlySet<number>): readonly number[] => {
+        const rest = Number.sumAll(sizes.filter((_size, index) => !raised.has(index)));
+        const next = sizes.map((size, index) => (raised.has(index) ? floor : (size * (whole - floor * raised.size)) / rest));
+        const shortIndexes = new Set(next.flatMap((size, index) => (raised.has(index) || size < floor ? [index] : [])));
+        return shortIndexes.size === raised.size ? next : settle(shortIndexes);
+    };
+    return settle(new Set());
 };
 
 const lengthen = (siblings: readonly SceneNode[], { least, zero }: { readonly least: number; readonly zero: number }, surface: MarkRenderContext) => {

@@ -57,6 +57,7 @@ const validatedFile = createFileRegistry(
     }),
     (name) => (name === 'buf/validate/validate.proto' ? file_buf_validate_validate : undefined),
 );
+
 const Inventory = Option.fromUndefinedOr(validatedFile.getMessage('audit.inventory.Inventory')).pipe(Option.getOrThrow);
 
 // --- [TESTS] ---------------------------------------------------------------------------

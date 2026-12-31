@@ -6,20 +6,9 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const english = new Intl.Locale('en');
-
 const arabicScript = /\p{Script=Arabic}/v;
 
-const remainingCount = (count: number, format: Format) => `+${format.number(count, { notation: 'compact' })}`;
-
-const texts = translate(
-    'en',
-    { online: 'Online', away: 'Away', busy: 'Busy', offline: 'Offline', formatRemaining: (count: number, format: Format) => `${format.number(count)} more`, remainingCount },
-    {
-        ar: { online: 'متصل', away: 'بعيد', busy: 'مشغول', offline: 'غير متصل', formatRemaining: (count, format) => `${format.number(count)} آخرون`, remainingCount },
-        fa: { online: 'برخط', away: 'دور از دسترس', busy: 'مشغول', offline: 'برون‌خط', formatRemaining: (count, format) => `${format.number(count)} نفر دیگر`, remainingCount },
-    },
-);
+const english = new Intl.Locale('en');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,6 +26,17 @@ interface People extends Part<'avatars'> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const remainingCount = (count: number, format: Format) => `+${format.number(count, { notation: 'compact' })}`;
+
+const texts = translate(
+    'en',
+    { online: 'Online', away: 'Away', busy: 'Busy', offline: 'Offline', formatRemaining: (count: number, format: Format) => `${format.number(count)} more`, remainingCount },
+    {
+        ar: { online: 'متصل', away: 'بعيد', busy: 'مشغول', offline: 'غير متصل', formatRemaining: (count, format) => `${format.number(count)} آخرون`, remainingCount },
+        fa: { online: 'برخط', away: 'دور از دسترس', busy: 'مشغول', offline: 'برون‌خط', formatRemaining: (count, format) => `${format.number(count)} نفر دیگر`, remainingCount },
+    },
+);
 
 const getSegmenters = Function.memoize((locale: Intl.Locale) => ({ grapheme: new Intl.Segmenter(locale, { granularity: 'grapheme' }), word: new Intl.Segmenter(locale, { granularity: 'word' }) }));
 

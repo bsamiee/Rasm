@@ -4,13 +4,15 @@ import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="48"><rect width="100" height="48" fill="teal"/></svg>')}`;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Reported: { event: Drag.Event }, Returned: {}, Lifted: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="48"><rect width="100" height="48" fill="teal"/></svg>')}`;
 
 const Card = Html.component({ name: 'Card', props: Drag.Args, model: Schema.Struct({ offset: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }), reports: Schema.String }), message: Message }).make({
     init: () => ({ reports: '', offset: { x: 0, y: 0 } }),

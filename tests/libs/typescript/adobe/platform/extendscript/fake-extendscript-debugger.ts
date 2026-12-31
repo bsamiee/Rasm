@@ -7,17 +7,21 @@ const PRIVATE = 0xe0_00;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-interface Value {
-    readonly type: string;
-    readonly value: string;
-    readonly readonly?: boolean;
-}
+type Handler = { readonly handleDebugProtocolMessage: (reason: number, message: { readonly sender: string; readonly body: string }) => boolean };
+
 interface Thrown {
     readonly error: string;
     readonly id?: number;
     readonly file?: string;
     readonly line?: number;
 }
+
+interface Value {
+    readonly type: string;
+    readonly value: string;
+    readonly readonly?: boolean;
+}
+
 interface Settings {
     readonly engines: readonly string[];
     readonly running: boolean;
@@ -28,7 +32,6 @@ interface Settings {
     readonly refusedLines: readonly number[];
     readonly syntaxError?: { readonly errorText: string; readonly line: number; readonly col1: number; readonly col2: number };
 }
-type Handler = { readonly handleDebugProtocolMessage: (reason: number, message: { readonly sender: string; readonly body: string }) => boolean };
 
 class FakeExtendScriptDebugger {
     readonly specifier = 'indesign-20.064';
@@ -97,19 +100,24 @@ class FakeExtendScriptDebugger {
     readonly RegisterConnectionHandler = (handler: Handler) => {
         this.#handlers.add(handler);
     };
+
     readonly UnregisterConnectionHandler = (handler: Handler) => {
         this.#handlers.delete(handler);
         this.closed.resolve();
     };
+
     readonly ResolveApplicationSpecifier = (partial: string) => (this.specifier.startsWith(partial) ? this.specifier : partial);
     readonly IsApplicationRunning = (specifier: string) => specifier === this.specifier && this.settings.running;
+
     readonly GetInstalledApplications = () => [
         { specifier: this.specifier, name: 'Adobe InDesign 2026' },
         { specifier: 'illustrator-30.064', name: 'Adobe Illustrator 2026' },
     ];
+
     readonly CheckSyntax = (_source: string, _path: string) => this.settings.syntaxError ?? null;
     readonly ConvertPathToUri = encodeURI;
     readonly ConvertUriToPath = decodeURI;
+
     readonly sendDebugRequest = async (_specifier: string, body: string) => {
         const command = Result.getOrThrow(Xml.parse(body));
         this.commands.push(command);
@@ -117,41 +125,46 @@ class FakeExtendScriptDebugger {
         return { reason: 3, message: { body: Option.match(reply, { onNone: () => '', onSome: print }) } };
     };
 
-    // --- [NOTICES]
+    // --- [CONTROLS]
 
     emit(body: string, sender = `${this.specifier}#estk`) {
         this.#handlers.forEach((handler) => {
             handler.handleDebugProtocolMessage(1, { sender, body });
         });
     }
+
     stop({ engine = 'main', ...failure }: Partial<Thrown> & { readonly engine?: string } = {}) {
         this.frame = 0;
         this.emit(print(this.#break({ engine }, this.frames, ...(failure.error === undefined ? [] : [outcomeOf({ ...failure, error: failure.error })]))));
     }
+
     sent(...names: readonly string[]) {
         return this.commands.filter(({ name }) => names.includes(name)).map(({ name, attributes }) => ({ name, attributes: { ...attributes } }));
+    }
+
+    #break(attributes: Record.ReadonlyRecord<string, string>, frames: Settings['frames'], ...error: readonly Xml.Element[]) {
+        return element('break', { flags: this.flags, ...attributes }, ...error, element('stack', {}, ...frames.map(({ name = '[top]' }) => element('frameinfo', {}, name))), ...frames.slice(0, 1).map(frameOf), element('profiling', {}));
     }
 
     #flag({ attributes: { flags = '0' } }: Xml.Element) {
         this.flags = Number(flags) | (this.flags & ~0x4_03);
     }
-    #break(attributes: Record.ReadonlyRecord<string, string>, frames: Settings['frames'], ...error: readonly Xml.Element[]) {
-        return element('break', { flags: this.flags, ...attributes }, ...error, element('stack', {}, ...frames.map(({ name = '[top]' }) => element('frameinfo', {}, name))), ...frames.slice(0, 1).map(frameOf), element('profiling', {}));
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const shiftCharacters = (text: string, matched: RegExp, by: number) => text.replaceAll(matched, (character) => String.fromCodePoint(character.charCodeAt(0) + by));
 const refuse = (reason: string) => Promise.reject<never>(new Error(`Error processing request: ${reason}`));
+const shiftCharacters = (text: string, matched: RegExp, by: number) => text.replaceAll(matched, (character) => String.fromCodePoint(character.charCodeAt(0) + by));
+
 const element = (name: string, attributes: Record.ReadonlyRecord<string, string | number>, ...children: Xml.Element['children']): Xml.Element => ({
     name,
     attributes: Record.map(attributes, (value) => `${value}`),
     children: children.map((child) => (typeof child === 'string' ? shiftCharacters(child, /\p{Cc}/gv, PRIVATE) : child)),
 });
-const print = (root: Xml.Element) => shiftCharacters(Stream.fromIterable(Xml.toEvents(root)).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.runSync), /[\u{E000}-\u{E09F}]/gv, -PRIVATE);
-const outcomeOf = (outcome: Value | Thrown) => ('error' in outcome ? element('error', { id: outcome.id ?? 1, file: outcome.file ?? '', line: outcome.line ?? 0, col: 1, len: 0 }, outcome.error) : element('value', { type: outcome.type }, outcome.value));
+
 const frameOf = ({ file, line, type, name, source = '' }: Settings['frames'][number]) => element('frame', { file: encodeURI(file), line, type: type ?? 'script', ...(name !== undefined && { name }), engine: 'main' }, ...(type === undefined ? [element('source', {}, source)] : []));
+const outcomeOf = (outcome: Value | Thrown) => ('error' in outcome ? element('error', { id: outcome.id ?? 1, file: outcome.file ?? '', line: outcome.line ?? 0, col: 1, len: 0 }, outcome.error) : element('value', { type: outcome.type }, outcome.value));
+const print = (root: Xml.Element) => shiftCharacters(Stream.fromIterable(Xml.toEvents(root)).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.runSync), /[\u{E000}-\u{E09F}]/gv, -PRIVATE);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

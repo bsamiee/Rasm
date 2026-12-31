@@ -7,40 +7,20 @@ import type { ScriptRun } from '#/text/script-run';
 import type { ShapedText } from '#/text/shaped-text';
 import { Span } from '#/text/span';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const SEPARATORS = GeneralCategoryGroup.separator();
-const WIDTHS = new Set(['halt', 'hwid', 'palt', 'pwid', 'qwid', 'twid', 'valt', 'vhal', 'vpal']);
-const HALVED = new Set<Class>(['opening', 'closing', 'middle-dot']);
-const COLLAPSE: Partial<Record<Class, { readonly offset: number; readonly neighbors: Partial<Record<Class, (neighbor: number, own: number) => boolean>> }>> = {
-    opening: { offset: -1, neighbors: { opening: Function.constTrue, 'middle-dot': Function.constTrue, 'ideographic-space': Function.constTrue, 'narrow-opening': Function.constTrue, closing: Number.isGreaterThanOrEqualTo } },
-    closing: { offset: 1, neighbors: { closing: Function.constTrue, 'middle-dot': Function.constTrue, 'ideographic-space': Function.constTrue, 'narrow-closing': Function.constTrue, opening: Number.isGreaterThan } },
-};
-const FRENCH: Record<'before' | 'after', ReadonlyMap<number, readonly number[]>> = {
-    before: new Map([
-        [0x21, [0x20_2f, 0x20_09]],
-        [0x3a, [0xa0, 0x20]],
-        [0x3b, [0x20_2f, 0x20_09]],
-        [0x3f, [0x20_2f, 0x20_09]],
-        [0xbb, [0xa0, 0x20]],
-    ]),
-    after: new Map([[0xab, [0xa0, 0x20]]]),
-};
-const PLAIN: Plan = { features: [], kerns: [], enclosed: [], lead: 0, start: () => [], end: { trimmed: [], released: [] } };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Class = typeof CharacterClass.Type;
-type Spaced = Extract<CharacterStyle['autospace']['spacing'], { readonly _tag: 'Spaced' }>;
+type Feature = ShapedText['features'][number];
 type Item = { readonly shaped: ShapedText; readonly script: ScriptRun };
+type Kern = ShapedText['kerns'][number];
+type Spaced = Extract<CharacterStyle['autospace']['spacing'], { readonly _tag: 'Spaced' }>;
+type Plan = { readonly features: readonly Feature[]; readonly kerns: readonly Kern[]; readonly enclosed: readonly Kern[]; readonly lead: number; readonly start: (first: boolean) => readonly Feature[]; readonly end: Record<'trimmed' | 'released', readonly Feature[]> };
 type Setting = { readonly halving: boolean; readonly contextual: boolean; readonly contexts: readonly Spaced['contexts'][number][]; readonly replaced: readonly number[]; readonly trim: Omit<Extract<CharacterStyle['spacingTrim'], { readonly _tag: 'Positions' }>, '_tag'> };
 type Unit = { readonly span: Span; readonly codePoint: number; readonly kind: Class; readonly size: number; readonly level: number };
-type Kern = ShapedText['kerns'][number];
-type Feature = ShapedText['features'][number];
-type Plan = { readonly features: readonly Feature[]; readonly kerns: readonly Kern[]; readonly enclosed: readonly Kern[]; readonly lead: number; readonly start: (first: boolean) => readonly Feature[]; readonly end: Record<'trimmed' | 'released', readonly Feature[]> };
 
 class Spacing extends Data.Class<{ readonly text: string; readonly items: readonly Item[] }> {
     readonly #applies = this.items.some(({ script, shaped: { font } }) => script.spacing === 'block' || (isFrench(font.character) && SETTINGS(font.character).contexts.includes('punctuation')));
+
     readonly #units = Span.locate(
         (this.#applies ? this.items : []).flatMap(({ shaped }) => {
             const { font, span, direction } = shaped;
@@ -56,9 +36,11 @@ class Spacing extends Data.Class<{ readonly text: string; readonly items: readon
     get plain() {
         return !this.#applies;
     }
+
     plan({ shaped }: Pick<Item, 'shaped'>, { line, bounds }: { readonly line: Span; readonly bounds: Span }): Plan {
         return this.#applies ? this.#plan(shaped, line, bounds) : PLAIN;
     }
+
     #plan(shaped: ShapedText, line: Span, bounds: Span): Plan {
         const { span } = shaped;
         const { font, size } = shaped;
@@ -97,17 +79,42 @@ class Spacing extends Data.Class<{ readonly text: string; readonly items: readon
     }
 }
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const FRENCH: Record<'before' | 'after', ReadonlyMap<number, readonly number[]>> = {
+    before: new Map([
+        [0x21, [0x20_2f, 0x20_09]],
+        [0x3a, [0xa0, 0x20]],
+        [0x3b, [0x20_2f, 0x20_09]],
+        [0x3f, [0x20_2f, 0x20_09]],
+        [0xbb, [0xa0, 0x20]],
+    ]),
+    after: new Map([[0xab, [0xa0, 0x20]]]),
+};
+
+const HALVED = new Set<Class>(['opening', 'closing', 'middle-dot']);
+const PLAIN: Plan = { features: [], kerns: [], enclosed: [], lead: 0, start: () => [], end: { trimmed: [], released: [] } };
+const SEPARATORS = GeneralCategoryGroup.separator();
+const TRIM = CharacterStyle.SpacingTrim;
+const WIDTHS = new Set(['halt', 'hwid', 'palt', 'pwid', 'qwid', 'twid', 'valt', 'vhal', 'vpal']);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const TRIM = CharacterStyle.SpacingTrim;
-const isFrench = ({ language }: CharacterStyle) => Option.exists(language, (tag) => new Intl.Locale(tag).language === 'fr');
 const halt = ({ span: { start, end } }: Unit): Feature => ({ tag: 'halt', value: 1, start, end });
+const isFrench = ({ language }: CharacterStyle) => Option.exists(language, (tag) => new Intl.Locale(tag).language === 'fr');
 const row = (index: number, kerning: number): Kern => ({ index, length: 1, kerning });
+
+const COLLAPSE: Partial<Record<Class, { readonly offset: number; readonly neighbors: Partial<Record<Class, (neighbor: number, own: number) => boolean>> }>> = {
+    opening: { offset: -1, neighbors: { opening: Function.constTrue, 'middle-dot': Function.constTrue, 'ideographic-space': Function.constTrue, 'narrow-opening': Function.constTrue, closing: Number.isGreaterThanOrEqualTo } },
+    closing: { offset: 1, neighbors: { closing: Function.constTrue, 'middle-dot': Function.constTrue, 'ideographic-space': Function.constTrue, 'narrow-closing': Function.constTrue, opening: Number.isGreaterThan } },
+};
+
 const SETTINGS = Function.memoize((style: CharacterStyle): Omit<Setting, 'contextual'> => ({
     halving: Record.every(style.resolveFeatures(false), (value, tag) => value === 0 || !WIDTHS.has(tag)),
     ...CharacterStyle.Autospacing.match(style.autospace.spacing, { None: () => ({ contexts: [], replaced: [] }), Spaced: ({ contexts, existing }) => ({ contexts, replaced: { insert: [], replace: [0x20] }[existing] }), Auto: () => ({ contexts: Struct.keys(CONTEXTS), replaced: [] }) }),
     trim: TRIM.match(style.spacingTrim, { Positions: (positions) => positions, TrimAll: () => TRIM.cases.Positions.make({ start: 'space-start', adjacent: 'space-adjacent', end: 'space-end' }), Auto: () => TRIM.cases.Positions.make({ start: 'space-first', end: 'trim-end' }) }),
 }));
+
 const settingOf = ({
     font: {
         character,
@@ -118,10 +125,12 @@ const settingOf = ({
     const halving = setting.halving && layout.tags.has('halt');
     return { ...setting, halving, contextual: halving && setting.trim.adjacent === 'trim-adjacent' && layout.tags.has('chws') };
 };
+
 const spaceBeside =
     (kind: Class) =>
     ({ font: { face, character } }: ShapedText, before: Unit, after: Unit) =>
         Array.contains([before.kind, after.kind], 'ideograph') && Array.contains([before.kind, after.kind], kind) ? Option.some(character.autospace.size * face.aspect('ic-width')) : Option.none();
+
 const CONTEXTS = {
     'ideograph-alpha': spaceBeside('letter'),
     'ideograph-numeric': spaceBeside('numeral'),

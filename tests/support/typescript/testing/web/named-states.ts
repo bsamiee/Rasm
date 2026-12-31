@@ -21,8 +21,6 @@ type State = Parameters<typeof openCase>[0];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const members = (values: readonly unknown[]) => values.filter(Predicate.isObject).flatMap(Object.values<unknown>);
-
 const running = Effect.sync(() =>
     document
         .getAnimations()
@@ -31,6 +29,12 @@ const running = Effect.sync(() =>
 );
 
 const animated = Effect.map(running, (played) => played.flatMap(({ effect }) => effect.getKeyframes().flatMap((frame) => Struct.keys(Struct.omit(frame, ['composite', 'computedOffset', 'easing', 'offset'])))));
+
+const laidOut = Effect.gen(function* () {
+    const properties = yield* animated;
+    const layouts = properties.length === 0 ? 0 : yield* countLayouts(Effect.repeat(nextFrame, { times: FRAMES - 1 }));
+    return layouts < FRAMES ? [] : properties;
+});
 
 const travelled = Effect.map(running, (played) =>
     played.flatMap(({ animation, effect }) => {
@@ -44,12 +48,6 @@ const travelled = Effect.map(running, (played) =>
         return TRAVEL.filter((property) => Array.dedupe(drawn.map((style) => style?.[property])).length > 1);
     }),
 );
-
-const laidOut = Effect.gen(function* () {
-    const properties = yield* animated;
-    const layouts = properties.length === 0 ? 0 : yield* countLayouts(Effect.repeat(nextFrame, { times: FRAMES - 1 }));
-    return layouts < FRAMES ? [] : properties;
-});
 
 const pressEach = Effect.fnUntraced(function* (observe: Effect.Effect<readonly string[]>) {
     const drawn = Effect.andThen(nextFrame, nextFrame);
@@ -70,6 +68,8 @@ const countListeners = Effect.promise(async () => {
     const { metrics } = await session.send('Performance.getMetrics');
     return metrics.find(({ name }) => name === 'JSEventListeners')?.value ?? assert.fail('Missing JSEventListeners metric');
 });
+
+const members = (values: readonly unknown[]) => values.filter(Predicate.isObject).flatMap(Object.values<unknown>);
 
 const from = async (modules: Readonly<Record<string, () => Promise<unknown>>>) => {
     const loaded = await Promise.all(Record.values(modules).map((load) => load()));

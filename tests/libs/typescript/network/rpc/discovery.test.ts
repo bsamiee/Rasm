@@ -6,6 +6,10 @@ import { Cause, Context, Effect, Exit, Layer, Schema } from 'effect';
 import { HttpBody, HttpClient, HttpIncomingMessage, HttpRouter } from 'effect/http';
 import { Rpc, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const readJson = HttpIncomingMessage.schemaBodyJson(Schema.Json);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const Catalog = RpcGroup.make(Rpc.make('find', { payload: { id: Schema.String }, error: RpcError.JsonRpc }));
@@ -19,8 +23,6 @@ const serve = RpcServer.layerHttp({ group: Catalog.merge(Discovery), path: '/rpc
     Layer.build,
     Effect.map(Context.get(HttpClient.HttpClient)),
 );
-
-const readJson = HttpIncomingMessage.schemaBodyJson(Schema.Json);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

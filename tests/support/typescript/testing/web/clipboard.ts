@@ -1,6 +1,13 @@
 import { Effect } from 'effect';
 import { commands, userEvent } from 'vitest/browser';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const hold = Effect.acquireRelease(
+    Effect.promise(() => commands.holdClipboard()),
+    () => Effect.promise(() => commands.releaseClipboard()),
+);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 declare module 'vitest/browser' {
@@ -11,11 +18,6 @@ declare module 'vitest/browser' {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const hold = Effect.acquireRelease(
-    Effect.promise(() => commands.holdClipboard()),
-    () => Effect.promise(() => commands.releaseClipboard()),
-);
 
 const use = (action: () => Promise<void>) => Effect.andThen(hold, Effect.promise(action));
 

@@ -7,10 +7,6 @@ import { Effect, Stream } from 'effect';
 import type config from '#/cloudflare.config';
 import { storageCases } from '#/storage-cases';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const { BUCKET } = env;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 declare global {
@@ -21,7 +17,11 @@ declare global {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const { BUCKET } = env;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const observe = Effect.fnUntraced(function* (prefix: string) {
     const { objects } = yield* Effect.promise(() => BUCKET.list({ prefix }));

@@ -19,20 +19,9 @@ const printers = (origin: Origin): readonly string[] =>
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-// --- [SHELL]
+// --- [GENERATORS]
 
-const analyzeBesideRun = Effect.fnUntraced(function* (program: string, source: string, { startup, cwd, overrides }: { readonly startup?: string | undefined; readonly cwd?: string; readonly overrides?: Dialect['environment'] } = {}) {
-    const [shell, { installedShell, start }] = yield* Effect.all([Shell, InstalledDialects]);
-    const { dialect, environment } = yield* start(program, { startup });
-    const directory = yield* FileSystem.FileSystem.use((fs) => fs.realPath(cwd ?? installedShell.workspace));
-    const script = yield* shell.parse(source, { dialect, cwd: directory });
-    const invocations = yield* script.invocations;
-    const { exit, records } = yield* installedShell.run([dialect.binary, '-c', source, dialect.binary], { ...environment, ...overrides }, directory);
-    const calls = invocations.filter((invocation) => invocation.runs('rec'));
-    return { invocations, calls, exit, records, cwd: directory, after: script.after, unmatched: (candidates = invocations, files: ReadonlyMap<string, string> = new Map()) => installedShell.findUnmatched(records, { candidates, invocations, files }) };
-});
-
-// --- [PROGRAMS]
+const condition = Arbitrary.schema(Schema.Literals(['true', 'false', '[ "$x" = a ]', '[[ $x == b* ]]', '! [ -n "$x" ]', '[ "$i" -gt 1 ]', '((i > 1))', 'test "$#" -eq 2', '[ -e a.txt ]', 'h q']));
 
 const statement = Arbitrary.schema(
     Schema.Literals([
@@ -82,7 +71,7 @@ const statement = Arbitrary.schema(
         'rec "$@" *.txt',
     ]),
 );
-const condition = Arbitrary.schema(Schema.Literals(['true', 'false', '[ "$x" = a ]', '[[ $x == b* ]]', '! [ -n "$x" ]', '[ "$i" -gt 1 ]', '((i > 1))', 'test "$#" -eq 2', '[ -e a.txt ]', 'h q']));
+
 const compound = (inner: Arbitrary.Arbitrary<string>) =>
     Arbitrary.map(Arbitrary.all([Arbitrary.schema(Schema.Literals(['if', 'for', 'count', 'while', 'subshell', 'block', 'function', 'case', 'list', 'plain'])), condition, Arbitrary.array(inner, { minLength: 1, maxLength: 3 }), Arbitrary.array(inner, { minLength: 1, maxLength: 2 })]), ([form, tested, first, second]) => {
         const body = first.join('; ');
@@ -100,12 +89,26 @@ const compound = (inner: Arbitrary.Arbitrary<string>) =>
             plain: body,
         }[form];
     });
+
 const scripts = statement.pipe(
     compound,
     compound,
     (part) => Arbitrary.array(part, { minLength: 1, maxLength: 3 }),
     Arbitrary.map((parts) => parts.join('\n')),
 );
+
+// --- [HARNESS]
+
+const analyzeBesideRun = Effect.fnUntraced(function* (program: string, source: string, { startup, cwd, overrides }: { readonly startup?: string | undefined; readonly cwd?: string; readonly overrides?: Dialect['environment'] } = {}) {
+    const [shell, { installedShell, start }] = yield* Effect.all([Shell, InstalledDialects]);
+    const { dialect, environment } = yield* start(program, { startup });
+    const directory = yield* FileSystem.FileSystem.use((fs) => fs.realPath(cwd ?? installedShell.workspace));
+    const script = yield* shell.parse(source, { dialect, cwd: directory });
+    const invocations = yield* script.invocations;
+    const { exit, records } = yield* installedShell.run([dialect.binary, '-c', source, dialect.binary], { ...environment, ...overrides }, directory);
+    const calls = invocations.filter((invocation) => invocation.runs('rec'));
+    return { invocations, calls, exit, records, cwd: directory, after: script.after, unmatched: (candidates = invocations, files: ReadonlyMap<string, string> = new Map()) => installedShell.findUnmatched(records, { candidates, invocations, files }) };
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

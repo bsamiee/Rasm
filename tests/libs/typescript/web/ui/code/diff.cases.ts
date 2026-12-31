@@ -7,9 +7,22 @@ import { codeLayer } from '#/code/layer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const DecisionMessage = UiSchema.TaggedEnum({ Decided: { before: Schema.String, after: Schema.String, isKept: Schema.Boolean, remainingCount: Schema.Natural } });
 const Message = UiSchema.TaggedEnum({ LinePressed: { address: Schema.String } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const DecidedChange = Html.component({ name: 'DecidedChange', props: Schema.Struct({ before: Schema.String, after: Schema.String, layout: Schema.Literals(['unified', 'split']) }), model: Schema.Struct({ before: Schema.String, after: Schema.String, decision: Schema.String }), message: DecisionMessage }).make({
+    init: ({ props: { before, after } }) => ({ before, after, decision: '' }),
+    update: { Decided: ($, { before, after, isKept, remainingCount }) => $.set({ before, after, decision: `${isKept ? 'kept' : 'undone'}, ${remainingCount} left` }) },
+    view: (h, { before, after, decision }) =>
+        h.div.children(
+            CodeDiff(h, { label: 'total.ts', language: 'typescript', before, after, context: 1, layout: h.props.layout, onDecide: DecisionMessage.Decided }),
+            h.output.attr('aria-label', 'Decision').children(decision),
+            h.output.attr('aria-label', 'Before').children(before),
+            h.output.attr('aria-label', 'After').children(after),
+        ),
+});
 
 const ReviewedChange = Html.component({ name: 'ReviewedChange', props: Schema.Struct({ before: Schema.String, after: Schema.String, layout: Schema.Literals(['unified', 'split']) }), model: Schema.Struct({ address: Schema.String }), message: Message }).make({
     init: () => ({ address: '' }),
@@ -30,28 +43,10 @@ const ReviewedChange = Html.component({ name: 'ReviewedChange', props: Schema.St
     },
 });
 
-const DecisionMessage = UiSchema.TaggedEnum({ Decided: { before: Schema.String, after: Schema.String, isKept: Schema.Boolean, remainingCount: Schema.Natural } });
-
-const DecidedChange = Html.component({ name: 'DecidedChange', props: Schema.Struct({ before: Schema.String, after: Schema.String, layout: Schema.Literals(['unified', 'split']) }), model: Schema.Struct({ before: Schema.String, after: Schema.String, decision: Schema.String }), message: DecisionMessage }).make({
-    init: ({ props: { before, after } }) => ({ before, after, decision: '' }),
-    update: { Decided: ($, { before, after, isKept, remainingCount }) => $.set({ before, after, decision: `${isKept ? 'kept' : 'undone'}, ${remainingCount} left` }) },
-    view: (h, { before, after, decision }) =>
-        h.div.children(
-            CodeDiff(h, { label: 'total.ts', language: 'typescript', before, after, context: 1, layout: h.props.layout, onDecide: DecisionMessage.Decided }),
-            h.output.attr('aria-label', 'Decision').children(decision),
-            h.output.attr('aria-label', 'Before').children(before),
-            h.output.attr('aria-label', 'After').children(after),
-        ),
-});
-
 const lines = Array.from({ length: 24 }, (_, index) => `const value${index + 1} = ${index + 1};`);
-
 const before = lines.join('\n');
-
 const after = lines.toSpliced(11, 1, 'const value12 = 120;', 'const extra = true;').join('\n');
-
 const editedLines = lines.flatMap((line, index) => (index === 19 ? [] : [index === 2 ? 'const value3 = 33;' : line, ...(index === 10 ? ['const extra = true;'] : [])]));
-
 const edited = [...editedLines.slice(0, -1), 'const last = 0;', ''].join('\n');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

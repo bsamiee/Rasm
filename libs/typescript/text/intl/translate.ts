@@ -6,6 +6,7 @@ import { Locale } from '#/locale';
 
 type Text = string | ((values: never, format: Format) => string);
 type LocalizedText<T> = T extends (values: infer Values, format: Format) => string ? (values: Values) => string : string;
+
 interface LocalizeText extends Struct.Lambda {
     <T extends Text>(text: T): LocalizedText<T>;
     readonly '~lambda.out': LocalizedText<this['~lambda.in']>;

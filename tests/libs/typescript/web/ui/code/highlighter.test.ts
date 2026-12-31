@@ -6,9 +6,7 @@ import nord from '@shikijs/themes/nord';
 import { Terminal } from '@xterm/headless';
 import { Array, Effect, Schema } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const grammars = { typescript: () => import('@shikijs/langs/typescript') };
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Edit = Schema.Struct({
     position: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
@@ -18,17 +16,9 @@ const Edit = Schema.Struct({
 
 const Edits = Schema.Array(Edit).check(Schema.isMaxLength(12));
 
-const texts = (edits: typeof Edits.Type) =>
-    Array.scan(edits, 'const a = `b ${c}`;\n/* d */\nlet e = [f];\n', (text, { position, removedLength, insertedTokens }) => {
-        const start = Math.floor(position * text.length);
-        return `${text.slice(0, start)}${insertedTokens.join('')}${text.slice(start + removedLength)}`;
-    });
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-const fresh = (code: string, options: Partial<Parameters<typeof CodeHighlighter.layer>[0]> = {}, language = 'typescript') =>
-    Effect.provide(
-        CodeHighlighter.use(({ highlight }) => highlight(language, code)),
-        CodeHighlighter.layer({ grammars, ...options }),
-    );
+const grammars = { typescript: () => import('@shikijs/langs/typescript') };
 
 const compiling = (milliseconds: number) => {
     const { createString, createScanner } = createJavaScriptRegexEngine();
@@ -41,6 +31,18 @@ const compiling = (milliseconds: number) => {
         },
     };
 };
+
+const fresh = (code: string, options: Partial<Parameters<typeof CodeHighlighter.layer>[0]> = {}, language = 'typescript') =>
+    Effect.provide(
+        CodeHighlighter.use(({ highlight }) => highlight(language, code)),
+        CodeHighlighter.layer({ grammars, ...options }),
+    );
+
+const texts = (edits: typeof Edits.Type) =>
+    Array.scan(edits, 'const a = `b ${c}`;\n/* d */\nlet e = [f];\n', (text, { position, removedLength, insertedTokens }) => {
+        const start = Math.floor(position * text.length);
+        return `${text.slice(0, start)}${insertedTokens.join('')}${text.slice(start + removedLength)}`;
+    });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -64,7 +66,6 @@ describe('time limit of a line', () => {
         'reads a line whole when compiling each of its patterns takes longer than a line may take',
         Effect.fnUntraced(function* () {
             const slow = yield* fresh('const a = 1;', { engine: () => Promise.resolve(compiling(60)), tokenizeTimeLimit: '50 millis' });
-
             assert.deepStrictEqual(slow, yield* fresh('const a = 1;'));
         }),
     );
@@ -75,7 +76,6 @@ describe('time limit of a line', () => {
             const long = `const list = [${'{ a: [1, "b"] }, '.repeat(20_000)}`;
             const [cut, after] = yield* fresh(`${long}\nconst a = 1;`, { tokenizeTimeLimit: '50 millis' });
             const [alone] = yield* fresh('const a = 1;');
-
             assert.strictEqual(cut?.map(([text]) => text).join(''), long);
             assert.deepStrictEqual(after, alone);
         }),
@@ -90,7 +90,6 @@ describe('loading', () => {
                 const { highlight } = yield* CodeHighlighter;
                 const error = yield* Effect.flip(highlight('typescript', 'let a;'));
                 const lines = yield* highlight('typescript', 'let a;');
-
                 assert.deepStrictEqual([error.reason._tag, error.subject], ['Missing', 'typescript']);
                 assert.deepStrictEqual(lines[0]?.[0], ['let ', 'keyword']);
             },
@@ -108,7 +107,6 @@ describe('loading', () => {
         'reads the colors $name publishes',
         Effect.fnUntraced(function* ({ theme, keyword, string }) {
             const { roles } = yield* CodeHighlighter.readTheme(theme);
-
             assert.deepStrictEqual([roles.keyword.toLowerCase(), roles.string.toLowerCase()], [keyword, string]);
         }),
     );
@@ -121,7 +119,6 @@ it.effect.each([
     'reads one line of $tokens $of in a few seconds',
     Effect.fnUntraced(function* ({ language, code, tokens }) {
         const [line] = yield* fresh(code, { tokenizeTimeLimit: '1 minute' }, language);
-
         assert.strictEqual(line?.length, tokens);
     }),
     10_000,
@@ -167,7 +164,6 @@ it.effect.prop(
         const terminal = new Terminal({ cols: 120, rows: 2, allowProposedApi: true });
         yield* Effect.callback<void>((resume) => terminal.write(sequences.join(''), () => resume(Effect.void)));
         const terminalLine = terminal.buffer.active.getLine(0);
-
         cells
             .filter(({ letter }) => letter !== ' ')
             .forEach((cell) => {

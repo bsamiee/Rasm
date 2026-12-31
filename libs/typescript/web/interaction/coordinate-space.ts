@@ -8,8 +8,22 @@ import type { Point } from '#/point';
 const type = 'coordinatespace';
 
 const layoutStep = 1 / 60;
-
 const stretch = 2 ** 14;
+
+const frames = Stream.callback<number>(
+    (queue) =>
+        HtmlSubscription.AnimationFrames.use(({ listen }) =>
+            Effect.acquireRelease(
+                Effect.sync(() =>
+                    listen((time) => {
+                        Queue.offerUnsafe(queue, time);
+                    }),
+                ),
+                (stop) => Effect.sync(stop),
+            ),
+        ),
+    { bufferSize: 1, strategy: 'sliding' },
+);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,6 +32,36 @@ interface Reading {
     readonly measuredRect: DOMRect;
     readonly linear: DOMMatrixReadOnly;
     readonly map: DOMMatrixReadOnly;
+}
+
+class CoordinateSpace {
+    readonly changes: Stream.Stream<DOMMatrixReadOnly>;
+    readonly #node: HTMLElement;
+    readonly #reading: MutableRef.MutableRef<Reading>;
+
+    constructor(node: HTMLElement) {
+        this.#node = node;
+        this.#reading = MutableRef.make(read(node));
+        this.changes = frames.pipe(
+            Stream.prepend([undefined]),
+            Stream.map(() => this.fromClient()),
+            Stream.changesWith((one, other) => one === other),
+        );
+    }
+
+    static bounds(rect: DOMRectInit, transform: DOMMatrixReadOnly): DOMRect {
+        const { p1, p2, p3, p4 } = DOMQuad.fromRect(rect);
+        return new DOMQuad(transform.transformPoint(p1), transform.transformPoint(p2), transform.transformPoint(p3), transform.transformPoint(p4)).getBounds();
+    }
+
+    fromClient(): DOMMatrixReadOnly {
+        return MutableRef.updateAndGet(this.#reading, (last) => read(this.#node, last)).map;
+    }
+
+    toLocal(point: DOMPointInit): Point {
+        const { x, y } = this.fromClient().transformPoint(point);
+        return { x, y };
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -70,53 +114,6 @@ const read = (node: HTMLElement, last?: Reading): Reading => {
         .translate((rect.left + rect.right) / -2, (rect.top + rect.bottom) / -2);
     return isSameShape && map.e === last.map.e && map.f === last.map.f ? last : { transforms, measuredRect, linear, map };
 };
-
-const frames = Stream.callback<number>(
-    (queue) =>
-        HtmlSubscription.AnimationFrames.use(({ listen }) =>
-            Effect.acquireRelease(
-                Effect.sync(() =>
-                    listen((time) => {
-                        Queue.offerUnsafe(queue, time);
-                    }),
-                ),
-                (stop) => Effect.sync(stop),
-            ),
-        ),
-    { bufferSize: 1, strategy: 'sliding' },
-);
-
-class CoordinateSpace {
-    readonly changes: Stream.Stream<DOMMatrixReadOnly>;
-
-    readonly #node: HTMLElement;
-
-    readonly #reading: MutableRef.MutableRef<Reading>;
-
-    constructor(node: HTMLElement) {
-        this.#node = node;
-        this.#reading = MutableRef.make(read(node));
-        this.changes = frames.pipe(
-            Stream.prepend([undefined]),
-            Stream.map(() => this.fromClient()),
-            Stream.changesWith((one, other) => one === other),
-        );
-    }
-
-    static bounds(rect: DOMRectInit, transform: DOMMatrixReadOnly): DOMRect {
-        const { p1, p2, p3, p4 } = DOMQuad.fromRect(rect);
-        return new DOMQuad(transform.transformPoint(p1), transform.transformPoint(p2), transform.transformPoint(p3), transform.transformPoint(p4)).getBounds();
-    }
-
-    toLocal(point: DOMPointInit): Point {
-        const { x, y } = this.fromClient().transformPoint(point);
-        return { x, y };
-    }
-
-    fromClient(): DOMMatrixReadOnly {
-        return MutableRef.updateAndGet(this.#reading, (last) => read(this.#node, last)).map;
-    }
-}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

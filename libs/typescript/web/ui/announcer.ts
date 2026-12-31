@@ -8,13 +8,11 @@ import { Html } from 'effect/ui/html';
 const eventType = `${manifest.name}/eventType`;
 
 const lifetime = Duration.seconds(10);
-
 const retryInterval = Duration.millis(50);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Announcement = Schema.Struct({ text: Schema.String, urgent: Schema.optionalKey(Schema.Boolean), delay: Schema.optionalKey(Schema.Duration) });
-
 const Entry = Schema.Struct({ id: Schema.Int, text: Announcement.fields.text, urgent: Schema.Boolean });
 
 const Message = UiSchema.TaggedEnum({ Announced: { announcement: Announcement }, Expired: { id: Entry.fields.id } });
@@ -38,7 +36,6 @@ const Announce = Command.make('Announcer.Announce', { args: Announcement.fields 
 );
 
 const Delay = Command.make('Announcer.Delay', { args: { ...Announcement.fields, delay: Schema.Duration }, mode: 'switch' }, ({ delay, ...announcement }) => Effect.as(Effect.sleep(delay), Message.Announced({ announcement })));
-
 const Expire = Command.make('Announcer.Expire', { args: { id: Entry.fields.id } }, (entry) => Effect.as(Effect.sleep(lifetime), Message.Expired(entry)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -7,9 +7,11 @@ import { KeyValueStore } from 'effect/persistence';
 import { vi } from 'vitest';
 import { fakeUxpRuntime } from '#/fake-uxp-runtime';
 
-// --- [TESTS] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const stored = Layer.unwrap(Effect.as(fakeUxpRuntime(), SecureStorage.layer.pipe(Layer.provideMerge(UxpHost.layer)))).pipe(Layer.provide(layer));
+
+// --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(stored, { buildPerTest: true })('SecureStorage', (suite) => {
     suite.effect(

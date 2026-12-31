@@ -10,32 +10,14 @@ import { SqlDialect } from '#/sql-dialect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const trigram = { extension: 'pg_trgm', classes: { gin: 'gin_trgm_ops', gist: 'gist_trgm_ops' } } as const;
 const confdeltype = { 'NO ACTION': 'a', RESTRICT: 'r', CASCADE: 'c', 'SET NULL': 'n', 'SET DEFAULT': 'd' } as const satisfies Record.ReadonlyRecord<TableDefinition['references'][number]['onDelete'], string>;
-const privileges = { runtime: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], reader: ['SELECT'] } as const;
 const lockSchedule = Schedule.min([Schedule.exponential('10 millis'), Schedule.spaced('1 second')]).pipe(Schedule.jittered);
-const toColumnStorage = (type: string): ColumnStorage => ({ type, extract: '#>>', constant: (value) => Reconciliation.quoteLiteral(`${value}`), castText: (sql, text) => sql`(${text})::${sql.literal(type)}`, domain: Array.empty });
-const finiteCheck: ColumnStorage['domain'] = (sql, subject) => [sql`${subject} NOT IN ('NaN', 'Infinity', '-Infinity')`];
-const columnStorage = {
-    text: toColumnStorage('text'),
-    uuid: toColumnStorage('uuid'),
-    json: { ...toColumnStorage('jsonb'), extract: '#>' },
-    instant: { ...toColumnStorage('timestamptz(3)'), domain: (sql, subject) => [sql`isfinite(${subject})`] },
-    integer: { ...toColumnStorage('bigint'), constant: String },
-    decimal: { ...toColumnStorage('numeric'), domain: finiteCheck },
-    real: { ...toColumnStorage('double precision'), constant: String, domain: finiteCheck },
-    boolean: { ...toColumnStorage('boolean'), constant: (value) => `${value === 1}` },
-    blob: { ...toColumnStorage('bytea'), castText: (sql, text) => sql`decode(${text}, 'hex')` },
-} as const satisfies Record.ReadonlyRecord<Column['kind'], ColumnStorage>;
-const defaultOpclasses = Record.map(columnStorage, () => Option.none());
-const opclasses: Record.ReadonlyRecord<TableDefinition['indexes'][number]['method'], Partial<Record.ReadonlyRecord<Column['kind'], ReturnType<NonNullable<SqlDialect['Service']['ddl']['opclass']>>>>> = {
-    btree: defaultOpclasses,
-    gin: { text: Option.some({ name: trigram.classes.gin, extensions: [trigram.extension] }), json: Option.some({ name: 'jsonb_path_ops', extensions: [] }) },
-    gist: { text: Option.some({ name: trigram.classes.gist, extensions: [trigram.extension] }) },
-    brin: Struct.omit(defaultOpclasses, ['json', 'boolean']),
-};
+const privileges = { runtime: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'], reader: ['SELECT'] } as const;
+const trigram = { extension: 'pg_trgm', classes: { gin: 'gin_trgm_ops', gist: 'gist_trgm_ops' } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+type MatchedPgTable = Reconciliation<PgTable>['matched'][number];
 
 interface ColumnStorage {
     readonly type: string;
@@ -44,7 +26,6 @@ interface ColumnStorage {
     readonly castText: (sql: Statement.Constructor, text: Statement.Fragment) => Statement.Fragment;
     readonly domain: (sql: SqlClient.SqlClient, subject: Statement.Fragment) => readonly Statement.Fragment[];
 }
-type MatchedPgTable = Reconciliation<PgTable>['matched'][number];
 
 const Environment = Schema.Struct({
     migrator: Schema.String,
@@ -55,22 +36,27 @@ const Environment = Schema.Struct({
         Schema.fromJsonString,
     ),
 });
+
 class PgObject extends Schema.Class<PgObject, { readonly brand: unique symbol }>('PgObject')({ name: Schema.String, comment: Schema.OptionFromNullOr(Schema.String) }) {
     get identity() {
         return Option.flatMap(this.comment, ObjectIdentity.decode);
     }
 }
+
 class PgAttribute extends PgObject.extend<PgAttribute>('PgAttribute')({ type: Schema.String, textual: Schema.Boolean, expression: Schema.OptionFromNullOr(Schema.String), generated: Schema.OptionFromNullOr(Schema.Literals(['STORED', 'VIRTUAL'])), required: Schema.Boolean, sources: Schema.Array(Schema.String) }) {
-    bothGenerated(desired: PgAttribute) {
-        return Option.isSome(this.generated) && Option.isSome(desired.generated);
-    }
-    hasSameShape(desired: PgAttribute) {
-        return this.type === desired.type && this.required === desired.required && Equal.equals(this.generated, desired.generated);
-    }
     get definition() {
         return [this.type, ...(this.required ? ['NOT NULL'] : []), ...Option.toArray(this.expression).map((text) => Option.match(this.generated, { onNone: () => `DEFAULT ${text}`, onSome: (storage) => `GENERATED ALWAYS AS (${text}) ${storage}` }))].join(' ');
     }
+
+    bothGenerated(desired: PgAttribute) {
+        return Option.isSome(this.generated) && Option.isSome(desired.generated);
+    }
+
+    hasSameShape(desired: PgAttribute) {
+        return this.type === desired.type && this.required === desired.required && Equal.equals(this.generated, desired.generated);
+    }
 }
+
 class PgTable extends PgObject.extend<PgTable>('PgTable')({
     rls: Schema.Boolean,
     force: Schema.Boolean,
@@ -93,29 +79,32 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
     policies: Schema.Array(Schema.Struct({ name: Schema.String, columns: Schema.Array(Schema.String), using: Schema.NullOr(Schema.String), check: Schema.NullOr(Schema.String), roles: Schema.Array(Schema.String) })),
 }) {
     readonly #columnsByName = Record.fromIterableBy(this.columns, Struct.get('name'));
+
     readonly #checks = Map.groupBy(
         this.checks.filter(({ columns }) => columns.length === 1),
         ({ columns }) => columns[0],
     );
+
     column(name: string) {
         return Record.get(this.#columnsByName, name);
     }
+
     checksOf(column: string) {
         return HashSet.fromIterable((this.#checks.get(column) ?? []).map(Struct.get('tree')));
     }
+
     hasColumnDrift(live: PgAttribute, { definition }: MatchedPgTable['fields'][number]) {
         return Option.exists(this.column(definition.column.name), (desired) => !live.bothGenerated(desired) && (!live.hasSameShape(desired) || !Equal.equals(live.expression, desired.expression)));
     }
+
     hasCheckDrift(live: PgTable, { liveRow, definition, recordedDigest }: MatchedPgTable['fields'][number]) {
         return Option.match(recordedDigest, { onSome: (digest) => digest !== definition.digest, onNone: () => Option.exists(liveRow, ({ name }) => !Equal.equals(live.checksOf(name), this.checksOf(definition.column.name))) });
     }
 }
+
 const ObservedPg = Schema.Struct({ observed: Schema.fromJsonString(Schema.Struct({ tables: Schema.Array(PgTable), staged: Schema.Array(PgTable) })) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeEnvironment = Schema.decodeUnknownEffect(Environment);
-const decodeCatalog = Schema.decodeUnknownEffect(ObservedPg);
 
 const identifier = (parts: readonly string[]) => {
     const name = parts.join('_');
@@ -128,10 +117,35 @@ const identifier = (parts: readonly string[]) => {
 // --- [TEXT_SEARCH]
 
 const textSearchConfig = ({ configuration, filters }: { readonly configuration: string; readonly filters: readonly string[] }) => identifier([configuration, ...filters]);
+
 const textSearchDocument = (sql: SqlClient.SqlClient, { columns, tokenizer }: Option.Option.Value<TableDefinition['fulltext']>): Statement.Fragment => {
     const concatenation = sql.join(` || ' ' || `, false)(columns.map(({ name }) => sql`coalesce(${sql(name)}, '')`));
     return Table.Tokenizer.$is('Words')(tokenizer) ? sql`to_tsvector(${sql.literal(Reconciliation.quoteLiteral(textSearchConfig(tokenizer)))}, ${concatenation})` : concatenation;
 };
+
+const makeSearch = (trigramSchema: Effect.Effect<string, SqlError.SqlError, SqlClient.SqlClient>): NonNullable<SqlDialect['Service']['search']> =>
+    Effect.fnUntraced(function* ({ sql, table, prefix, keys, projection, aliases }, { fulltext, text, pattern, marks, limit, filter: selected }) {
+        const body = textSearchDocument(sql, fulltext);
+        const { score, source, filter, highlight } = Table.Tokenizer.$match(fulltext.tokenizer, {
+            Trigram: () => ({
+                score: Effect.provideService(trigramSchema, SqlClient.SqlClient, sql).pipe(Effect.map((namespace) => sql`${sql.literal(namespace)}.word_similarity(${text}, ${body})`)),
+                source: table,
+                filter: sql`(${body}) ILIKE ${pattern} AND (${sql.or(fulltext.columns.map(({ name }) => sql`${sql(name)} ILIKE ${pattern}`))})`,
+                highlight: (part: string, open: string, close: string) => sql`regexp_replace(${sql(part)}, ${`***=${text}`}, ${`${open.replaceAll('\\', String.raw`\\`)}\\&${close.replaceAll('\\', String.raw`\\`)}`}, 'gi')`,
+            }),
+            Words: (words) => {
+                const dictionary = sql.literal(Reconciliation.quoteLiteral(textSearchConfig(words)));
+                return {
+                    score: Effect.succeed(sql`ts_rank(${body}, q)`),
+                    source: sql`${table} CROSS JOIN plainto_tsquery(${dictionary}, ${text}) q`,
+                    filter: sql`${body} @@ q`,
+                    highlight: (part: string, open: string, close: string) => sql`ts_headline(${dictionary}, ${sql(part)}, q, ${`StartSel="${open.replaceAll('"', '""')}", StopSel="${close.replaceAll('"', '""')}", HighlightAll=true`})`,
+                };
+            },
+        });
+        const highlights = Option.match(marks, { onNone: () => sql.literal('NULL'), onSome: ({ open, close }) => sql`jsonb_build_object(${sql.csv(fulltext.columns.flatMap(({ name }) => [Reconciliation.quoteLiteral(name), highlight(name, open, close)]))})` });
+        return yield* sql`SELECT ${projection()}, ${yield* score} AS ${aliases.rank}, ${highlights} AS ${aliases.highlight} FROM ${source} WHERE ${filter} AND ${selected} ORDER BY ${aliases.rank} DESC, ${keys(prefix)} LIMIT ${limit}`;
+    });
 
 // --- [RECONCILIATION]
 
@@ -140,20 +154,29 @@ const ignoreConnectionError = <A>(effect: Effect.Effect<A, SqlError.SqlError>) =
         Effect.catchReason('SqlError', 'ConnectionError', () => Effect.void),
         Effect.orDie,
     );
+
 const runOnConnection = (connection: SqlConnection.Connection) => (statement: Statement.Statement<object>) => connection.executeUnprepared(...statement.compile(true), undefined);
+
+const acquireAdvisoryLock = (sql: SqlClient.SqlClient, run: (statement: Statement.Statement<object>) => Effect.Effect<readonly unknown[], SqlError.SqlError>) =>
+    Effect.acquireRelease(Effect.repeat(run(sql`SELECT 1 WHERE pg_try_advisory_lock(hashtextextended(current_schema(), 0))`), { until: Array.isReadonlyArrayNonEmpty, schedule: lockSchedule }), () => ignoreConnectionError(run(sql`SELECT pg_advisory_unlock(hashtextextended(current_schema(), 0))`)));
+
 const formatComment = (sql: SqlClient.SqlClient, { table, column }: { readonly table: Statement.Fragment; readonly column: Option.Option<string> }, text: Option.Option<string>) =>
     sql`COMMENT ON ${Option.match(column, { onNone: () => sql`TABLE ${table}`, onSome: (name) => sql`COLUMN ${table}.${sql(name)}` })} IS ${sql.literal(Option.match(text, { onNone: () => 'NULL', onSome: Reconciliation.quoteLiteral }))}`;
+
 const formatIdentity = (sql: SqlClient.SqlClient, target: { readonly table: Statement.Fragment; readonly column: Option.Option<string>; readonly name: string }, { recorded, identity }: Pick<MatchedPgTable, 'recorded' | 'identity'>) => {
     const text = Option.liftPredicate(identity, (declared) => !Equal.equals(declared, { origin: target.name, generation: 0 })).pipe(Option.map(Formatter.formatJson));
     return Option.contains(recorded, identity) || (Option.isNone(text) && Option.isNone(recorded)) ? [] : [formatComment(sql, target, text)];
 };
-const acquireAdvisoryLock = (sql: SqlClient.SqlClient, run: (statement: Statement.Statement<object>) => Effect.Effect<readonly unknown[], SqlError.SqlError>) =>
-    Effect.acquireRelease(Effect.repeat(run(sql`SELECT 1 WHERE pg_try_advisory_lock(hashtextextended(current_schema(), 0))`), { until: Array.isReadonlyArrayNonEmpty, schedule: lockSchedule }), () => ignoreConnectionError(run(sql`SELECT pg_advisory_unlock(hashtextextended(current_schema(), 0))`)));
+
 const anonymousBlock = (sql: SqlClient.SqlClient, statements: readonly Statement.Statement<object>[]) => sql`DO ${sql.literal(Reconciliation.quoteLiteral(['BEGIN', ...statements.map((statement) => `${statement.compile(true)[0]};`), 'END'].join(' ')))}`;
 
 // --- [QUERIES]
 
+const decodeCatalog = Schema.decodeUnknownEffect(ObservedPg);
+const decodeEnvironment = Schema.decodeUnknownEffect(Environment);
+
 const readRole = SqlSchema.findOne({ Request: Schema.Void, Result: Schema.Struct({ role: Schema.String }), execute: () => SqlClient.SqlClient.use((sql) => sql`SELECT current_user AS role`) });
+
 const trigramNamespace = SqlSchema.findOne({
     Request: Schema.Void,
     Result: Schema.Struct({ namespace: Schema.String }),
@@ -162,7 +185,32 @@ const trigramNamespace = SqlSchema.findOne({
 
 // --- [DDL]
 
+const toColumnStorage = (type: string): ColumnStorage => ({ type, extract: '#>>', constant: (value) => Reconciliation.quoteLiteral(`${value}`), castText: (sql, text) => sql`(${text})::${sql.literal(type)}`, domain: Array.empty });
+const finiteCheck: ColumnStorage['domain'] = (sql, subject) => [sql`${subject} NOT IN ('NaN', 'Infinity', '-Infinity')`];
+
+const columnStorage = {
+    text: toColumnStorage('text'),
+    uuid: toColumnStorage('uuid'),
+    json: { ...toColumnStorage('jsonb'), extract: '#>' },
+    instant: { ...toColumnStorage('timestamptz(3)'), domain: (sql, subject) => [sql`isfinite(${subject})`] },
+    integer: { ...toColumnStorage('bigint'), constant: String },
+    decimal: { ...toColumnStorage('numeric'), domain: finiteCheck },
+    real: { ...toColumnStorage('double precision'), constant: String, domain: finiteCheck },
+    boolean: { ...toColumnStorage('boolean'), constant: (value) => `${value === 1}` },
+    blob: { ...toColumnStorage('bytea'), castText: (sql, text) => sql`decode(${text}, 'hex')` },
+} as const satisfies Record.ReadonlyRecord<Column['kind'], ColumnStorage>;
+
+const defaultOpclasses = Record.map(columnStorage, () => Option.none());
+
+const opclasses: Record.ReadonlyRecord<TableDefinition['indexes'][number]['method'], Partial<Record.ReadonlyRecord<Column['kind'], ReturnType<NonNullable<SqlDialect['Service']['ddl']['opclass']>>>>> = {
+    btree: defaultOpclasses,
+    gin: { text: Option.some({ name: trigram.classes.gin, extensions: [trigram.extension] }), json: Option.some({ name: 'jsonb_path_ops', extensions: [] }) },
+    gist: { text: Option.some({ name: trigram.classes.gist, extensions: [trigram.extension] }) },
+    brin: Struct.omit(defaultOpclasses, ['json', 'boolean']),
+};
+
 const formatConstraint: NonNullable<SqlDialect['Service']['ddl']['constraint']> = (sql, name, text) => sql`CONSTRAINT ${sql(name)} ${text}`;
+
 const ddl: SqlDialect['Service']['ddl'] = {
     identifier,
     type: ({ kind }) => columnStorage[kind].type,
@@ -214,6 +262,7 @@ const rowsOf = (sql: Statement.Constructor): SqlDialect['Service']['rows'] => ({
     valueSource: (body) => sql`jsonb_array_elements_text(${body}) e(value)`,
     rowSource: (body) => sql`jsonb_array_elements(${body}) e(value)`,
 });
+
 const writes: Omit<NonNullable<SqlDialect['Service']['writes']>, 'batched'> = {
     upsert: ({ sql, prefix, aliases, returnedKey, onConflict, insertInto }, body, updated) => {
         const previous = sql('#previous');
@@ -227,31 +276,7 @@ const writes: Omit<NonNullable<SqlDialect['Service']['writes']>, 'batched'> = {
     },
 };
 
-const makeSearch = (trigramSchema: Effect.Effect<string, SqlError.SqlError, SqlClient.SqlClient>): NonNullable<SqlDialect['Service']['search']> =>
-    Effect.fnUntraced(function* ({ sql, table, prefix, keys, projection, aliases }, { fulltext, text, pattern, marks, limit, filter: selected }) {
-        const body = textSearchDocument(sql, fulltext);
-        const { score, source, filter, highlight } = Table.Tokenizer.$match(fulltext.tokenizer, {
-            Trigram: () => ({
-                score: Effect.provideService(trigramSchema, SqlClient.SqlClient, sql).pipe(Effect.map((namespace) => sql`${sql.literal(namespace)}.word_similarity(${text}, ${body})`)),
-                source: table,
-                filter: sql`(${body}) ILIKE ${pattern} AND (${sql.or(fulltext.columns.map(({ name }) => sql`${sql(name)} ILIKE ${pattern}`))})`,
-                highlight: (part: string, open: string, close: string) => sql`regexp_replace(${sql(part)}, ${`***=${text}`}, ${`${open.replaceAll('\\', String.raw`\\`)}\\&${close.replaceAll('\\', String.raw`\\`)}`}, 'gi')`,
-            }),
-            Words: (words) => {
-                const dictionary = sql.literal(Reconciliation.quoteLiteral(textSearchConfig(words)));
-                return {
-                    score: Effect.succeed(sql`ts_rank(${body}, q)`),
-                    source: sql`${table} CROSS JOIN plainto_tsquery(${dictionary}, ${text}) q`,
-                    filter: sql`${body} @@ q`,
-                    highlight: (part: string, open: string, close: string) => sql`ts_headline(${dictionary}, ${sql(part)}, q, ${`StartSel="${open.replaceAll('"', '""')}", StopSel="${close.replaceAll('"', '""')}", HighlightAll=true`})`,
-                };
-            },
-        });
-        const highlights = Option.match(marks, { onNone: () => sql.literal('NULL'), onSome: ({ open, close }) => sql`jsonb_build_object(${sql.csv(fulltext.columns.flatMap(({ name }) => [Reconciliation.quoteLiteral(name), highlight(name, open, close)]))})` });
-        return yield* sql`SELECT ${projection()}, ${yield* score} AS ${aliases.rank}, ${highlights} AS ${aliases.highlight} FROM ${source} WHERE ${filter} AND ${selected} ORDER BY ${aliases.rank} DESC, ${keys(prefix)} LIMIT ${limit}`;
-    });
-
-// --- [DIALECT]
+// --- [SERVICE]
 
 const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { readonly config: { readonly transformQueryNames?: ((name: string) => string) | undefined } }, { batched, singleConnection }: { readonly batched: boolean; readonly singleConnection: boolean }) {
     const extension = yield* Effect.cachedWithTTL(trigramNamespace(undefined).pipe(Effect.catchTag(['SchemaError', 'NoSuchElementError'], Effect.die), Effect.map(Struct.get('namespace'))), (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero));

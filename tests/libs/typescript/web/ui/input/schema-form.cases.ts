@@ -23,9 +23,8 @@ const Refusal = Schema.Struct({ path: Schema.Array(Schema.Union([Schema.String, 
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Sent = UiAtom.share(Atom.make<readonly string[]>([]).pipe(Atom.keepAlive), { name: 'Sent' });
-
 const Answer = UiAtom.share(Atom.make<AsyncResult.AsyncResult<void, typeof Refusal.Type>>(AsyncResult.initial()).pipe(Atom.keepAlive), { name: 'Answer' });
+const Sent = UiAtom.share(Atom.make<readonly string[]>([]).pipe(Atom.keepAlive), { name: 'Sent' });
 
 class SaveOrder extends Command.Service<SaveOrder>()('@rasm/test-web-ui/input/schema-form.cases/SaveOrder', { args: { value: Schema.toType(Order), changed: Schema.Array(Schema.String) }, success: Schema.toType(Order), error: Refusal }) {
     static readonly layer = this.toLayer(
@@ -37,10 +36,10 @@ class SaveOrder extends Command.Service<SaveOrder>()('@rasm/test-web-ui/input/sc
     );
 }
 
+const drawAction = <Msg>(h: Html.H<Msg>, action: { readonly id: string; readonly label: string; readonly message: Msg } | undefined, label?: string) => (action === undefined ? undefined : Button(h, { element: h.button.key(action.id).attr('type', 'button'), onPress: action.message }).children(label ?? action.label));
+
 const drawText = <Msg>(h: Html.H<Msg>, field: InputField<string, Msg>): View.Child<Msg> =>
     InputField(h, { ...field, labelElement: 'label', hasFrame: true, filled: (field.value ?? '') !== '' }, (control) => Input(h, { element: control.control(h.input), props: { value: field.value ?? '' }, onUpdate: ({ value }) => field.onUpdate?.(value) }));
-
-const drawAction = <Msg>(h: Html.H<Msg>, action: { readonly id: string; readonly label: string; readonly message: Msg } | undefined, label?: string) => (action === undefined ? undefined : Button(h, { element: h.button.key(action.id).attr('type', 'button'), onPress: action.message }).children(label ?? action.label));
 
 const OrderForm = SchemaForm.of(Order, (h, form) => [
     drawText(h, form.fields.customer),

@@ -2,31 +2,23 @@ import { Array, Function, Order, Result, Schema } from 'effect';
 import type { Html } from 'effect/ui/html';
 import { lowerBound } from '#/lower-bound';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const emptyLine: Line = [];
-
-const noMarks: readonly (typeof Mark.Type)[] = [];
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Role = Schema.Literals(['comment', 'keyword', 'operator', 'punctuation', 'bracket', 'string', 'escape', 'regexp', 'number', 'constant', 'type', 'function', 'macro', 'variable', 'property', 'attribute', 'tag', 'heading', 'emphasis', 'strong', 'link', 'inserted', 'deleted', 'changed']);
-
 const TokenStyle = Schema.Struct({ color: Schema.optionalKey(Schema.String), background: Schema.optionalKey(Schema.String), decorations: Schema.optionalKey(Schema.String), href: Schema.optionalKey(Schema.String) });
-
 const Token = Schema.Tuple([Schema.String, Schema.optionalKey(Schema.Union([Role, TokenStyle]))]);
-
 type Line = readonly (typeof Token.Type)[];
 
 const Kind = Schema.Literals(['highlighted', 'focused', 'match', 'activeMatch', 'inserted', 'deleted', 'changed', 'error', 'warning', 'info']);
-
 const Mark = Schema.Struct({ start: Schema.Natural, end: Schema.Natural, kind: Kind });
-
 type Marks = readonly (typeof Mark.Type)[];
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const measureLength = (line: Line): number => line.reduce((length, [text]) => length + text.length, 0);
+const emptyLine: Line = [];
+const noMarks: readonly (typeof Mark.Type)[] = [];
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fromLines = (code: string, { from, to = from, kind }: { readonly from: number; readonly to?: number | undefined; readonly kind: typeof Kind.Type }): Marks => {
     const breaks = [-1, ...code.matchAll(/\n/gv).map(({ index }) => index), code.length];
@@ -47,6 +39,8 @@ const clip = (marks: Marks, start: number, end: number): Marks =>
         const [from, to] = mark.start < mark.end || start === end ? [mark.start, mark.end] : [Math.min(mark.start, end - 1), Math.min(mark.start, end - 1) + 1];
         return (from < end && to > start) || (start === end && from <= start && to >= end) ? [{ start: Math.max(from, start) - start, end: Math.min(to, end) - start, kind: mark.kind }] : [];
     });
+
+const measureLength = (line: Line): number => line.reduce((length, [text]) => length + text.length, 0);
 
 const segment = (line: Line, marks: Marks) => {
     const length = measureLength(line);

@@ -14,6 +14,7 @@ import { TestApp } from '#/test-app';
 const STAGE = { width: 100, height: 24, theme: { depth: 24 }, palette: { key: 'ctrl+p', title: 'Commands', placeholder: 'Find command', empty: 'No command' } } as const;
 
 const Project = new TuiCommands({ prefix: 'project', table: { archive: { title: 'Archive', group: 'Project' }, publish: { title: 'Publish', group: 'Project', keywords: ['ship'] }, reload: { title: 'Reload', description: 'Read every file again', shortcuts: ['ctrl+r'] }, trace: { title: 'Trace', searchable: false } } });
+const Report = new TuiCommands({ prefix: 'report', table: { export: { title: 'Export', shortcuts: ['ctrl+e'] } } });
 
 const App = OpenTui.component({ name: 'App', props: Schema.Struct({ populated: Schema.Boolean }), model: Schema.Null, message: Schema.String, events: Schema.String }).make({
     init: () => null,
@@ -21,8 +22,6 @@ const App = OpenTui.component({ name: 'App', props: Schema.Struct({ populated: S
     subscriptions: ({ props }) => [props.populated && Project.handle({ archive: { message: 'archive', enabled: false }, publish: { message: 'publish', checked: true }, reload: { message: 'reload' }, trace: { message: 'trace' } })],
     view: (h) => h.text('app'),
 });
-
-const Report = new TuiCommands({ prefix: 'report', table: { export: { title: 'Export', shortcuts: ['ctrl+e'] } } });
 
 const Sheet = OpenTui.component({ name: 'Sheet', model: Schema.Null, message: Schema.String }).make({ init: () => null, update: ($) => $.model, subscriptions: () => [Report.handle({ export: { message: 'export' } })], view: (h) => h.text('sheet') });
 

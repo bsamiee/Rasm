@@ -1,4 +1,4 @@
-/* --- [DEFAULTS] --------------------------------------------------------------------- */
+/* --- [RESET] ------------------------------------------------------------------------ */
 
 @layer reset { .part-CommandPalette-field, .part-CommandPalette-fieldLeading { font-size: max(1rem, var(--text-1)); line-height: var(--leading-1); } }
 

@@ -19,9 +19,7 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
     static readonly Moments = Schema.Struct({ area: Schema.Finite, centroid: Point, ixx: Schema.Finite, iyy: Schema.Finite, ixy: Schema.Finite, principalAxes: Schema.Struct({ eigenvalues: Schema.Tuple([Schema.Finite, Schema.Finite]), eigenvectors: Schema.Tuple([Point, Point]) }) });
 
     static readonly of = (path: Path, fillRule: typeof Path.FillRule.Type = 'nonzero'): Region => Region.make({ path: path.close(), fillRule });
-
     static readonly empty = Region.of(Path.empty);
-
     static readonly unionAll = (regions: Iterable<Region>): Region => Array.match(Array.fromIterable(regions), { onEmpty: () => Region.empty, onNonEmpty: (all) => Region.empty.combine(all, 'union') });
 
     // --- [RESOLUTION]
@@ -29,27 +27,33 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
     resolve(): Region {
         return resolveCrossings(this);
     }
+
     components(): readonly Region[] {
         return componentsOf(this);
     }
 
-    // --- [MEASUREMENTS]
+    // --- [QUERIES]
 
     bounds(): Option.Option<Box> {
         return this.resolve().path.bounds();
     }
+
     contains(point: Point): boolean {
         return contains(values(this), Point.toTuple(point));
     }
+
     covers(other: Region): boolean {
         return other.combine(this, 'difference').path.isEmpty;
     }
+
     area(): number {
         return Math.abs(this.resolve().path.signedArea());
     }
+
     turning(): readonly number[] {
         return this.path.toBeziers().map((loop) => getTurningNumber(loop));
     }
+
     moments(): Option.Option<typeof Region.Moments.Type> {
         const curves = this.resolve().path.toBeziers().flat();
         return pipe(
@@ -76,15 +80,19 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
     transform(matrix: Transform): Region {
         return Region.make({ path: this.path.transform(matrix), fillRule: this.fillRule });
     }
+
     combine(others: Region | Array.NonEmptyReadonlyArray<Region>, operation: typeof Region.Operation.Type): Region {
         return Region.of(Path.fromHandles(COMBINE[operation](values(this), Array.ensure(others).map(values)).paths));
     }
+
     split(other: Region): readonly Region[] {
         return [COMBINE.difference, COMBINE.intersection].flatMap((operation) => nestContours(Path.fromHandles(operation(values(this), [values(other)]).paths)));
     }
+
     offset(delta: number, join?: typeof Path.Join.Type): Region {
         return Region.of(Path.fromHandles(offset(values(this.resolve()), delta, join && Path.Join.options(join)).paths));
     }
+
     clip(path: Path, side: 'inside' | 'outside' = 'inside'): Path {
         return Path.fromHandles(split(path.toHandles(), values(this.resolve()))[side]);
     }
@@ -93,9 +101,7 @@ class Region extends Schema.Class<Region, { readonly brand: unique symbol }>('Re
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const values = Function.memoize((region: Region): RegionValues => ({ paths: region.path.toHandles(), fillRule: region.fillRule }));
-
 const componentsOf = Function.memoize((region: Region): readonly Region[] => nestContours(Path.fromHandles(unite([values(region)]).paths)));
-
 const resolveCrossings = Function.memoizeIdempotent((region: Region) => Region.make({ path: Path.concat(...componentsOf(region).map(Struct.get('path'))), fillRule: region.fillRule }));
 
 const nestContours = (path: Path): readonly Region[] => {

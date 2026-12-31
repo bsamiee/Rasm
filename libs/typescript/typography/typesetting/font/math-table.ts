@@ -29,12 +29,15 @@ class MathTable extends Data.Class<{ readonly font: FontInstance; readonly const
     italicCorrection(glyph: number) {
         return this.font.fromPosition(this.font.font.mathItalicsCorrection(glyph));
     }
+
     topAccent(glyph: number) {
         return this.font.fromPosition(this.font.font.mathTopAccentAttachment(glyph));
     }
+
     kern(glyph: number, corner: keyof typeof MathKern, height: number) {
         return this.font.fromPosition(this.font.font.mathKerning(glyph, MathKern[corner], Number.clamp(Math.floor(this.font.toPosition(height)), { minimum: -(2 ** 31), maximum: 2 ** 31 - 1 })));
     }
+
     stretch(glyph: number, axis: 'horizontal' | 'vertical', size: number) {
         const { font } = this;
         const direction = { horizontal: Direction.LTR, vertical: Direction.BTT }[axis];

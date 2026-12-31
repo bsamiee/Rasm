@@ -41,8 +41,6 @@ class GradientStops extends Schema.Class<GradientStops, { readonly brand: unique
         return `linear-gradient(${Predicate.isString(direction) ? direction : `${direction}deg`} ${method}, ${[...colorStops, ...(colorStops.length === 1 ? colorStops : [])].join(', ')})`;
     }
 
-    // --- [EDITS]
-
     withStops(stops: readonly (typeof Stop)['Type'][]): GradientStops {
         return Array.match(stops, { onEmpty: () => this, onNonEmpty: (replacement) => GradientStops.make({ ...this, stops: replacement }) });
     }

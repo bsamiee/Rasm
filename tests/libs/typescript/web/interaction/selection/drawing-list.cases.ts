@@ -8,15 +8,16 @@ import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const chosen = { all: ListSelection.Event.SelectedAll(), none: ListSelection.Event.Replaced({ ids: [] }) };
+const keys = defineAppHotkeys({ all: { hotkey: 'Mod+A' }, none: { hotkey: 'Escape' } });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Selected: { event: ListSelection.Event }, Roved: { event: RovingFocus.Event } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const keys = defineAppHotkeys({ all: { hotkey: 'Mod+A' }, none: { hotkey: 'Escape' } });
-
-const chosen = { all: ListSelection.Event.SelectedAll(), none: ListSelection.Event.Replaced({ ids: [] }) };
 
 const DrawingList = Html.component({ name: 'DrawingList', props: Schema.Struct({ drawings: Schema.Array(Schema.String), height: Schema.Finite, plane: Schema.optional(Schema.String) }), model: ListSelection, message: Message }).make({
     init: () => ListSelection.empty,
@@ -57,9 +58,9 @@ const DrawingList = Html.component({ name: 'DrawingList', props: Schema.Struct({
         ),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const short = { drawings: ['Plan', 'Section', 'Elevation', 'Detail', 'Schedule'], height: 240 } as const;
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const DrawingListCases = Case.make(DrawingList, { short: { props: short }, turned: { props: { ...short, plane: 'rotate(20deg) scale(0.7)' } }, scrolling: { props: { drawings: Array.makeBy(20, (at) => `A-${at + 101}`), height: 160 } } } as const);
 

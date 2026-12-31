@@ -12,13 +12,11 @@ import { Part } from '#/part';
 
 const shortcuts = { digits: Array.makeBy(9, (index) => `${index + 1}`), letters: [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'] } as const;
 
-const Radios = Part(RadioGroup);
-
-const Boxes = Part(CheckboxGroup);
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Box = Part(Checkbox);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const Boxes = Part(CheckboxGroup);
+const Radios = Part(RadioGroup);
 
 const ChoiceKeys = Mount.makeStream('ChoiceKeys', { args: {} }, (node: HTMLElement) =>
     Stream.fromEventListener<KeyboardEvent>(node, 'keydown').pipe(

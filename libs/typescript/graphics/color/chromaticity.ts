@@ -18,9 +18,7 @@ class Chromaticity extends Schema.Class<Chromaticity, { readonly brand: unique s
     };
 
     static readonly fromIlluminant = (illuminant: typeof Chromaticity.Illuminant.Type, observer: keyof typeof whitepoint = 2): Chromaticity => Chromaticity.#fromXyz100(Struct.get(whitepoint[observer], illuminant));
-
     static readonly fromTemperature = (cct: number, duv = 0): Option.Option<Chromaticity> => Chromaticity.#fromFinite(colorSpace['cct-duv'].xyz(cct, duv));
-
     static readonly fromWavelength = (nanometers: number): Option.Option<Chromaticity> => Chromaticity.#fromFinite(colorSpace.wavelength.xyz(nanometers));
 
     static readonly #fromXyz100 = ([x = 0, y = 0, z = 0]: readonly number[]): Chromaticity => Chromaticity.make({ x: x / (x + y + z), y: y / (x + y + z), luminance: y / 100 });

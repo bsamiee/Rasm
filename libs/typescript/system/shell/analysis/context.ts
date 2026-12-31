@@ -14,38 +14,11 @@ import type { Usage } from '#/programs/usage';
 import type { Dialect } from '#/syntax/dialect';
 import type { Script } from '#/syntax/script';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const input = { descriptors: ['0'], modes: ['read'] } as const;
-const standardOutput = { descriptors: ['1'], modes: ['write'] } as const;
-const appendedOutput = { ...standardOutput, modes: ['write', 'append'] } as const;
-const stdoutAndStderr = ['1', '2'] as const;
-const closed = Equal.byReferenceUnsafe<Descriptor>({ stdin: { _tag: 'Closed' }, outputs: [] });
-const inherited: Descriptor = { stdin: { _tag: 'Inherited' }, outputs: [] };
-const duplication = /^(?<descriptor>\d+)(?<move>-)?$/v;
-const operators: Record<RedirOperator, Pick<Redirection, 'descriptors' | 'modes'> & { readonly feeds?: (text: string) => string }> = {
-    [RedirOperator.RdrIn]: input,
-    [RedirOperator.RdrInOut]: { ...input, modes: ['read', 'write'] },
-    [RedirOperator.DplIn]: { ...input, modes: ['duplicate'] },
-    [RedirOperator.Hdoc]: { ...input, modes: ['here-document'], feeds: Function.identity },
-    [RedirOperator.DashHdoc]: { ...input, modes: ['here-document'], feeds: String.replaceAll(/^\t+/gmv, '') },
-    [RedirOperator.WordHdoc]: { ...input, modes: ['here-document'], feeds: (text) => `${text}\n` },
-    [RedirOperator.DplOut]: { ...standardOutput, modes: ['duplicate'] },
-    [RedirOperator.RdrOut]: standardOutput,
-    [RedirOperator.ClbOut]: standardOutput,
-    [RedirOperator.AppOut]: appendedOutput,
-    [RedirOperator.AppClob]: appendedOutput,
-    [RedirOperator.RdrAll]: { ...standardOutput, descriptors: stdoutAndStderr },
-    [RedirOperator.RdrAllClob]: { ...standardOutput, descriptors: stdoutAndStderr },
-    [RedirOperator.AppAll]: { ...appendedOutput, descriptors: stdoutAndStderr },
-    [RedirOperator.AppAllClob]: { ...appendedOutput, descriptors: stdoutAndStderr },
-};
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Redirection = Invocation['redirections'][number];
 type Descriptor = { readonly stdin: Invocation['stdin']; readonly outputs: readonly (Invocation['pipes'][number] | { readonly file: string; readonly append: boolean; readonly cursor: symbol | undefined })[]; readonly cursor?: symbol; readonly aliases?: readonly symbol[] };
 type Programs = NonNullable<Parameters<typeof Expansion.of>[1]['programs']>;
+type Redirection = Invocation['redirections'][number];
 
 class AnalysisContext extends Data.Class<{
     readonly services: {
@@ -106,11 +79,24 @@ class AnalysisContext extends Data.Class<{
         });
     });
 
-    // --- [EXECUTION]
+    static expandAll<A, S>(items: readonly A[], initial: S, expand: (state: S, item: A) => Effect.Effect<S & { readonly isFailed: boolean }, ShellError>) {
+        const start = { ...initial, isFailed: false };
+        const advance = (state: typeof start, index: number): Effect.Effect<typeof start, ShellError> => {
+            const item = items[index];
+            return state.isFailed || item === undefined ? Effect.succeed(state) : Effect.flatMap(expand(state, item), (next) => advance(next, index + 1));
+        };
+        return advance(start, 0);
+    }
 
     get state(): ReturnType<typeof AnalysisContext.initial> {
         return Struct.pick(this, ['scope', 'files', 'positions', 'descriptors']);
     }
+
+    get loopLimitReached(): Effect.Effect<boolean> {
+        return Effect.map(Ref.get(this.loopedCommands), (count) => count >= this.scope.limits.maxLoopedCommands);
+    }
+
+    // --- [EXECUTION]
 
     with(change: Partial<ConstructorParameters<typeof AnalysisContext>[0]>): AnalysisContext {
         return Struct.keys(change).every((key) => this[key] === change[key]) ? this : new AnalysisContext({ ...this, ...change });
@@ -171,6 +157,14 @@ class AnalysisContext extends Data.Class<{
         return this.with({ loops: this.loops + 1, isErrexitIgnored: this.isErrexitIgnored || condition }).withPlacement({ loop: Option.some({ script: this.script, clause: Equal.byReferenceUnsafe(clause), condition }) });
     }
 
+    alternatives(names: readonly string[]): Effect.Effect<readonly AnalysisContext[]> {
+        const scopes = this.scope.split(names);
+        return Effect.as(
+            Option.isNone(this.placement.loop) ? Effect.void : Ref.update(this.loopedCommands, Number.sum(scopes.length)),
+            scopes.map((scope) => this.with({ scope, lastSubstitution: ControlFlow.success })),
+        );
+    }
+
     detach(): AnalysisContext {
         return this.with({ saved: this.positions, loops: this.scope.dialect.isBash ? 0 : this.loops });
     }
@@ -215,51 +209,7 @@ class AnalysisContext extends Data.Class<{
         });
     }
 
-    // --- [LOOPS]
-
-    get loopLimitReached(): Effect.Effect<boolean> {
-        return Effect.map(Ref.get(this.loopedCommands), (count) => count >= this.scope.limits.maxLoopedCommands);
-    }
-
-    alternatives(names: readonly string[]): Effect.Effect<readonly AnalysisContext[]> {
-        const scopes = this.scope.split(names);
-        return Effect.as(
-            Option.isNone(this.placement.loop) ? Effect.void : Ref.update(this.loopedCommands, Number.sum(scopes.length)),
-            scopes.map((scope) => this.with({ scope, lastSubstitution: ControlFlow.success })),
-        );
-    }
-
     // --- [WORDS]
-
-    resume(step: (context: AnalysisContext) => Effect.Effect<ControlFlow, ShellError>): Effect.Effect<ControlFlow, ShellError> {
-        return UndefinedOr.match(this.pending, { onUndefined: () => step(this), onDefined: ({ flow, stopped }) => (stopped ? Effect.succeed(flow) : Effect.map(step(this.with({ pending: undefined })), (next) => ControlFlow.join([flow, next]))) });
-    }
-
-    #resolve(read: (programs: Programs) => Expansion) {
-        const evaluate = Effect.fnUntraced(function* (context: AnalysisContext, known: readonly ReturnType<Programs>[]): Effect.fn.Return<{ readonly context: AnalysisContext; readonly expansion: Expansion }, ShellError> {
-            const request = MutableRef.make<Parameters<Programs> | undefined>(undefined);
-            const answers = known.values();
-            const ask: Programs = (...args) => {
-                MutableRef.compareAndSet(request, undefined, args);
-                return { scope: args[1].fail(Origin.Substitution({ programs: [] }), true), labels: [] };
-            };
-            const expansion = read((...args) => answers.next().value ?? ask(...args));
-            const pending = context.pending?.stopped === true ? undefined : MutableRef.get(request);
-            const resume = Effect.fnUntraced(function* ([body, scope, conditional = false]: Parameters<Programs>) {
-                const { returned, interrupted, ...answer } = yield* context.substitute(context.with({ scope, pending: undefined }), body);
-                const after = Option.getOrElse(returned, () => context);
-                const lastSubstitution = conditional && !Equal.equals(after.lastSubstitution, context.lastSubstitution) ? Parameter.unknown() : after.lastSubstitution;
-                const next = conditional ? context.join(after).with({ lastSubstitution }) : after;
-                const stopped = !conditional && Option.isNone(returned);
-                const flow = ControlFlow.join([context.pending?.flow ?? ControlFlow.none, interrupted]);
-                const current = stopped || !HashMap.isEmpty(flow.ends) ? next.with({ pending: { flow, stopped } }) : next;
-                const result = Option.isSome(returned) ? after.scope : scope.fail(Origin.Substitution({ programs: answer.labels }), true);
-                return yield* evaluate(current, [...known, { ...answer, scope: result }]);
-            });
-            return pending === undefined ? { context: context.with({ scope: expansion.scope }), expansion } : yield* resume(pending);
-        });
-        return evaluate(this, []);
-    }
 
     calculate(node: Parameters<Script['calculate']>[0]) {
         return this.#resolve((programs) => this.script.calculate(node, { scope: this.scope, programs }));
@@ -267,15 +217,6 @@ class AnalysisContext extends Data.Class<{
 
     expand(word: Word) {
         return this.#resolve((programs) => this.script.expand(word, { scope: this.scope, programs }));
-    }
-
-    static expandAll<A, S>(items: readonly A[], initial: S, expand: (state: S, item: A) => Effect.Effect<S & { readonly isFailed: boolean }, ShellError>) {
-        const start = { ...initial, isFailed: false };
-        const advance = (state: typeof start, index: number): Effect.Effect<typeof start, ShellError> => {
-            const item = items[index];
-            return state.isFailed || item === undefined ? Effect.succeed(state) : Effect.flatMap(expand(state, item), (next) => advance(next, index + 1));
-        };
-        return advance(start, 0);
     }
 
     words(this: AnalysisContext, words: readonly Word[]) {
@@ -318,6 +259,36 @@ class AnalysisContext extends Data.Class<{
             const apply = array === null ? assign : compound;
             return { context, name: name?.value ?? '', naked, isFailed, word: array === null ? word : CommandWord.inexact(Field.unknown(...items.flatMap(([, value]) => Array.fromIterable(value.origins)))), apply: naked ? Function.identity<Parameter> : apply };
         });
+    }
+
+    resume(step: (context: AnalysisContext) => Effect.Effect<ControlFlow, ShellError>): Effect.Effect<ControlFlow, ShellError> {
+        return UndefinedOr.match(this.pending, { onUndefined: () => step(this), onDefined: ({ flow, stopped }) => (stopped ? Effect.succeed(flow) : Effect.map(step(this.with({ pending: undefined })), (next) => ControlFlow.join([flow, next]))) });
+    }
+
+    #resolve(read: (programs: Programs) => Expansion) {
+        const evaluate = Effect.fnUntraced(function* (context: AnalysisContext, known: readonly ReturnType<Programs>[]): Effect.fn.Return<{ readonly context: AnalysisContext; readonly expansion: Expansion }, ShellError> {
+            const request = MutableRef.make<Parameters<Programs> | undefined>(undefined);
+            const answers = known.values();
+            const ask: Programs = (...args) => {
+                MutableRef.compareAndSet(request, undefined, args);
+                return { scope: args[1].fail(Origin.Substitution({ programs: [] }), true), labels: [] };
+            };
+            const expansion = read((...args) => answers.next().value ?? ask(...args));
+            const pending = context.pending?.stopped === true ? undefined : MutableRef.get(request);
+            const resume = Effect.fnUntraced(function* ([body, scope, conditional = false]: Parameters<Programs>) {
+                const { returned, interrupted, ...answer } = yield* context.substitute(context.with({ scope, pending: undefined }), body);
+                const after = Option.getOrElse(returned, () => context);
+                const lastSubstitution = conditional && !Equal.equals(after.lastSubstitution, context.lastSubstitution) ? Parameter.unknown() : after.lastSubstitution;
+                const next = conditional ? context.join(after).with({ lastSubstitution }) : after;
+                const stopped = !conditional && Option.isNone(returned);
+                const flow = ControlFlow.join([context.pending?.flow ?? ControlFlow.none, interrupted]);
+                const current = stopped || !HashMap.isEmpty(flow.ends) ? next.with({ pending: { flow, stopped } }) : next;
+                const result = Option.isSome(returned) ? after.scope : scope.fail(Origin.Substitution({ programs: answer.labels }), true);
+                return yield* evaluate(current, [...known, { ...answer, scope: result }]);
+            });
+            return pending === undefined ? { context: context.with({ scope: expansion.scope }), expansion } : yield* resume(pending);
+        });
+        return evaluate(this, []);
     }
 
     // --- [REDIRECTIONS]
@@ -417,14 +388,6 @@ class AnalysisContext extends Data.Class<{
         return stdin._tag === 'Text' ? { ...stdin, text: this.#remaining(stdin.text, cursor) } : stdin;
     }
 
-    #remaining(text: Option.Option<string>, cursor: symbol | undefined) {
-        return cursor === undefined ? text : Option.zipWith(text, this.#position(cursor), (value, index) => value.slice(index));
-    }
-
-    #position(cursor: symbol) {
-        return Option.flatten(HashMap.get(this.positions, cursor));
-    }
-
     read(fd: string | Descriptor = '0'): Effect.Effect<Option.Option<string>> {
         const { stdin, cursor } = Predicate.isString(fd) ? this.#descriptor(fd) : fd;
         const contents = stdin._tag === 'File' ? this.fetch(stdin.path) : Effect.succeed(stdin._tag === 'Text' ? stdin.text : Option.none<string>());
@@ -440,22 +403,18 @@ class AnalysisContext extends Data.Class<{
         return characters === 0 ? this : this.with({ positions });
     }
 
-    // --- [FILES]
-
-    #load(file: string, missing: Option.Option<string> = Option.none()): Effect.Effect<Option.Option<string>> {
-        return Option.match(HashMap.get(this.files, file), { onNone: () => Effect.orElseSucceed(this.services.read(file), () => missing), onSome: Effect.succeed });
+    #remaining(text: Option.Option<string>, cursor: symbol | undefined) {
+        return cursor === undefined ? text : Option.zipWith(text, this.#position(cursor), (value, index) => value.slice(index));
     }
+
+    #position(cursor: symbol) {
+        return Option.flatten(HashMap.get(this.positions, cursor));
+    }
+
+    // --- [FILES]
 
     fetch(path: Field): Effect.Effect<Option.Option<string>> {
         return Option.match(Option.isNone(this.remote) ? path.text : Option.none(), { onNone: () => Effect.succeedNone, onSome: (file) => this.#load(file) });
-    }
-
-    #write(text: Option.Option<string>, { file, cursor, append }: Extract<Descriptor['outputs'][number], { readonly file: string }>): AnalysisContext {
-        const prior = Option.flatten(HashMap.get(this.files, file));
-        const start = Option.flatMap(Option.fromUndefinedOr(cursor), (id) => (append ? Option.map(prior, String.length) : this.#position(id)));
-        const end = Option.zipWith(start, text, (offset, output) => offset + output.length);
-        const next = Option.map(Option.all([prior, start, text]), ([contents, offset, output]) => contents.slice(0, offset).padEnd(offset, '\0') + output + contents.slice(offset + output.length));
-        return this.with({ files: HashMap.set(this.files, file, next), positions: cursor === undefined ? this.positions : HashMap.set(this.positions, cursor, end) });
     }
 
     record({ arguments: args, inner, opaque }: Invocation, printed = Option.none<string>()): Effect.Effect<(context: AnalysisContext) => AnalysisContext> {
@@ -482,12 +441,53 @@ class AnalysisContext extends Data.Class<{
                   };
               });
     }
+
+    #load(file: string, missing: Option.Option<string> = Option.none()): Effect.Effect<Option.Option<string>> {
+        return Option.match(HashMap.get(this.files, file), { onNone: () => Effect.orElseSucceed(this.services.read(file), () => missing), onSome: Effect.succeed });
+    }
+
+    #write(text: Option.Option<string>, { file, cursor, append }: Extract<Descriptor['outputs'][number], { readonly file: string }>): AnalysisContext {
+        const prior = Option.flatten(HashMap.get(this.files, file));
+        const start = Option.flatMap(Option.fromUndefinedOr(cursor), (id) => (append ? Option.map(prior, String.length) : this.#position(id)));
+        const end = Option.zipWith(start, text, (offset, output) => offset + output.length);
+        const next = Option.map(Option.all([prior, start, text]), ([contents, offset, output]) => contents.slice(0, offset).padEnd(offset, '\0') + output + contents.slice(offset + output.length));
+        return this.with({ files: HashMap.set(this.files, file, next), positions: cursor === undefined ? this.positions : HashMap.set(this.positions, cursor, end) });
+    }
 }
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const closed = Equal.byReferenceUnsafe<Descriptor>({ stdin: { _tag: 'Closed' }, outputs: [] });
+const inherited: Descriptor = { stdin: { _tag: 'Inherited' }, outputs: [] };
+const duplication = /^(?<descriptor>\d+)(?<move>-)?$/v;
+const stdoutAndStderr = ['1', '2'] as const;
+const input = { descriptors: ['0'], modes: ['read'] } as const;
+const standardOutput = { descriptors: ['1'], modes: ['write'] } as const;
+const appendedOutput = { ...standardOutput, modes: ['write', 'append'] } as const;
+
+const operators: Record<RedirOperator, Pick<Redirection, 'descriptors' | 'modes'> & { readonly feeds?: (text: string) => string }> = {
+    [RedirOperator.RdrIn]: input,
+    [RedirOperator.RdrInOut]: { ...input, modes: ['read', 'write'] },
+    [RedirOperator.DplIn]: { ...input, modes: ['duplicate'] },
+    [RedirOperator.Hdoc]: { ...input, modes: ['here-document'], feeds: Function.identity },
+    [RedirOperator.DashHdoc]: { ...input, modes: ['here-document'], feeds: String.replaceAll(/^\t+/gmv, '') },
+    [RedirOperator.WordHdoc]: { ...input, modes: ['here-document'], feeds: (text) => `${text}\n` },
+    [RedirOperator.DplOut]: { ...standardOutput, modes: ['duplicate'] },
+    [RedirOperator.RdrOut]: standardOutput,
+    [RedirOperator.ClbOut]: standardOutput,
+    [RedirOperator.AppOut]: appendedOutput,
+    [RedirOperator.AppClob]: appendedOutput,
+    [RedirOperator.RdrAll]: { ...standardOutput, descriptors: stdoutAndStderr },
+    [RedirOperator.RdrAllClob]: { ...standardOutput, descriptors: stdoutAndStderr },
+    [RedirOperator.AppAll]: { ...appendedOutput, descriptors: stdoutAndStderr },
+    [RedirOperator.AppAllClob]: { ...appendedOutput, descriptors: stdoutAndStderr },
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const descriptorNumber = String.replace(/^0+(?=\d)/v, '');
 const handles = ({ cursor, aliases = [], outputs }: Descriptor) => [...aliases, ...Array.fromNullishOr(cursor), ...outputs.flatMap((item) => ('file' in item ? Array.fromNullishOr(item.cursor) : []))];
+
 const merge = <K, V>(left: HashMap.HashMap<K, V>, right: HashMap.HashMap<K, V>, differ: (a: V | undefined, b: V | undefined) => V) =>
     left === right
         ? left

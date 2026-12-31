@@ -1,3 +1,5 @@
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
+
 @layer components {
     :is(.part-CodeBlock, .part-CodeDiff, .part-CodeEditor) {
         --code-foreground: var(--syntax-foreground, var(--color-neutral-text));
@@ -9,6 +11,8 @@
     }
 
     :is(.part-CodeBlock-code, .part-CodeDiff) { padding-block: var(--space-xs); margin: 0; overflow-inline: auto; overscroll-behavior-inline: contain; font: var(--text--1) / var(--leading--1) var(--font-code); tab-size: 4; white-space: pre; }
+
+    /* --- [BLOCK] */
 
     .part-CodeBlock { position: relative; display: grid; grid-template: 'name copy' auto 'code code' minmax(0, 1fr) / minmax(0, 1fr) auto; margin: 0; }
 
@@ -113,6 +117,8 @@
 
     .part-CodeBlock-line a { text-decoration-line: underline; }
 
+    /* --- [DECORATIONS] */
+
     [data-decoration~='bold'] { font-weight: 700; }
 
     [data-decoration~='dim'] { opacity: 0.75; }
@@ -126,6 +132,8 @@
     [data-decoration~='underline'][data-decoration~='strikethrough'] { text-decoration-line: underline line-through; }
 
     [data-decoration~='hidden'] { visibility: hidden; }
+
+    /* --- [DIFF] */
 
     .part-CodeDiff {
         display: grid;
@@ -187,6 +195,8 @@
 
     .part-CodeDiff-content { min-inline-size: 0; padding-inline: var(--space-xs); font: inherit; }
 
+    /* --- [SYNTAX] */
+
     [data-syntax] { color: var(--syntax-color); }
 
     :is([data-syntax='heading'], [data-syntax='strong']) { font-weight: 700; }
@@ -239,6 +249,8 @@
 
     [data-syntax='changed'] { --syntax-color: var(--syntax-changed, var(--color-warning-text)); }
 
+    /* --- [MARKS] */
+
     [data-mark~='highlighted'] { background: var(--color-accent-tint); }
 
     [data-mark~='inserted'] { background: var(--color-success-tint-pressed); }
@@ -258,6 +270,8 @@
     [data-mark~='info'] { text-decoration: underline dotted var(--color-accent-fill); }
 
     .part-CodeBlock-code:has([data-mark~='focused']):not(:hover, :focus-within) .part-CodeBlock-line:not([data-mark~='focused']) { opacity: 0.6; }
+
+    /* --- [EDITOR] */
 
     .part-CodeEditor { min-inline-size: 0; font: var(--text--1) / var(--leading--1) var(--font-code); border: var(--border-width) solid var(--color-neutral-border); }
 
@@ -283,6 +297,8 @@
     }
 
     @media (pointer: coarse) { .part-CodeEditor { font-size: max(1rem, var(--text--1)); } }
+
+    /* --- [CONTRAST] */
 
     @media (forced-colors: active) {
         .part-CodeDiff-row { border-inline-start-color: Canvas; }

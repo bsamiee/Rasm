@@ -21,10 +21,9 @@ const methods = { GetObject: 'GET', PutObject: 'PUT', CreateMultipartUpload: 'PO
 class PresignedUrl extends Schema.Opaque<PresignedUrl>()(Schema.Struct({ method: Schema.Literals([methods.GetObject, ...new Set(Object.values(methods).filter((method) => method !== methods.GetObject))]), url: Schema.String, headers: Schema.Record(Schema.String, Schema.String) })) {
     static readonly Upload = Schema.TaggedUnion({ PutObject: objectRequests.PutObject, ...multipart });
     static readonly Request = Request;
+
     static readonly multipartLimits = multipartLimits;
-
     static readonly methods = methods;
-
     static readonly cors = { methods: this.fields.method.literals, headers: [...Struct.keys(Struct.omit(ObjectInfo.Attributes.fields, ['metadata'])).map((name) => String.kebabCase(name)), 'if-none-match'], exposeHeaders: ['etag'] };
 
     static readonly signObjects = (maxExpiry: Duration.Duration, operations: (key: string, options: Parameters<Sign>[1]) => { readonly [K in keyof typeof objectRequests]: () => ReturnType<Sign> }): NonNullable<Provider['sign']> => ({

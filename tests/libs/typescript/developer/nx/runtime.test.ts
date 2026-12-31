@@ -9,9 +9,16 @@ import { Array, Effect, Fiber, Formatter, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { assert, describe, expect, it, vi } from 'vitest';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TASKS = 12;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeAnswer = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ idle: Schema.Array(Schema.Int), running: Schema.Array(Schema.Int), after: Schema.Array(Schema.Int), reasons: Schema.Array(Schema.String) })));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const run = (program: string) =>
     spawnSync(
         execPath,
@@ -25,7 +32,6 @@ ${program}`,
         ],
         { cwd: import.meta.dirname, encoding: 'utf-8' },
     );
-const decodeAnswer = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ idle: Schema.Array(Schema.Int), running: Schema.Array(Schema.Int), after: Schema.Array(Schema.Int), reasons: Schema.Array(Schema.String) })));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -105,7 +111,6 @@ process.stdout.write(watched.ids.join(' '));
 `);
 
         const [single, sequential, first, second] = stdout.split(' ');
-
         assert.includeMembers(stderr.split('\n'), [`#${single} single: waits for Effect.never`, `#${sequential} sequential: waits outside the program`, `#${first} first: waits for Deferred`, `#${second} second: waits for TxRef`]);
 
         expect(stderr).not.toContain('unwatched');

@@ -8,8 +8,9 @@ type Shared<Fields extends Schema.Struct.Fields, Before extends readonly unknown
 
 class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique symbol }>('ReasonError')({ reason: Schema.Struct({ _tag: Schema.String }), subject: Schema.String, cause: Schema.optionalKey(Schema.Defect()), message: Schema.String }) {
     declare protected readonly ['constructor']: typeof ReasonError;
-    static readonly severity: Partial<Record.ReadonlyRecord<string, LogLevel.Severity>> = {};
+
     static readonly describe: (value: unknown) => string | undefined = Function.constUndefined;
+    static readonly severity: Partial<Record.ReadonlyRecord<string, LogLevel.Severity>> = {};
 
     static tagged<Self>() {
         return <const Tag extends string, const Cases extends Record.ReadonlyRecord<string, Schema.Struct.Fields>, const Fields extends Schema.Struct.Fields = Record.ReadonlyRecord<never, never>>(
@@ -68,6 +69,8 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const plainFields = (fields: object, describe: typeof ReasonError.describe) => Record.getSomes(Record.map<string, unknown, ReturnType<typeof plain>>({ ...fields }, (value) => plain(value, describe)));
+
 const plain: (value: unknown, describe: typeof ReasonError.describe) => Option.Option<Attribute | readonly Attribute[]> = Match.fn((value: unknown, describe: typeof ReasonError.describe) => describe(value) ?? value).pipe(
     Match.when(Predicate.isNullish, Option.none<Attribute>),
     Match.when(Option.isOption, (option, _, describe) => Option.flatMap(option, (present) => plain(present, describe))),
@@ -81,7 +84,6 @@ const plain: (value: unknown, describe: typeof ReasonError.describe) => Option.O
     Match.whenOr(Predicate.isString, Predicate.isNumber, Predicate.isBoolean, (scalar) => Option.some(scalar)),
     Match.orElse((other) => Option.some(Formatter.format(other))),
 );
-const plainFields = (fields: object, describe: typeof ReasonError.describe) => Record.getSomes(Record.map<string, unknown, ReturnType<typeof plain>>({ ...fields }, (value) => plain(value, describe)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

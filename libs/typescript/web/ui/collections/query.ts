@@ -5,17 +5,11 @@ import { Array, Equal, Function, HashSet, Option, Record, Schema, Struct } from 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Values = Schema.NonEmptyArray(Schema.Json);
-
 const Bounds = Schema.Struct({ not: Schema.optionalKey(Values), ...Struct.Record(['gt', 'gte', 'lt', 'lte'], Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]))) }).check(Schema.isMinProperties(1));
-
 const Condition = Schema.Struct({ field: Schema.String, rule: Schema.Union([Values, Bounds]), paused: Schema.optionalKey(Schema.Boolean) });
-
 const Sort = Schema.Struct({ field: Schema.String, descending: Schema.Boolean });
-
 const Group = Schema.Struct({ field: Schema.String, by: Schema.optionalKey(Schema.Union([Schema.Literals(['day', 'week', 'month', 'quarter', 'year']), Schema.Finite.check(Schema.isGreaterThan(0))])) });
-
 const Column = Schema.Struct({ id: Schema.String, isVisible: Schema.Boolean, width: Schema.NullOr(Schema.Finite.check(Schema.isGreaterThan(0))), pin: Schema.NullOr(Schema.Literals(['start', 'end'])) });
-
 const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -45,15 +39,16 @@ class CollectionQuery extends Schema.Class<CollectionQuery, { readonly Collectio
     columns: Schema.Array(Column),
     page: Schema.NullOr(Schema.Struct({ number: PositiveInt, size: PositiveInt })),
 }) {
+    static readonly empty = new CollectionQuery({ text: '', match: 'all', conditions: [], sort: [], group: null, collapsed: { all: false, except: HashSet.empty() }, columns: [], page: null });
+
+    static readonly isValues = isValues;
+    static readonly readRule = Schema.decodeUnknownOption(Condition.fields.rule);
+
     static readonly records = Function.memoize((rows: Parameters<typeof RecordFields>[0]) => {
         const record = RecordQuery(rows);
         const codec = Schema.toCodecJson(record);
         return { matches: record.matches, order: record.order, read: Schema.decodeUnknownOption(codec), decode: Schema.decodeUnknownSync(codec) };
     });
-    static readonly isValues = isValues;
-    static readonly readRule = Schema.decodeUnknownOption(Condition.fields.rule);
-
-    static readonly empty = new CollectionQuery({ text: '', match: 'all', conditions: [], sort: [], group: null, collapsed: { all: false, except: HashSet.empty() }, columns: [], page: null });
 
     get request(): RecordQuery<Record.ReadonlyRecord<string, Schema.Json>> {
         const active = this.conditions.filter(({ paused }) => paused !== true);

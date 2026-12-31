@@ -9,9 +9,11 @@ import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declaratio
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { Array, Context, Effect, FileSystem, Layer, Option, Order, Schema, Struct } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Json = Schema.fromJsonString(ObjectModel);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 class Press extends Context.Service<Press>()('@rasm/test-object-model/typescript-declarations.test/Press', {
     make: Effect.gen(function* () {
@@ -27,6 +29,8 @@ class Press extends Context.Service<Press>()('@rasm/test-object-model/typescript
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
+    // --- [CATALOG]
+
     it.effect(
         'indexes classes, interfaces, object types, and enumerations, and leaves out variables',
         Effect.fnUntraced(function* () {
@@ -112,6 +116,8 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
         }),
     );
 
+    // --- [MODEL]
+
     it.effect.each([
         { field: 'name', expected: { setter: Option.none(), array: Option.none(), collection: Option.none() } },
         { field: 'selection', expected: { setter: Option.some(['Asset', 'Page']), array: Option.none(), collection: Option.none() } },
@@ -171,6 +177,8 @@ layer(Layer.effect(Press, Press.make))('TypeScriptDeclarations', (it) => {
             assert.deepStrictEqual(model.enumerations, { Justification: ['LEFT', 'RIGHT'], Mode: ['SCREEN', 'PRINT'], SaveOptions: ['YES', 'NO'] });
         }),
     );
+
+    // --- [DIAGNOSTICS]
 
     it.effect.each([
         { code: 'const held = press.app.activeDocument;\nheld.margin;', expected: { code: 2339, line: Option.some(2), typeName: Option.some('Document') } },

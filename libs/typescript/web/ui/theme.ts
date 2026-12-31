@@ -8,41 +8,17 @@ import { MotionScheme } from '@rasm/web-motion/scheme';
 import { Array, Effect, Function, Number, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { calculateSpaceScale } from 'utopia-core';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
-
-const Length = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-
-const Ratio = Schema.Finite.check(Schema.isGreaterThan(1));
-
-const Name = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z][\w\-]*$/v, { expected: 'a name CSS takes in an attribute' }));
-
-const Token = Schema.Union([ColorScheme.ToneRole, ColorScheme.Token]);
-
-const FontStack = Schema.Struct({ families: Schema.NonEmptyArray(Schema.String), fallback: Schema.optionalKey(Schema.toType(FontFallback)) });
-
-const Size = Schema.Struct({ text: Schema.Int, height: Positive, ...Struct.Record(['block', 'inline', 'gap'], Length) });
-
-const Density = Schema.Struct({ control: Schema.Finite, space: Positive });
-
-const Shadow = Schema.Struct({ x: Schema.optionalKey(Schema.Finite), y: Schema.Finite, blur: Length, spread: Schema.optionalKey(Schema.Finite), color: ColorScheme.Token });
+// --- [VALUES] --------------------------------------------------------------------------
 
 const channels = { text: 'text', background: 'background', hover: 'background-hover', pressed: 'background-pressed', border: 'border' } as const;
+const spacing = { paddingBlock: 'padding-block', paddingInline: 'padding-inline', gap: 'spacing' } as const;
+const edges = { 'block-start': 'var(--border-width) 0 0', 'block-end': '0 0 var(--border-width)', 'inline-start': '0 0 0 var(--border-width)', 'inline-end': '0 var(--border-width) 0 0' } as const;
+const resetChannels = Record.fromEntries([...Record.values(channels), 'border-width', 'gap', 'shadow', 'backdrop', 'underline'].map((channel) => [`--part-${channel}`, 'initial'] as const));
 
-const Paint = Schema.Struct({
-    ...Struct.Record(Struct.keys(channels), Schema.optionalKey(Token)),
-    edge: Schema.optionalKey(Schema.Literals(['block-start', 'block-end', 'inline-start', 'inline-end'])),
-    elevation: Schema.optionalKey(Name),
-    underline: Schema.optionalKey(Schema.Boolean),
-    material: Schema.optionalKey(Schema.Boolean),
-});
+const layers = ['reset', 'tokens', 'base', 'vendor', 'effects', 'components', 'states', 'motion', 'app'] as const;
+const steps = ['xs', 's', 'm', 'l', 'xl'] as const;
 
-const TextRole = Schema.Struct({ step: Schema.Int, font: Schema.Literals(['body', 'heading', 'code']), weight: Schema.optionalKey(Positive), color: Schema.optionalKey(Token), case: Schema.optionalKey(Schema.Literals(['uppercase', 'lowercase', 'capitalize'])), tracking: Schema.optionalKey(Schema.Finite) });
-
-const Part = Schema.Record(Name, Schema.Union([Name, Schema.Array(Name)]));
-
-// --- [VALUES] --------------------------------------------------------------------------
+const genericFamilies: ReadonlySet<string> = new Set(['serif', 'sans-serif', 'cursive', 'fantasy', 'monospace', 'system-ui', 'emoji', 'math', 'fangsong', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded']);
 
 const base = {
     sizes: { xs: { text: -1, height: 1.5, block: 0.125, inline: 0.5, gap: 0.25 }, s: { text: -1, height: 1.875, block: 0.25, inline: 0.625, gap: 0.25 }, m: { text: 0, height: 2.25, block: 0.375, inline: 0.875, gap: 0.5 }, l: { text: 1, height: 2.75, block: 0.5, inline: 1.125, gap: 0.5 } },
@@ -106,20 +82,31 @@ const base = {
     readonly parts: Record.ReadonlyRecord<string, typeof Part.Type>;
 };
 
-const spacing = { paddingBlock: 'padding-block', paddingInline: 'padding-inline', gap: 'spacing' } as const;
-
-const resetChannels = Record.fromEntries([...Record.values(channels), 'border-width', 'gap', 'shadow', 'backdrop', 'underline'].map((channel) => [`--part-${channel}`, 'initial'] as const));
-
-const layers = ['reset', 'tokens', 'base', 'vendor', 'effects', 'components', 'states', 'motion', 'app'] as const;
-
-const genericFamilies: ReadonlySet<string> = new Set(['serif', 'sans-serif', 'cursive', 'fantasy', 'monospace', 'system-ui', 'emoji', 'math', 'fangsong', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded']);
-
-const steps = ['xs', 's', 'm', 'l', 'xl'] as const;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const withDefault = <S extends Schema.Top>(schema: S, value: S['Encoded']) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)));
+const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
+const Length = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+const Ratio = Schema.Finite.check(Schema.isGreaterThan(1));
+const Name = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z][\w\-]*$/v, { expected: 'a name CSS takes in an attribute' }));
+const Token = Schema.Union([ColorScheme.ToneRole, ColorScheme.Token]);
 
+const FontStack = Schema.Struct({ families: Schema.NonEmptyArray(Schema.String), fallback: Schema.optionalKey(Schema.toType(FontFallback)) });
+const Size = Schema.Struct({ text: Schema.Int, height: Positive, ...Struct.Record(['block', 'inline', 'gap'], Length) });
+const Density = Schema.Struct({ control: Schema.Finite, space: Positive });
+const Shadow = Schema.Struct({ x: Schema.optionalKey(Schema.Finite), y: Schema.Finite, blur: Length, spread: Schema.optionalKey(Schema.Finite), color: ColorScheme.Token });
+
+const Paint = Schema.Struct({
+    ...Struct.Record(Struct.keys(channels), Schema.optionalKey(Token)),
+    edge: Schema.optionalKey(Schema.Literals(['block-start', 'block-end', 'inline-start', 'inline-end'])),
+    elevation: Schema.optionalKey(Name),
+    underline: Schema.optionalKey(Schema.Boolean),
+    material: Schema.optionalKey(Schema.Boolean),
+});
+
+const TextRole = Schema.Struct({ step: Schema.Int, font: Schema.Literals(['body', 'heading', 'code']), weight: Schema.optionalKey(Positive), color: Schema.optionalKey(Token), case: Schema.optionalKey(Schema.Literals(['uppercase', 'lowercase', 'capitalize'])), tracking: Schema.optionalKey(Schema.Finite) });
+const Part = Schema.Record(Name, Schema.Union([Name, Schema.Array(Name)]));
+
+const withDefault = <S extends Schema.Top>(schema: S, value: S['Encoded']) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)));
 const partial = <Fields extends Schema.Struct.Fields>(fields: Fields) => Schema.Struct(fields).mapFields(Struct.map(Schema.optionalKey));
 
 const bodyFont = withDefault(FontStack, { families: ['system-ui', 'sans-serif'] });
@@ -169,13 +156,11 @@ const Rules = Schema.Struct({
 
 class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Theme')(Rules.fields) {
     static readonly base = base;
-
     static readonly genericFamilies = genericFamilies;
 
     static readonly #scheme = Function.memoize((theme: Theme) => ColorScheme.derive(theme.color));
 
     static readonly of = <const Own extends (typeof Rules)['Encoded']>(rules: Own): Theme & { readonly '~rules'?: Own } => decodeTheme(rules);
-
     static readonly read = (rules: Schema.JsonObject): Result.Result<Theme, Schema.SchemaError> => readTheme(rules);
 
     scheme(): Result.Result<ColorScheme, ColorError> {
@@ -338,6 +323,8 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const merge = <Row extends object>(rows: Record.ReadonlyRecord<string, Row>, overrides: Record.ReadonlyRecord<string, Partial<Row>>, defaults: Row): Record.ReadonlyRecord<string, Row> => ({ ...rows, ...Record.map(overrides, (row, name) => ({ ...defaults, ...rows[name], ...row })) });
+
 const resolveTables = Function.memoize((theme: Theme) => ({
     sizes: merge<typeof Size.Type>(base.sizes, theme.sizes, base.sizes.m),
     densities: merge<typeof Density.Type>(base.densities, theme.densities, base.densities.regular),
@@ -370,14 +357,8 @@ const findUnresolved = (theme: Theme) => {
 const CheckedTheme = Theme.check(Schema.makeFilter(findUnresolved));
 
 const decodeTheme = Schema.decodeSync(CheckedTheme, { onExcessProperty: 'error' });
-
 const readTheme = Schema.decodeUnknownResult(CheckedTheme, { onExcessProperty: 'error' });
-
 const isChannel = Schema.is(ColorScheme.ToneRole);
-
-const edges = { 'block-start': 'var(--border-width) 0 0', 'block-end': '0 0 var(--border-width)', 'inline-start': '0 0 0 var(--border-width)', 'inline-end': '0 var(--border-width) 0 0' } as const;
-
-const merge = <Row extends object>(rows: Record.ReadonlyRecord<string, Row>, overrides: Record.ReadonlyRecord<string, Partial<Row>>, defaults: Row): Record.ReadonlyRecord<string, Row> => ({ ...rows, ...Record.map(overrides, (row, name) => ({ ...defaults, ...rows[name], ...row })) });
 
 const glassRules = (selector: string, scheme: ColorScheme, { backdrops, blur, saturate, veil }: NonNullable<Theme['material']>) =>
     Result.gen(function* () {
@@ -398,13 +379,9 @@ const glassRules = (selector: string, scheme: ColorScheme, { backdrops, blur, sa
     });
 
 const spaceName = (step: number): string => steps[step + 1] ?? (step < -1 ? `${-step}xs` : `${step - 2}xl`);
-
 const listFamilies = ({ families: [first, ...rest], fallback }: typeof FontStack.Type): readonly string[] => (fallback === undefined ? [first, ...rest] : [first, `${first} fallback`, ...rest]);
-
 const family = (name: string): string => (genericFamilies.has(name) ? name : quote(name));
-
 const quote = (text: string): string => `"${text.replaceAll(/[\n\f\r"\\]/gv, (character) => `\\${character.charCodeAt(0).toString(16)} `)}"`;
-
 const rule = (header: string, declarations: Record.ReadonlyRecord<string, string>): string => `${header} { ${Record.collect(declarations, (name, value) => `${name}: ${value};`).join(' ')} }`;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -21,15 +21,15 @@ declare global {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const findTab = async (url: string) => {
-    const [tab] = await browser.tabs.query({ url });
-    return Option.getOrThrow(Option.fromNullishOr(tab?.id));
-};
-
 const drawShare = (options: Parameters<typeof ExtensionOverlay.open<'div'>>[0]) => {
     const overlay = Option.getOrThrow(ExtensionOverlay.open(options));
     overlay.popover.append(Object.assign(document.createElement('button'), { textContent: 'Share', onclick: () => Object.assign(document, { title: 'pressed' }) }));
     return overlay;
+};
+
+const findTab = async (url: string) => {
+    const [tab] = await browser.tabs.query({ url });
+    return Option.getOrThrow(Option.fromNullishOr(tab?.id));
 };
 
 const showDialogs = (html: string, order: readonly string[]) => {
@@ -58,11 +58,12 @@ const modules = {
     Queue,
     Schema,
     Stream,
+    drawShare,
     findTab,
+    injectOverlay: async (url: string) => browser.scripting.executeScript({ target: { tabId: await findTab(url) }, files: [path] }),
     localize,
     openMenu,
     showDialogs,
-    drawShare,
-    injectOverlay: async (url: string) => browser.scripting.executeScript({ target: { tabId: await findTab(url) }, files: [path] }),
 };
+
 Object.assign(globalThis, { modules: { ...modules, ExtensionOverlay, ExtensionStorage } });

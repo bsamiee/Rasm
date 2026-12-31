@@ -31,11 +31,9 @@ const StreamedCode = Html.component({
     view: (h, { code, pieces }) => h.div.children(CodeBlock(h, { ...Struct.omit(h.props, ['code', 'pieces']), code }), h.button.on('click', Message.Arrived({ text: pieces[0] ?? '' })).children('Add')),
 });
 
-const source = 'const total = items.reduce((sum, { price }) => sum + price, 0);\n\nexport const label = `Total ${total}`; // [!code highlight]\nconst old = 1; // [!code --]';
-
-const roles = ['/** Sums a cart. */', '@sealed', 'class Cart<T extends Item> extends Map<string, T> {', '    static readonly rate: number = 0x1f;', '    matches = (text: string) => /^a\\d+$/v.test(`${text}\\n`) && this.size > 0 && text !== null;', '}'].join('\n');
-
 const output = ['\u001B[32mpassed\u001B[39m tests/line.test.ts \u001B[2m(12)\u001B[22m', 'Building 10%\rBuilding 100%', '\u001B[1;91mError\u001B[0m at \u001B]8;;https://example.com/log\u001B\\the log\u001B]8;;\u001B\\', '\u001B]8;;javascript:alert(1)\u001B\\not a link\u001B]8;;\u001B\\'].join('\n');
+const roles = ['/** Sums a cart. */', '@sealed', 'class Cart<T extends Item> extends Map<string, T> {', '    static readonly rate: number = 0x1f;', '    matches = (text: string) => /^a\\d+$/v.test(`${text}\\n`) && this.size > 0 && text !== null;', '}'].join('\n');
+const source = 'const total = items.reduce((sum, { price }) => sum + price, 0);\n\nexport const label = `Total ${total}`; // [!code highlight]\nconst old = 1; // [!code --]';
 
 const log = (from: number, count: number) => Array.makeBy(count, (index) => `\u001B[2m${from + index}\u001B[22m step ${from + index}\n`).join('');
 

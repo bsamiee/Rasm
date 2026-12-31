@@ -20,57 +20,11 @@ import { LoadState } from '#/view/load-state';
 import { Picture } from '#/view/picture';
 import { SurfaceStyle } from '#/viewport/surface-style';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const TURN = 2 * Math.PI;
-
-const DEPTH_BITS = 24;
-
-const createViewDescription =
-    (sides: readonly string[], heights: readonly (string | undefined)[]) =>
-    ({ azimuth, polar, scale }: typeof Aim.Type, format: Format) => {
-        const side = Math.round((sides.length * azimuth) / TURN) % sides.length;
-        const middle = (heights.length - 1) / 2;
-        const height = middle + Math.round((middle * (Math.PI / 2 - polar)) / (Math.PI / 2));
-        return format.list([sides.at(side), heights[height], format.number(scale, { style: 'percent' })].filter(Predicate.isString), { type: 'unit' });
-    };
-
-const localization = translate(
-    'en',
-    {
-        view: 'View',
-        left: 'Turn left',
-        right: 'Turn right',
-        zoomIn: 'Zoom in',
-        zoomOut: 'Zoom out',
-        first: 'First view',
-        viewDescription: createViewDescription(['front', 'front left', 'left side', 'back left', 'back', 'back right', 'right side', 'front right'], ['from below', 'from slightly below', undefined, 'from slightly above', 'from above']),
-    },
-    {
-        fa: { view: 'نما', left: 'چرخش به چپ', right: 'چرخش به راست', zoomIn: 'بزرگ‌نمایی', zoomOut: 'کوچک‌نمایی', first: 'نمای نخست', viewDescription: createViewDescription(['جلو', 'جلو چپ', 'سمت چپ', 'پشت چپ', 'پشت', 'پشت راست', 'سمت راست', 'جلو راست'], ['از زیر', 'کمی از پایین', undefined, 'کمی از بالا', 'از بالا']) },
-        ar: {
-            view: 'العرض',
-            left: 'تدوير إلى اليسار',
-            right: 'تدوير إلى اليمين',
-            zoomIn: 'تكبير',
-            zoomOut: 'تصغير',
-            first: 'العرض الأول',
-            viewDescription: createViewDescription(['الأمام', 'الأمام الأيسر', 'الجانب الأيسر', 'الخلف الأيسر', 'الخلف', 'الخلف الأيمن', 'الجانب الأيمن', 'الأمام الأيمن'], ['من الأسفل', 'من الأسفل قليلًا', undefined, 'من الأعلى قليلًا', 'من الأعلى']),
-        },
-    },
-);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Styles = Schema.Array(Schema.instanceOf(SurfaceStyle));
-const sameDrawing = Equivalence.Array<SurfaceStyle>((before, after) => before.drawsLike(after));
-
 const otherwise = (value: number) => Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(value)));
-
 const Range = Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite });
-
 const range = (minimum: number, maximum: number) => Range.pipe(Schema.withConstructorDefault(Effect.succeed({ minimum, maximum })));
-
 const Aim = Schema.Struct({ azimuth: otherwise(0), polar: otherwise((5 * Math.PI) / 12), scale: otherwise(1) });
 
 const View = Schema.Struct({
@@ -81,24 +35,25 @@ const View = Schema.Struct({
     step: Schema.Struct({ turn: otherwise(Math.PI / 12), zoom: otherwise(1.25) }).pipe(Schema.withConstructorDefault(Effect.succeed({}))),
 });
 
+const Backend = Schema.Literals(['webgpu', 'webgl']);
+const Source = Schema.TaggedUnion({ Model: { src: Schema.String }, Scene: { scene: Schema.declare((value): value is Scene => Predicate.hasProperty(value, 'isScene')) } });
+const Styles = Schema.Array(Schema.instanceOf(SurfaceStyle));
+const Turn = Schema.Struct({ azimuth: Schema.Finite, polar: Schema.Finite, factor: Schema.Finite });
+const Message = UiSchema.TaggedEnum({ ...LoadState.cases, Lost: {}, Replaced: {}, Dragged: { aim: Aim }, Turned: Turn.fields, Returned: {} });
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const DEPTH_BITS = 24;
+const TURN = 2 * Math.PI;
 const VIEW = View.make({});
 
-const Source = Schema.TaggedUnion({ Model: { src: Schema.String }, Scene: { scene: Schema.declare((value): value is Scene => Predicate.hasProperty(value, 'isScene')) } });
-
-const Backend = Schema.Literals(['webgpu', 'webgl']);
-
-const Turn = Schema.Struct({ azimuth: Schema.Finite, polar: Schema.Finite, factor: Schema.Finite });
-
-const Message = UiSchema.TaggedEnum({ ...LoadState.cases, Lost: {}, Replaced: {}, Dragged: { aim: Aim }, Turned: Turn.fields, Returned: {} });
+const sameDrawing = Equivalence.Array<SurfaceStyle>((before, after) => before.drawsLike(after));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const colorsOf = Function.memoize((styles: readonly SurfaceStyle[]) => Array.dedupe(styles.flatMap(({ uniforms }) => Object.values(uniforms).filter(Predicate.isString))));
 
-const markSceneByReference = ({ source }: { readonly source: typeof Source.Type }) => Source.match(source, { Model: Function.identity, Scene: ({ scene }) => Equal.byReferenceUnsafe(scene) });
-
 const clampAim = (aim: typeof Aim.Type, { limits }: typeof View.Type): typeof Aim.Type => Record.map(aim, (value, axis) => Number.clamp(value, limits[axis]));
-
 const turnAim = ({ azimuth, polar, scale }: typeof Aim.Type, turn: typeof Turn.Type, view: typeof View.Type) => clampAim({ azimuth: azimuth + turn.azimuth, polar: polar + turn.polar, scale: scale * turn.factor }, view);
 
 const getInitialAim = (view: typeof View.Type, near = view.azimuth): typeof Aim.Type => {
@@ -111,12 +66,6 @@ const getInitialAim = (view: typeof View.Type, near = view.azimuth): typeof Aim.
 // --- [MOTION]
 
 const createRestingPath = (value: number) => ({ target: value, sample: (_now: number) => ({ value, velocity: 0, settled: true }) });
-
-const retargetPath = (path: ReturnType<typeof createRestingPath>, target: number, now: number, transition: Transition): typeof path => {
-    const { value, velocity } = path.sample(now);
-    const sampleTransition = transition.between(value, target, velocity);
-    return path.target === target ? path : { target, sample: (time) => sampleTransition(time - now) };
-};
 
 const createMomentumPath = (path: ReturnType<typeof createRestingPath>, velocity: number, now: number, { turnPerPixel, limits }: { readonly turnPerPixel: number; readonly limits: typeof Range.Type }): typeof path => {
     const start = path.sample(now).value;
@@ -131,11 +80,16 @@ const createMomentumPath = (path: ReturnType<typeof createRestingPath>, velocity
     };
 };
 
+const retargetPath = (path: ReturnType<typeof createRestingPath>, target: number, now: number, transition: Transition): typeof path => {
+    const { value, velocity } = path.sample(now);
+    const sampleTransition = transition.between(value, target, velocity);
+    return path.target === target ? path : { target, sample: (time) => sampleTransition(time - now) };
+};
+
 // --- [DRAWING]
 
-const load = <Module>(open: () => Promise<Module>) => Effect.tryPromise({ try: open, catch: WebMediaError.from({ _tag: 'Unavailable' }, 'three') });
-
 const acquireDisposable = <Resource extends { readonly dispose: () => unknown }>(open: () => Resource) => Effect.acquireRelease(Effect.sync(open), (resource) => Effect.promise(() => Promise.resolve(resource.dispose())));
+const load = <Module>(open: () => Promise<Module>) => Effect.tryPromise({ try: open, catch: WebMediaError.from({ _tag: 'Unavailable' }, 'three') });
 
 const openModel = Effect.fnUntraced(function* (src: string, renderer: WebGPURenderer) {
     const [{ LoadingManager, PMREMGenerator, Scene }, { GLTFLoader }, { DRACOLoader }, { KTX2Loader }, { MeshoptDecoder }, { RoomEnvironment }] = yield* load(() =>
@@ -173,7 +127,6 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
             const scene = yield* Source.match(first.source, { Scene: ({ scene: sourceScene }) => Effect.succeed(sourceScene), Model: ({ src }) => openModel(src, renderer) });
             const bounds = new three.Box3().setFromObject(scene).getBoundingSphere(new three.Sphere());
             const camera = new three.PerspectiveCamera();
-
             const palette = MutableRef.make<ReadonlyMap<string, Vector4> | undefined>(undefined);
             const resolveColors = (names: readonly string[]) => {
                 const colors =
@@ -195,7 +148,6 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
                 return pipeline;
             });
             const pipelineRef = yield* ScopedRef.fromAcquire(compose(first.styles));
-
             const orbit = MutableRef.make(Record.map(first.aim, createRestingPath));
             const wakes = yield* Queue.sliding<void>(1);
             const wake = Effect.asVoid(Queue.offer(wakes, undefined));
@@ -224,7 +176,6 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
                 },
                 { signal: yield* Effect.abortSignal },
             );
-
             const { serious } = yield* Pacing.Tiers;
             const playback = Pacing.playWhileVisible(canvas, Stream.succeed({ margin: '0px' }), (_scene, { width, height, ratio }, { rate, scale, slow }) => {
                 const resize = Effect.sync(() => {
@@ -241,7 +192,6 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
                 );
                 return Stream.fromEffect(Effect.andThen(resize, frames));
             });
-
             const move = (updatePaths: (paths: typeof orbit.current, time: number) => typeof paths) =>
                 Effect.andThen(
                     Effect.sync(() => MutableRef.update(orbit, (paths) => updatePaths(paths, now()))),
@@ -314,6 +264,44 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
             yield* Stream.runDrain(SynchronousStream.merge<unknown, WebMediaError, never>([pointerPresses, turnGestures, zoomGestures, argumentUpdates, styleUpdates, playback]));
         }),
     ).pipe(Stream.catch((error) => Stream.fromEffect(error.pipe(Cause.fail, Effect.logWarning, Effect.as(Message.FailedLoad()))))),
+);
+
+// --- [COMPONENT]
+
+const markSceneByReference = ({ source }: { readonly source: typeof Source.Type }) => Source.match(source, { Model: Function.identity, Scene: ({ scene }) => Equal.byReferenceUnsafe(scene) });
+
+const createViewDescription =
+    (sides: readonly string[], heights: readonly (string | undefined)[]) =>
+    ({ azimuth, polar, scale }: typeof Aim.Type, format: Format) => {
+        const side = Math.round((sides.length * azimuth) / TURN) % sides.length;
+        const middle = (heights.length - 1) / 2;
+        const height = middle + Math.round((middle * (Math.PI / 2 - polar)) / (Math.PI / 2));
+        return format.list([sides.at(side), heights[height], format.number(scale, { style: 'percent' })].filter(Predicate.isString), { type: 'unit' });
+    };
+
+const localization = translate(
+    'en',
+    {
+        view: 'View',
+        left: 'Turn left',
+        right: 'Turn right',
+        zoomIn: 'Zoom in',
+        zoomOut: 'Zoom out',
+        first: 'First view',
+        viewDescription: createViewDescription(['front', 'front left', 'left side', 'back left', 'back', 'back right', 'right side', 'front right'], ['from below', 'from slightly below', undefined, 'from slightly above', 'from above']),
+    },
+    {
+        fa: { view: 'نما', left: 'چرخش به چپ', right: 'چرخش به راست', zoomIn: 'بزرگ‌نمایی', zoomOut: 'کوچک‌نمایی', first: 'نمای نخست', viewDescription: createViewDescription(['جلو', 'جلو چپ', 'سمت چپ', 'پشت چپ', 'پشت', 'پشت راست', 'سمت راست', 'جلو راست'], ['از زیر', 'کمی از پایین', undefined, 'کمی از بالا', 'از بالا']) },
+        ar: {
+            view: 'العرض',
+            left: 'تدوير إلى اليسار',
+            right: 'تدوير إلى اليمين',
+            zoomIn: 'تكبير',
+            zoomOut: 'تصغير',
+            first: 'العرض الأول',
+            viewDescription: createViewDescription(['الأمام', 'الأمام الأيسر', 'الجانب الأيسر', 'الخلف الأيسر', 'الخلف', 'الخلف الأيمن', 'الجانب الأيمن', 'الأمام الأيمن'], ['من الأسفل', 'من الأسفل قليلًا', undefined, 'من الأعلى قليلًا', 'من الأعلى']),
+        },
+    },
 );
 
 const SceneViewport = Object.assign(

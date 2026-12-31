@@ -7,16 +7,14 @@ import { Case } from 'effect/ui/testing';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const flat = { plane: 'flat', layout: 'list', confirms: false } as const;
 const planes = { flat: {}, turned: { rotate: '8deg', scale: '0.7' }, zoomed: { zoom: '1.5' } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Lists = Schema.Record(Schema.String, Schema.Array(Schema.String));
-
 const Args = Schema.Struct({ isConfirming: Schema.Boolean, selectedIds: Schema.Array(Schema.String), delay: Schema.optional(Schema.Duration) });
-
 const Carried = UiSchema.TaggedEnum({ Dropped: { id: Schema.String, list: Schema.String } });
-
+const Lists = Schema.Record(Schema.String, Schema.Array(Schema.String));
 const Message = UiSchema.TaggedEnum({ Carried: { event: Carried }, Answered: { isAgreed: Schema.Boolean }, Closed: { list: Schema.String } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -60,9 +58,9 @@ const carry = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream
         }),
     );
 
-const moveTo = (lists: typeof Lists.Type, { id, list }: typeof Carried.cases.Dropped.Type): typeof Lists.Type => Record.map(lists, (ids, name) => [...ids.filter((draggedId) => draggedId !== id), ...(name === list ? [id] : [])]);
-
 const Carry = Mount.makeStream('Carry', { args: Args }, carry);
+
+const moveTo = (lists: typeof Lists.Type, { id, list }: typeof Carried.cases.Dropped.Type): typeof Lists.Type => Record.map(lists, (ids, name) => [...ids.filter((draggedId) => draggedId !== id), ...(name === list ? [id] : [])]);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -145,8 +143,6 @@ const CardBoard = Html.component({
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-const flat = { plane: 'flat', layout: 'list', confirms: false } as const;
 
 const DragImageCases = Case.make(CardBoard, {
     flat: { props: flat },

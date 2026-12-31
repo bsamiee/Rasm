@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { SwitcherSession } from '@rasm/web-interaction/keyboard/switcher-session';
 import { Array } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const { Event, State } = SwitcherSession;
 

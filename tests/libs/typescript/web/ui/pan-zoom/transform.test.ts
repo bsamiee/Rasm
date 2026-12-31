@@ -7,9 +7,8 @@ import { Option, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const viewport = { width: 400, height: 300 };
-
 const sheet = Box.make({ x: 100, y: 50, width: 1600, height: 900 });
+const viewport = { width: 400, height: 300 };
 
 const assertClose = (actual: Point, expected: Point) => {
     assert.closeTo(actual.x, expected.x, 1e-9);

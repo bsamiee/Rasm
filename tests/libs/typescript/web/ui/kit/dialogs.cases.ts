@@ -6,76 +6,14 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const RowMessage = UiSchema.TaggedEnum({ RequestedDeletion: { row: Schema.String }, CancelledDeletion: {}, Deleted: {} });
-
 const LayerMessage = UiSchema.TaggedEnum({ Renaming: {} });
-
+const PanelMessage = UiSchema.TaggedEnum({ Opened: {}, Closed: { reason: Schema.String }, Saved: {}, Pressed: {} });
+const PostMessage = UiSchema.TaggedEnum({ Posted: {} });
+const RowMessage = UiSchema.TaggedEnum({ RequestedDeletion: { row: Schema.String }, CancelledDeletion: {}, Deleted: {} });
+const SheetMessage = UiSchema.TaggedEnum({ Shown: { open: Schema.Boolean }, Stacked: { above: Schema.Boolean } });
 const StepMessage = UiSchema.TaggedEnum({ Went: { step: Schema.NullOr(Schema.Literals(['size', 'name'])) } });
 
-const PanelMessage = UiSchema.TaggedEnum({ Opened: {}, Closed: { reason: Schema.String }, Saved: {}, Pressed: {} });
-
-const SheetMessage = UiSchema.TaggedEnum({ Shown: { open: Schema.Boolean }, Stacked: { above: Schema.Boolean } });
-
-const PostMessage = UiSchema.TaggedEnum({ Posted: {} });
-
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const SheetRows = Html.component({ name: 'SheetRows', model: Schema.Struct({ rows: Schema.Array(Schema.String), confirmedRow: Schema.NullOr(Schema.String) }), message: RowMessage }).make({
-    init: () => ({ rows: ['A1', 'A2', 'A3'], confirmedRow: null }),
-    update: { RequestedDeletion: ($, { row }) => $.evolve({ confirmedRow: row }), CancelledDeletion: ($) => $.evolve({ confirmedRow: null }), Deleted: ($) => $.evolve({ rows: $.model.rows.filter((row) => row !== $.model.confirmedRow), confirmedRow: null }) },
-    view: (h, { rows, confirmedRow }) =>
-        h.div.children(
-            h.ul.children(rows.map((row) => h.li.key(row).children(h.button.on('click', RowMessage.RequestedDeletion({ row })).children(`Delete ${row}`)))),
-            Dialog(h, {
-                props: { open: confirmedRow !== null },
-                onEmit: { RequestedOpen: () => undefined, RequestedClose: () => RowMessage.CancelledDeletion(), Settled: () => undefined },
-                view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.popup(h.div).children(dialog.title(h.h2).children('Delete sheet?'), h.button.on('click', RowMessage.Deleted()).children('Delete')))),
-            }),
-        ),
-});
-
-const SheetSteps = Html.component({ name: 'SheetSteps', model: Schema.Struct({ step: Schema.NullOr(Schema.Literals(['size', 'name'])) }), message: StepMessage }).make({
-    init: () => ({ step: null }),
-    update: { Went: ($, { step }) => $.evolve({ step }) },
-    view: (h, { step }) => {
-        const steps = { size: h.button.on('click', StepMessage.Went({ step: 'name' })).children('Next'), name: h.input.attr('aria-label', 'Name') };
-        return h.div.children(
-            h.button.on('click', StepMessage.Went({ step: 'size' })).children('New sheet'),
-            ...(['size', 'name'] as const).map((name) =>
-                Dialog(h, {
-                    key: name,
-                    props: { open: step === name },
-                    onEmit: { RequestedOpen: () => undefined, RequestedClose: () => StepMessage.Went({ step: null }), Settled: () => undefined },
-                    view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.popup(h.div).children(dialog.title(h.h2).children(`Sheet ${name}`), steps[name]))),
-                }),
-            ),
-        );
-    },
-});
-
-const LayerMenu = Html.component({ name: 'LayerMenu', model: Schema.Struct({ renaming: Schema.Boolean }), message: LayerMessage }).make({
-    init: () => ({ renaming: false }),
-    update: { Renaming: ($) => $.set({ renaming: true }) },
-    view: (h, { renaming }) =>
-        Menu(h, {
-            props: { open: true, items: [{ value: 'rename', label: 'Rename' }] },
-            onEmit: { Picked: () => LayerMessage.Renaming(), RequestedOpen: () => undefined, RequestedClose: () => undefined, Highlighted: () => undefined, RequestedQuery: () => undefined, Settled: () => undefined },
-            view: (menu) =>
-                h.div.children(
-                    menu.trigger({ element: h.button }).children('Layer'),
-                    menu
-                        .positioner(h.div)
-                        .children(
-                            menu
-                                .popup(h.div)
-                                .children(
-                                    menu.item({ element: h.div, value: 'rename', closeOnClick: false }).children('Rename'),
-                                    Dialog(h, { props: { open: renaming }, onEmit: () => undefined, view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.popup(h.div).children(dialog.title(h.h2).children('Rename layer'), h.input.attr('aria-label', 'Layer name')))) }),
-                                ),
-                        ),
-                ),
-        }),
-});
 
 const ExportPanel = Html.component({ name: 'ExportPanel', props: Schema.Struct({ modal: Schema.Boolean, long: Schema.Boolean }), model: Schema.Struct({ open: Schema.Boolean, saving: Schema.Boolean, log: Schema.Array(Schema.String) }), message: PanelMessage }).make({
     init: () => ({ open: false, saving: false, log: [] }),
@@ -105,6 +43,30 @@ const ExportPanel = Html.component({ name: 'ExportPanel', props: Schema.Struct({
             h.iframe.attrs({ title: 'Preview', srcdoc: '<input>' }).style({ position: 'fixed', insetInlineStart: '20px', insetBlockStart: '200px', inlineSize: '200px', blockSize: '80px' }),
             h.output.attr('aria-label', 'Reports').children(log.join(' ')),
         ),
+});
+
+const LayerMenu = Html.component({ name: 'LayerMenu', model: Schema.Struct({ renaming: Schema.Boolean }), message: LayerMessage }).make({
+    init: () => ({ renaming: false }),
+    update: { Renaming: ($) => $.set({ renaming: true }) },
+    view: (h, { renaming }) =>
+        Menu(h, {
+            props: { open: true, items: [{ value: 'rename', label: 'Rename' }] },
+            onEmit: { Picked: () => LayerMessage.Renaming(), RequestedOpen: () => undefined, RequestedClose: () => undefined, Highlighted: () => undefined, RequestedQuery: () => undefined, Settled: () => undefined },
+            view: (menu) =>
+                h.div.children(
+                    menu.trigger({ element: h.button }).children('Layer'),
+                    menu
+                        .positioner(h.div)
+                        .children(
+                            menu
+                                .popup(h.div)
+                                .children(
+                                    menu.item({ element: h.div, value: 'rename', closeOnClick: false }).children('Rename'),
+                                    Dialog(h, { props: { open: renaming }, onEmit: () => undefined, view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.popup(h.div).children(dialog.title(h.h2).children('Rename layer'), h.input.attr('aria-label', 'Layer name')))) }),
+                                ),
+                        ),
+                ),
+        }),
 });
 
 const LayerSheet = Html.component({
@@ -162,6 +124,39 @@ const LayerSheet = Html.component({
                         ),
                 ),
         });
+    },
+});
+
+const SheetRows = Html.component({ name: 'SheetRows', model: Schema.Struct({ rows: Schema.Array(Schema.String), confirmedRow: Schema.NullOr(Schema.String) }), message: RowMessage }).make({
+    init: () => ({ rows: ['A1', 'A2', 'A3'], confirmedRow: null }),
+    update: { RequestedDeletion: ($, { row }) => $.evolve({ confirmedRow: row }), CancelledDeletion: ($) => $.evolve({ confirmedRow: null }), Deleted: ($) => $.evolve({ rows: $.model.rows.filter((row) => row !== $.model.confirmedRow), confirmedRow: null }) },
+    view: (h, { rows, confirmedRow }) =>
+        h.div.children(
+            h.ul.children(rows.map((row) => h.li.key(row).children(h.button.on('click', RowMessage.RequestedDeletion({ row })).children(`Delete ${row}`)))),
+            Dialog(h, {
+                props: { open: confirmedRow !== null },
+                onEmit: { RequestedOpen: () => undefined, RequestedClose: () => RowMessage.CancelledDeletion(), Settled: () => undefined },
+                view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.popup(h.div).children(dialog.title(h.h2).children('Delete sheet?'), h.button.on('click', RowMessage.Deleted()).children('Delete')))),
+            }),
+        ),
+});
+
+const SheetSteps = Html.component({ name: 'SheetSteps', model: Schema.Struct({ step: Schema.NullOr(Schema.Literals(['size', 'name'])) }), message: StepMessage }).make({
+    init: () => ({ step: null }),
+    update: { Went: ($, { step }) => $.evolve({ step }) },
+    view: (h, { step }) => {
+        const steps = { size: h.button.on('click', StepMessage.Went({ step: 'name' })).children('Next'), name: h.input.attr('aria-label', 'Name') };
+        return h.div.children(
+            h.button.on('click', StepMessage.Went({ step: 'size' })).children('New sheet'),
+            ...(['size', 'name'] as const).map((name) =>
+                Dialog(h, {
+                    key: name,
+                    props: { open: step === name },
+                    onEmit: { RequestedOpen: () => undefined, RequestedClose: () => StepMessage.Went({ step: null }), Settled: () => undefined },
+                    view: (dialog) => h.div.children(dialog.portal(h.div)?.children(dialog.popup(h.div).children(dialog.title(h.h2).children(`Sheet ${name}`), steps[name]))),
+                }),
+            ),
+        );
     },
 });
 

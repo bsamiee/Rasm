@@ -9,39 +9,7 @@ import type { Collection } from '#/collection';
 import type { Localized } from '#/localized';
 import { Part } from '#/part';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const minutesPerDay = Duration.toMinutes('1 day');
-
-const twoLineMinutes = 45;
-
-const initialLaneCount = 3;
-
-const Period = Schema.Literals(['day', 'week', 'month']);
-
-const titleFormats: Readonly<Record<typeof Period.Type, Intl.DateTimeFormatOptions>> = { day: { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, week: { day: 'numeric', month: 'long', year: 'numeric' }, month: { month: 'long', year: 'numeric' } };
-
-const dateFormat: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long' };
-
-const timeFormat: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: 'numeric' };
-
-const periodDurations: Readonly<Record<typeof Period.Type, Temporal.DurationLike>> = { day: { days: 1 }, week: { weeks: 1 }, month: { months: 1 } };
-
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const View = Schema.Struct({ period: Period, date: Schema.DateTimeUtc });
-
-const Range = Schema.Struct({ start: Schema.DateTimeUtc, end: Schema.DateTimeUtc });
-
-const EventRange = Schema.Struct({ id: Schema.String, ...Range.fields });
-
-const Resize = Schema.Struct({ id: Schema.String, minutes: Schema.Finite });
-
-const eventFields = { ChangedView: { view: View }, ChangedRange: EventRange.fields, RequestedEvent: { range: Range } };
-
-const Events = UiSchema.TaggedEnum(eventFields);
-
-const Message = UiSchema.TaggedEnum({ Ticked: { now: Schema.DateTimeUtc }, Measured: { laneCount: Schema.Int, height: Schema.Finite }, Resized: Resize.fields, CancelledResize: {}, ...eventFields });
 
 interface Span {
     readonly start: DateTime.DateTime;
@@ -66,6 +34,28 @@ interface CalendarEvent {
     readonly end: Temporal.ZonedDateTime;
     readonly multiDay: boolean;
 }
+
+const Period = Schema.Literals(['day', 'week', 'month']);
+const View = Schema.Struct({ period: Period, date: Schema.DateTimeUtc });
+const Range = Schema.Struct({ start: Schema.DateTimeUtc, end: Schema.DateTimeUtc });
+const EventRange = Schema.Struct({ id: Schema.String, ...Range.fields });
+const Resize = Schema.Struct({ id: Schema.String, minutes: Schema.Finite });
+
+const eventFields = { ChangedView: { view: View }, ChangedRange: EventRange.fields, RequestedEvent: { range: Range } };
+const Events = UiSchema.TaggedEnum(eventFields);
+const Message = UiSchema.TaggedEnum({ Ticked: { now: Schema.DateTimeUtc }, Measured: { laneCount: Schema.Int, height: Schema.Finite }, Resized: Resize.fields, CancelledResize: {}, ...eventFields });
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const initialLaneCount = 3;
+const minutesPerDay = Duration.toMinutes('1 day');
+const twoLineMinutes = 45;
+
+const dateFormat: Intl.DateTimeFormatOptions = { weekday: 'long', day: 'numeric', month: 'long' };
+const timeFormat: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: 'numeric' };
+const titleFormats: Readonly<Record<typeof Period.Type, Intl.DateTimeFormatOptions>> = { day: { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }, week: { day: 'numeric', month: 'long', year: 'numeric' }, month: { month: 'long', year: 'numeric' } };
+
+const periodDurations: Readonly<Record<typeof Period.Type, Temporal.DurationLike>> = { day: { days: 1 }, week: { weeks: 1 }, month: { months: 1 } };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -92,17 +82,12 @@ const texts = translate(
 
 // --- [DATES]
 
-const toZoned = (instant: DateTime.DateTime, timeZone: string, calendar: string) => Temporal.Instant.fromEpochMilliseconds(DateTime.toEpochMillis(instant)).toZonedDateTimeISO(timeZone).withCalendar(calendar);
-
-const toUtc = ({ epochMilliseconds }: Temporal.ZonedDateTime): DateTime.Utc => DateTime.makeUnsafe(epochMilliseconds);
-
 const formatIsoDate = (date: Temporal.PlainDate) => date.withCalendar('iso8601').toString();
-
-const minuteOfDay = ({ hour, minute }: Temporal.ZonedDateTime) => hour * 60 + minute;
-
-const startOfWeek = (date: Temporal.PlainDate, firstDay: number) => date.subtract({ days: (date.dayOfWeek - firstDay + date.daysInWeek) % date.daysInWeek });
-
 const listDays = (start: Temporal.PlainDate, count: number) => Array.makeBy(count, (index) => start.add({ days: index }));
+const minuteOfDay = ({ hour, minute }: Temporal.ZonedDateTime) => hour * 60 + minute;
+const startOfWeek = (date: Temporal.PlainDate, firstDay: number) => date.subtract({ days: (date.dayOfWeek - firstDay + date.daysInWeek) % date.daysInWeek });
+const toUtc = ({ epochMilliseconds }: Temporal.ZonedDateTime): DateTime.Utc => DateTime.makeUnsafe(epochMilliseconds);
+const toZoned = (instant: DateTime.DateTime, timeZone: string, calendar: string) => Temporal.Instant.fromEpochMilliseconds(DateTime.toEpochMillis(instant)).toZonedDateTimeISO(timeZone).withCalendar(calendar);
 
 const listWeeks = (date: Temporal.PlainDate, period: typeof Period.Type, firstDay: number): readonly Array.NonEmptyReadonlyArray<Temporal.PlainDate>[] =>
     Match.value(period).pipe(
@@ -166,7 +151,7 @@ const arrangeTimes = (events: readonly CalendarEvent[], date: Temporal.PlainDate
     });
 };
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [COMPONENT]
 
 const Clock = Mount.makeStream('CalendarClock', {}, () => Stream.fromSchedule(Schedule.spaced('1 minute')).pipe(Stream.mapEffect(() => Effect.map(DateTime.now, (now) => Message.Ticked({ now })))));
 

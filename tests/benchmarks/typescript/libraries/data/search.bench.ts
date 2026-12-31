@@ -3,11 +3,13 @@ import { SearchMatcher } from '@rasm/search/matcher';
 import { Array } from 'effect';
 import { assert, describe, it } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const ranker = () => SearchMatcher.default.rank({ fields: { names: { value: ({ names }: (typeof MARKS)[number]) => names } } });
-
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const KEYSTROKES = [
+    { kind: 'word', queries: ['file elevatio', 'file elevation'], id: 'file' },
+    { kind: 'misspelling', queries: ['cafe themra', 'cafe themral'], id: 'thermal' },
+    { kind: 'initials', queries: ['qo', 'qoj'], id: 'joinery' },
+];
 
 const MARKS = [
     { id: 'wall-a', names: ['Curtain Wall CW-8427', 'Envelope CW-8427'] },
@@ -17,12 +19,10 @@ const MARKS = [
     { id: 'arabic', names: ['كِتَابٌ صفحه ۴۲'] },
     { id: 'joinery', names: ['Quarter Oak Joinery'] },
 ];
+
 const SHEETS = ['Curtain Wall', 'Thermal Bridge', 'Window Opening', 'Steel Column'];
-const KEYSTROKES = [
-    { kind: 'word', queries: ['file elevatio', 'file elevation'], id: 'file' },
-    { kind: 'misspelling', queries: ['cafe themra', 'cafe themral'], id: 'thermal' },
-    { kind: 'initials', queries: ['qo', 'qoj'], id: 'joinery' },
-];
+
+const ranker = () => SearchMatcher.default.rank({ fields: { names: { value: ({ names }: (typeof MARKS)[number]) => names } } });
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

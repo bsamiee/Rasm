@@ -21,7 +21,6 @@ const DEGREES = Math.PI / 180;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Model = Schema.Union([Schema.String, Schema.instanceOf(ArrayBuffer).pipe(Transferable.schema(Array.empty))]);
-
 const Options = Schema.Struct({ model: Schema.StructWithRest(Schema.Struct(Struct.Record(['detection', 'recognition', 'charactersDictionary', 'layout'], Model)), [Schema.Record(Schema.String, Model)]) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

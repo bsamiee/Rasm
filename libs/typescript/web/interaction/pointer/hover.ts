@@ -30,7 +30,6 @@ interface State {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const distanceBetween = (one: PointerEvent, other: PointerEvent): number => Math.hypot(one.clientX - other.clientX, one.clientY - other.clientY);
-
 const pixel = ({ clientX, clientY }: PointerEvent): DOMRect => new DOMRect(clientX, clientY, 1, 1);
 
 const isBetween = (position: DOMRect, one: DOMRect, other: DOMRect): boolean =>

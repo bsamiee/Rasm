@@ -29,6 +29,7 @@ class TableDefinition extends Data.Class<{
     static readonly comparisons = { gt: '>', gte: '>=', lt: '<', lte: '<=' } as const;
 
     readonly #columnsByName = new Map(this.columns.map((column) => [column.name, column]));
+
     column(name: string) {
         return Option.fromUndefinedOr(this.#columnsByName.get(name));
     }

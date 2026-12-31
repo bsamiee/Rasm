@@ -9,6 +9,8 @@ import { InstalledShell } from '#/installed-shell';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const expandAt = (script: Script, start: number) => script.expand(Option.getOrThrow(Array.findLast(script.tree.nodes('Word'), (word) => script.tree.start(word) === start)));
+
 const shapeOf = ({ failed, fields }: Expansion) =>
     Option.match(failed, {
         onNone: () => {
@@ -18,11 +20,16 @@ const shapeOf = ({ failed, fields }: Expansion) =>
         onSome: (origin) => (origin._tag === 'Variable' ? { failed: origin._tag, variable: origin.name } : { failed: origin._tag }),
     });
 
-const expandAt = (script: Script, start: number) => script.expand(Option.getOrThrow(Array.findLast(script.tree.nodes('Word'), (word) => script.tree.start(word) === start)));
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 // --- [INPUTS]
+
+const anyUnknown = { prefix: '', suffix: '' };
+
+const mixedSeparators = [
+    { shell: 'bash', startup: "set -f; IFS=' :'" },
+    { shell: 'zsh', startup: "setopt noglob shwordsplit; IFS=' :'" },
+];
 
 const positions = {
     Assignment: { before: 'x=', after: '; rec "$x"', ending: undefined },
@@ -32,13 +39,14 @@ const positions = {
     Pattern: { before: 'case "$subject" in ', after: ') rec true;; *) rec false;; esac', ending: undefined },
     Redirect: { before: ': >', after: ' && rec [!r]*', ending: undefined },
 };
-const anyUnknown = { prefix: '', suffix: '' };
+
 const workingDirectory = Field.known('/work/art');
-const mixedSeparators = [
-    { shell: 'bash', startup: "set -f; IFS=' :'" },
-    { shell: 'zsh', startup: "setopt noglob shwordsplit; IFS=' :'" },
-];
+
+// --- [GENERATORS]
+
+const segment = Arbitrary.schema(Schema.Literals(['a', 'b', 'dir', '.', '..', 'a[1]', 'space name']));
 const values = Arbitrary.map(Arbitrary.array(Arbitrary.schema(Schema.Literals(['a', 'b c', ' ', '*', ':', '/', '.txt', '', '\n', '-'])), { maxLength: 3 }), (parts) => parts.join(''));
+
 const words = Arbitrary.map(
     Arbitrary.all([
         Arbitrary.schema(Schema.Literals(['', '~/', '~+/', '~-/', '~root/', '~nosuch/'])),
@@ -77,9 +85,8 @@ const words = Arbitrary.map(
     ]),
     ([head, rest]) => `${head}${rest.join('')}`,
 );
-const segment = Arbitrary.schema(Schema.Literals(['a', 'b', 'dir', '.', '..', 'a[1]', 'space name']));
 
-// --- [SHELL]
+// --- [HARNESS]
 
 const expandBesideRun = Effect.fnUntraced(function* (
     program: string,

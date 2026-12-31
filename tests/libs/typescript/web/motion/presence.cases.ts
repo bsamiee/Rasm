@@ -5,9 +5,13 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const rooms = ['Entrance hall', 'Reading room', 'Courtyard', 'Archive', 'Workshop'].map((title) => ({ id: title, title }));
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Room = Schema.Struct({ id: Schema.String, title: Schema.String });
+const Message = UiSchema.TaggedEnum({ Closed: { id: Schema.String }, Opened: {}, Settled: {} });
 
 const Props = Schema.Struct({
     enter: Presence.Keyframe,
@@ -19,11 +23,9 @@ const Props = Schema.Struct({
     rooms: Schema.optionalKey(Schema.Int),
 });
 
-const Message = UiSchema.TaggedEnum({ Closed: { id: Schema.String }, Opened: {}, Settled: {} });
+const Room = Schema.Struct({ id: Schema.String, title: Schema.String });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const rooms = ['Entrance hall', 'Reading room', 'Courtyard', 'Archive', 'Workshop'].map((title) => ({ id: title, title }));
 
 const Rooms = Presence.of({ item: Room, key: ({ id }) => id });
 

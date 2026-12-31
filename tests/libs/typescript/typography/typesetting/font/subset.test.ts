@@ -5,11 +5,16 @@ import { FontLoader } from '@rasm/typesetting/font/loader';
 import { Array, Effect, flow, Option, Order, Schema, Struct } from 'effect';
 import { fonts } from '#/fonts';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodePlan = Schema.decodeEffect(Schema.fromJsonString(FontFace.SubsetPlan));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const DIGITS_AV = [...Array.range(0x30, 0x39), 0x41, 0x56];
-const decodePlan = Schema.decodeEffect(Schema.fromJsonString(FontFace.SubsetPlan));
+
 const inter = fonts.open(fonts.inter);
+
 const subset = (plan: Parameters<FontLoader['Service']['subset']>[1]) => FontLoader.use((loader) => Effect.flatMap(inter, (face) => loader.subset(face, plan)));
 const subsetted = flow(subset, Effect.flatMap(fonts.open));
 
@@ -24,7 +29,6 @@ fonts.suite('FontLoader.subset', (methods) => {
         'maps exactly the code points of a $unicodes._tag plan that the face maps, here $codePoints',
         Effect.fnUntraced(function* ({ unicodes, codePoints }, testContext) {
             const face = yield* subsetted({ unicodes, container: 'sfnt' });
-
             testContext.expect(Array.sort(face.codePoints, Order.Number)).toStrictEqual(codePoints);
         }),
     );
@@ -48,7 +52,6 @@ fonts.suite('FontLoader.subset', (methods) => {
         'instances the wght axis of Inter by a $axes.wght._tag plan as hb-subset --instance does',
         Effect.fnUntraced(function* ({ axes, instance }, testContext) {
             const face = yield* subsetted({ unicodes: { _tag: 'Set', codePoints: [0x41] }, axes, container: 'sfnt' });
-
             testContext.expect({ axes: face.axes.map(Struct.pick(['tag', 'min', 'default', 'max'])), weight: face.weight }).toStrictEqual(instance);
         }),
     );
@@ -107,7 +110,6 @@ fonts.suite('FontLoader.subset', (methods) => {
         'keeps the layout features hb-subset keeps for digits, A, and V under a $features._tag plan',
         Effect.fnUntraced(function* ({ features, tags }, testContext) {
             const face = yield* subsetted({ unicodes: { _tag: 'Set', codePoints: DIGITS_AV }, features, container: 'sfnt' });
-
             testContext.expect(Array.sort(face.layout.tags, Order.String)).toStrictEqual(tags);
         }),
     );

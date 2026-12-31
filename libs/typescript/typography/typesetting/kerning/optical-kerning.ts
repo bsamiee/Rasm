@@ -36,6 +36,7 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
     readonly #subjects = new Map<Item, Calibration>();
     readonly #runs = Span.locate(this.runs);
     readonly #kernings = new Map<Item, Map<Item, ReturnType<FontInstance['kerning']>>>();
+
     readonly #units = this.runs
         .filter(isOptical)
         .flatMap((run) =>
@@ -43,8 +44,10 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
                 this.bidi.runs(script.span).flatMap(({ span, level, direction }) => this.place({ run, level, script: new ScriptRun({ ...script, span }), lettered: LETTER.test(span.slice(this.bidi.text)), shaped: run.font.shape(this.bidi.text, { span, script: script.code, direction }) })),
             ),
         );
+
     readonly #order = this.bidi.visual(Span.of(this.bidi.text));
     readonly #position = new Map(this.#order.map((logical, index) => [logical, index] as const));
+
     readonly #extents = Array.sortWith(
         this.#units.map((unit) => {
             const positions = Array.map(Array.range(unit.span.start, unit.span.end - 1), (offset) => this.#position.get(offset) ?? 0);
@@ -53,8 +56,10 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
         Struct.get('low'),
         Order.Number,
     );
+
     readonly #starts = this.#extents.map(Struct.get('low'));
     readonly #ends = Array.tailNonEmpty(Array.scan(this.#extents, -Infinity, (end, { high }) => Math.max(end, high)));
+
     readonly #candidates = Map.groupBy(
         Array.window(this.#units, 2).filter(([preceding, following]) => !following.cut && Option.isSome(choose(preceding, following, this.bidi.text.slice(preceding.span.end, following.span.start)))),
         ([, { span }]) => Option.getOrUndefined(this.#runs.at(span.start - 1)),
@@ -81,6 +86,16 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
         });
         return Array.match(grouped, { onEmpty: Array.empty, onNonEmpty: Array.groupWith((left, right) => left.group === right.group) }).map((group) => ({ ...Struct.pick(Array.headNonEmpty(group), ['word', 'cut']), span: Span.hull(Array.map(group, Struct.get('span'))), font: item.run.font, item }));
     }
+
+    kernRun(run: Run) {
+        const candidates = this.#candidates.get(run) ?? [];
+        const faced = candidates.flatMap(([, following]) => Option.toArray(this.facing(following.span)));
+        return Effect.map(
+            Effect.forEach(faced, (facing) => this.kern(facing, run.font.character.size)),
+            (kerned) => ({ span: run.span, rows: kerned.flatMap(({ row }) => Option.toArray(row)), unplacedCount: candidates.length - faced.length + kerned.filter(Struct.get('isUnplaced')).length, calibrated: kerned.flatMap(({ calibrated }) => Option.toArray(calibrated)) }),
+        );
+    }
+
     facing(point: Span): Option.Option<Facing> {
         const direction = this.bidi.directionAt(point.start - 1);
         const gap = (this.#position.get(point.start - 1) ?? 0) + TextDirection.toVisual(direction, 0, -1)[0];
@@ -95,24 +110,7 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
         };
         return left === undefined || right === undefined ? Option.none() : facing(left, right);
     }
-    kernRun(run: Run) {
-        const candidates = this.#candidates.get(run) ?? [];
-        const faced = candidates.flatMap(([, following]) => Option.toArray(this.facing(following.span)));
-        return Effect.map(
-            Effect.forEach(faced, (facing) => this.kern(facing, run.font.character.size)),
-            (kerned) => ({ span: run.span, rows: kerned.flatMap(({ row }) => Option.toArray(row)), unplacedCount: candidates.length - faced.length + kerned.filter(Struct.get('isUnplaced')).length, calibrated: kerned.flatMap(({ calibrated }) => Option.toArray(calibrated)) }),
-        );
-    }
-    calibration({ rule, owner }: Facing) {
-        const subject = this.#subjects.getOrInsertComputed(owner, ({ run, script }) => {
-            const { face, synthesis, character } = run.font;
-            const settings = CharacterStyle.Kerning.guards.Optical(character.kerning) ? character.kerning : CharacterStyle.Kerning.cases.Optical.make({});
-            const { size, leading, kerning } = CharacterStyle.of();
-            const sized = character.opticalSizing === 'auto' && face.axes.some(({ tag }) => tag === StyleTag.OPTICAL_SIZE);
-            return { rule, subject: { ...settings, face, synthesis, character: CharacterStyle.make({ ...character, tracking: 0, leading, kerning, ...(!sized && { size }) }), script: script.code } };
-        });
-        return Effect.flatMap(Cache.getOption(this.calibrations, subject), (cached) => Option.match(cached, { onSome: (calibrated) => Effect.succeed({ calibrated, isCached: true }), onNone: () => Effect.map(Cache.get(this.calibrations, subject), (calibrated) => ({ calibrated, isCached: false })) }));
-    }
+
     kern(facing: Facing, size: number) {
         const { preceding, following, point, direction, owner } = facing;
         return Effect.map(this.calibration(facing), ({ calibrated, isCached }) => {
@@ -138,6 +136,18 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
             };
         });
     }
+
+    calibration({ rule, owner }: Facing) {
+        const subject = this.#subjects.getOrInsertComputed(owner, ({ run, script }) => {
+            const { face, synthesis, character } = run.font;
+            const settings = CharacterStyle.Kerning.guards.Optical(character.kerning) ? character.kerning : CharacterStyle.Kerning.cases.Optical.make({});
+            const { size, leading, kerning } = CharacterStyle.of();
+            const sized = character.opticalSizing === 'auto' && face.axes.some(({ tag }) => tag === StyleTag.OPTICAL_SIZE);
+            return { rule, subject: { ...settings, face, synthesis, character: CharacterStyle.make({ ...character, tracking: 0, leading, kerning, ...(!sized && { size }) }), script: script.code } };
+        });
+        return Effect.flatMap(Cache.getOption(this.calibrations, subject), (cached) => Option.match(cached, { onSome: (calibrated) => Effect.succeed({ calibrated, isCached: true }), onNone: () => Effect.map(Cache.get(this.calibrations, subject), (calibrated) => ({ calibrated, isCached: false })) }));
+    }
+
     metricsKerning(preceding: Unit, following: Unit) {
         const { run, level, script } = following.item;
         const options = () => ({
@@ -147,6 +157,7 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
         });
         return this.#kernings.getOrInsertComputed(preceding.item, () => new Map()).getOrInsertComputed(following.item, () => run.font.kerning(this.bidi.text, options()))(preceding.span, following.span) / run.font.character.size;
     }
+
     profile(unit: Unit, bandsPerEm: number, scale: number) {
         const { shaped, run } = unit.item;
         const { character } = run.font;
@@ -160,11 +171,13 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isOptical = ({ font }: Run) => CharacterStyle.Kerning.guards.Optical(font.character.kerning);
+
 const choose = (preceding: Unit, following: Unit, separator: string): Option.Option<Pick<Facing, 'rule' | 'owner'>> => {
     const lettered = [preceding.item, following.item].filter(Struct.get('lettered'));
     const paired = lettered.length === 2 ? preceding.item.script.code === following.item.script.code : separator.length === 0;
     return Array.findFirst(lettered, (owner) => Option.map(Option.fromUndefinedOr(RULES[owner.script.spacing]), (rule) => ({ rule, owner }))).pipe(Option.filter(({ rule }) => paired && rule.separators.test(separator)));
 };
+
 const opticalKerning = Effect.fn('opticalKerning')(function* (bidi: BidiLevels, segmentation: Segmentation, runs: readonly Run[]) {
     return yield* runs.some(isOptical)
         ? Effect.flatMap(Cache.make({ capacity: Infinity, lookup: ({ rule, subject }: Calibration): Effect.Effect<Calibrated, TypesettingError> => rule.calibrate(subject) }), (calibrations) => {

@@ -11,8 +11,8 @@ const OPERATIONS = { sum: { sweep: minkowskiSum, sign: 1 }, difference: { sweep:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isRegion = Schema.is(Region);
 const decodeTolerance = Schema.decodeResult(Path.Tolerance);
+const isRegion = Schema.is(Region);
 
 const minkowski = (subject: Region | Path, pattern: Region, { tolerance, operation = 'sum' }: { readonly tolerance: typeof Path.Tolerance.Type; readonly operation?: keyof typeof OPERATIONS }): Result.Result<Region, VectorError> =>
     decodeTolerance(tolerance).pipe(

@@ -13,16 +13,12 @@ const DROP = 0.8;
 const FIRST = { year: 0, month: 1, day: 1, hour: 0, minute: 0, second: 0, millisecond: 0 } as const;
 
 const PLAIN = { dateStyle: undefined, timeStyle: undefined } as const;
-
 const CLOCK = { ...PLAIN, hour: 'numeric', minute: 'numeric' } as const;
-
 const DAY = { ...PLAIN, month: 'short', day: 'numeric' } as const;
-
 const YEAR = { ...PLAIN, year: 'numeric' } as const;
 
-const DECIMAL = Array.flatten(Array.map(Array.make(1, 10, 100), (scale) => Array.map(Array.make(1, 2, 5), (step) => scale * step)));
-
 const CLOCK_STEPS = [1, 2, 5, 10, 15, 30] as const;
+const DECIMAL = Array.flatten(Array.map(Array.make(1, 10, 100), (scale) => Array.map(Array.make(1, 2, 5), (step) => scale * step)));
 
 const UNITS = [
     { unit: 'millisecond', steps: DECIMAL, label: { ...PLAIN, minute: 'numeric', second: 'numeric', fractionalSecondDigits: 3 }, above: 'minute' },
@@ -38,11 +34,6 @@ const UNITS = [
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Labels = Exclude<ChartAxisPresentationOptions['tickLabels'], false | undefined>;
-
-interface Limited {
-    readonly limits?: (extent: readonly [ChartValue, ChartValue]) => readonly [ChartValue, ChartValue];
-    readonly step?: number;
-}
 
 interface Axis {
     readonly side: ChartAxisSide;
@@ -65,11 +56,16 @@ interface Axis {
     readonly cuts?: boolean;
 }
 
+interface Limited {
+    readonly limits?: (extent: readonly [ChartValue, ChartValue]) => readonly [ChartValue, ChartValue];
+    readonly step?: number;
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isValue = Predicate.or(Predicate.isDate, Predicate.or(Predicate.isString, Predicate.isNumber));
-
 const dateOf = Function.flow((millis: number) => DateTime.makeUnsafe(millis), DateTime.toDateUtc);
+
+const isValue = Predicate.or(Predicate.isDate, Predicate.or(Predicate.isString, Predicate.isNumber));
 
 // --- [TIME]
 
@@ -182,6 +178,13 @@ const arrange = (values: readonly ChartValue[], text: (value: ChartValue) => str
 
 // --- [SCALE]
 
+const isLimited = (source: unknown): source is Limited => Predicate.hasProperty(source, 'limits');
+
+const loosen = (ends: readonly ChartValue[], [before, after]: readonly [number, number] = [0, 0]): readonly ChartValue[] => {
+    const read = ends.some(Predicate.isDate) ? dateOf : Function.identity<number>;
+    return ends.map((end, index) => read(globalThis.Number(end) + (index === 0 ? -before : after)));
+};
+
 const widen = (values: readonly ChartValue[], { limits }: Limited): readonly ChartValue[] => {
     const numbers = values.map(globalThis.Number);
     const read = values.some(Predicate.isDate) ? dateOf : Function.identity<number>;
@@ -189,13 +192,6 @@ const widen = (values: readonly ChartValue[], { limits }: Limited): readonly Cha
     const high = read(Number.ReducerMax.combineAll(numbers));
     return limits?.([low, high]) ?? [low, high];
 };
-
-const loosen = (ends: readonly ChartValue[], [before, after]: readonly [number, number] = [0, 0]): readonly ChartValue[] => {
-    const read = ends.some(Predicate.isDate) ? dateOf : Function.identity<number>;
-    return ends.map((end, index) => read(globalThis.Number(end) + (index === 0 ? -before : after)));
-};
-
-const isLimited = (source: unknown): source is Limited => Predicate.hasProperty(source, 'limits');
 
 const present = (source: ChartPositionScaleOptions['scale'], axis: Axis, { values: tickValues, format }: Pick<ChartAxisTickOptions<ChartValue>, 'values' | 'format'>, labels: Labels | false, isNiced: boolean): ChartPositionScaleOptions['scale'] => {
     const limited: Limited = isLimited(source) ? source : {};
@@ -271,8 +267,6 @@ const present = (source: ChartPositionScaleOptions['scale'], axis: Axis, { value
 
 // --- [PRESENTATION]
 
-const resolveLine = (style: boolean | ChartGuideLineStyle | undefined, stroke: string) => (style === false ? false : { stroke, strokeOpacity: 1, ...(Predicate.isObject(style) && style) });
-
 const presentScale = ({ scale, grid = false, axis: guide = {}, nice = false, ...options }: ChartPositionScaleOptions, axis: Axis): ChartPositionScaleOptions => {
     const { line, ticks = {}, tickLabels = {}, ...rest } = guide === false ? {} : guide;
     const { values, format, ...marks } = ticks === false ? {} : ticks;
@@ -300,6 +294,8 @@ const presentScale = ({ scale, grid = false, axis: guide = {}, nice = false, ...
         },
     };
 };
+
+const resolveLine = (style: boolean | ChartGuideLineStyle | undefined, stroke: string) => (style === false ? false : { stroke, strokeOpacity: 1, ...(Predicate.isObject(style) && style) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

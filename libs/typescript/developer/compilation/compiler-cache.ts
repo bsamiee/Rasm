@@ -15,10 +15,10 @@ const CacheEntry = Schema.fromJsonString(Schema.Struct({ files: Schema.Record(Sc
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const locked = <A, E, R>(path: string, work: Effect.Effect<A, E, R>) => Effect.scoped(Effect.andThen(NxRuntime.lock(path), work));
+const encodeEntry = Schema.encodeEffect(CacheEntry);
 const entryLock = (folder: string) => join(folder, '.lock');
 const isRecord = (name: string) => extname(name) === '.json' && !basename(name, '.json').includes('.');
-const encodeEntry = Schema.encodeEffect(CacheEntry);
+const locked = <A, E, R>(path: string, work: Effect.Effect<A, E, R>) => Effect.scoped(Effect.andThen(NxRuntime.lock(path), work));
 
 const CompilerCache = Effect.fnUntraced(function* (root: string) {
     const fs = yield* FileSystem.FileSystem;
@@ -47,6 +47,7 @@ const CompilerCache = Effect.fnUntraced(function* (root: string) {
             },
         });
     });
+
     const lookup = Effect.fnUntraced(function* (folder: string) {
         const hashes = new Map<string, string | null>();
         const records = (yield* fs.readDirectory(folder)).filter(isRecord);
@@ -64,6 +65,7 @@ const CompilerCache = Effect.fnUntraced(function* (root: string) {
         yield* records.length > 1 ? Effect.forEach(Option.toArray(found), ({ at }) => fs.utimes(`${at}.json`, now, now), { discard: true }) : Effect.void;
         return found;
     });
+
     const digests = Effect.fnUntraced(function* (files: Option.Option<readonly string[]>, started: number, ended: number, generated?: Predicate.Predicate<string>) {
         const pairs = yield* Effect.forEach(
             yield* Effect.fromOption(files),
@@ -78,6 +80,7 @@ const CompilerCache = Effect.fnUntraced(function* (root: string) {
         );
         return Record.fromEntries(pairs);
     }, Effect.option);
+
     const evict = Effect.fnUntraced(function* (folder: string, kept: string) {
         const entries = yield* fs.readDirectory(folder);
         const previous = entries.filter((name) => isRecord(name) && join(folder, name) !== `${kept}.json`);
@@ -94,6 +97,7 @@ const CompilerCache = Effect.fnUntraced(function* (root: string) {
             { discard: true },
         );
     });
+
     const storeOutput = Effect.fnUntraced(function* (output: string, at: string) {
         const digest = (yield* fs.stat(output)).type === 'File' ? yield* Effect.fromNullishOr(hashFile(output)).pipe(Effect.orDie) : null;
         yield* digest === null
@@ -109,11 +113,13 @@ const CompilerCache = Effect.fnUntraced(function* (root: string) {
         yield* fs.rename(output, at);
         return { blob: digest };
     });
+
     const publish = Effect.fnUntraced(function* (file: string, entry: typeof CacheEntry.Type) {
         const staged = yield* temporary;
         yield* fs.writeFileString(staged, yield* encodeEntry(entry));
         yield* fs.rename(staged, file);
     });
+
     const sidecar = <E, R>(at: string, name: string, work: Effect.Effect<{ readonly text: string; readonly failed: boolean }, E, R>) => {
         const file = `${at}.${name}.json`;
         const inspect = Effect.scoped(work);

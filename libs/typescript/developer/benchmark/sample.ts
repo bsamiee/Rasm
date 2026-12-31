@@ -9,6 +9,7 @@ const EXACT_ADDITIONS = 2 ** 22;
 
 class Sample {
     readonly sorted: readonly number[];
+
     private constructor(sorted: readonly number[]) {
         this.sorted = sorted;
     }
@@ -23,13 +24,17 @@ class Sample {
                     .toArray(),
             ),
         );
-    static readonly resolution = (base: number, head?: number): number => Number.min(1, head === undefined ? 2 ** (1 - base) : naturals(Number.min(base, head)).reduce((chance, index) => (chance * index) / (Number.max(base, head) + index), 2));
+
     get median(): number {
         return this.sorted.length === 0 ? 0 : medianSorted(this.sorted);
     }
+
     get p90(): number {
         return this.quantile(0.9);
     }
+
+    static readonly resolution = (base: number, head?: number): number => Number.min(1, head === undefined ? 2 ** (1 - base) : naturals(Number.min(base, head)).reduce((chance, index) => (chance * index) / (Number.max(base, head) + index), 2));
+
     quantile(probability: number): number {
         return this.sorted.length === 0 ? 0 : quantileSorted(this.sorted, globalThis.Number.isNaN(probability) ? 0 : Number.clamp(probability, { minimum: 0, maximum: 1 }));
     }
@@ -102,10 +107,12 @@ class Sample {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const naturals = (count: number): readonly number[] => globalThis.Array.from({ length: count }, (_, index) => index + 1);
-const isExact = (total: number, size: number): boolean => 2 * (total * size) ** 2 <= EXACT_ADDITIONS;
-const normalTail = (z: number): number => Number.clamp(1 - errorFunction(Number.max(0, z) / Math.SQRT2), { minimum: 0, maximum: 1 });
-const isPositive = (values: readonly number[]): values is Array.NonEmptyReadonlyArray<number> => Array.isReadonlyArrayNonEmpty(values) && values[0] > 0;
+const cutoff = (count: number, sigma: number, alpha: number, sums: readonly number[] | undefined): number => {
+    const tail = (alpha / 2) * Number.sumAll(sums ?? []);
+    const middle = (count - 1) / 2;
+    return sums === undefined ? Number.clamp(Math.floor(middle - sigma * probit(1 - alpha / 2)), { minimum: 0, maximum: Math.floor(middle) }) : Number.max(0, Iterable.size(Iterable.takeWhile(Iterable.scan(sums, 0, Number.sum), (reached) => reached <= tail)) - 2);
+};
+
 const doubledRanks = (sorted: readonly number[], key: (value: number) => number = Function.identity): readonly number[] =>
     Array.mapAccum(
         Iterable.groupWith(sorted, (left, right) => key(left) === key(right)),
@@ -113,7 +120,10 @@ const doubledRanks = (sorted: readonly number[], key: (value: number) => number 
         (offset, { length }) => [offset + length, Array.replicate(2 * offset + length + 1, length)],
     )[1].flat();
 
-const signedSums = (ranks: readonly number[], maximum = Infinity): readonly number[] => ranks.reduce<readonly number[]>((chances, rank) => Array.makeBy(Number.min(chances.length + rank, maximum + 1), (sum) => ((chances[sum] ?? 0) + (chances[sum - rank] ?? 0)) / 2), [1]);
+const isExact = (total: number, size: number): boolean => 2 * (total * size) ** 2 <= EXACT_ADDITIONS;
+const isPositive = (values: readonly number[]): values is Array.NonEmptyReadonlyArray<number> => Array.isReadonlyArrayNonEmpty(values) && values[0] > 0;
+const naturals = (count: number): readonly number[] => globalThis.Array.from({ length: count }, (_, index) => index + 1);
+const normalTail = (z: number): number => Number.clamp(1 - errorFunction(Number.max(0, z) / Math.SQRT2), { minimum: 0, maximum: 1 });
 
 const rankSums = (ranks: readonly number[], size: number): readonly number[] =>
     ranks.reduce<readonly (readonly number[])[]>(
@@ -121,11 +131,7 @@ const rankSums = (ranks: readonly number[], size: number): readonly number[] =>
         Array.makeBy(size + 1, (index) => (index === 0 ? [1] : [])),
     )[size] ?? [];
 
-const cutoff = (count: number, sigma: number, alpha: number, sums: readonly number[] | undefined): number => {
-    const tail = (alpha / 2) * Number.sumAll(sums ?? []);
-    const middle = (count - 1) / 2;
-    return sums === undefined ? Number.clamp(Math.floor(middle - sigma * probit(1 - alpha / 2)), { minimum: 0, maximum: Math.floor(middle) }) : Number.max(0, Iterable.size(Iterable.takeWhile(Iterable.scan(sums, 0, Number.sum), (reached) => reached <= tail)) - 2);
-};
+const signedSums = (ranks: readonly number[], maximum = Infinity): readonly number[] => ranks.reduce<readonly number[]>((chances, rank) => Array.makeBy(Number.min(chances.length + rank, maximum + 1), (sum) => ((chances[sum] ?? 0) + (chances[sum - rank] ?? 0)) / 2), [1]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -16,8 +16,8 @@ const one = (decoded: Result.Result<readonly CloudEvent[], unknown>) => decoded.
 const attributes = { id: 'evt-17', source: '/orders', type: 'com.example.order' };
 const binaryHeaders = { 'ce-id': attributes.id, 'ce-source': attributes.source, 'ce-type': attributes.type, 'ce-specversion': '1.0', 'content-type': 'application/json' };
 const data = { quantity: -7, sku: 'é' };
-const payload = Uint8Array.fromHex('7b227175616e74697479223a2d372c22736b75223a22c3a9227d');
 const event = CloudEvent.make({ ...attributes, datacontenttype: 'application/json', data: Option.some(data) });
+const payload = Uint8Array.fromHex('7b227175616e74697479223a2d372c22736b75223a22c3a9227d');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

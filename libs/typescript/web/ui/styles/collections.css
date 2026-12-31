@@ -507,8 +507,6 @@
         .part-Collection-checkbox::after { forced-color-adjust: none; border-color: HighlightText; }
     }
 
-    /* --- [FILTERS] */
-
     .part-FilterBar { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; }
 
     .part-FilterBar > [data-paused] > button:first-child { text-decoration-line: line-through; }

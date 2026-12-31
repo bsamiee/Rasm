@@ -7,7 +7,6 @@ class Point extends Schema.Opaque<Point>()(Schema.Struct({ x: Schema.Finite, y: 
     static readonly of = (x: number, y: number): Point => ({ x, y });
     static readonly polar = (angle: number, radius: number): Point => ({ x: radius * Math.cos(angle), y: radius * Math.sin(angle) });
     static readonly fromTuple = ([x = 0, y = 0]: readonly number[]): Point => ({ x, y });
-    static readonly toTuple = ({ x, y }: Point): [number, number] => [x, y];
 
     static readonly add = (a: Point, b: Point): Point => ({ x: a.x + b.x, y: a.y + b.y });
     static readonly subtract = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });
@@ -19,6 +18,7 @@ class Point extends Schema.Opaque<Point>()(Schema.Struct({ x: Schema.Finite, y: 
     static readonly heading = ({ x, y }: Point): number => Math.atan2(y, x);
     static readonly perpendicular = ({ x, y }: Point): Point => ({ x: -y, y: x });
     static readonly distance = (a: Point, b: Point): number => Math.hypot(b.x - a.x, b.y - a.y);
+
     static readonly normalize = ({ x, y }: Point): Option.Option<Point> =>
         pipe(
             Math.max(Math.abs(x), Math.abs(y)),
@@ -26,6 +26,8 @@ class Point extends Schema.Opaque<Point>()(Schema.Struct({ x: Schema.Finite, y: 
             Option.map((extent) => Point.of(x / extent, y / extent)),
             Option.map((unit) => Point.scale(unit, 1 / Math.hypot(unit.x, unit.y))),
         );
+
+    static readonly toTuple = ({ x, y }: Point): [number, number] => [x, y];
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

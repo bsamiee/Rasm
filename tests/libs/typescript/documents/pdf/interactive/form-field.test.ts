@@ -19,6 +19,7 @@ const values = (document: PdfDocument) => Effect.map(FormField.list(document), (
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const FILLED = { code: 'A1B2C', agree: true, plan: 'basic', country: 'DE', tags: ['alpha', 'gamma'] };
+
 const form = samplePdf({}).pipe(
     Effect.tap((document) => {
         const widgetAt = (row: number, { x = 50, width = 30 } = {}) => ({ page: 0, bounds: Box.make({ x, y: 50 + 40 * row, width, height: 18 }) });

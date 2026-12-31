@@ -2,8 +2,6 @@ import { Effect, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const decodeOutcome = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([Schema.Struct({ failure: Schema.Json }), Schema.Struct({ value: Schema.optionalKey(Schema.Json) })])));
-
 class Evaluate extends Schema.Opaque<Evaluate>()(Schema.fromJsonString(Schema.Struct({ operation: Schema.String, args: Schema.Array(Schema.Json) }))) {
     static readonly #encode = Schema.encodeEffect(Evaluate);
 
@@ -15,6 +13,10 @@ class Evaluate extends Schema.Opaque<Evaluate>()(Schema.fromJsonString(Schema.St
                 Effect.flatMap((text) => decodeOutcome(text.slice(text.indexOf('{')))),
             );
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeOutcome = Schema.decodeEffect(Schema.fromJsonString(Schema.Union([Schema.Struct({ failure: Schema.Json }), Schema.Struct({ value: Schema.optionalKey(Schema.Json) })])));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

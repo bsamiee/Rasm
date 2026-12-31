@@ -5,10 +5,10 @@ import type { PresignedUrl } from '#/presigned-url';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Failure = ObjectStorageError['reason'] & { readonly cause?: unknown; readonly key?: string | undefined };
 type Attributes = typeof ObjectInfo.Attributes.Type;
-type EncodedInfo = typeof ObjectInfo.Encoded;
 type Condition = { readonly ifMatch?: string; readonly ifNoneMatch?: '*' };
+type EncodedInfo = typeof ObjectInfo.Encoded;
+type Failure = ObjectStorageError['reason'] & { readonly cause?: unknown; readonly key?: string | undefined };
 
 interface Provider {
     readonly isKey?: (key: string) => boolean;
@@ -16,10 +16,12 @@ interface Provider {
     // --- [READS]
 
     readonly head: (key: string) => Effect.Effect<EncodedInfo, Failure>;
+
     readonly get: (
         key: string,
         options: { readonly range?: { readonly start: number; readonly end?: number | undefined } | undefined; readonly ifMatch?: string | undefined },
     ) => Effect.Effect<{ readonly info: EncodedInfo; readonly range?: { readonly start: number; readonly end: number } | undefined; readonly stream: Stream.Stream<Uint8Array, Failure> }, Failure>;
+
     readonly list: { readonly keys: (prefix: string) => Effect.Effect<readonly string[], Failure> } | { readonly limit: number; readonly entries: (scope: { readonly prefix?: string; readonly delimiter?: string }, pageSize: number) => Stream.Stream<EncodedInfo | string, Failure> };
 
     // --- [WRITES]
@@ -32,6 +34,7 @@ interface Provider {
     // --- [SIGNATURES]
 
     readonly endpoint?: Effect.Effect<URL, Failure> | undefined;
+
     readonly sign?:
         | {
               readonly maxExpiry: Duration.Duration;

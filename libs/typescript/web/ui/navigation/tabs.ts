@@ -8,12 +8,6 @@ import { Part } from '#/part';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Tab = Schema.Struct({ value: Schema.String, disabled: Schema.Boolean });
-
-const Message = UiSchema.TaggedEnum({ Selected: { value: Schema.String }, ChangedTabs: { previous: Schema.Array(Tab) } });
-
-const Events = UiSchema.TaggedEnum({ ChangedCurrent: { value: Schema.String } });
-
 interface NavigationTab<Msg, R = never> extends ListItem<Msg, R> {
     readonly id: string;
     readonly children: () => View.Input<Msg, R>;
@@ -27,11 +21,15 @@ interface NavigationTabs<Msg, R = never> extends Part<'tabs'> {
     readonly onCurrent?: ((id: string) => Msg) | undefined;
 }
 
+const Tab = Schema.Struct({ value: Schema.String, disabled: Schema.Boolean });
+
+const Events = UiSchema.TaggedEnum({ ChangedCurrent: { value: Schema.String } });
+const Message = UiSchema.TaggedEnum({ Selected: { value: Schema.String }, ChangedTabs: { previous: Schema.Array(Tab) } });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isEnabled = ({ disabled }: typeof Tab.Type): boolean => !disabled;
-
 const hasTab = (tabs: readonly (typeof Tab.Type)[], id: string | undefined): boolean => tabs.some(({ value }) => value === id);
+const isEnabled = ({ disabled }: typeof Tab.Type): boolean => !disabled;
 
 const findNeighbor = (previous: readonly (typeof Tab.Type)[], tabs: readonly (typeof Tab.Type)[], removedId: string): string | undefined => {
     const [before, after] = Array.span(previous, ({ value }) => value !== removedId);
@@ -58,8 +56,6 @@ const TabsState = Part(
     }),
     'Tabs',
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const NavigationTabs = <Msg, R = never>(h: Html.H<Msg>, { key, label, tabs, current, onCurrent, presentation = 'line', height = 'current', ...styles }: NavigationTabs<Msg, R>) =>
     TabsState(h, {

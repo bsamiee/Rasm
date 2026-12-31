@@ -13,53 +13,20 @@ const CHANNELS = Record.map(Bitmap.Channels.cases, (schema) => schema.make({}));
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Build = (options: jsColorEngine.TransformOptions & { readonly dataFormat: jsColorEngine.DataFormat }) => Result.Result<jsColorEngine.Transform, ColorError>;
-
 type Spaces = { readonly input: Option.Option<ColorSpace>; readonly output: Option.Option<ColorSpace> };
-
 type LutGamut = Pick<jsColorEngine.TransformOptions, 'lutGamutMode' | 'lutGamutLimit' | 'lutGamutMapScale' | 'lutGamutColor' | 'bakeLutGamut'>;
-
 type Alpha = Data.TaggedEnum<{ Added: object; Flattened: { readonly background: Color } }>;
 
 const Integer = Schema.Union([Schema.Uint8Array, Schema.instanceOf<abstract new () => Uint8ClampedArray>(Uint8ClampedArray), Schema.instanceOf<abstract new () => Uint16Array>(Uint16Array)]);
-
 const DeviceBuffer = Schema.TaggedStruct('DeviceBuffer', { channels: Schema.Int.check(Schema.isGreaterThan(0)), data: Integer });
-
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
-
 const GamutCheck = Schema.TaggedUnion({ Replace: { limit: Positive, color: Color }, Measure: { scale: Positive }, Overlay: { scale: Positive, color: Color } });
+const Portable = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ spaces: Schema.optionalKey(Schema.Struct({ input: Schema.optionalKey(Color.fields.space), output: Schema.optionalKey(Color.fields.space) })) }), [Schema.Record(Schema.String, Schema.Unknown)]));
 
 class IccTransform implements Disposable {
-    readonly #build: Build;
-    readonly #device: jsColorEngine.Transform;
-    readonly #spaces: Spaces;
-    readonly #luts = new Map<'int8' | 'int16', ReturnType<Build>>();
-
-    private constructor(build: Build, device: jsColorEngine.Transform, ends: Spaces) {
-        this.#build = build;
-        this.#device = device;
-        this.#spaces = ends;
-    }
-
     static readonly Alpha = Data.taggedEnum<Alpha>();
-
     static readonly DeviceBuffer = DeviceBuffer;
-
     static readonly GamutCheck = GamutCheck;
-
-    static readonly #make = (subject: string, ends: Spaces, create: (options: Parameters<Build>[0]) => jsColorEngine.Transform, buildLut = false) => {
-        const build: Build = (options) => Result.try({ try: () => create(options), catch: ColorError.from({ _tag: 'Transform' }, subject) });
-        return Result.flatMap(build({ dataFormat: 'device', buildLut: false, roundOutput: false }), (device) => {
-            const transform = new IccTransform(build, device, ends);
-            const ready = buildLut ? transform.#lut('int8') : Result.succeed(device);
-            return Result.mapBoth(ready, {
-                onSuccess: () => transform,
-                onFailure: (error) => {
-                    transform[Symbol.dispose]();
-                    return error;
-                },
-            });
-        });
-    };
 
     static readonly of = (
         profiles: Array.NonEmptyReadonlyArray<IccProfile>,
@@ -85,6 +52,32 @@ class IccTransform implements Disposable {
             IccTransform.#make('portable LUT', { input: Option.fromUndefinedOr(ends?.input), output: Option.fromUndefinedOr(ends?.output) }, ({ dataFormat }) => jsColorEngine.Transform.fromJSON(lut, { ...options, dataFormat })),
         );
 
+    static readonly #make = (subject: string, ends: Spaces, create: (options: Parameters<Build>[0]) => jsColorEngine.Transform, buildLut = false) => {
+        const build: Build = (options) => Result.try({ try: () => create(options), catch: ColorError.from({ _tag: 'Transform' }, subject) });
+        return Result.flatMap(build({ dataFormat: 'device', buildLut: false, roundOutput: false }), (device) => {
+            const transform = new IccTransform(build, device, ends);
+            const ready = buildLut ? transform.#lut('int8') : Result.succeed(device);
+            return Result.mapBoth(ready, {
+                onSuccess: () => transform,
+                onFailure: (error) => {
+                    transform[Symbol.dispose]();
+                    return error;
+                },
+            });
+        });
+    };
+
+    readonly #build: Build;
+    readonly #device: jsColorEngine.Transform;
+    readonly #spaces: Spaces;
+    readonly #luts = new Map<'int8' | 'int16', ReturnType<Build>>();
+
+    private constructor(build: Build, device: jsColorEngine.Transform, ends: Spaces) {
+        this.#build = build;
+        this.#device = device;
+        this.#spaces = ends;
+    }
+
     get inputChannels(): number {
         return this.#device.inputChannels;
     }
@@ -100,8 +93,6 @@ class IccTransform implements Disposable {
     get hasLut(): boolean {
         return this.#device.hasLut() || this.#luts.values().some((lut) => Result.isSuccess(lut) && lut.success.hasLut());
     }
-
-    // --- [CONVERSIONS]
 
     apply(input: Color): Result.Result<Color, ColorError>;
     apply(input: Bitmap, alpha?: Alpha): Result.Result<Bitmap, ColorError>;
@@ -153,13 +144,6 @@ class IccTransform implements Disposable {
         return Result.flatMap(this.#lut('int16'), (lut) => Result.try({ try: () => encodePortable({ ...lut.toJSON(options), spaces: Record.getSomes(this.#spaces) }), catch: ColorError.from({ _tag: 'Transform' }, 'portable LUT') }));
     }
 
-    [Symbol.dispose](): void {
-        [Result.succeed(this.#device), ...this.#luts.values()].filter(Result.isSuccess).forEach(({ success }) => {
-            success.releaseWasmMemory();
-        });
-        this.#luts.clear();
-    }
-
     #lut(dataFormat: 'int8' | 'int16') {
         return this.#luts.getOrInsertComputed(dataFormat, () => this.#build({ dataFormat, buildLut: true }));
     }
@@ -174,6 +158,13 @@ class IccTransform implements Disposable {
             Result.flatMap((accepted) => Result.liftPredicate(accepted.arrange({ channels }).data, isIntegerArray, (samples: Bitmap['data']) => ColorError.of({ _tag: 'Transform' }, samples[Symbol.toStringTag]))),
             Result.map((data) => ({ channels: channels.order.length, data: Bitmap.Channels.guards.Premultiplied(channels) ? jsColorEngine.alpha.unpremultiply(data, bitmap.width * bitmap.height) : data })),
         );
+    }
+
+    [Symbol.dispose](): void {
+        [Result.succeed(this.#device), ...this.#luts.values()].filter(Result.isSuccess).forEach(({ success }) => {
+            success.releaseWasmMemory();
+        });
+        this.#luts.clear();
     }
 }
 
@@ -193,12 +184,8 @@ const flattenAlpha = (data: typeof Integer.Type, background: Color, source: Opti
         return jsColorEngine.alpha.flatten(data, data.length / (fill.length + 1), { background: fill.map((component) => component * Bitmap.maxSample(data)), premultiplied: false });
     });
 
-const Portable = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ spaces: Schema.optionalKey(Schema.Struct({ input: Schema.optionalKey(Color.fields.space), output: Schema.optionalKey(Color.fields.space) })) }), [Schema.Record(Schema.String, Schema.Unknown)]));
-
 const decodePortable = Schema.decodeResult(Portable);
-
 const encodePortable = Schema.encodeSync(Portable);
-
 const isIntegerArray = Schema.is(Integer);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -9,7 +9,7 @@ import { HttpTraceContext } from 'effect/http';
 import { ChildProcess } from 'effect/process';
 import { collector } from '#/collector';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ingest = { resource: { serviceName: 'ingest' } } as const;
 

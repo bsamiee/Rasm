@@ -5,23 +5,21 @@ import { spaces } from 'colorjs.io/fn';
 import { ErrorReporter, Option, Result, Schema, flow } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const parse = flow(Color.parse, Result.getOrThrow);
-
-const oklch = (color: Color) => {
-    const [lightness, chroma, hue] = color.to(spaces.OKLCH).coords;
-    return { lightness: lightness ?? Number.NaN, chroma: chroma ?? Number.NaN, hue: hue ?? Number.NaN };
-};
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Component = Schema.NullOr(Color.UnitInterval);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const LIGHT = Color.of(spaces.sRGB_Linear, [0.8, 0.8, 0.8]);
 const DARK = Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]);
+const LIGHT = Color.of(spaces.sRGB_Linear, [0.8, 0.8, 0.8]);
+
+const oklch = (color: Color) => {
+    const [lightness, chroma, hue] = color.to(spaces.OKLCH).coords;
+    return { lightness: lightness ?? Number.NaN, chroma: chroma ?? Number.NaN, hue: hue ?? Number.NaN };
+};
+
+const parse = flow(Color.parse, Result.getOrThrow);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

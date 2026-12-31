@@ -9,9 +9,8 @@ import { RovingFocusCases } from '#/focus/roving.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const cell = (name: string) => page.getByRole('gridcell', { name, exact: true });
-
 const button = (name: string) => page.getByRole('button', { name, exact: true });
+const cell = (name: string) => page.getByRole('gridcell', { name, exact: true });
 
 const stops = () => [...page.getByRole('grid').element().querySelectorAll('[tabindex="0"]')].map((element) => element.ariaLabel);
 
@@ -139,7 +138,6 @@ it.live(
         yield* expectFocus(cell('Elevation'));
         yield* press('Remove current');
         yield* Effect.promise(() => expect.element(cell('Elevation')).not.toBeInTheDocument());
-
         assert.deepStrictEqual(stops(), ['Cover']);
     }),
 );

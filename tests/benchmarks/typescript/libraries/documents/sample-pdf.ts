@@ -2,7 +2,7 @@ import { PDF, rgb } from '@libpdf/core';
 import { Array, Effect } from 'effect';
 import { vi } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const samplePdf = Effect.fnUntraced(function* (pages: number, material = 'steel') {
     const source = vi.createRandom(`spec sheets ${pages}`);

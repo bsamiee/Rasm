@@ -27,6 +27,8 @@ const toToolSpec = (tool: Tool.Any, name: string): Omit<ToolSpec, 'name'> => {
     };
 };
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 function startRuntime<A, S>($: EngineInterface, mod: Mod<A, S>) {
     const runtime = Option.getOrElse(MutableRef.get(mod.runtime), (): ManagedRuntime.ManagedRuntime<Dispatch | Mod<A, S>['Services'] | SessionState, object> => {
         const { agents = {}, commands = {}, layer, render, toolkit } = mod.declared;

@@ -9,9 +9,7 @@ import { Case } from 'effect/ui/testing';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Draft = Schema.Array(Prompt.UserMessagePart);
-
 const Message = UiSchema.TaggedEnum({ Wrote: { draft: Draft }, Sent: { draft: Draft }, Stopped: {}, Accepted: { text: Schema.String, isWhole: Schema.Boolean }, Refused: {}, Started: {}, Ended: { cancelled: Schema.Boolean } });
-
 const Props = Schema.Struct({ busy: Schema.optionalKey(Schema.Boolean), completion: Schema.optionalKey(Schema.String), voice: Schema.optionalKey(Schema.Boolean), accept: Schema.optionalKey(Schema.Array(Schema.String)) });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -25,7 +23,6 @@ const people = [
 ];
 
 const describeText = (part: Prompt.TextPart) => (Predicate.hasProperty(part.options, 'mention') ? `<${part.text}>` : part.text);
-
 const summary = (draft: typeof Draft.Type) => draft.map((part) => (part.type === 'file' ? `[${part.fileName ?? ''}]` : describeText(part))).join('|');
 
 const Desk = Html.component({ name: 'ComposerDesk', props: Props, model: Schema.Struct({ draft: Draft, completion: Schema.String, listening: Schema.Boolean, lastEvent: Schema.String }), message: Message, reads: Localized.reads }).make({

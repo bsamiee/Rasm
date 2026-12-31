@@ -17,6 +17,21 @@ const undecided = Parameter.unknown();
 
 type Callee = Option.Option<{ readonly body: Stmt; readonly script: Script }>;
 
+type State = {
+    readonly limits: { readonly maxAlternatives: number; readonly maxBraceWords: number; readonly maxLoopedCommands: number };
+    readonly processor: Processor | undefined;
+    readonly dialects: Array.NonEmptyReadonlyArray<Dialect>;
+    readonly variables: HashMap.HashMap<string, Variable>;
+    readonly subscripts?: readonly string[];
+    readonly unlisted: Variable;
+    readonly functions: HashMap.HashMap<string, readonly Callee[]>;
+    readonly frames: readonly { readonly saved: HashMap.HashMap<string, Variable>; readonly options: Option.Option<Array.NonEmptyReadonlyArray<Dialect>> }[];
+    readonly positional: Option.Option<readonly Parameter[]>;
+    readonly name: string;
+    readonly status: Parameter;
+    readonly errors: readonly { readonly origin: Origin; readonly certain: boolean }[];
+};
+
 class Variable extends Data.Class<{ readonly values: readonly Parameter[]; readonly exported: boolean; readonly readonly: Option.Option<boolean>; readonly integer: Option.Option<boolean> }> {
     static readonly unset = Variable.of(Parameter.unset);
     static readonly unknown = Variable.of(undecided, true);
@@ -51,31 +66,10 @@ class Variable extends Data.Class<{ readonly values: readonly Parameter[]; reado
     }
 }
 
-type State = {
-    readonly limits: { readonly maxAlternatives: number; readonly maxBraceWords: number; readonly maxLoopedCommands: number };
-    readonly processor: Processor | undefined;
-    readonly dialects: Array.NonEmptyReadonlyArray<Dialect>;
-    readonly variables: HashMap.HashMap<string, Variable>;
-    readonly subscripts?: readonly string[];
-    readonly unlisted: Variable;
-    readonly functions: HashMap.HashMap<string, readonly Callee[]>;
-    readonly frames: readonly { readonly saved: HashMap.HashMap<string, Variable>; readonly options: Option.Option<Array.NonEmptyReadonlyArray<Dialect>> }[];
-    readonly positional: Option.Option<readonly Parameter[]>;
-    readonly name: string;
-    readonly status: Parameter;
-    readonly errors: readonly { readonly origin: Origin; readonly certain: boolean }[];
-};
-
 class Scope extends Pipeable.Class {
     static readonly identifier = /^[A-Z_a-z]\w*$/v;
     static readonly assignment = /^[A-Z_a-z]\w*=/v;
     static readonly failed = Parameter.unknown([Origin.Failure()]);
-    readonly #state: State;
-
-    private constructor(state: State) {
-        super();
-        this.#state = state;
-    }
 
     static start({
         dialect,
@@ -102,82 +96,43 @@ class Scope extends Pipeable.Class {
         });
     }
 
-    [Hash.symbol](): number {
-        return Hash.hash(this.#state);
-    }
+    readonly #state: State;
 
-    [Equal.symbol](that: Equal.Equal): boolean {
-        return that instanceof Scope && Equal.equals(this.#state, that.#state);
+    private constructor(state: State) {
+        super();
+        this.#state = state;
     }
-
-    #with(change: Partial<State>): Scope {
-        return Struct.keys(change).every((key) => change[key] === this.#state[key]) ? this : new Scope({ ...this.#state, ...change });
-    }
-
-    #frames(index: number, change: (frame: State['frames'][number]) => State['frames'][number]) {
-        return Option.getOrElse(Array.modify(this.#state.frames, index, change), () => this.#state.frames);
-    }
-
-    // --- [PARAMETERS]
 
     get limits() {
         return this.#state.limits;
     }
+
     get dialect() {
         return this.#state.dialects[0];
     }
+
     get positional() {
         return this.#state.positional;
     }
+
     get name() {
         return this.#state.name;
     }
+
     get status() {
         return this.#state.status;
     }
+
     get errors() {
         return this.#state.errors;
     }
+
     get hasFailed() {
         return this.errors.at(-1)?.certain === true;
     }
+
     get inFunction() {
         return this.#state.frames.length > 0;
-    }
-
-    #variable(name: string, variables = this.#state.variables): Variable {
-        return Option.getOrElse(HashMap.get(variables, name), () => this.#state.unlisted);
-    }
-
-    get(name: string): Parameter {
-        const place = () => Option.match(this.positional, { onNone: () => undecided, onSome: (parameters) => parameters[Number(name) - 1] ?? Parameter.unset });
-        const value = /^[1-9]\d*$/v.test(name) ? place() : (specials.get(name)?.(this) ?? this.#variable(name).read());
-        return value.referTo(name);
-    }
-
-    #integer(text: string): Option.Option<bigint> {
-        const { processor } = this.#state;
-        const parse = Option.liftThrowable((read: Processor) => read(`(( ${text} ))`, { variant: this.dialect.variant }).stmts);
-        const parsed = processor === undefined || Scope.identifier.test(text) || /^[+\-]?\d[\w#@]*$/v.test(text) ? Option.none() : parse(processor);
-        const command = Option.getOrUndefined(Option.filter(parsed, (statements) => statements.length === 1))?.[0]?.cmd;
-        const expression = command?.type === 'ArithmCmd' ? command.x : text;
-        const [after, value] = calculate(expression, this, { text: ({ parts: [part, ...rest] }, scope) => [scope, part?.type === 'Lit' && rest.length === 0 ? Option.some(part.value) : Option.none()], matches: (_, __, scope) => [scope, Option.none()] });
-        return after === this ? Result.getSuccess(value) : Option.none();
-    }
-
-    select(text: string, position?: Option.Option<bigint>) {
-        const { name = text, index } = /^(?<name>[A-Z_a-z]\w*)\[(?<index>.+)\]$/sv.exec(text)?.groups ?? {};
-        const base = this.get(name);
-        const named = Scope.identifier.test(name);
-        const first = base.list && named && this.dialect.options.ksharrays;
-        const evaluate = (expression: string) => {
-            const { subscripts = [] } = this.#state;
-            return subscripts.includes(expression) ? Option.none<bigint>() : this.#with({ subscripts: [...subscripts, expression] }).#integer(expression);
-        };
-        const subscript = index === undefined ? position : evaluate(index);
-        const slot = subscript ?? (first ? Option.some(0n) : undefined);
-        const write = (scope: Scope, value: Parameter) => scope.set(name, slot === undefined ? value : scope.get(name).put(slot, value, false, scope.dialect));
-        return { name, named, subscript, value: slot === undefined ? base : base.index(slot, this.dialect), write };
     }
 
     get separators(): Option.Option<string> {
@@ -198,16 +153,69 @@ class Scope extends Pipeable.Class {
         return HashMap.toValues(this.#state.variables).flatMap(({ values }) => values.flatMap(({ items }) => Option.getOrElse(items, () => [])));
     }
 
+    #with(change: Partial<State>): Scope {
+        return Struct.keys(change).every((key) => change[key] === this.#state[key]) ? this : new Scope({ ...this.#state, ...change });
+    }
+
+    #frames(index: number, change: (frame: State['frames'][number]) => State['frames'][number]) {
+        return Option.getOrElse(Array.modify(this.#state.frames, index, change), () => this.#state.frames);
+    }
+
+    #variable(name: string, variables = this.#state.variables): Variable {
+        return Option.getOrElse(HashMap.get(variables, name), () => this.#state.unlisted);
+    }
+
+    #integer(text: string): Option.Option<bigint> {
+        const { processor } = this.#state;
+        const parse = Option.liftThrowable((read: Processor) => read(`(( ${text} ))`, { variant: this.dialect.variant }).stmts);
+        const parsed = processor === undefined || Scope.identifier.test(text) || /^[+\-]?\d[\w#@]*$/v.test(text) ? Option.none() : parse(processor);
+        const command = Option.getOrUndefined(Option.filter(parsed, (statements) => statements.length === 1))?.[0]?.cmd;
+        const expression = command?.type === 'ArithmCmd' ? command.x : text;
+        const [after, value] = calculate(expression, this, { text: ({ parts: [part, ...rest] }, scope) => [scope, part?.type === 'Lit' && rest.length === 0 ? Option.some(part.value) : Option.none()], matches: (_, __, scope) => [scope, Option.none()] });
+        return after === this ? Result.getSuccess(value) : Option.none();
+    }
+
+    // --- [IDENTITY]
+
+    [Hash.symbol](): number {
+        return Hash.hash(this.#state);
+    }
+
+    [Equal.symbol](that: Equal.Equal): boolean {
+        return that instanceof Scope && Equal.equals(this.#state, that.#state);
+    }
+
+    // --- [PARAMETERS]
+
+    get(name: string): Parameter {
+        const place = () => Option.match(this.positional, { onNone: () => undecided, onSome: (parameters) => parameters[Number(name) - 1] ?? Parameter.unset });
+        const value = /^[1-9]\d*$/v.test(name) ? place() : (specials.get(name)?.(this) ?? this.#variable(name).read());
+        return value.referTo(name);
+    }
+
+    select(text: string, position?: Option.Option<bigint>) {
+        const { name = text, index } = /^(?<name>[A-Z_a-z]\w*)\[(?<index>.+)\]$/sv.exec(text)?.groups ?? {};
+        const base = this.get(name);
+        const named = Scope.identifier.test(name);
+        const first = base.list && named && this.dialect.options.ksharrays;
+        const evaluate = (expression: string) => {
+            const { subscripts = [] } = this.#state;
+            return subscripts.includes(expression) ? Option.none<bigint>() : this.#with({ subscripts: [...subscripts, expression] }).#integer(expression);
+        };
+        const subscript = index === undefined ? position : evaluate(index);
+        const slot = subscript ?? (first ? Option.some(0n) : undefined);
+        const write = (scope: Scope, value: Parameter) => scope.set(name, slot === undefined ? value : scope.get(name).put(slot, value, false, scope.dialect));
+        return { name, named, subscript, value: slot === undefined ? base : base.index(slot, this.dialect), write };
+    }
+
+    withPositional(positional: Scope['positional']): Scope {
+        return this.#with({ positional });
+    }
+
     // --- [VARIABLES]
 
     attributes(name: string): Pick<Variable, 'readonly' | 'exported' | 'integer'> {
         return Struct.pick(this.#variable(name), ['readonly', 'exported', 'integer']);
-    }
-
-    #stored(name: string, input: Parameter, integer: Variable['integer']): Parameter {
-        const value = Option.contains(integer, false) ? input : input.map((text) => Option.filter(Option.map(this.#integer(text), String), (number) => Option.isSome(integer) || number === text));
-        const normalized = Option.isSome(value.slots) ? new Parameter({ ...Parameter.unset, slots: value.slots, list: value.list }) : value;
-        return Option.isNone(value.slots) && mentions(value.origins, name) ? value.toUnknown({ origins: flatten(value.origins) }) : normalized;
     }
 
     set(name: string, value: Parameter, exported?: boolean): Scope {
@@ -267,7 +275,13 @@ class Scope extends Pipeable.Class {
         return this.#with({ variables: HashMap.map(variables, invalidate), unlisted: invalidate(unlisted) });
     }
 
-    // --- [OPTIONS_AND_STATUS]
+    #stored(name: string, input: Parameter, integer: Variable['integer']): Parameter {
+        const value = Option.contains(integer, false) ? input : input.map((text) => Option.filter(Option.map(this.#integer(text), String), (number) => Option.isSome(integer) || number === text));
+        const normalized = Option.isSome(value.slots) ? new Parameter({ ...Parameter.unset, slots: value.slots, list: value.list }) : value;
+        return Option.isNone(value.slots) && mentions(value.origins, name) ? value.toUnknown({ origins: flatten(value.origins) }) : normalized;
+    }
+
+    // --- [OPTIONS]
 
     isEnabled(option: keyof Dialect['options']): boolean {
         return this.#state.dialects.every(({ options }) => options[option]);
@@ -282,9 +296,7 @@ class Scope extends Pipeable.Class {
         return this.#with({ frames: this.#frames(frames.length - 1, (frame) => ({ ...frame, options: Option.orElse(frame.options, () => Option.some(this.#state.dialects)) })) });
     }
 
-    withPositional(positional: Scope['positional']): Scope {
-        return this.#with({ positional });
-    }
+    // --- [STATUS]
 
     withStatus(status: Parameter): Scope {
         return this.#with({ status });
@@ -406,10 +418,14 @@ const combine = <A>(left: HashMap.HashMap<string, A>, right: HashMap.HashMap<str
               const joined = merge(a, b);
               return a === joined ? entries : HashMap.set(entries, name, joined);
           }, left);
+
 const include = <Own extends readonly unknown[]>(own: Own, other: Own) => (own === other ? own : Array.match(Array.differenceWith(Equal.equals)(other, own), { onEmpty: () => own, onNonEmpty: (added): Array.NonEmptyReadonlyArray<Own[number]> => Array.appendAll(own, added) }));
+
 const mentions = (origins: HashSet.HashSet<Origin>, name: string): boolean => HashSet.some(origins, (origin) => origin._tag === 'Variable' && (origin.name === name || mentions(origin.origins, name)));
 const flatten = (origins: HashSet.HashSet<Origin>): HashSet.HashSet<Origin> => HashSet.reduce(origins, HashSet.empty<Origin>(), (flat, origin) => (origin._tag === 'Variable' ? HashSet.union(flat, flatten(origin.origins)) : HashSet.add(flat, origin)));
+
 const listPositional = ({ positional }: Scope): Parameter => Parameter.collect(Option.getOrElse(positional, () => [undecided]));
+
 const specials: ReadonlyMap<string, (scope: Scope) => Parameter> = new Map([
     ['0', ({ name }: Scope) => Parameter.of(name)],
     ['#', ({ positional }: Scope) => Parameter.from(Option.map(positional, ({ length }) => `${length}`))],

@@ -10,10 +10,10 @@ import { searchForWorkspaceRoot } from 'vite';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Notices = Schema.Struct({ notices: Schema.optionalKey(Schema.Array(Schema.Json)) });
 const Opened = Schema.Struct({ handle: Schema.NonEmptyString });
 const Result = Schema.Struct({ result: Schema.optionalKey(Schema.Json) });
 const Reply = Result.pipe(Schema.fieldsAssign({ early: Schema.optionalKey(Schema.Struct({ call: Schema.Int })) }));
-const Notices = Schema.Struct({ notices: Schema.optionalKey(Schema.Array(Schema.Json)) });
 
 class AtelierSession extends Context.Service<AtelierSession>()('@rasm/testing-adobe/atelier-session/AtelierSession', {
     make: Effect.fnUntraced(function* (application: string) {

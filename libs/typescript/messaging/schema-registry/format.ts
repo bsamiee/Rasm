@@ -8,6 +8,7 @@ type Serde<Instance> = new (client: Client, serdeType: SerdeType, config: Serial
 interface MessageSerializer extends Serializer {
     readonly serialize: Serializer['serialize'];
 }
+
 interface MessageDeserializer extends Deserializer {
     readonly deserialize: Deserializer['deserialize'];
 }

@@ -8,13 +8,7 @@ import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import type { examplePage } from '#/fixtures/example-page.browser';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const words = (element: Element) => element.textContent.replaceAll(/\s+/gv, ' ').trim();
-
-const digits = (text: string) => globalThis.Number(/\d+(?:\.\d+)?/v.exec(text.replaceAll(/[\u{6F0}-\u{6F9}]/gv, (digit) => `${digit.charCodeAt(0) - 0x06_f0}`))?.[0]);
-
-const rowOf = (row: Element) => (row.children.length === 0 ? words(row) : [...row.children].map(words).filter(Boolean).join(' '));
+// --- [VALUES] --------------------------------------------------------------------------
 
 const frame = Effect.callback<void>((resume) => {
     requestAnimationFrame(() => {
@@ -22,7 +16,7 @@ const frame = Effect.callback<void>((resume) => {
     });
 });
 
-const settled = Effect.forEach(['input', 'gesture', 'page'], () => frame, { discard: true });
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.Case<ReturnType<typeof examplePage<Data, unknown, ChartValue, ChartValue>>>, properties: Partial<HTMLElement> = {}, inlineSize?: number) {
     yield* Effect.promise(() => page.viewport(800, 720));
@@ -89,6 +83,12 @@ const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.
         act,
     };
 });
+
+const settled = Effect.forEach(['input', 'gesture', 'page'], () => frame, { discard: true });
+
+const digits = (text: string) => globalThis.Number(/\d+(?:\.\d+)?/v.exec(text.replaceAll(/[\u{6F0}-\u{6F9}]/gv, (digit) => `${digit.charCodeAt(0) - 0x06_f0}`))?.[0]);
+const words = (element: Element) => element.textContent.replaceAll(/\s+/gv, ' ').trim();
+const rowOf = (row: Element) => (row.children.length === 0 ? words(row) : [...row.children].map(words).filter(Boolean).join(' '));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

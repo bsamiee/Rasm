@@ -12,7 +12,7 @@ import { stageAssets } from '#/deploy/stage-assets.node';
 const VIRTUAL_ENTRY_ID = `\0@rasm/web-hosting/vite/node-server.node/${App.bundle.entry}`;
 const VIRTUAL_ENTRY_FILTER = { id: exactRegex(VIRTUAL_ENTRY_ID) };
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const nodeServer = ({ entry, external = [] }: { readonly entry: string; readonly external?: readonly (string | RegExp)[] }): Plugin => ({
     name: '@rasm/web-hosting/vite/node-server.node',

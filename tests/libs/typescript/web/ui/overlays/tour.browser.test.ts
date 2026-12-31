@@ -8,8 +8,6 @@ import { TourCases } from '#/overlays/tour.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const expectStep = (name: string) => Effect.promise(() => expect.element(page.getByRole('heading', { name })).toHaveFocus());
-
 const expectSpotlightOn = (id: string) =>
     Effect.promise(() =>
         expect
@@ -23,6 +21,8 @@ const expectSpotlightOn = (id: string) =>
             )
             .toStrictEqual({ differences: [0, 0, 0, 0], isInView: true }),
     );
+
+const expectStep = (name: string) => Effect.promise(() => expect.element(page.getByRole('heading', { name })).toHaveFocus());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

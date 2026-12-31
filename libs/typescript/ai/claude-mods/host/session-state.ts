@@ -21,6 +21,7 @@ class SessionState extends Context.Service<SessionState>()('@rasm/claude-mods/ho
                         Effect.forEach((handler) => handler(fact), { concurrency: 'unbounded', discard: true }),
                     ),
             }));
+
         const placedRows = yield* SubscriptionRef.make<Record.ReadonlyRecord<string, PlacedRow>>({});
         return {
             placedRows,

@@ -15,6 +15,7 @@ const Reply = Schema.Struct({ label: Schema.String, value: Schema.Int });
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const dataConfig = (label: string) => `import data from './data.json' with { type: 'json' };\n\nexport default () => ({ label: '${label}', value: data.value });\n`;
+
 const test = Workspace.it.extend('evaluateConfig', ({ workspace }) => {
     const module = pathToFileURL(join(workspace.write({ 'worker.mjs': "import { pathToFileURL } from 'node:url';\n\nexport const handle = async ({ entry }) => (await import(pathToFileURL(entry).href)).default();\n" }).root, 'worker.mjs')).href;
     return (file: string) => Effect.runPromise(evaluate({ module, reply: Reply, source: { workspaceRoot: workspace.root, file } }));

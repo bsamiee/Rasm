@@ -10,6 +10,7 @@ import { TextCases } from '#/input/text.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const control = () => document.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea') ?? new HTMLInputElement();
 const field = () => page.getByLabelText('Title', { exact: true });
 
 const focusButton = (name: string) =>
@@ -18,8 +19,6 @@ const focusButton = (name: string) =>
     });
 
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
-
-const control = () => document.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea') ?? new HTMLInputElement();
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -11,6 +11,7 @@ import { relationalCases } from '#/relational-cases';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const { DO } = env;
+const { name, arbitraries, run } = reconciliationCases.releases;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,7 +28,5 @@ declare global {
 it.effect('invalidates a watch on commit alone, never for a transaction it rolls back, in Durable Object storage', () =>
     Effect.promise(() => runInDurableObject(DO.get(DO.idFromName('watch')), (_instance, { storage }) => relationalCases.watchCommit.pipe(Effect.provide(SqliteDurableObject.layer({ storage })), Effect.runPromise))),
 );
-
-const { name, arbitraries, run } = reconciliationCases.releases;
 
 it.effect.prop(`${name}, in Durable Object storage`, arbitraries, (input) => Effect.promise(() => runInDurableObject(DO.get(DO.newUniqueId()), (_instance, { storage }) => run(input).pipe(Effect.provide(SqliteDurableObject.layer({ storage })), Effect.runPromise))), { arbitrary: { runs: 12 } });

@@ -15,11 +15,12 @@ const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const FULL_BLEED = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="currentColor"/></svg>';
+
 const MANIFEST = { manifest_version: 3, name: 'Drawing tools', version: '1.0.0' };
 const WORKER_MANIFEST = { ...MANIFEST, background: { service_worker: 'worker.js', type: 'module' } };
-const UNITS_MODULE: PluginOption = { name: 'units', resolveId: (id) => (id === 'virtual:units' ? '\0virtual:units' : undefined), load: (id) => (id === '\0virtual:units' ? 'export const unit = "mm";' : undefined) };
 
-const FULL_BLEED = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="currentColor"/></svg>';
+const UNITS_MODULE: PluginOption = { name: 'units', resolveId: (id) => (id === 'virtual:units' ? '\0virtual:units' : undefined), load: (id) => (id === '\0virtual:units' ? 'export const unit = "mm";' : undefined) };
 
 const writeExtension = Effect.fnUntraced(function* (manifest: unknown, files: Record.ReadonlyRecord<string, string> = {}) {
     const fs = yield* FileSystem.FileSystem;

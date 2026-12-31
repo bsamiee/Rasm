@@ -9,7 +9,6 @@ import { Alt } from '#/view/alt';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Source = Schema.Union([Schema.instanceOf(Blob), Schema.instanceOf(ArrayBuffer)]);
-
 const Message = UiSchema.TaggedEnum({ Loaded: {}, FailedLoad: {}, Reloaded: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

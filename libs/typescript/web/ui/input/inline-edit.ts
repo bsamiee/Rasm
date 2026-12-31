@@ -9,14 +9,12 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const Root = Html.ref('InlineEdit', 'div');
-
 const Opener = Html.ref('InlineEditOpener', 'button');
+const Root = Html.ref('InlineEdit', 'div');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Opened: {}, Updated: { value: Schema.Unknown }, Committed: { value: Schema.Unknown }, Entered: {}, Blurred: {}, Cancelled: {} });
-
 type Message = typeof Message.Type;
 
 const Model = Schema.Struct({ phase: Schema.Literals(['rest', 'editing', 'sent']), draft: Schema.Unknown, isInvalid: Schema.Boolean });
@@ -26,7 +24,6 @@ const Model = Schema.Struct({ phase: Schema.Literals(['rest', 'editing', 'sent']
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
 const focusField = InputField.Focus.make({ container: Root, path: ['value'] });
-
 const focusOpener = HtmlCommand.Focus.make({ ref: Opener, options: { preventScroll: true } }).pipe(Command.asNoop);
 
 const InlineEdit = {

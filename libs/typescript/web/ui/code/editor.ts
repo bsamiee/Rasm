@@ -8,7 +8,7 @@ import type { CodePane } from '#/code/pane';
 import { UiError } from '#/errors';
 import { Localized } from '#/localized';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const EditorSetup = Context.Reference<Parameters<typeof CodePane>[3]>('@rasm/web-ui/code/editor/EditorSetup', { defaultValue: () => ({ documents: new Map() }) });
 

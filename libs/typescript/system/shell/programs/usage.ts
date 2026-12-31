@@ -11,8 +11,10 @@ type Encoded = Schema.Struct.Encoded<typeof fields> & { readonly commands?: read
 
 const Default = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, encoded: S['Encoded'], decoded: S['~type.make.in']) =>
     Schema.optionalKey(Schema.toEncoded(schema)).pipe(Schema.decodeTo(schema.pipe(Schema.withConstructorDefault(Effect.succeed(decoded))), { decode: SchemaGetter.withDefault(Effect.succeed(encoded)), encode: SchemaGetter.transformOptional(Option.filter((value) => !Equal.equals(value, encoded))) }));
+
 const List = <S extends Schema.Top>(item: S) => Default(Schema.Array(item), [], []);
 const Optional = <S extends Schema.Top>(schema: S) => Schema.OptionFromOptionalKey(schema).pipe(Schema.withConstructorDefault(Effect.succeedNone));
+
 const Argument = Schema.Struct({
     roles: List(Schema.Literals(['read', 'write', 'create', 'delete', 'execute', 'copy', 'directory', 'host', 'user', 'container', 'assignment', 'variable', 'unset', 'command', 'shell', 'script', 'code', 'placeholder', 'suffix'])),
     count: Default(Schema.Literals(['one', 'optional', 'rest', 'before']), 'one', 'one'),
@@ -21,11 +23,14 @@ const Argument = Schema.Struct({
     minimumOperands: Default(Schema.Natural, 0, 0),
     placeholders: Optional(Schema.RegExp),
 });
+
 const Flag = Schema.Struct({ spellings: Schema.NonEmptyArray(Schema.String), arity: Schema.Union([Schema.Int, Schema.Literals(namedArities)]) });
+
 const unique = (flags: readonly (typeof Flag.Type)[]) => {
     const spellings = flags.flatMap(Struct.get('spellings'));
     return new Set(spellings).size === spellings.length;
 };
+
 const Synopsis = Schema.String.check(Schema.isPattern(/^(?:-\S+(?: |$))*$/v)).pipe(
     Schema.decodeTo(Schema.Array(Flag), {
         decode: SchemaGetter.transform((synopsis) =>
@@ -41,6 +46,7 @@ const Synopsis = Schema.String.check(Schema.isPattern(/^(?:-\S+(?: |$))*$/v)).pi
         encode: SchemaGetter.transform((flags) => flags.map(({ spellings, arity }) => `${spellings.join('|')}${typeof arity === 'number' ? (['', '='][arity] ?? `=${arity}`) : arityMarks[arity]}`).join(' ')),
     }),
 );
+
 const fields = {
     name: Schema.String,
     aliases: List(Schema.String),
@@ -62,11 +68,11 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
         return Usage.make({ ...rest, flags: exclude(combine(flags), spellingsOf(persistent)), inherited: persistent });
     }
 
-    // --- [LOOKUP]
-
     get arguments(): readonly (typeof Argument.Type)[] {
         return [...Option.getOrElse(this.operands, () => []), ...Record.values(this.values).flat(), ...Option.toArray(this.input)];
     }
+
+    // --- [LOOKUP]
 
     flag(spelling: string): Option.Option<typeof Flag.Type> {
         const { spellings } = index(this);
@@ -117,10 +123,12 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const spellingsOf = (flags: Usage['flags']) => new Set(flags.values().flatMap(Struct.get('spellings')));
+
 const disjoint = (flags: Usage['flags']) => {
     const used = spellingsOf(flags);
     return Filter.fromPredicate(({ spellings }: Usage['flags'][number]) => !spellings.some((name) => used.has(name)));
 };
+
 const exclude = (flags: Usage['flags'], used: ReadonlySet<string>): Usage['flags'] =>
     used.size === 0
         ? flags
@@ -128,6 +136,7 @@ const exclude = (flags: Usage['flags'], used: ReadonlySet<string>): Usage['flags
               const visible = spellings.filter((name) => !used.has(name));
               return Array.isArrayNonEmpty(visible) ? [{ arity, spellings: visible }] : [];
           });
+
 const combine = (flags: Usage['flags']): Usage['flags'] =>
     unique(flags)
         ? flags
@@ -138,6 +147,7 @@ const combine = (flags: Usage['flags']): Usage['flags'] =>
           }, []);
 
 const alternatives = (usage: Usage, spellings: readonly string[]) => Array.findFirst(spellings, (name) => Record.get(usage.values, name));
+
 const valuesFor = (usage: Usage, visible: Usage['flags'], override: Usage): Usage['values'] => {
     const transfer = ({ spellings }: Usage['flags'][number]) => {
         const original = () => Option.flatMap(Trie.get(index(usage).spellings, spellings[0]), (flag) => alternatives(usage, flag.spellings));

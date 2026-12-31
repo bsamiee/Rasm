@@ -11,11 +11,16 @@ import { HostingError } from '#/errors';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BODIES: Record.ReadonlyRecord<string, (bytes: Uint8Array) => Uint8Array | undefined> = { GET: Function.identity, HEAD: Function.constUndefined };
+
 const cacheControl = CacheControl.make({ 'no-cache': true }).header;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const services = Layer.unwrap(Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: HostingError.from({ _tag: 'Unavailable' }, '@effect/platform-node/NodeServices') }).pipe(Effect.map(({ layer }) => layer)));
 
 const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: AdaptiveColor; readonly background: AdaptiveColor; readonly icon: `${string}.svg`; readonly manifest?: Omit<WebAppManifest, 'icons'> & { readonly name: string } }): Plugin => {
     const hex = { light: background.light.toHex(), dark: background.dark.toHex() };
@@ -120,10 +125,6 @@ const siteIcons = ({ fill, background, icon, manifest }: { readonly fill: Adapti
         transformIndexHtml: () => render.pipe(Effect.map(Struct.get('tags')), Effect.runPromise),
     };
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const services = Layer.unwrap(Effect.tryPromise({ try: () => import('@effect/platform-node/NodeServices'), catch: HostingError.from({ _tag: 'Unavailable' }, '@effect/platform-node/NodeServices') }).pipe(Effect.map(({ layer }) => layer)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

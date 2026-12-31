@@ -18,6 +18,8 @@ const PRESET = '/presets/H.264.epr';
 // --- [TESTS] ---------------------------------------------------------------------------
 
 FakeMediaEncoder.suite('MediaEncoder', (it) => {
+    // --- [CONTAINMENT]
+
     it.effect(
         'answers a script returning a job with its group and batch item ids',
         Effect.fnUntraced(function* () {
@@ -53,53 +55,6 @@ FakeMediaEncoder.suite('MediaEncoder', (it) => {
                     ['Missing', 'preset'],
                 ],
             );
-        }),
-    );
-
-    // --- [EVENTS]
-
-    it.effect.each([
-        { channel: 'queue', name: 'RenderQueueEncodeCompleteEvent', payload: { jobId: 'j1', isOkToMoveFile: false }, target: Option.some('/renderJobGroup[@id="g1"]/renderJob[@batchItemID="j1"]'), detail: Option.some({ isOkToMoveFile: false }) },
-        { channel: 'queue', name: 'RenderMediaInfoCreatedEvent', payload: { jobId: 'removed', status: 0 }, target: Option.none(), detail: Option.some({ status: 0 }) },
-        { channel: 'queue', name: 'RenderNextJobEvent', payload: {}, target: Option.none(), detail: Option.none() },
-        { channel: 'folder', name: 'WatchFolderStatusEvent', payload: { status: 5 }, target: Option.none(), detail: Option.some({ status: 5 }) },
-    ] as const)(
-        'reports $name with the job it names and the detail it carries, then stops listening',
-        Effect.fnUntraced(function* ({ channel, name, payload, target, detail }) {
-            const { queue, folder } = yield* FakeMediaEncoder;
-            yield* MediaEncoder.encode(FILM, OUTPUT_FILE, { preset: PRESET, started: false });
-            const first = yield* MediaEncoder.events.pipe(Stream.runHead, Effect.forkScoped);
-            yield* folder.ready;
-            ({ queue, folder })[channel].dispatchEvent(Object.assign(new Event(name), payload));
-            assertSome(yield* Fiber.join(first), { name, target, detail });
-            assert.strictEqual(queue.listenerCount() + folder.listenerCount(), 0);
-        }),
-    );
-
-    it.effect(
-        'reports an event without its job when the lookup throws',
-        Effect.fnUntraced(function* () {
-            const { RenderQueue, queue, folder } = yield* FakeMediaEncoder;
-            vi.spyOn(RenderQueue, 'getJob').mockImplementation(() => {
-                throw new Error('job already removed');
-            });
-            const first = yield* MediaEncoder.events.pipe(Stream.runHead, Effect.forkScoped);
-            yield* folder.ready;
-            queue.dispatchEvent(Object.assign(new Event(RenderQueue.NEXT_JOB_ENCODING_EVENT), { jobId: 'j1' }));
-            assertSome(yield* Fiber.join(first), { name: RenderQueue.NEXT_JOB_ENCODING_EVENT, target: Option.none(), detail: Option.none() });
-        }),
-    );
-
-    it.effect(
-        'names the event the application would not subscribe to, and leaves no listener',
-        Effect.fnUntraced(function* () {
-            const { RenderQueue, queue, folder } = yield* FakeMediaEncoder;
-            vi.spyOn(queue, 'subscribeToEvent').mockImplementation((event) => event !== RenderQueue.MEDIA_ITEM_CREATED_EVENT);
-            const failed = yield* MediaEncoder.events.pipe(Stream.runHead, Effect.flip);
-            assert.instanceOf(failed, ObjectModelError);
-            assert.strictEqual(failed.reason._tag, 'Refused');
-            assert.include(failed.subject, RenderQueue.MEDIA_ITEM_CREATED_EVENT);
-            assert.strictEqual(queue.listenerCount() + folder.listenerCount(), 0);
         }),
     );
 
@@ -213,8 +168,53 @@ FakeMediaEncoder.suite('MediaEncoder', (it) => {
             assert.deepStrictEqual([failed.reason._tag, failed.cause], ['Refused', 'Codec missing or unavailable']);
         }),
     );
-});
 
-// --- [CONTRACT]
+    // --- [EVENTS]
+
+    it.effect.each([
+        { channel: 'queue', name: 'RenderQueueEncodeCompleteEvent', payload: { jobId: 'j1', isOkToMoveFile: false }, target: Option.some('/renderJobGroup[@id="g1"]/renderJob[@batchItemID="j1"]'), detail: Option.some({ isOkToMoveFile: false }) },
+        { channel: 'queue', name: 'RenderMediaInfoCreatedEvent', payload: { jobId: 'removed', status: 0 }, target: Option.none(), detail: Option.some({ status: 0 }) },
+        { channel: 'queue', name: 'RenderNextJobEvent', payload: {}, target: Option.none(), detail: Option.none() },
+        { channel: 'folder', name: 'WatchFolderStatusEvent', payload: { status: 5 }, target: Option.none(), detail: Option.some({ status: 5 }) },
+    ] as const)(
+        'reports $name with the job it names and the detail it carries, then stops listening',
+        Effect.fnUntraced(function* ({ channel, name, payload, target, detail }) {
+            const { queue, folder } = yield* FakeMediaEncoder;
+            yield* MediaEncoder.encode(FILM, OUTPUT_FILE, { preset: PRESET, started: false });
+            const first = yield* MediaEncoder.events.pipe(Stream.runHead, Effect.forkScoped);
+            yield* folder.ready;
+            ({ queue, folder })[channel].dispatchEvent(Object.assign(new Event(name), payload));
+            assertSome(yield* Fiber.join(first), { name, target, detail });
+            assert.strictEqual(queue.listenerCount() + folder.listenerCount(), 0);
+        }),
+    );
+
+    it.effect(
+        'reports an event without its job when the lookup throws',
+        Effect.fnUntraced(function* () {
+            const { RenderQueue, queue, folder } = yield* FakeMediaEncoder;
+            vi.spyOn(RenderQueue, 'getJob').mockImplementation(() => {
+                throw new Error('job already removed');
+            });
+            const first = yield* MediaEncoder.events.pipe(Stream.runHead, Effect.forkScoped);
+            yield* folder.ready;
+            queue.dispatchEvent(Object.assign(new Event(RenderQueue.NEXT_JOB_ENCODING_EVENT), { jobId: 'j1' }));
+            assertSome(yield* Fiber.join(first), { name: RenderQueue.NEXT_JOB_ENCODING_EVENT, target: Option.none(), detail: Option.none() });
+        }),
+    );
+
+    it.effect(
+        'names the event the application would not subscribe to, and leaves no listener',
+        Effect.fnUntraced(function* () {
+            const { RenderQueue, queue, folder } = yield* FakeMediaEncoder;
+            vi.spyOn(queue, 'subscribeToEvent').mockImplementation((event) => event !== RenderQueue.MEDIA_ITEM_CREATED_EVENT);
+            const failed = yield* MediaEncoder.events.pipe(Stream.runHead, Effect.flip);
+            assert.instanceOf(failed, ObjectModelError);
+            assert.strictEqual(failed.reason._tag, 'Refused');
+            assert.include(failed.subject, RenderQueue.MEDIA_ITEM_CREATED_EVENT);
+            assert.strictEqual(queue.listenerCount() + folder.listenerCount(), 0);
+        }),
+    );
+});
 
 mediaEncoderContract.onFake(FakeMediaEncoder.layer, { execute: MediaEncoder.execute, state: Effect.succeed({ format: 'H.264', preset: '/presets/H.264.epr', source: '/media/film.mov', output: '/media/film.mp4' }) });

@@ -9,6 +9,7 @@ import { Array, DateTime, Effect, FileSystem } from 'effect';
 
 const ENTRIES = ['file', 'link'] as const;
 const paths = FileSystem.FileSystem.use((fs) => Effect.map(fs.makeTempDirectoryScoped(), (folder) => ({ fs, source: join(folder, 'source'), target: join(folder, 'target') })));
+
 const linkedFile = (file: string) => {
     const link = `${file}.link`;
     return FileSystem.FileSystem.use((fs) => fs.writeFileString(file, file, { mode: 0o700 }).pipe(Effect.andThen(fs.symlink(file, link)), Effect.as({ file, link })));
@@ -91,7 +92,6 @@ it.layer(layer)('cloneFile', (suite) => {
             yield* fs.symlink('target', first);
             assert.strictEqual((yield* Effect.flip(cloneFile(first, link))).reason._tag, 'BadResource');
             assert.strictEqual(yield* fs.readFileString(first), source);
-
             const other = `${link}.other`;
             yield* fs.symlink(source, other);
             yield* cloneFile(first, other);

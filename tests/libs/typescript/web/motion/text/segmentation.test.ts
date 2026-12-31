@@ -2,6 +2,10 @@ import { assert, it } from '@effect/vitest';
 import { TextSegmentation } from '@rasm/web-motion/text/segmentation';
 import { Array, Iterable, Option, Schema } from 'effect';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Texts = Schema.String.check(Schema.isMaxLength(24));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const match = (from: string, to: string, options: Parameters<TextSegmentation['match']>[1] & { readonly locale?: string } = {}) => TextSegmentation.of(from, options.locale).match(TextSegmentation.of(to, options.locale), options);
@@ -12,8 +16,6 @@ const kept = (from: string, to: string, options: Parameters<typeof match>[2] = {
     const [end, parts] = Array.mapAccum(drawn, 0, (at, { start, text, shown }) => [start + text.length, `${to.slice(at, start)}${shown}`]);
     return parts.join('') + to.slice(end);
 };
-
-const Texts = Schema.String.check(Schema.isMaxLength(24));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

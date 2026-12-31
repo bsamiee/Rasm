@@ -18,22 +18,28 @@ import { parse } from 'postcss';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const theme = Schema.decodeSync(IconTheme)({ color: '#112233' });
-const adaptive = Schema.decodeSync(IconTheme)({ color: { light: '#112233', dark: '#ffffff' } });
-const iconOf = (content: string, attributes = 'viewBox="0 0 24 24"') => Effect.fromResult(IconFamily.parse(`<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>${content}</svg>`));
-const P3_RED = Color.of(Color.gamuts.P3.space, [1, 0, 0]);
-const Side = Schema.Int.check(Schema.isBetween({ minimum: 4, maximum: 400 }));
-const Offset = Schema.Int.check(Schema.isBetween({ minimum: -100, maximum: 100 }));
-const INK = [0x11, 0x22, 0x33, 0xff];
-const WHITE = [0xff, 0xff, 0xff, 0xff];
 const CLEAR = [0, 0, 0, 0];
+const INK = [0x11, 0x22, 0x33, 0xff];
+const P3_RED = Color.of(Color.gamuts.P3.space, [1, 0, 0]);
 const PICTURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
 const ROUNDINGS = 6;
+const WHITE = [0xff, 0xff, 0xff, 0xff];
+
+const Offset = Schema.Int.check(Schema.isBetween({ minimum: -100, maximum: 100 }));
+const Side = Schema.Int.check(Schema.isBetween({ minimum: 4, maximum: 400 }));
+
+const adaptive = Schema.decodeSync(IconTheme)({ color: { light: '#112233', dark: '#ffffff' } });
+const theme = Schema.decodeSync(IconTheme)({ color: '#112233' });
+
+const iconOf = (content: string, attributes = 'viewBox="0 0 24 24"') => Effect.fromResult(IconFamily.parse(`<svg xmlns="http://www.w3.org/2000/svg" ${attributes}>${content}</svg>`));
+
 const half = iconOf('<rect width="12" height="24" fill="currentColor"/>');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
+    // --- [MEASUREMENT]
+
     suite.effect.prop(
         'measures a drawing in units of its viewBox, at any size and alignment it states',
         { x: Offset, y: Offset, width: Side, height: Side, scale: Side, alignment: Schema.Literals(['none', 'xMinYMax meet', 'xMidYMid slice']) },
@@ -68,6 +74,8 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
             assert.deepStrictEqual(yield* (yield* Renderer).measure(yield* iconOf('')), Option.none());
         }),
     );
+
+    // --- [RENDERING]
 
     suite.effect.each([
         { drawing: 'light where a theme of two modes is asked for none', rendition: { theme: adaptive }, background: undefined, pixels: [INK, CLEAR] },
@@ -191,6 +199,26 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
         }),
     );
 
+    suite.effect.each([-72, 0])(
+        'names a rendition of %d DPI in place of ignoring it',
+        Effect.fnUntraced(function* (dpi) {
+            const error = yield* Effect.flip((yield* Renderer).png(yield* half, { dpi }));
+            assert.deepStrictEqual(error.reason, { _tag: 'Attribute', name: 'rendition' });
+        }),
+    );
+
+    suite.effect(
+        'refuses an image of more pixels than its layer allows',
+        Effect.fnUntraced(function* () {
+            const icon = yield* half;
+            const renderAt = (width: number) => Renderer.use((renderer) => renderer.png(icon, { frame: Frame.cases.PixelGrid.make({ width }) })).pipe(Effect.provide(Resvg.layer({ maxPixels: 32 * 32 })));
+            assert.strictEqual(decode(yield* renderAt(32)).width, 32);
+            assert.strictEqual((yield* Effect.flip(renderAt(33))).reason._tag, 'Render');
+        }),
+    );
+
+    // --- [INK]
+
     suite.effect(
         'tells fixed colors, the text color, parts, and gradients apart in ink, hidden shapes left out',
         Effect.fnUntraced(function* () {
@@ -262,24 +290,6 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
                 ['Text'],
             );
             assert.deepStrictEqual((yield* Effect.flip(inkOf)).reason, { _tag: 'Missing', names: ['Sample'] });
-        }),
-    );
-
-    suite.effect.each([-72, 0])(
-        'names a rendition of %d DPI in place of ignoring it',
-        Effect.fnUntraced(function* (dpi) {
-            const error = yield* Effect.flip((yield* Renderer).png(yield* half, { dpi }));
-            assert.deepStrictEqual(error.reason, { _tag: 'Attribute', name: 'rendition' });
-        }),
-    );
-
-    suite.effect(
-        'refuses an image of more pixels than its layer allows',
-        Effect.fnUntraced(function* () {
-            const icon = yield* half;
-            const renderAt = (width: number) => Renderer.use((renderer) => renderer.png(icon, { frame: Frame.cases.PixelGrid.make({ width }) })).pipe(Effect.provide(Resvg.layer({ maxPixels: 32 * 32 })));
-            assert.strictEqual(decode(yield* renderAt(32)).width, 32);
-            assert.strictEqual((yield* Effect.flip(renderAt(33))).reason._tag, 'Render');
         }),
     );
 });

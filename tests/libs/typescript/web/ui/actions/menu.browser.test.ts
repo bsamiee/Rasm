@@ -11,9 +11,8 @@ import '@rasm/web-ui/styles/ui.css';
 
 const row = (name: string) => page.getByRole('menuitem', { name, exact: true });
 
-const shows = (name: string) => Effect.promise(() => expect.element(row(name)).toBeVisible());
-
 const expectMenuClosed = () => Effect.promise(() => expect.element(page.getByRole('menu').first()).not.toBeInTheDocument());
+const shows = (name: string) => Effect.promise(() => expect.element(row(name)).toBeVisible());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

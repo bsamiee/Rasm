@@ -15,6 +15,8 @@ const SITE = EgressPolicy.make({ allowedNetworks: [IpNetwork.fromStringUnsafe('1
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [URLS]
+
 it.each([
     { target: 'a plain HTTP URL', url: 'http://hooks.example.com/in', reason: { _tag: 'DisallowedProtocol', protocol: 'http:' } },
     { target: 'a username and password', url: 'https://user:pass@hooks.example.com/in', reason: { _tag: 'DisallowedCredentials' } },
@@ -52,6 +54,14 @@ it.each([
     assert.deepStrictEqual(RESTRICTED.check(new URL(url)).pipe(Result.flip, Result.getOrThrow).reason, reason);
 });
 
+it('admits a name of an internal network that a policy states, on the port it states', () => {
+    const policy = EgressPolicy.make({ hosts: ['.internal', 'api.example:8443'] });
+    const admitted = ['https://metrics.internal/', 'https://api.example:8443/', 'https://api.example/', 'https://printer.local/'].map((url) => Result.isSuccess(policy.check(new URL(url))));
+    assert.deepStrictEqual(admitted, [true, true, false, false]);
+});
+
+// --- [ADDRESSES]
+
 it.each(['9.255.255.255', '10.4.0.0', '10.4.7.255', '10.4.9.0', '10.4.255.255', '::ffff:10.4.0.1', '2606:2800:220:1:248:1893:25c8:1946'])('checkAddress admits %s, which is public or in the one allowed private network', (address) => {
     assert.deepStrictEqual(Result.getOrThrow(SITE.checkAddress(NetAddress.ipFromStringUnsafe(address))), NetAddress.ipFromStringUnsafe(address));
 });
@@ -71,11 +81,7 @@ it.each([
     assert.deepStrictEqual(SITE.checkAddress(NetAddress.ipFromStringUnsafe(given)).pipe(Result.flip, Result.getOrThrow).reason, { _tag: 'DisallowedAddress', address, range });
 });
 
-it('admits a name of an internal network that a policy states, on the port it states', () => {
-    const policy = EgressPolicy.make({ hosts: ['.internal', 'api.example:8443'] });
-    const admitted = ['https://metrics.internal/', 'https://api.example:8443/', 'https://api.example/', 'https://printer.local/'].map((url) => Result.isSuccess(policy.check(new URL(url))));
-    assert.deepStrictEqual(admitted, [true, true, false, false]);
-});
+// --- [CONSTRUCTION]
 
 it('refuses a blocked network that leaves nothing of an allowed one, and takes one inside it', () => {
     const networks = (allowed: string, blocked: string) => EgressPolicy.makeOption({ allowedNetworks: [IpNetwork.fromStringUnsafe(allowed)], blockedNetworks: [IpNetwork.fromStringUnsafe(blocked)] });
@@ -85,6 +91,8 @@ it('refuses a blocked network that leaves nothing of an allowed one, and takes o
 it.each(['.', '..', '.127.0.0.1', '', 'exact example'])('refuses host pattern %s', (pattern) => {
     assertNone(EgressPolicy.makeOption({ hosts: [pattern] }));
 });
+
+// --- [CLIENT]
 
 it.effect(
     'client refuses a redirect to a blocked address before connecting to it',

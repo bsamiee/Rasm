@@ -13,6 +13,35 @@ import { CodeHighlighter } from '#/code/highlighter';
 import { CodeLine } from '#/code/line';
 import { UiError } from '#/errors';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Event = typeof EditorProps.Event.Type;
+type Line = typeof CodeLine.Type;
+type Marks = readonly (typeof CodeLine.Mark.Type)[];
+type Props = typeof EditorProps.Type & { readonly locale?: Locale };
+
+class LineMarker extends GutterMarker {
+    override readonly elementClass: string;
+
+    constructor(elementClass: string) {
+        super();
+        this.elementClass = elementClass;
+    }
+}
+
+class MarkRange extends RangeValue {
+    readonly kind: (typeof CodeLine.Mark.Kind)['Type'];
+
+    constructor(kind: (typeof CodeLine.Mark.Kind)['Type']) {
+        super();
+        this.kind = kind;
+    }
+
+    override eq(other: RangeValue): boolean {
+        return other instanceof MarkRange && other.kind === this.kind;
+    }
+}
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 const lineComments = ['//', '#', '--', ';', '%', '!', "'"];
@@ -23,6 +52,54 @@ const blockComments = [
     ['(*', '*)'],
     ['{-', '-}'],
 ] as const;
+
+const breakpointMarker = new LineMarker('cm-breakpoint');
+const changeMarkers = { inserted: new LineMarker('cm-inserted'), changed: new LineMarker('cm-changed'), deleted: new LineMarker('cm-deleted') } as const;
+
+const setChangeMarkers = StateEffect.define<RangeSet<LineMarker>>();
+const setHighlightedLines = StateEffect.define<{ readonly doc: Text; readonly lines: readonly Line[] }>();
+const setMarks = StateEffect.define<readonly Marks[]>();
+const setTabReleased = StateEffect.define<boolean>();
+const updateBreakpoints = StateEffect.define<(lines: readonly number[]) => readonly number[]>();
+
+const editorTheme = EditorView.theme({
+    '&': { minBlockSize: 'calc(var(--rows, 1) * 1lh + var(--space-xs) * 2)', maxBlockSize: 'calc(var(--rows-maximum, infinity) * 1lh + var(--space-xs) * 2)' },
+    '&.cm-focused': { outline: 'none' },
+    '.cm-scroller': { font: 'inherit' },
+    '.cm-content': { paddingBlock: 'var(--space-xs)' },
+    '.cm-line': { paddingInline: 'var(--space-xs)' },
+    '.cm-placeholder': { color: 'var(--color-muted)' },
+    '.cm-gutters': { color: 'var(--color-secondary)', background: 'var(--code-background)', border: '0' },
+    '.cm-lineNumbers .cm-gutterElement': { minInlineSize: '3ch', paddingInline: 'var(--space-2xs)', fontVariantNumeric: 'tabular-nums' },
+    '.cm-foldGutter .cm-gutterElement': { minInlineSize: '1.5ch', cursor: 'pointer' },
+    '.cm-fold': { display: 'inline-block', inlineSize: '0.4em', blockSize: '0.4em', marginBlockEnd: '0.2em', borderBlockEnd: '1.5px solid', borderInlineEnd: '1.5px solid', rotate: '45deg' },
+    '.cm-folded': { rotate: '-45deg' },
+    '.cm-changes .cm-gutterElement': { inlineSize: '3px' },
+    '.cm-changes .cm-inserted': { background: 'var(--color-success-fill)' },
+    '.cm-changes .cm-changed': { background: 'repeating-linear-gradient(var(--color-accent-fill) 0 4px, transparent 4px 6px)' },
+    '.cm-changes .cm-deleted': { borderBlockStart: '3px solid var(--color-danger-fill)' },
+    '.cm-breakpoints .cm-gutterElement': { display: 'grid', placeItems: 'center', minInlineSize: 'var(--target-minimum)', cursor: 'pointer' },
+    '.cm-breakpoint::before': { inlineSize: '0', content: "''", border: '5px solid var(--color-danger-fill)', borderRadius: '50%' },
+    '.cm-activeLine': { background: 'none' },
+    '.cm-activeLineGutter': { color: 'var(--code-foreground)', background: 'none' },
+    '&.cm-focused .cm-activeLine': { background: 'color-mix(in oklab, var(--color-neutral-tint) 50%, transparent)' },
+    '.cm-cursor': { borderInlineStartColor: 'var(--code-foreground)' },
+    '.cm-dropCursor': { borderInlineStartColor: 'var(--color-accent-fill)' },
+    '.cm-selectionLayer .cm-selectionBackground': { background: 'var(--color-neutral-tint-pressed)' },
+    '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { background: 'var(--color-accent-tint-pressed)' },
+    '.cm-selectionMatch': { background: 'var(--color-neutral-tint-hover)' },
+    '&.cm-focused .cm-matchingBracket': { background: 'var(--color-neutral-tint-hover)', outline: 'var(--border-width) solid var(--color-neutral-border)' },
+    '&.cm-focused .cm-nonmatchingBracket': { background: 'var(--color-danger-tint)' },
+    '.cm-foldPlaceholder': { color: 'var(--color-secondary)', background: 'var(--color-panel)', border: 'var(--border-width) solid var(--color-separator)' },
+    '.cm-panels': { color: 'var(--color-neutral-text)', background: 'var(--color-panel)' },
+    '.cm-panel.cm-search': { paddingBlock: 'var(--space-2xs)', paddingInline: 'var(--space-xs)', fontFamily: 'var(--font-body)' },
+    '.cm-textfield, .cm-button': { minBlockSize: 'var(--control-size)', font: 'inherit', color: 'inherit', background: 'var(--color-canvas)', border: 'var(--border-width) solid var(--color-neutral-border)', borderRadius: 'var(--radius-control)' },
+    '.cm-searchMatch': { background: 'var(--color-warning-tint-hover)' },
+    '.cm-searchMatch-selected': { background: 'var(--color-warning-tint-pressed)', outline: 'var(--border-width) solid var(--color-warning-border)' },
+    '@media (forced-colors: active)': { '.cm-selectionLayer .cm-selectionBackground': { forcedColorAdjust: 'none', background: 'color-mix(in srgb, Highlight 35%, Canvas)' }, '.cm-changes .cm-inserted, .cm-changes .cm-changed': { borderInlineStart: '3px solid' } },
+});
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const phrases = translate(
     'en',
@@ -117,68 +194,11 @@ const phrases = translate(
     },
 );
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Line = typeof CodeLine.Type;
-
-type Marks = readonly (typeof CodeLine.Mark.Type)[];
-
-type Props = typeof EditorProps.Type & { readonly locale?: Locale };
-
-type Event = typeof EditorProps.Event.Type;
-
-class MarkRange extends RangeValue {
-    readonly kind: (typeof CodeLine.Mark.Kind)['Type'];
-    constructor(kind: (typeof CodeLine.Mark.Kind)['Type']) {
-        super();
-        this.kind = kind;
-    }
-    override eq(other: RangeValue): boolean {
-        return other instanceof MarkRange && other.kind === this.kind;
-    }
-}
-
-class LineMarker extends GutterMarker {
-    override readonly elementClass: string;
-    constructor(elementClass: string) {
-        super();
-        this.elementClass = elementClass;
-    }
-}
-
-// --- [STATE] ---------------------------------------------------------------------------
-
-const breakpointMarker = new LineMarker('cm-breakpoint');
-
-const changeMarkers = { inserted: new LineMarker('cm-inserted'), changed: new LineMarker('cm-changed'), deleted: new LineMarker('cm-deleted') } as const;
-
-const setHighlightedLines = StateEffect.define<{ readonly doc: Text; readonly lines: readonly Line[] }>();
-
-const setMarks = StateEffect.define<readonly Marks[]>();
-
-const setChangeMarkers = StateEffect.define<RangeSet<LineMarker>>();
-
-const updateBreakpoints = StateEffect.define<(lines: readonly number[]) => readonly number[]>();
-
-const setTabReleased = StateEffect.define<boolean>();
-
-const highlightedLines = StateField.define<Parameters<typeof setHighlightedLines.of>[0] | undefined>({ create: () => undefined, update: (current, { effects }) => effects.reduce((last, effect) => (effect.is(setHighlightedLines) ? effect.value : last), current) });
-
-const markField = StateField.define<RangeSet<MarkRange>>({
-    create: () => RangeSet.empty,
-    update: (current, { changes, effects, newDoc }) => {
-        const createRanges = (rows: readonly Marks[]) =>
-            rows.slice(0, newDoc.lines).flatMap((lineMarks, index) => {
-                const { from, to } = newDoc.line(index + 1);
-                return lineMarks.map(({ start, end, kind }) => new MarkRange(kind).range(Math.min(from + start, to), Math.min(from + end, to)));
-            });
-        return effects.reduce((last, effect) => (effect.is(setMarks) ? RangeSet.of(createRanges(effect.value), true) : last), current.map(changes));
-    },
-});
+// --- [STATE]
 
 const changeMarkerField = StateField.define<RangeSet<LineMarker>>({ create: () => RangeSet.empty, update: (current, { changes, effects }) => effects.reduce((last, effect) => (effect.is(setChangeMarkers) ? effect.value : last), current.map(changes)) });
-
-const getBreakpointLines = (state: EditorState): readonly number[] => Array.dedupe(CodeDocument.toRanges(state.field(breakpointField)).map(({ from }) => state.doc.lineAt(from).number));
+const highlightedLines = StateField.define<Parameters<typeof setHighlightedLines.of>[0] | undefined>({ create: () => undefined, update: (current, { effects }) => effects.reduce((last, effect) => (effect.is(setHighlightedLines) ? effect.value : last), current) });
+const tabReleased = StateField.define<boolean>({ create: () => false, update: (current, { effects, docChanged, selection }) => effects.reduce((last, effect) => (effect.is(setTabReleased) ? effect.value : last), current && !docChanged && selection === undefined) });
 
 const breakpointField: StateField<RangeSet<LineMarker>> = StateField.define<RangeSet<LineMarker>>({
     create: () => RangeSet.empty,
@@ -195,9 +215,31 @@ const breakpointField: StateField<RangeSet<LineMarker>> = StateField.define<Rang
             }, current.map(changes)),
 });
 
-const tabReleased = StateField.define<boolean>({ create: () => false, update: (current, { effects, docChanged, selection }) => effects.reduce((last, effect) => (effect.is(setTabReleased) ? effect.value : last), current && !docChanged && selection === undefined) });
+const markField = StateField.define<RangeSet<MarkRange>>({
+    create: () => RangeSet.empty,
+    update: (current, { changes, effects, newDoc }) => {
+        const createRanges = (rows: readonly Marks[]) =>
+            rows.slice(0, newDoc.lines).flatMap((lineMarks, index) => {
+                const { from, to } = newDoc.line(index + 1);
+                return lineMarks.map(({ start, end, kind }) => new MarkRange(kind).range(Math.min(from + start, to), Math.min(from + end, to)));
+            });
+        return effects.reduce((last, effect) => (effect.is(setMarks) ? RangeSet.of(createRanges(effect.value), true) : last), current.map(changes));
+    },
+});
 
-// --- [PAINT] ---------------------------------------------------------------------------
+const getBreakpointLines = (state: EditorState): readonly number[] => Array.dedupe(CodeDocument.toRanges(state.field(breakpointField)).map(({ from }) => state.doc.lineAt(from).number));
+
+// --- [PAINT]
+
+const createChangeMarkers = (savedValue: string | undefined, doc: Text): RangeSet<LineMarker> => {
+    const changes = savedValue === undefined ? [] : TextDiff.hunks(TextDiff.lines(savedValue, doc.toString()), { context: 0 });
+    return RangeSet.of(
+        changes.flatMap(({ beforeLines, afterStart, afterLines }) => {
+            const at = (offset: number) => doc.line(Math.min(doc.lines, afterStart + offset + 1)).from;
+            return afterLines === 0 ? [changeMarkers.deleted.range(at(0))] : Array.makeBy(afterLines, (index) => (index < beforeLines ? changeMarkers.changed : changeMarkers.inserted).range(at(index)));
+        }),
+    );
+};
 
 const createDecorations = ({ state, visibleRanges }: EditorView): DecorationSet => {
     const lines = state.field(highlightedLines)?.lines ?? [];
@@ -221,9 +263,11 @@ const createDecorations = ({ state, visibleRanges }: EditorView): DecorationSet 
 const highlightPlugin = ViewPlugin.fromClass(
     class {
         decorations: DecorationSet;
+
         constructor(view: EditorView) {
             this.decorations = createDecorations(view);
         }
+
         update({ view, state, startState, changes, docChanged, viewportChanged }: ViewUpdate): void {
             const highlightedRanges = state.field(highlightedLines);
             const isCurrent = highlightedRanges === undefined || highlightedRanges.doc.eq(state.doc);
@@ -234,17 +278,29 @@ const highlightPlugin = ViewPlugin.fromClass(
     { decorations: ({ decorations }) => decorations },
 );
 
-const createChangeMarkers = (savedValue: string | undefined, doc: Text): RangeSet<LineMarker> => {
-    const changes = savedValue === undefined ? [] : TextDiff.hunks(TextDiff.lines(savedValue, doc.toString()), { context: 0 });
-    return RangeSet.of(
-        changes.flatMap(({ beforeLines, afterStart, afterLines }) => {
-            const at = (offset: number) => doc.line(Math.min(doc.lines, afterStart + offset + 1)).from;
-            return afterLines === 0 ? [changeMarkers.deleted.range(at(0))] : Array.makeBy(afterLines, (index) => (index < beforeLines ? changeMarkers.changed : changeMarkers.inserted).range(at(index)));
-        }),
-    );
-};
+// --- [LANGUAGE]
 
-// --- [LANGUAGE] ------------------------------------------------------------------------
+const bracketIndentation = indentService.of((context, position) => {
+    const { text, from } = context.lineAt(position, -1);
+    return context.simulatedBreak === position ? context.lineIndent(from, -1) + (/[\(:\[\{]\s*$/v.test(text) ? context.unit : 0) : null;
+});
+
+const detectCommentTokens = Effect.fnUntraced(function* (language: string) {
+    const { highlight } = yield* CodeHighlighter;
+    const isComment = (text: string) => Effect.map(highlight(language, text), ([tokens = []]) => tokens.length > 0 && tokens.every(([, role]) => role === 'comment'));
+    const line = yield* Effect.findFirst(lineComments, (mark) => isComment(`${mark} x`));
+    const block = yield* Effect.findFirst(blockComments, ([open, close]) => isComment(`${open} x ${close}`));
+    return { commentTokens: { ...Record.getSomes({ line }), ...Record.getSomes({ block: Option.map(block, ([open, close]) => ({ open, close })) }) } };
+});
+
+const detectIndentUnit = (value: string): string =>
+    Array.match(
+        value
+            .matchAll(/^(?<indentation>\t| {2,})\S/gmv)
+            .map(({ groups }) => groups?.['indentation'] ?? '\t')
+            .toArray(),
+        { onEmpty: () => '\t', onNonEmpty: Array.min(Order.mapInput(Order.Number, (indentation: string) => indentation.length)) },
+    );
 
 const measureIndent = (text: string, tabSize: number): number => countColumn(text, tabSize, Math.max(0, text.search(/\S/v)));
 
@@ -266,29 +322,16 @@ const indentationFolding = foldService.of(({ doc, tabSize }, start, from) => {
     return last === number ? null : { from, to: doc.line(last).to };
 });
 
-const bracketIndentation = indentService.of((context, position) => {
-    const { text, from } = context.lineAt(position, -1);
-    return context.simulatedBreak === position ? context.lineIndent(from, -1) + (/[\(:\[\{]\s*$/v.test(text) ? context.unit : 0) : null;
-});
+// --- [COMMANDS]
 
-const detectIndentUnit = (value: string): string =>
-    Array.match(
-        value
-            .matchAll(/^(?<indentation>\t| {2,})\S/gmv)
-            .map(({ groups }) => groups?.['indentation'] ?? '\t')
-            .toArray(),
-        { onEmpty: () => '\t', onNonEmpty: Array.min(Order.mapInput(Order.Number, (indentation: string) => indentation.length)) },
+const findLinkAt = (state: EditorState, position: number): Option.Option<string> => {
+    const { number, from } = state.doc.lineAt(position);
+    const [, tokens] = Array.mapAccum(state.field(highlightedLines)?.lines[number - 1] ?? [], from, (start, [text, role]) => [start + text.length, { start, end: start + text.length, text, role }]);
+    return Option.map(
+        Array.findFirst(tokens, ({ start, end, role }) => role === 'link' && start <= position && position <= end),
+        ({ text }) => text,
     );
-
-const detectCommentTokens = Effect.fnUntraced(function* (language: string) {
-    const { highlight } = yield* CodeHighlighter;
-    const isComment = (text: string) => Effect.map(highlight(language, text), ([tokens = []]) => tokens.length > 0 && tokens.every(([, role]) => role === 'comment'));
-    const line = yield* Effect.findFirst(lineComments, (mark) => isComment(`${mark} x`));
-    const block = yield* Effect.findFirst(blockComments, ([open, close]) => isComment(`${open} x ${close}`));
-    return { commentTokens: { ...Record.getSomes({ line }), ...Record.getSomes({ block: Option.map(block, ([open, close]) => ({ open, close })) }) } };
-});
-
-// --- [COMMANDS] ------------------------------------------------------------------------
+};
 
 const foldSelection: Command = ({ state, dispatch }) => {
     const { doc, selection } = state;
@@ -333,55 +376,29 @@ const markdownKeymap = keymap.of([
     { key: 'Mod-e', run: toggleInlineMark('`') },
 ]);
 
-const findLinkAt = (state: EditorState, position: number): Option.Option<string> => {
-    const { number, from } = state.doc.lineAt(position);
-    const [, tokens] = Array.mapAccum(state.field(highlightedLines)?.lines[number - 1] ?? [], from, (start, [text, role]) => [start + text.length, { start, end: start + text.length, text, role }]);
-    return Option.map(
-        Array.findFirst(tokens, ({ start, end, role }) => role === 'link' && start <= position && position <= end),
-        ({ text }) => text,
-    );
-};
+// --- [VIEW]
 
-// --- [VIEW] ----------------------------------------------------------------------------
-
-const omitContent = Struct.omit<Props, readonly ['value', 'marks', 'savedValue', 'breakpoints', 'documentId', 'paneId', 'rows', 'language', 'name']>(['value', 'marks', 'savedValue', 'breakpoints', 'documentId', 'paneId', 'rows', 'language', 'name']);
-
-const editorTheme = EditorView.theme({
-    '&': { minBlockSize: 'calc(var(--rows, 1) * 1lh + var(--space-xs) * 2)', maxBlockSize: 'calc(var(--rows-maximum, infinity) * 1lh + var(--space-xs) * 2)' },
-    '&.cm-focused': { outline: 'none' },
-    '.cm-scroller': { font: 'inherit' },
-    '.cm-content': { paddingBlock: 'var(--space-xs)' },
-    '.cm-line': { paddingInline: 'var(--space-xs)' },
-    '.cm-placeholder': { color: 'var(--color-muted)' },
-    '.cm-gutters': { color: 'var(--color-secondary)', background: 'var(--code-background)', border: '0' },
-    '.cm-lineNumbers .cm-gutterElement': { minInlineSize: '3ch', paddingInline: 'var(--space-2xs)', fontVariantNumeric: 'tabular-nums' },
-    '.cm-foldGutter .cm-gutterElement': { minInlineSize: '1.5ch', cursor: 'pointer' },
-    '.cm-fold': { display: 'inline-block', inlineSize: '0.4em', blockSize: '0.4em', marginBlockEnd: '0.2em', borderBlockEnd: '1.5px solid', borderInlineEnd: '1.5px solid', rotate: '45deg' },
-    '.cm-folded': { rotate: '-45deg' },
-    '.cm-changes .cm-gutterElement': { inlineSize: '3px' },
-    '.cm-changes .cm-inserted': { background: 'var(--color-success-fill)' },
-    '.cm-changes .cm-changed': { background: 'repeating-linear-gradient(var(--color-accent-fill) 0 4px, transparent 4px 6px)' },
-    '.cm-changes .cm-deleted': { borderBlockStart: '3px solid var(--color-danger-fill)' },
-    '.cm-breakpoints .cm-gutterElement': { display: 'grid', placeItems: 'center', minInlineSize: 'var(--target-minimum)', cursor: 'pointer' },
-    '.cm-breakpoint::before': { inlineSize: '0', content: "''", border: '5px solid var(--color-danger-fill)', borderRadius: '50%' },
-    '.cm-activeLine': { background: 'none' },
-    '.cm-activeLineGutter': { color: 'var(--code-foreground)', background: 'none' },
-    '&.cm-focused .cm-activeLine': { background: 'color-mix(in oklab, var(--color-neutral-tint) 50%, transparent)' },
-    '.cm-cursor': { borderInlineStartColor: 'var(--code-foreground)' },
-    '.cm-dropCursor': { borderInlineStartColor: 'var(--color-accent-fill)' },
-    '.cm-selectionLayer .cm-selectionBackground': { background: 'var(--color-neutral-tint-pressed)' },
-    '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { background: 'var(--color-accent-tint-pressed)' },
-    '.cm-selectionMatch': { background: 'var(--color-neutral-tint-hover)' },
-    '&.cm-focused .cm-matchingBracket': { background: 'var(--color-neutral-tint-hover)', outline: 'var(--border-width) solid var(--color-neutral-border)' },
-    '&.cm-focused .cm-nonmatchingBracket': { background: 'var(--color-danger-tint)' },
-    '.cm-foldPlaceholder': { color: 'var(--color-secondary)', background: 'var(--color-panel)', border: 'var(--border-width) solid var(--color-separator)' },
-    '.cm-panels': { color: 'var(--color-neutral-text)', background: 'var(--color-panel)' },
-    '.cm-panel.cm-search': { paddingBlock: 'var(--space-2xs)', paddingInline: 'var(--space-xs)', fontFamily: 'var(--font-body)' },
-    '.cm-textfield, .cm-button': { minBlockSize: 'var(--control-size)', font: 'inherit', color: 'inherit', background: 'var(--color-canvas)', border: 'var(--border-width) solid var(--color-neutral-border)', borderRadius: 'var(--radius-control)' },
-    '.cm-searchMatch': { background: 'var(--color-warning-tint-hover)' },
-    '.cm-searchMatch-selected': { background: 'var(--color-warning-tint-pressed)', outline: 'var(--border-width) solid var(--color-warning-border)' },
-    '@media (forced-colors: active)': { '.cm-selectionLayer .cm-selectionBackground': { forcedColorAdjust: 'none', background: 'color-mix(in srgb, Highlight 35%, Canvas)' }, '.cm-changes .cm-inserted, .cm-changes .cm-changed': { borderInlineStart: '3px solid' } },
-});
+const base: Extension = [
+    highlightedLines,
+    markField,
+    changeMarkerField,
+    breakpointField,
+    tabReleased,
+    EditorView.focusChangeEffect.of((_, focusing) => (focusing ? null : setTabReleased.of(false))),
+    highlightPlugin,
+    editorTheme,
+    highlightSpecialChars(),
+    drawSelection(),
+    dropCursor(),
+    rectangularSelection(),
+    crosshairCursor(),
+    codeFolding(),
+    bracketMatching(),
+    closeBrackets(),
+    highlightSelectionMatches(),
+    search({ top: true }),
+    keymap.of([...closeBracketsKeymap, { key: 'Ctrl-Shift-[', mac: 'Cmd-Alt-[', run: foldSelection }, ...foldKeymap, ...searchKeymap, ...defaultKeymap]),
+];
 
 const configure = (props: Props, emit: (event: Event) => boolean): Extension => {
     const { label, description, content = 'code', lineNumbers: hasLineNumbers = content === 'code', lineWrapping = content === 'prose', tabKey = content === 'code' ? 'indent' : 'moveFocus', placeholder: placeholderText, disabled = false, invalid = false, locale } = props;
@@ -441,39 +458,7 @@ const configure = (props: Props, emit: (event: Event) => boolean): Extension => 
     ];
 };
 
-const base: Extension = [
-    highlightedLines,
-    markField,
-    changeMarkerField,
-    breakpointField,
-    tabReleased,
-    EditorView.focusChangeEffect.of((_, focusing) => (focusing ? null : setTabReleased.of(false))),
-    highlightPlugin,
-    editorTheme,
-    highlightSpecialChars(),
-    drawSelection(),
-    dropCursor(),
-    rectangularSelection(),
-    crosshairCursor(),
-    codeFolding(),
-    bracketMatching(),
-    closeBrackets(),
-    highlightSelectionMatches(),
-    search({ top: true }),
-    keymap.of([...closeBracketsKeymap, { key: 'Ctrl-Shift-[', mac: 'Cmd-Alt-[', run: foldSelection }, ...foldKeymap, ...searchKeymap, ...defaultKeymap]),
-];
-
-const createEvents = ({ state, startState, selectionSet, focusChanged, view: { hasFocus } }: ViewUpdate, document: CodeDocument): readonly Event[] => {
-    const { main, ranges } = state.selection;
-    const line = state.doc.lineAt(main.head);
-    const spans = ranges.map(({ from, to }) => ({ start: document.offset(state.doc, from), end: document.offset(state.doc, to) }));
-    const breakpoints = getBreakpointLines(state);
-    return [
-        ...(selectionSet && Array.isReadonlyArrayNonEmpty(spans) ? [EditorProps.Event.SelectionChanged({ selection: { ranges: spans, line: line.number, column: main.head - line.from + 1 } })] : []),
-        ...(focusChanged ? [EditorProps.Event.FocusChanged({ focused: hasFocus })] : []),
-        ...(Equal.equals(getBreakpointLines(startState), breakpoints) ? [] : [EditorProps.Event.BreakpointsChanged({ breakpoints })]),
-    ];
-};
+const omitContent = Struct.omit<Props, readonly ['value', 'marks', 'savedValue', 'breakpoints', 'documentId', 'paneId', 'rows', 'language', 'name']>(['value', 'marks', 'savedValue', 'breakpoints', 'documentId', 'paneId', 'rows', 'language', 'name']);
 
 const createEffects = (state: EditorState, props: Props, last: Props | undefined, reconfigure: (props: Props) => StateEffect<unknown>): readonly StateEffect<unknown>[] => {
     const rows = last !== undefined && Equal.equals(props.marks, last.marks) ? undefined : CodeLine.groupMarks(props.value, props.marks ?? []);
@@ -490,6 +475,18 @@ const createEffects = (state: EditorState, props: Props, last: Props | undefined
         ...Option.toArray(active)
             .filter(({ line }) => line <= state.doc.lines)
             .map(({ line, start }) => EditorView.scrollIntoView(state.doc.line(line).from + start, { y: 'center' })),
+    ];
+};
+
+const createEvents = ({ state, startState, selectionSet, focusChanged, view: { hasFocus } }: ViewUpdate, document: CodeDocument): readonly Event[] => {
+    const { main, ranges } = state.selection;
+    const line = state.doc.lineAt(main.head);
+    const spans = ranges.map(({ from, to }) => ({ start: document.offset(state.doc, from), end: document.offset(state.doc, to) }));
+    const breakpoints = getBreakpointLines(state);
+    return [
+        ...(selectionSet && Array.isReadonlyArrayNonEmpty(spans) ? [EditorProps.Event.SelectionChanged({ selection: { ranges: spans, line: line.number, column: main.head - line.from + 1 } })] : []),
+        ...(focusChanged ? [EditorProps.Event.FocusChanged({ focused: hasFocus })] : []),
+        ...(Equal.equals(getBreakpointLines(startState), breakpoints) ? [] : [EditorProps.Event.BreakpointsChanged({ breakpoints })]),
     ];
 };
 

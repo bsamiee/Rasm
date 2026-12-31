@@ -8,31 +8,13 @@ import { deployCloudflare } from '@rasm/web-hosting/deploy/cloudflare.node';
 import { Array, ConfigProvider, Deferred, Duration, Effect, FileSystem, MutableRef, type Path, Record, Schema, Struct } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const app = App.make({
-    name: 'drawings',
-    env: {
-        INDEX: App.Binding.Sqlite(),
-        SHEETS: App.Binding.Bucket({ abortMultipartUpload: Duration.days(1), expire: { production: { 'drafts/': Duration.days(30) }, preview: { '': Duration.days(1) } }, lock: { 'issued/': Duration.infinity }, notify: { uploads: [{ actions: ['PutObject'], suffix: '.pdf' }] } }),
-        NOTES: App.Binding.Kv(),
-        SIGNING_KEY: App.Binding.Secret(),
-    },
-});
-const env = { INDEX: { type: 'd1', name: 'drawings-index' }, SHEETS: { type: 'r2', name: 'drawings-sheets' }, NOTES: { type: 'kv' }, SIGNING_KEY: { type: 'secret' } } satisfies BuildOutputWorker['config']['env'];
 const Modules = Schema.Array(Schema.Struct({ name: Schema.String, contentFile: Schema.String }));
-const folder = FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped());
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const build = Effect.fnUntraced(function* (root: string, { bindings = env, modules = { 'index.js': 'export default {};' } }: { readonly bindings?: BuildOutputWorker['config']['env']; readonly modules?: Readonly<Record<string, string>> } = {}) {
-    const files = yield* FileSystem.FileSystem;
-    yield* Effect.promise(() => cleanBuildOutputDir(root));
-    yield* Effect.promise(() => writeRootConfig({ root, buildContext: { isPreview: false, mode: 'production' } }));
-    yield* Effect.promise(() => writeWorkerConfig({ root, config: { name: 'drawings', compatibilityDate: '2026-11-27', triggers: [{ type: 'queue', name: 'uploads' }], env: bindings }, manifest: { type: 'complete', mainModule: 'index.js', modules: Record.map(modules, () => ({ type: 'esm' as const })) } }));
-    yield* files.makeDirectory(getWorkerBundleDir(root), { recursive: true });
-    yield* Effect.forEach(Record.toEntries(modules), ([name, text]) => files.writeFileString(join(getWorkerBundleDir(root), name), text), { discard: true });
-});
+const decodeMigrations = Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ newState: Schema.Tuple([Schema.Struct({ inputs: Schema.Struct({ modules: Modules }) })]) })]));
 
 const decodeProps = Schema.decodeUnknownEffect(
     Schema.Struct({
@@ -44,7 +26,30 @@ const decodeProps = Schema.decodeUnknownEffect(
     }),
 );
 
-const decodeMigrations = Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ newState: Schema.Tuple([Schema.Struct({ inputs: Schema.Struct({ modules: Modules }) })]) })]));
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const app = App.make({
+    name: 'drawings',
+    env: {
+        INDEX: App.Binding.Sqlite(),
+        SHEETS: App.Binding.Bucket({ abortMultipartUpload: Duration.days(1), expire: { production: { 'drafts/': Duration.days(30) }, preview: { '': Duration.days(1) } }, lock: { 'issued/': Duration.infinity }, notify: { uploads: [{ actions: ['PutObject'], suffix: '.pdf' }] } }),
+        NOTES: App.Binding.Kv(),
+        SIGNING_KEY: App.Binding.Secret(),
+    },
+});
+
+const env = { INDEX: { type: 'd1', name: 'drawings-index' }, SHEETS: { type: 'r2', name: 'drawings-sheets' }, NOTES: { type: 'kv' }, SIGNING_KEY: { type: 'secret' } } satisfies BuildOutputWorker['config']['env'];
+
+const folder = FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped());
+
+const build = Effect.fnUntraced(function* (root: string, { bindings = env, modules = { 'index.js': 'export default {};' } }: { readonly bindings?: BuildOutputWorker['config']['env']; readonly modules?: Readonly<Record<string, string>> } = {}) {
+    const files = yield* FileSystem.FileSystem;
+    yield* Effect.promise(() => cleanBuildOutputDir(root));
+    yield* Effect.promise(() => writeRootConfig({ root, buildContext: { isPreview: false, mode: 'production' } }));
+    yield* Effect.promise(() => writeWorkerConfig({ root, config: { name: 'drawings', compatibilityDate: '2026-11-27', triggers: [{ type: 'queue', name: 'uploads' }], env: bindings }, manifest: { type: 'complete', mainModule: 'index.js', modules: Record.map(modules, () => ({ type: 'esm' as const })) } }));
+    yield* files.makeDirectory(getWorkerBundleDir(root), { recursive: true });
+    yield* Effect.forEach(Record.toEntries(modules), ([name, text]) => files.writeFileString(join(getWorkerBundleDir(root), name), text), { discard: true });
+});
 
 const deploy = Effect.fnUntraced(
     function* (root: string, environment: keyof typeof App.environments, registered: MutableRef.MutableRef<readonly ResourceTransformationArgs[]> = MutableRef.make<readonly ResourceTransformationArgs[]>([])) {
@@ -90,7 +95,6 @@ it.layer(layer)('deployCloudflare', (methods) => {
             const resources = yield* deploy(root, environment);
             const find = (type: string) => resources.filter((resource) => resource.type.endsWith(`:${type}`));
             const rules = (type: string) => find(type).flatMap(({ props }) => props.rules ?? []);
-
             assert.deepStrictEqual(
                 ['D1Database', 'R2Bucket', 'WorkersKvNamespace'].flatMap((type) => find(type).map(({ name, opts }) => [name, opts.protect])),
                 ['index', 'sheets', 'notes'].map((store) => [`drawings-${store}${suffix}`, protect]),
@@ -124,7 +128,6 @@ it.layer(layer)('deployCloudflare', (methods) => {
             const root = yield* folder;
             yield* build(root, { bindings });
             const registered = MutableRef.make<readonly ResourceTransformationArgs[]>([]);
-
             assert.containSubset(yield* Effect.flip(deploy(root, 'production', registered)), failure);
             assert.deepStrictEqual(Array.map(MutableRef.get(registered), Struct.get('type')), []);
         }),
@@ -161,7 +164,6 @@ it.layer(layer)('deployCloudflare', (methods) => {
             ] = yield* decodeMigrations(migrated);
             const { modules } = inputs;
             const texts = yield* Effect.forEach(modules, ({ contentFile }) => FileSystem.FileSystem.use((files) => files.readFileString(contentFile)));
-
             assert.deepStrictEqual(
                 modules.map(({ name, contentFile }) => [name, contentFile.startsWith(root)]),
                 moduleNames.map((name) => [name, true]),

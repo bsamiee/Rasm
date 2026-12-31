@@ -10,10 +10,9 @@ import { deviations } from '#/deviations';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const MODES = Struct.keys(AdaptiveColor.fields);
 const BACKDROPS = [Color.black, Color.white] as const;
-
 const GLARED = ViewingConditions.of({ white: Color.white, luminance: 80, surround: 4, glare: 0.03 }, Color.of(spaces.sRGB_Linear, [0.2, 0.2, 0.2]));
+const MODES = Struct.keys(AdaptiveColor.fields);
 
 const cover = ({ fills }: Result.Result.Success<ReturnType<typeof material>>, mode: keyof typeof AdaptiveColor.fields, relief = 0) => Array.flatMap(fills, ({ [mode]: fill }) => Array.map(BACKDROPS, (backdrop) => fill.withAlpha((fill.alpha ?? 1) - relief).compositeOver(backdrop)));
 

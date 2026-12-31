@@ -12,7 +12,7 @@ type Runner<E = PlatformError.PlatformError, R = ChildProcessSpawner.ChildProces
 class DetachedProcess extends Schema.Class<DetachedProcess, { readonly brand: unique symbol }>('@rasm/process/detached/DetachedProcess')(Supervision.Worker) {
     static readonly Executable = Context.Reference<readonly [string, ...string[]]>('@rasm/process/detached/Executable', { defaultValue: () => ['node', decodeURIComponent(new URL(import.meta.resolve('#/supervisor.node')).pathname)] });
 
-    // --- [RESERVATIONS]
+    // --- [RESERVATION]
 
     static readonly reserve = Effect.fn('DetachedProcess.reserve')(function* (directory: string) {
         const [fs, path, random] = yield* Effect.all([FileSystem.FileSystem, Path.Path, SecureRandom.SecureRandom]);
@@ -107,10 +107,11 @@ class DetachedProcess extends Schema.Class<DetachedProcess, { readonly brand: un
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const reveal = (word: CommandLine.Word) => (Redacted.isRedacted(word) ? Redacted.value(word) : word);
+
 const encode = Schema.encodeEffect(Schema.fromJsonString(Supervision.Request));
 const decodeReceipt = Schema.decodeEffect(Schema.fromJsonString(DetachedProcess));
 const decodeOutcome = Schema.decodeEffect(Schema.fromJsonString(Schema.OptionFromNullOr(Schema.Union([Supervision.Exit, Supervision.Idle]))));
-const waitFor = (process: typeof Supervision.Worker.Type, quiet?: Duration.Duration) => send(Supervision.Request.cases.Wait.make({ process, quiet })).pipe(Effect.flatMap(decodeOutcome), Effect.withSpan('DetachedProcess.wait'));
+
 const send = Effect.fnUntraced(function* <E = never, R = never>(request: typeof Supervision.Request.Type, run?: Runner<E, R>) {
     const argv = yield* DetachedProcess.Executable;
     const stdin = yield* encode(request);
@@ -118,6 +119,8 @@ const send = Effect.fnUntraced(function* <E = never, R = never>(request: typeof 
     const stdout = result.stdout ?? '';
     return 'exitCode' in result && result.exitCode !== 0 ? yield* ProcessError.of({ _tag: 'Exited', code: result.exitCode }, CommandLine.display(argv), undefined, { stdout, stderr: result.stderr }) : stdout;
 });
+
+const waitFor = (process: typeof Supervision.Worker.Type, quiet?: Duration.Duration) => send(Supervision.Request.cases.Wait.make({ process, quiet })).pipe(Effect.flatMap(decodeOutcome), Effect.withSpan('DetachedProcess.wait'));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

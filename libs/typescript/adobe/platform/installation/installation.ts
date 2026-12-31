@@ -9,6 +9,7 @@ import { SqlClient, SqlSchema } from 'effect/sql';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BETA = /\bBeta\b/v;
+
 const VersionOrder = Order.mapInput(Order.Array(Order.Number), (version: string) => {
     const parts = version.split('.').map(Number);
     return parts.slice(0, parts.findLastIndex((part) => part !== 0) + 1);
@@ -73,6 +74,7 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
                     Array.flatten,
                 );
             }),
+
             settings: Effect.fn('AdobeInstallation.settings')(function* (application: Pick<typeof Application.Type, 'url' | 'channel'>, pattern: string) {
                 const name = path.basename(yield* path.fromFileUrl(application.url), '.app');
                 const isBeta = Option.match(application.channel, { onNone: () => BETA.test(name), onSome: (channel) => channel === 'beta' });
@@ -80,6 +82,7 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
                 const entries = yield* files.glob(PathFilter.select([PathFilter.include(`${Glob.escape(name)} *Settings/${pattern}`, { dot: true }), PathFilter.exclude({ match: (entry) => !entry.includes('/') && BETA.test(entry) !== isBeta }, { directoryOnly: true })]), { root });
                 return entries.map((entry) => path.join(root, entry));
             }),
+
             tools: Effect.fn('AdobeInstallation.tools')(function* (
                 { url: { href }, urlSchemes, version, build }: Pick<Installation, 'url' | 'urlSchemes' | 'version' | 'build'>,
                 { locale = 'en', overrides = [] }: { readonly locale?: string | undefined; readonly overrides?: readonly (readonly [id: string, tool: HashMap.HashMap.Value<Tools>])[] | undefined } = {},
@@ -87,11 +90,13 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
                 const shipped = yield* Cache.get(shippedTools, { href, release: Option.firstSomeOf([build, version]), urlSchemes, locale });
                 return { tools: Array.reduceRight(overrides, shipped, (tools, [id, tool]) => HashMap.modifyAt(tools, id, (current) => Option.some({ ...Option.getOrUndefined(current), ...tool }))) };
             }),
+
             dictionary: Effect.fn('AdobeInstallation.dictionary')(function* (application: string) {
                 const releases = Array.filter(yield* files.readDirectory(dictionaries), String.startsWith(application));
                 const newest = yield* Effect.fromOption(Option.map(Option.liftPredicate(releases, Array.isArrayNonEmpty), Array.max(Order.String)), () => new Cause.NoSuchElementError(`No scripting dictionary of ${application} under ${dictionaries}: a release installs one, a beta does not`));
                 return yield* files.readFileString(path.join(dictionaries, newest, 'omv.xml'));
             }),
+
             logs: Effect.fn('AdobeInstallation.logs')(function* ({ name, version }: Pick<Installation, 'name' | 'version'>) {
                 const root = path.join(library, 'Logs', 'Adobe');
                 const entries = yield* files.readDirectory(root).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<string>())));
@@ -116,6 +121,7 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
 }) {
     static readonly Application = Application;
     static readonly VersionOrder = VersionOrder;
+
     static readonly layer = (options?: Parameters<typeof AdobeInstallation.make>[0]) => Layer.effect(AdobeInstallation, AdobeInstallation.make(options));
 }
 
@@ -129,7 +135,7 @@ const decodeCatalog = Schema.decodeEffect(
         }),
     ),
 );
-const wordsOf = (text: string) => new Set(text.match(/[\p{L}\p{N}]+/gv));
+
 const findProducts = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({ product: Schema.String, channel: Channel, executable: Schema.String, build: Schema.OptionFromNullOr(Schema.String) }),
@@ -149,6 +155,8 @@ const findProducts = SqlSchema.findAll({
             WHERE length(SAPCode) > 0 AND length(directory) > 0 AND instr(launch, '/') > 0`,
         ),
 });
+
+const wordsOf = (text: string) => new Set(text.match(/[\p{L}\p{N}]+/gv));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

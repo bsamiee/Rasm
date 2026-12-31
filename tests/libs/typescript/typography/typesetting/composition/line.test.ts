@@ -11,6 +11,8 @@ import { fonts } from '#/fonts';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const FONT = sampleFont({ glyphs: [{ name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 }] });
+
 const GLYPHS = [
     { name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 },
     { name: 'B', unicode: 0x42, advance: 750, right: 650, top: 700 },
@@ -23,15 +25,15 @@ const GLYPHS = [
     { name: 'f_i', unicode: 0xe0_00, advance: 625, right: 550, top: 700 },
     { name: 'acutecomb', unicode: 0x03_01, advance: 0, right: 0, top: 0 },
 ];
-const LIGATURE_SUBSTITUTION = [1, 0, 10, 30, 44, 1, 'DFLT', 8, 4, 0, 0, 0xff_ff, 1, 0, 1, 'liga', 8, 0, 1, 0, 1, 4, 4, 0, 1, 8, 1, 8, 1, 14, 1, 1, 7, 1, 4, 9, 2, 8];
+
 const LIGATURE_CARET = [1, 0, 0, 0, 12, 0, 6, 1, 12, 1, 1, 9, 1, 4, 1, 250];
+const LIGATURE_SUBSTITUTION = [1, 0, 10, 30, 44, 1, 'DFLT', 8, 4, 0, 0, 0xff_ff, 1, 0, 1, 'liga', 8, 0, 1, 0, 1, 4, 4, 0, 1, 8, 1, 8, 1, 14, 1, 1, 7, 1, 4, 9, 2, 8];
 
 const lineOf = Effect.fnUntraced(function* (text: string, options?: Pick<NonNullable<Parameters<typeof sampleFont>[0]>, 'tables'>) {
     const face = yield* fonts.open(sampleFont({ glyphs: GLYPHS, ...options }));
     const paragraph = yield* Paragraph.of(text, { families: [[face]], character: { size: 8 } });
     return paragraph.compose(100)[0];
 });
-const FONT = sampleFont({ glyphs: [{ name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 }] });
 
 const setOnPath = Effect.fnUntraced(function* (points: readonly Point[], options?: Parameters<Line['placeOnPath']>[1]) {
     const face = yield* fonts.open(FONT);

@@ -34,7 +34,6 @@ it.effect(
         );
         assert.deepStrictEqual(seen, [1, 0.45, 1]);
         const still = yield* open(AttributesCases.breathe, 'reduced');
-
         assert.deepStrictEqual([still.read().opacity, ...still.mark.getAnimations().map(({ playState }) => playState)], [1, 'paused']);
     }),
 );
@@ -54,7 +53,6 @@ it.effect(
             ],
         );
         const still = yield* open(AttributesCases.draw, 'reduced');
-
         yield* Effect.promise(() => expect.poll(() => still.read().dash).toBe(0));
     }),
 );

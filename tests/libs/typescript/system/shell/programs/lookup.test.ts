@@ -11,7 +11,37 @@ import { processor } from 'sh-syntax/sync';
 import { InstalledDialects } from '#/installed-dialects';
 import { InstalledShell } from '#/installed-shell';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const bundled = Struct.pick(catalog, ['version', 'groups']);
+const switchSpec = "echo 'name: rm\nflags:\n  -Z: Test switch'";
+
+const xargsSpec = (spelling: string) => `echo 'name: xargs\nflags:\n  -${spelling}=: Placeholder'`;
+
+const readBeside = Effect.fnUntraced(function* (source: string, carapace?: { readonly program: string; readonly body: string; readonly version?: string | undefined; readonly groups?: readonly string[] | undefined; readonly mode?: number | undefined; readonly overlay?: string }) {
+    const [fs, path, spawner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
+    const folder = yield* fs.makeTempDirectoryScoped();
+    yield* UndefinedOr.match(carapace, {
+        onUndefined: () => Effect.void,
+        onDefined: Effect.fnUntraced(function* ({ program, version = 'carapace-bin 0.0.0', groups = ['common'], mode = 0o755, body, overlay }) {
+            const definition = path.join(folder, `${program}.yaml`);
+            yield* UndefinedOr.match(overlay, { onUndefined: () => Effect.void, onDefined: (text) => fs.writeFileString(definition, text) });
+            const list = Formatter.formatJson({ [program]: groups.map((group, index) => (index === 0 && overlay !== undefined ? { group, overlay: definition } : { group })) });
+            yield* fs.writeFileString(path.join(folder, 'carapace'), `#!/bin/sh\ncase "$*" in --version) echo '${version}' ;; --list) echo '${list}' ;; '${program} spec') ${body} ;; esac\n`, { mode });
+        }),
+    });
+    const isolatedSpawner = ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.isStandardCommand(command) ? ChildProcess.setEnv(command, { PATH: folder, HOME: folder }) : command));
+    const shell = yield* Effect.provideService(Shell.make({ processor }), ChildProcessSpawner.ChildProcessSpawner, isolatedSpawner);
+    return yield* shell.parse(source, { dialect: Dialect.of('sh', { environment: {} }), cwd: '/' }).pipe(
+        Effect.flatMap(Struct.get('invocations')),
+        Effect.map((calls) => {
+            const top = calls.filter(({ contexts }) => contexts.length === 0);
+            assert.lengthOf(top, 1);
+            return Option.getOrThrow(Array.head(top));
+        }),
+        Effect.result,
+    );
+}, Effect.scoped);
 
 class SeededFolder extends Context.Service<SeededFolder>()('@rasm/test-shell/programs/lookup.test/SeededFolder', {
     make: Effect.gen(function* () {
@@ -68,39 +98,7 @@ printf -- '--- g\n+++ g\n@@ -1 +1 @@\n-x d/g\n+y\n' > s/p.diff`;
     static readonly layer = Layer.effect(this, this.make);
 }
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const bundled = Struct.pick(catalog, ['version', 'groups']);
-const switchSpec = "echo 'name: rm\nflags:\n  -Z: Test switch'";
-const xargsSpec = (spelling: string) => `echo 'name: xargs\nflags:\n  -${spelling}=: Placeholder'`;
-const readBeside = Effect.fnUntraced(function* (source: string, carapace?: { readonly program: string; readonly body: string; readonly version?: string | undefined; readonly groups?: readonly string[] | undefined; readonly mode?: number | undefined; readonly overlay?: string }) {
-    const [fs, path, spawner] = yield* Effect.all([FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
-    const folder = yield* fs.makeTempDirectoryScoped();
-    yield* UndefinedOr.match(carapace, {
-        onUndefined: () => Effect.void,
-        onDefined: Effect.fnUntraced(function* ({ program, version = 'carapace-bin 0.0.0', groups = ['common'], mode = 0o755, body, overlay }) {
-            const definition = path.join(folder, `${program}.yaml`);
-            yield* UndefinedOr.match(overlay, { onUndefined: () => Effect.void, onDefined: (text) => fs.writeFileString(definition, text) });
-            const list = Formatter.formatJson({ [program]: groups.map((group, index) => (index === 0 && overlay !== undefined ? { group, overlay: definition } : { group })) });
-            yield* fs.writeFileString(path.join(folder, 'carapace'), `#!/bin/sh\ncase "$*" in --version) echo '${version}' ;; --list) echo '${list}' ;; '${program} spec') ${body} ;; esac\n`, { mode });
-        }),
-    });
-    const isolatedSpawner = ChildProcessSpawner.make((command) => spawner.spawn(ChildProcess.isStandardCommand(command) ? ChildProcess.setEnv(command, { PATH: folder, HOME: folder }) : command));
-    const shell = yield* Effect.provideService(Shell.make({ processor }), ChildProcessSpawner.ChildProcessSpawner, isolatedSpawner);
-    return yield* shell.parse(source, { dialect: Dialect.of('sh', { environment: {} }), cwd: '/' }).pipe(
-        Effect.flatMap(Struct.get('invocations')),
-        Effect.map((calls) => {
-            const top = calls.filter(({ contexts }) => contexts.length === 0);
-            assert.lengthOf(top, 1);
-            return Option.getOrThrow(Array.head(top));
-        }),
-        Effect.result,
-    );
-}, Effect.scoped);
-
 // --- [TESTS] ---------------------------------------------------------------------------
-
-// --- [COMPLETERS]
 
 it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
     suite.effect.each([
@@ -203,8 +201,6 @@ it.layer(layer, { excludeTestServices: true })('carapace', (suite) => {
         }),
     );
 });
-
-// --- [PROGRAM_EFFECTS]
 
 it.layer(InstalledDialects.layer, { excludeTestServices: true })('signatures', (suite) => {
     suite.layer(Shell.layer({ processor, programs: [{ name: 'nx', flags: '--outputs=', values: { '--outputs': { roles: ['write'] } } }] }))('local and remote copies', (copies) => {

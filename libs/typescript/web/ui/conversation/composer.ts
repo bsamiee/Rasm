@@ -16,17 +16,20 @@ import { ListItem } from '#/display/list-item';
 import type { Localized } from '#/localized';
 import { Part } from '#/part';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const startsRightToLeft = /^\P{L}*[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Nko}\p{Script=Syriac}\p{Script=Thaana}]/v;
+
+const FieldRef = Html.ref('ComposerField', 'div');
+const OptionRef = Html.ref('ComposerOption', 'li');
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Draft = Schema.Array(Prompt.UserMessagePart);
-
-const Mention = Schema.Struct({ mention: Schema.Struct({ trigger: Schema.String, id: Schema.String }) });
-
-const MentionOption = Schema.Struct({ id: Schema.String, label: Schema.String });
-
-const Mentions = Schema.Record(Schema.String, Schema.Array(MentionOption));
-
 const FileList = Schema.Array(Schema.instanceOf(File));
+const Mention = Schema.Struct({ mention: Schema.Struct({ trigger: Schema.String, id: Schema.String }) });
+const MentionOption = Schema.Struct({ id: Schema.String, label: Schema.String });
+const Mentions = Schema.Record(Schema.String, Schema.Array(MentionOption));
 
 const Message = UiSchema.TaggedEnum({
     EditorReported: { event: TextEditor.Event },
@@ -52,12 +55,10 @@ const Events = UiSchema.TaggedEnum({ DraftChanged: { draft: Draft }, Submitted: 
 
 // --- [DRAFT]
 
+const isFile = (part: Prompt.UserMessagePart): part is Prompt.FilePart => part.type === 'file';
 const isMention = Schema.is(Mention);
 
-const isFile = (part: Prompt.UserMessagePart): part is Prompt.FilePart => part.type === 'file';
-
 const createToken = ({ trigger, id }: (typeof Mention.Type)['mention'], label: string): typeof TokenText.Token.Type => ({ type: 'mention', value: id, label, source: label, data: { trigger } });
-
 const toTokenText = Function.memoize((draft: typeof Draft.Type) => TokenText.of(...draft.filter((part) => part.type === 'text').map(({ text, options }) => (isMention(options) ? createToken(options.mention, text) : text))));
 
 const replaceText = (draft: typeof Draft.Type, { parts }: TokenText): typeof Draft.Type => [
@@ -65,9 +66,8 @@ const replaceText = (draft: typeof Draft.Type, { parts }: TokenText): typeof Dra
     ...draft.filter(isFile),
 ];
 
-const getFileName = ({ fileName, mediaType }: Prompt.FilePart): string => fileName ?? mediaType;
-
 const canSubmit = (draft: typeof Draft.Type) => draft.some((part) => isFile(part) || String.hasNonWhitespace(part.text));
+const getFileName = ({ fileName, mediaType }: Prompt.FilePart): string => fileName ?? mediaType;
 
 // --- [MENTIONS]
 
@@ -112,66 +112,7 @@ const readFiles = (files: typeof FileList.Type, accept: readonly string[]) => {
     return Command.map(ReadFiles.make({ files: acceptedFiles }), ({ parts, unreadableCount }) => Message.FilesRead({ parts, unreadableCount, refusedCount: files.length - acceptedFiles.length }));
 };
 
-// --- [TEXTS]
-
-const translations = translate(
-    'en',
-    {
-        send: 'Send',
-        sendNext: 'Send next',
-        stop: 'Stop',
-        attachFiles: 'Attach files',
-        removeFile: (name: string) => `Remove ${name}`,
-        startRecording: 'Speak',
-        stopRecording: 'Finish speaking',
-        slideToCancel: 'Slide away to cancel',
-        queue: 'Sent next',
-        suggestions: 'Suggestions',
-        suggestionCount: (count: number, format: Format) => format.count(count, { one: 'suggestion', other: 'suggestions' }),
-        unreadableFiles: (count: number, format: Format) => `${format.count(count, { one: 'file', other: 'files' })} could not be read`,
-        refusedFiles: (count: number, format: Format) => `${format.count(count, { one: 'file', other: 'files' })} of a kind that is not accepted`,
-    },
-    {
-        ar: {
-            send: 'إرسال',
-            sendNext: 'إرسال لاحقًا',
-            stop: 'إيقاف',
-            attachFiles: 'إرفاق ملفات',
-            removeFile: (name) => `إزالة ${name}`,
-            startRecording: 'تحدّث',
-            stopRecording: 'إنهاء التحدث',
-            slideToCancel: 'اسحب بعيدًا للإلغاء',
-            queue: 'يُرسل لاحقًا',
-            suggestions: 'اقتراحات',
-            suggestionCount: (count, format) => format.plural(count, { zero: 'لا اقتراحات', one: 'اقتراح واحد', two: 'اقتراحان', few: `${format.number(count)} اقتراحات`, many: `${format.number(count)} اقتراحًا`, other: `${format.number(count)} اقتراح` }),
-            unreadableFiles: (count, format) => format.plural(count, { zero: '', one: 'تعذّرت قراءة ملف', two: 'تعذّرت قراءة ملفين', few: `تعذّرت قراءة ${format.number(count)} ملفات`, many: `تعذّرت قراءة ${format.number(count)} ملفًا`, other: `تعذّرت قراءة ${format.number(count)} ملف` }),
-            refusedFiles: (count, format) => format.plural(count, { zero: '', one: 'نوع ملف غير مقبول', two: 'نوع ملفين غير مقبول', few: `نوع ${format.number(count)} ملفات غير مقبول`, many: `نوع ${format.number(count)} ملفًا غير مقبول`, other: `نوع ${format.number(count)} ملف غير مقبول` }),
-        },
-        fa: {
-            send: 'ارسال',
-            sendNext: 'ارسال در نوبت',
-            stop: 'توقف',
-            attachFiles: 'پیوست فایل',
-            removeFile: (name) => `برداشتن ${name}`,
-            startRecording: 'صحبت کنید',
-            stopRecording: 'پایان صحبت',
-            slideToCancel: 'برای لغو به کنار بکشید',
-            queue: 'در نوبت ارسال',
-            suggestions: 'پیشنهادها',
-            suggestionCount: (count, format) => format.count(count, { other: 'پیشنهاد' }),
-            unreadableFiles: (count, format) => `${format.count(count, { other: 'فایل' })} خوانده نشد`,
-            refusedFiles: (count, format) => `نوع ${format.count(count, { other: 'فایل' })} پذیرفته نیست`,
-        },
-    },
-);
-
-// --- [FIELD]
-
-const startsRightToLeft = /^\P{L}*[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Nko}\p{Script=Syriac}\p{Script=Thaana}]/v;
-
-const FieldRef = Html.ref('ComposerField', 'div');
-
-const OptionRef = Html.ref('ComposerOption', 'li');
+// --- [COMPONENT]
 
 const focusField = (isKeyPress: boolean) => (isKeyPress ? [HtmlCommand.focus(FieldRef, () => Component.noop)] : []);
 
@@ -309,7 +250,56 @@ const Input = Part(
     }),
 );
 
-// --- [VIEW]
+const translations = translate(
+    'en',
+    {
+        send: 'Send',
+        sendNext: 'Send next',
+        stop: 'Stop',
+        attachFiles: 'Attach files',
+        removeFile: (name: string) => `Remove ${name}`,
+        startRecording: 'Speak',
+        stopRecording: 'Finish speaking',
+        slideToCancel: 'Slide away to cancel',
+        queue: 'Sent next',
+        suggestions: 'Suggestions',
+        suggestionCount: (count: number, format: Format) => format.count(count, { one: 'suggestion', other: 'suggestions' }),
+        unreadableFiles: (count: number, format: Format) => `${format.count(count, { one: 'file', other: 'files' })} could not be read`,
+        refusedFiles: (count: number, format: Format) => `${format.count(count, { one: 'file', other: 'files' })} of a kind that is not accepted`,
+    },
+    {
+        ar: {
+            send: 'إرسال',
+            sendNext: 'إرسال لاحقًا',
+            stop: 'إيقاف',
+            attachFiles: 'إرفاق ملفات',
+            removeFile: (name) => `إزالة ${name}`,
+            startRecording: 'تحدّث',
+            stopRecording: 'إنهاء التحدث',
+            slideToCancel: 'اسحب بعيدًا للإلغاء',
+            queue: 'يُرسل لاحقًا',
+            suggestions: 'اقتراحات',
+            suggestionCount: (count, format) => format.plural(count, { zero: 'لا اقتراحات', one: 'اقتراح واحد', two: 'اقتراحان', few: `${format.number(count)} اقتراحات`, many: `${format.number(count)} اقتراحًا`, other: `${format.number(count)} اقتراح` }),
+            unreadableFiles: (count, format) => format.plural(count, { zero: '', one: 'تعذّرت قراءة ملف', two: 'تعذّرت قراءة ملفين', few: `تعذّرت قراءة ${format.number(count)} ملفات`, many: `تعذّرت قراءة ${format.number(count)} ملفًا`, other: `تعذّرت قراءة ${format.number(count)} ملف` }),
+            refusedFiles: (count, format) => format.plural(count, { zero: '', one: 'نوع ملف غير مقبول', two: 'نوع ملفين غير مقبول', few: `نوع ${format.number(count)} ملفات غير مقبول`, many: `نوع ${format.number(count)} ملفًا غير مقبول`, other: `نوع ${format.number(count)} ملف غير مقبول` }),
+        },
+        fa: {
+            send: 'ارسال',
+            sendNext: 'ارسال در نوبت',
+            stop: 'توقف',
+            attachFiles: 'پیوست فایل',
+            removeFile: (name) => `برداشتن ${name}`,
+            startRecording: 'صحبت کنید',
+            stopRecording: 'پایان صحبت',
+            slideToCancel: 'برای لغو به کنار بکشید',
+            queue: 'در نوبت ارسال',
+            suggestions: 'پیشنهادها',
+            suggestionCount: (count, format) => format.count(count, { other: 'پیشنهاد' }),
+            unreadableFiles: (count, format) => `${format.count(count, { other: 'فایل' })} خوانده نشد`,
+            refusedFiles: (count, format) => `نوع ${format.count(count, { other: 'فایل' })} پذیرفته نیست`,
+        },
+    },
+);
 
 const Composer = <Msg, R = never>(
     h: Localized<Msg>,
@@ -355,7 +345,6 @@ const Composer = <Msg, R = never>(
             const suggestedText = `${input.completion}${interimTranscript}`;
             const canStop = busy && onStop !== undefined;
             const fileErrors = [input.unreadableCount > 0 ? text.unreadableFiles(input.unreadableCount) : '', input.refusedCount > 0 ? text.refusedFiles(input.refusedCount) : ''].filter(String.isNonEmpty).join('. ');
-
             return input
                 .dropTarget(h.div.attrs({ class: 'part-Composer', role: 'group', 'aria-label': label }))
                 .children(

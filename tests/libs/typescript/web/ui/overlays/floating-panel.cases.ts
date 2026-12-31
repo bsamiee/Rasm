@@ -8,11 +8,12 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const Message = UiSchema.TaggedEnum({ Moved: { x: Schema.Finite, y: Schema.Finite }, Pressed: {} });
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const ClearMessage = UiSchema.TaggedEnum({ Pressed: {}, Answered: { answer: Schema.String } });
+const Message = UiSchema.TaggedEnum({ Moved: { x: Schema.Finite, y: Schema.Finite }, Pressed: {} });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ClearButton = Html.component({ name: 'ClearButton', model: Schema.String, message: ClearMessage }).make({
     init: () => 'Clear layers',

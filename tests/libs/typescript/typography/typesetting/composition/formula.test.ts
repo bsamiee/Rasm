@@ -7,6 +7,10 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Array, Effect, Order, Record } from 'effect';
 import { fonts } from '#/fonts';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const POSITION_ORDER = Order.Struct({ x: Order.Number, y: Order.Number });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const MATH_CONSTANTS: Partial<Record.ReadonlyRecord<keyof typeof MathConstant, number>> = {
@@ -39,6 +43,7 @@ const MATH_CONSTANTS: Partial<Record.ReadonlyRecord<keyof typeof MathConstant, n
     RADICAL_RULE_THICKNESS: 125,
     RADICAL_EXTRA_ASCENDER: 125,
 };
+
 const MATH_FONT = sampleFont({
     glyphs: [
         { name: 'italicX', unicode: 0x1_d4_65, advance: 500, right: 500, top: 500, bottom: -125 },
@@ -50,8 +55,8 @@ const MATH_FONT = sampleFont({
     ],
     tables: { MATH: [1, 0, 10, 0, 0, ...Record.toEntries(MathConstant).flatMap(([name, index]) => (index <= MathConstant.DISPLAY_OPERATOR_MIN_HEIGHT || index === MathConstant.RADICAL_DEGREE_BOTTOM_RAISE_PERCENT ? [MATH_CONSTANTS[name] ?? 0] : [MATH_CONSTANTS[name] ?? 0, 0]))] },
 });
+
 const MATH_FACE = fonts.open(MATH_FONT);
-const POSITION_ORDER = Order.Struct({ x: Order.Number, y: Order.Number });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -226,7 +231,6 @@ fonts.suite('formula', (methods) => {
         'refuses a formula holding characters the face lacks and names each one once',
         Effect.fnUntraced(function* () {
             const failure = yield* Effect.flip(formula('<mrow><mtext>\u{10FFFD}</mtext><mi>x</mi><mtext>\u{10FFFC}\u{10FFFD}</mtext></mrow>', yield* MATH_FACE));
-
             assert.deepStrictEqual(failure.reason, { _tag: 'Unmapped', characters: ['\u{10FFFD}', '\u{10FFFC}'] });
         }),
     );

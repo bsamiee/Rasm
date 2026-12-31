@@ -12,20 +12,8 @@ import { Span } from '#/text/span';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BOPOMOFO = Script.Bopomofo.shortName();
-const UNHUNG = /[\p{Cc}\p{Zl}\p{Zp}\u{FFFC}]/v;
 const SIDES = { over: { sign: 1, near: 'descent', far: 'ascent', opposite: 'under' }, under: { sign: -1, near: 'ascent', far: 'descent', opposite: 'over' } } as const;
-const ALIGNS = {
-    start: { hangs: { start: false, end: true }, place: () => ({ lead: 0, gap: 0 }) },
-    center: { hangs: { start: true, end: true }, place: (extra) => ({ lead: extra / 2, gap: 0 }) },
-    'space-between': { hangs: { start: false, end: false }, place: (extra, gaps) => (gaps > 0 ? { lead: 0, gap: extra / gaps } : { lead: extra / 2, gap: 0 }) },
-    'space-around': {
-        hangs: { start: true, end: true },
-        place: (extra, gaps, cap) => {
-            const inset = Math.min(extra / (gaps + 1), cap);
-            return gaps > 0 ? { lead: inset / 2, gap: (extra - inset) / gaps } : { lead: extra / 2, gap: 0 };
-        },
-    },
-} as const satisfies Record<string, { readonly hangs: Record<'start' | 'end', boolean>; readonly place: (extra: number, gaps: number, cap: number) => { readonly lead: number; readonly gap: number } }>;
+const UNHUNG = /[\p{Cc}\p{Zl}\p{Zp}\u{FFFC}]/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -132,9 +120,23 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const advance = (base: Option.Option<Line>) => Option.match(base, { onNone: () => 0, onSome: (line) => line.advance() });
 const single = (paragraph: Paragraph) => Array.headNonEmpty(paragraph.compose());
 const sized = (line: Line) => line.runs.find(Line.Run.$is('Shaped'))?.shaped.size ?? 0;
-const advance = (base: Option.Option<Line>) => Option.match(base, { onNone: () => 0, onSome: (line) => line.advance() });
+
+const ALIGNS = {
+    start: { hangs: { start: false, end: true }, place: () => ({ lead: 0, gap: 0 }) },
+    center: { hangs: { start: true, end: true }, place: (extra) => ({ lead: extra / 2, gap: 0 }) },
+    'space-between': { hangs: { start: false, end: false }, place: (extra, gaps) => (gaps > 0 ? { lead: 0, gap: extra / gaps } : { lead: extra / 2, gap: 0 }) },
+    'space-around': {
+        hangs: { start: true, end: true },
+        place: (extra, gaps, cap) => {
+            const inset = Math.min(extra / (gaps + 1), cap);
+            return gaps > 0 ? { lead: inset / 2, gap: (extra - inset) / gaps } : { lead: extra / 2, gap: 0 };
+        },
+    },
+} as const satisfies Record<string, { readonly hangs: Record<'start' | 'end', boolean>; readonly place: (extra: number, gaps: number, cap: number) => { readonly lead: number; readonly gap: number } }>;
+
 const content = (lines: readonly Line[]) =>
     Line.tallest.combineAll([
         { ascent: 0, descent: 0 },
@@ -150,6 +152,7 @@ const content = (lines: readonly Line[]) =>
             ),
         ),
     ]);
+
 const distribute = (lines: Array.NonEmptyReadonlyArray<Line>, { width, align, cap }: { readonly width: number; readonly align: Align; readonly cap: number }) => {
     const { direction } = Array.headNonEmpty(lines);
     const graphed = Array.map(lines, ({ paragraph: { text } }) => {

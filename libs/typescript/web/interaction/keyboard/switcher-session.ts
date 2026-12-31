@@ -3,17 +3,19 @@ import { Array, Option, Schema, Struct } from 'effect';
 import { Subscription, UiSchema } from 'effect/ui';
 import { onModifierRelease } from '#/keyboard/modifier-release';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const printable = /^(?:[^\p{C}\p{Z}]|\P{ASCII}+)$/v;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const State = Schema.TaggedUnion({ Idle: {}, Arming: {}, Holding: {}, Latched: { query: Schema.String, isModifierHeld: Schema.Boolean }, Committed: {} });
-
 const Event = UiSchema.TaggedEnum({ Invoked: {}, Revealed: {}, Released: {}, Typed: { text: Schema.String }, Queried: { query: Schema.String }, Closed: {} });
+const State = Schema.TaggedUnion({ Idle: {}, Arming: {}, Holding: {}, Latched: { query: Schema.String, isModifierHeld: Schema.Boolean }, Committed: {} });
+const { Idle, Arming, Holding, Latched, Committed } = State.cases;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const { Idle, Arming, Holding, Latched, Committed } = State.cases;
-
-const printable = /^(?:[^\p{C}\p{Z}]|\P{ASCII}+)$/v;
+const isHeld = (state: typeof State.Type): boolean => State.matchOrElse(state, { Arming: () => true, Holding: () => true, Latched: ({ isModifierHeld }) => isModifierHeld }, () => false);
 
 const letter = (event: KeyboardEvent): Option.Option<string> => {
     const platform = detectPlatform();
@@ -31,8 +33,6 @@ const letter = (event: KeyboardEvent): Option.Option<string> => {
         Option.filter((text) => printable.test(text)),
     );
 };
-
-const isHeld = (state: typeof State.Type): boolean => State.matchOrElse(state, { Arming: () => true, Holding: () => true, Latched: ({ isModifierHeld }) => isModifierHeld }, () => false);
 
 const SwitcherSession = {
     State,

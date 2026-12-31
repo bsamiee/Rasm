@@ -22,8 +22,7 @@ const CONSTANTS = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const DocumentTarget = Schema.Struct({ _ref: Schema.Literal('document'), _id: Schema.Int });
-const Listing = Schema.Struct({ _obj: Schema.Literal('multiGet'), _target: DocumentTarget, extendedReference: Schema.Tuple([Schema.Array(Schema.String), Schema.Struct({ _obj: Schema.Literal('layer'), index: Schema.Int })]) });
+type SaveListener = (document: PhotoshopDocument, options?: object, asCopy?: boolean) => void;
 
 interface ImageData {
     readonly width: number;
@@ -34,10 +33,12 @@ interface ImageData {
     readonly getData: (options: imaging.GetDataOptions) => Promise<Uint8Array>;
     readonly dispose: () => void;
 }
+
 interface Suspension {
     readonly document: PhotoshopDocument;
     readonly name: string;
 }
+
 interface ModalScope {
     readonly isCancelled: boolean;
     readonly onCancel?: () => void;
@@ -45,7 +46,19 @@ interface ModalScope {
     readonly closing: Set<number>;
 }
 
-type SaveListener = (document: PhotoshopDocument, options?: object, asCopy?: boolean) => void;
+const DocumentTarget = Schema.Struct({ _ref: Schema.Literal('document'), _id: Schema.Int });
+const Listing = Schema.Struct({ _obj: Schema.Literal('multiGet'), _target: DocumentTarget, extendedReference: Schema.Tuple([Schema.Array(Schema.String), Schema.Struct({ _obj: Schema.Literal('layer'), index: Schema.Int })]) });
+
+class PhotoshopChannel {
+    readonly typename = 'AlphaChannel';
+    readonly parent: PhotoshopDocument;
+    name: string;
+
+    constructor(parent: PhotoshopDocument, name: string) {
+        this.parent = parent;
+        this.name = name;
+    }
+}
 
 class PhotoshopLayer {
     readonly typename = 'Layer';
@@ -66,12 +79,14 @@ class PhotoshopLayer {
         (parent ?? document).layers.push(this);
     }
 
-    get shown(): boolean {
-        return this.visible && (this.parent?.shown ?? true);
-    }
     get lineage(): readonly PhotoshopLayer[] {
         return [this, ...this.layers.flatMap(({ lineage }) => lineage)];
     }
+
+    get shown(): boolean {
+        return this.visible && (this.parent?.shown ?? true);
+    }
+
     copyInto(document: PhotoshopDocument, parent: PhotoshopLayer | null = null): void {
         const copy = Object.assign(new PhotoshopLayer(this.id, document, parent), { bounds: this.bounds, visible: this.visible });
         this.layers.forEach((each) => {
@@ -79,16 +94,7 @@ class PhotoshopLayer {
         });
     }
 }
-class PhotoshopChannel {
-    readonly typename = 'AlphaChannel';
-    readonly parent: PhotoshopDocument;
-    name: string;
 
-    constructor(parent: PhotoshopDocument, name: string) {
-        this.parent = parent;
-        this.name = name;
-    }
-}
 class PhotoshopDocument {
     readonly typename = 'Document';
     readonly id: number;
@@ -100,15 +106,9 @@ class PhotoshopDocument {
     height = 48;
     readonly pathItems: unknown[] = [];
     readonly historyStates: { readonly name: string }[] = [];
-    readonly selection = {
-        selectRectangle: vi.fn<(bounds: unknown, mode: string, feather?: number, antiAlias?: boolean) => Promise<void>>(() => Promise.resolve()),
-        selectEllipse: vi.fn<(bounds: unknown, mode: string, feather?: number, antiAlias?: boolean) => Promise<void>>(() => Promise.resolve()),
-        selectRow: vi.fn<(y: number, mode: string) => Promise<void>>(() => Promise.resolve()),
-        selectColumn: vi.fn<(x: number, mode: string) => Promise<void>>(() => Promise.resolve()),
-        selectPolygon: vi.fn<(points: unknown, mode: string, feather?: number, antiAlias?: boolean) => Promise<void>>(() => Promise.resolve()),
-    };
-    readonly duplicate = vi.fn<() => Promise<PhotoshopDocument>>();
     onSave?: SaveListener;
+    readonly duplicate = vi.fn<() => Promise<PhotoshopDocument>>();
+
     readonly saveAs = {
         png: (file: object, options?: object, asCopy?: boolean) => {
             const header = new DataView(new ArrayBuffer(24));
@@ -117,6 +117,14 @@ class PhotoshopDocument {
             this.onSave?.(this, options, asCopy);
             return Promise.resolve(Reflect.set(file, 'data', header.buffer));
         },
+    };
+
+    readonly selection = {
+        selectRectangle: vi.fn<(bounds: unknown, mode: string, feather?: number, antiAlias?: boolean) => Promise<void>>(() => Promise.resolve()),
+        selectEllipse: vi.fn<(bounds: unknown, mode: string, feather?: number, antiAlias?: boolean) => Promise<void>>(() => Promise.resolve()),
+        selectRow: vi.fn<(y: number, mode: string) => Promise<void>>(() => Promise.resolve()),
+        selectColumn: vi.fn<(x: number, mode: string) => Promise<void>>(() => Promise.resolve()),
+        selectPolygon: vi.fn<(points: unknown, mode: string, feather?: number, antiAlias?: boolean) => Promise<void>>(() => Promise.resolve()),
     };
 
     constructor(id: number) {
@@ -137,6 +145,7 @@ class PhotoshopDocument {
     get lineage(): readonly PhotoshopLayer[] {
         return this.layers.flatMap(({ lineage }) => lineage);
     }
+
     readonly crop = (bounds: PhotoshopLayer['bounds']): Promise<void> => {
         Object.assign(this, { width: bounds.right - bounds.left, height: bounds.bottom - bounds.top });
         return Promise.resolve();
@@ -296,8 +305,8 @@ class FakePhotoshop extends Context.Service<FakePhotoshop>()('@rasm/test-photosh
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeListing = Schema.decodeUnknownOption(Listing);
 const decodeDocumentTarget = Schema.decodeUnknownOption(DocumentTarget);
+const decodeListing = Schema.decodeUnknownOption(Listing);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

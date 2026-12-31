@@ -64,12 +64,14 @@ describe(encode, () => {
 
     it('writes a host object by its text', () => {
         class Ink {
-            readonly tint = 63;
             readonly name = 'Spot Orange';
+            readonly tint = 63;
+
             toString() {
                 return this.name;
             }
         }
+
         assert.strictEqual(encode(new Ink()), 'Spot Orange');
     });
 

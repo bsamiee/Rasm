@@ -8,7 +8,7 @@ import { ExecutorCommand } from '#/executor-command';
 
 const FILE_TOKEN = '{args.file}';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const runExecutor = executor(
     Schema.Struct({

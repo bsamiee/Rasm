@@ -9,9 +9,8 @@ import { ListItemCases } from '#/display/list-item.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const getRow = (name: string) => page.getByRole('listitem').filter({ hasText: name }).element();
-
 const getPartBox = (row: Element, name: string) => row.querySelector(`.part-${name}`)?.getBoundingClientRect() ?? new DOMRect();
+const getRow = (name: string) => page.getByRole('listitem').filter({ hasText: name }).element();
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -20,7 +19,6 @@ it.effect(
     Effect.fnUntraced(function* () {
         yield* openCase(ListItemCases.ltr);
         const expectDescription = (role: 'link' | 'button' | 'menuitem', name: string, description: string) => Effect.promise(() => expect.element(page.getByRole(role, { name, exact: true })).toHaveAccessibleDescription(description));
-
         yield* expectDescription('button', 'Publish', 'Nothing changed since Monday');
         yield* expectDescription('link', 'Eli Wren', 'Last seen five months ago in a place with a long name');
         yield* Effect.promise(() => page.getByRole('button', { name: 'Actions' }).click());
@@ -41,7 +39,6 @@ it.effect(
             Array.makeBy(5, (y) => top + (height * (y + 1)) / 6),
         );
         const hits = points.map(([x, y]) => ({ isInside: x > invite.left && x < invite.right && y > invite.top && y < invite.bottom, hit: document.elementFromPoint(x, y)?.closest('a, button')?.localName }));
-
         assert.deepStrictEqual(
             hits.filter(({ isInside }) => isInside).map(({ hit }) => hit),
             hits.filter(({ isInside }) => isInside).map(() => 'button'),
@@ -60,7 +57,6 @@ it.effect.each(['ltr', 'rtl'] as const)(
         const row = getRow('Eli Wren');
         const [icon, text, control] = ['leading', 'text', 'trailing'].map((name) => getPartBox(row, name));
         const ordered = dir === 'ltr' ? [icon, text, control] : [control, text, icon];
-
         assert.isTrue(ordered.every((box, index) => index === 0 || (ordered[index - 1]?.right ?? 0) <= (box?.left ?? 0)));
         const faults = yield* Effect.promise(() => scanAccessibility(container));
         assert.deepStrictEqual(

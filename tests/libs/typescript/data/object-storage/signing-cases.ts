@@ -4,24 +4,23 @@ import { ObjectStorage } from '@rasm/object-storage/storage';
 import { ByteSize, Effect, Option, Struct } from 'effect';
 import { HttpBody, HttpClient, HttpClientRequest, HttpServerRequest } from 'effect/http';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { DeleteObject, GetObject, PutObject } = PresignedUrl.Request.cases;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-const send = Effect.fnUntraced(function* ({ method, url, headers }: PresignedUrl, body?: string) {
-    const request = HttpClientRequest.make(method)(url).pipe(HttpClientRequest.setBody(body === undefined ? HttpBody.empty : HttpBody.text(body)), HttpClientRequest.setHeaders(headers));
-    const response = yield* HttpClient.execute(request);
-    return { status: response.status, body: yield* response.text, headers: response.headers };
-});
 const read = (key: string) =>
     ObjectStorage.use((storage) => storage.get(key)).pipe(
         Effect.flatMap(({ bytes }) => bytes),
         Effect.map((bytes) => new TextDecoder().decode(bytes)),
     );
 
-// --- [TESTS] ---------------------------------------------------------------------------
+const send = Effect.fnUntraced(function* ({ method, url, headers }: PresignedUrl, body?: string) {
+    const request = HttpClientRequest.make(method)(url).pipe(HttpClientRequest.setBody(body === undefined ? HttpBody.empty : HttpBody.text(body)), HttpClientRequest.setHeaders(headers));
+    const response = yield* HttpClient.execute(request);
+    return { status: response.status, body: yield* response.text, headers: response.headers };
+});
 
 const signingCases = (it: Vitest.MethodsNonLive<ObjectStorage | HttpClient.HttpClient>) => {
     it.effect(

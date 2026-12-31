@@ -28,7 +28,7 @@ type OptionSelection<Value, Msg, R = never> = { readonly options: OptionList<Val
     | (InputField<readonly NoInfer<Value>[], Msg, R> & { readonly multiple: true; readonly limit?: number | undefined })
 );
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const texts = translate(
     'en',
@@ -39,10 +39,7 @@ const texts = translate(
     },
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const formatValue = (value: unknown) => (Predicate.isString(value) || Predicate.isNumber(value) ? `${value}` : Formatter.formatJson(value));
-
 const isDisabled = ({ disabled = false }: Pick<ListItem<never>, 'disabled'>) => disabled !== false;
 
 function toRows<Value, Msg, R>(options: OptionList<Value, Msg, R>): readonly OptionRow<Value, Msg, R>[];

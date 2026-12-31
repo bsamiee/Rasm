@@ -3,8 +3,8 @@ import { UxpPeer } from '@rasm/uxp/peer';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const PHOTOSHOP = { url: new URL('file:///Applications/Photoshop.app/'), name: 'Photoshop' };
 const INDESIGN = new URL('file:///Applications/InDesign.app/');
+const PHOTOSHOP = { url: new URL('file:///Applications/Photoshop.app/'), name: 'Photoshop' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

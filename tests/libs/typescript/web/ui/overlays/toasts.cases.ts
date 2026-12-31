@@ -5,7 +5,7 @@ import { Command, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const duration = '5 minutes';
 
@@ -22,13 +22,16 @@ const operations = {
     save: Effect.sleep('200 millis').pipe(Effect.as('saved'), Toasts.track({ running: { label: 'Saving drawing' }, success: () => ({ label: 'Drawing saved' }), failure: () => undefined })),
 };
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 const Operation = Schema.Literals(Struct.keys(operations));
+const Message = UiSchema.TaggedEnum({ Pressed: { operation: Operation }, Answered: { answer: Schema.String } });
 
 class RunOperation extends Command.Service<RunOperation>()('toasts/RunOperation', { args: { operation: Operation }, success: Schema.String }) {
     static readonly layer = Layer.unwrap(Effect.map(Effect.context<AtomRegistry.AtomRegistry>(), (context) => this.toLayer(({ operation }) => Effect.provideContext(operations[operation], context))));
 }
 
-const Message = UiSchema.TaggedEnum({ Pressed: { operation: Operation }, Answered: { answer: Schema.String } });
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const run = (operation: typeof Operation.Type) => Command.map(RunOperation.make({ operation }), (answer) => Message.Answered({ answer }));
 

@@ -9,6 +9,7 @@ import { PdfObject } from '#/object';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ENGINE = 'kura' as const satisfies Finding['source'];
+
 const REJECTIONS = new Map(
     Record.collect(
         {
@@ -60,7 +61,6 @@ const Issues = Schema.Struct({
 }).pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])));
 
 const Rejection = Schema.Struct({ ok: Schema.Literal(false), errorCode: Schema.NonEmptyString, error: Schema.String, suggestedLevel: Schema.String.pipe(Schema.NullOr, Schema.optionalKey) });
-
 const Accepted = Schema.Struct({ ok: Schema.Literal(true), compliant: Schema.optionalKey(Schema.Boolean), pdf: Schema.optionalKey(Schema.Uint8Array), issues: Issues, analysis: Issues });
 
 class ConformanceEngine extends Context.Reference<(input: Uint8Array, job: Job) => Effect.Effect<unknown, PdfError, Scope.Scope>>('@rasm/pdf/conformance/engine/ConformanceEngine', { defaultValue: () => wasm }) {

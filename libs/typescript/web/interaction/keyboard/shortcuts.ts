@@ -30,13 +30,8 @@ const editingShortcuts = ['Mod+A', 'Mod+C', 'Mod+X', 'Mod+V', 'Mod+Z', 'Mod+Shif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Keys = Record.ReadonlyRecord<string, AppHotkeyInput>;
-
-const Platforms = Schema.Struct({ default: Schema.NullOr(ShortcutRecording.Value), ...Struct.Record(HOTKEY_PLATFORMS, Schema.optionalKey(Schema.NullOr(ShortcutRecording.Value))) });
-
-const Binding = Schema.Union([ShortcutRecording.Value, Schema.Struct({ ...Platforms.fields, alternates: Schema.optionalKey(Schema.Array(Schema.Union([ShortcutRecording.Value, Platforms]))) })]);
-
 type HeldKeys = Record.ReadonlyRecord<string, { readonly hotkey: AppHotkeyBinding | ResolvableModifier; readonly scope?: string }>;
+type Keys = Record.ReadonlyRecord<string, AppHotkeyInput>;
 
 interface Options {
     readonly target?: Document | HTMLElement;
@@ -45,14 +40,17 @@ interface Options {
     readonly act?: (id: string) => void;
 }
 
+const Platforms = Schema.Struct({ default: Schema.NullOr(ShortcutRecording.Value), ...Struct.Record(HOTKEY_PLATFORMS, Schema.optionalKey(Schema.NullOr(ShortcutRecording.Value))) });
+const Binding = Schema.Union([ShortcutRecording.Value, Schema.Struct({ ...Platforms.fields, alternates: Schema.optionalKey(Schema.Array(Schema.Union([ShortcutRecording.Value, Platforms]))) })]);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const editsText = (hotkey: AppHotkeyBinding): boolean => resolveHotkeys(hotkey).some((resolved) => editingShortcuts.some((edit) => areHotkeysEqual(resolved, edit)));
 
 const overlaps = (left: AppHotkeyBinding, right: AppHotkeyBinding, platform = detectPlatform()): boolean => {
     const alternatives = resolveHotkeys(right, platform);
     return resolveHotkeys(left, platform).some((hotkey) => alternatives.some((other) => areHotkeysEqual(hotkey, other, platform)));
 };
-
-const editsText = (hotkey: AppHotkeyBinding): boolean => resolveHotkeys(hotkey).some((resolved) => editingShortcuts.some((edit) => areHotkeysEqual(resolved, edit)));
 
 const accepts = (options: Options, id: string) => options.accepts?.(id) ?? (options.whileModal === true || options.target instanceof HTMLElement || getHotkeyManager().scopes.state.exclusive !== null || isForeground(document.body));
 

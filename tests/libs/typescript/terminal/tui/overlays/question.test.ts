@@ -14,6 +14,12 @@ import { TestApp } from '#/test-app';
 
 const DESCRIPTION = 'Remove the archive?';
 
+const MATERIALS = [
+    { label: 'Amber stone', detail: 'bay 4', value: 'amber' },
+    { label: 'Bronze clay', disabled: true, value: 'bronze' },
+    { label: 'Cobalt glass', keywords: ['blue'], value: 'cobalt' },
+] as const;
+
 const Archive = OpenTui.component({ name: 'Archive', model: Schema.String, message: Schema.Literals(['asked', 'kept', 'removed']) }).make({
     init: () => 'idle',
     update: ($, message) =>
@@ -31,12 +37,6 @@ const Archive = OpenTui.component({ name: 'Archive', model: Schema.String, messa
             : message,
     view: (h, state) => h.box.on('mousedown', 'asked').children(h.text(`state:${state}`)),
 });
-
-const MATERIALS = [
-    { label: 'Amber stone', detail: 'bay 4', value: 'amber' },
-    { label: 'Bronze clay', disabled: true, value: 'bronze' },
-    { label: 'Cobalt glass', keywords: ['blue'], value: 'cobalt' },
-] as const;
 
 const empty = OpenTuiPlay.make(Archive, {});
 

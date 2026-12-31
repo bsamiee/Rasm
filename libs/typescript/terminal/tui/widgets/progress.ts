@@ -12,18 +12,14 @@ const BLOCK = { full: 0x25_88, eighths: 8, shade: 0x25_91 } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Sample = Schema.TaggedUnion({ Determinate: { value: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), max: Schema.Finite.check(Schema.isGreaterThan(0)), valueText: Schema.optional(Schema.String) }, Indeterminate: { valueText: Schema.optional(Schema.String) } });
-
 const Metrics = Schema.Struct({ cells: Schema.Int, frame: Schema.Option(Schema.Duration) });
-
+const Sample = Schema.TaggedUnion({ Determinate: { value: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)), max: Schema.Finite.check(Schema.isGreaterThan(0)), valueText: Schema.optional(Schema.String) }, Indeterminate: { valueText: Schema.optional(Schema.String) } });
 const State = Schema.Struct({ sample: Schema.Option(Sample), exit: Schema.Option(Schema.Exit(Schema.Void, Schema.Unknown, Schema.Defect())), tick: Schema.Int, run: Schema.Int, metrics: Schema.Option(Metrics) });
-
 const Message = UiSchema.TaggedEnum({ Sampled: { sample: Sample }, Ended: { exit: State.fields.exit.value }, Ticked: {}, Restarted: {}, Measured: { metrics: Metrics } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeSample = Schema.decodeEffect(Sample);
-
 const terminal = Option.liftPredicate((context: unknown): context is CliRenderer => context instanceof CliRenderer);
 
 const progress = ({ sample, exit }: typeof State.Type) => {

@@ -14,13 +14,10 @@ const CANVASES = { srgb: 'sRGB', 'display-p3': 'P3' } as const;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Point = { readonly x: number; readonly y: number };
-
 type Oklch = [lightness: number, chroma: number, hue: number];
 
 const OklchAxis = Schema.Literals(['lightness', 'chroma', 'hue']);
-
 const OkhsvAxis = Schema.Literals(['hue', 'saturation', 'value']);
-
 const Axes = Schema.TaggedUnion({ Oklch: { x: OklchAxis, y: Schema.optionalKey(OklchAxis) }, Okhsv: { x: OkhsvAxis, y: Schema.optionalKey(OkhsvAxis) } });
 
 class ColorPlane extends Schema.Class<ColorPlane, { readonly brand: unique symbol }>('ColorPlane')(

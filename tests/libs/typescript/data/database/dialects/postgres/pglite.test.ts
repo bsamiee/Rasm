@@ -8,10 +8,30 @@ import { SqlClient, SqlError, SqlSchema } from 'effect/sql';
 import { reconciliationCases } from '#/reconciliation-cases';
 import { relationalCases } from '#/relational-cases';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const extensions = SqlClient.SqlClient.use((sql) => sql`SELECT e.extname AS name FROM pg_extension e WHERE e.extname <> 'plpgsql' ORDER BY e.extname`);
+
+const wordDictionaries = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: Schema.Struct({ configuration: Schema.String, dictionary: Schema.String }),
+    execute: () =>
+        SqlClient.SqlClient.use(
+            (sql) => sql`SELECT c.cfgname AS configuration, m.mapdict::regdictionary::text AS dictionary FROM pg_ts_config c JOIN pg_ts_config_map m ON m.mapcfg = c.oid
+                JOIN ts_token_type(c.cfgparser) t ON t.tokid = m.maptokentype WHERE c.cfgnamespace = current_schema()::regnamespace AND t.alias = 'word' ORDER BY m.mapseqno`,
+        ),
+})(undefined);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const measured = Table.make('measured', { id: Schema.String, ratio: Schema.Finite, amount: Schema.BigDecimalFromString, at: Schema.DateTimeUtcFromString });
+const accounts = { id: Schema.String, tenant: Schema.String };
+
+const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { fulltext: { columns: ['title'], tokenizer: Table.Tokenizer.Words({ configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61' }) } });
+const computed = Table.make('computed', { id: Schema.String, body: Schema.fromJsonString(Schema.Struct({ first: Schema.String, second: Schema.String })), label: Schema.String }, { generated: { label: { from: 'body', path: ['first'] } } });
+const drafts = Table.make('drafts', { id: Schema.String, note: Schema.NullOr(Schema.String) });
+const draftsNoteRequired = Table.make('drafts', { id: Schema.String, note: Schema.String }, { retype: ['note'] });
 const handles = Table.make('handles', { id: Schema.String, handle: Schema.String }, { indexes: [{ columns: [{ casefold: 'handle' }], unique: true }] });
+
 const indexed = Table.make(
     'indexed',
     { id: Schema.String, email: Schema.String, title: Schema.String, deletedAt: Schema.NullOr(Schema.DateTimeUtcFromString), at: Schema.DateTimeUtcFromString, profile: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })), plan: Schema.String, live: Schema.BooleanFromBit },
@@ -27,22 +47,19 @@ const indexed = Table.make(
         ],
     },
 );
+
+const legacyRetyped = Table.make('legacy', { id: Schema.String, lower: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'text']) });
+const longPrefixed = Table.make('café_long_table_name_for_utf8_identifier_truncation_tb', { id: Schema.String, measurement: Schema.String, first: Schema.String, second: Schema.String }, { indexes: [{ columns: ['measurement', 'first'] }, { columns: ['measurement', 'second'] }] });
+const measured = Table.make('measured', { id: Schema.String, ratio: Schema.Finite, amount: Schema.BigDecimalFromString, at: Schema.DateTimeUtcFromString });
+const recomputed = Table.make('computed', computed.schema.fields, { generated: { label: { from: 'body', path: ['second'] } } });
+const scoped = Table.make('accounts', accounts, { tenant: { column: 'tenant', setting: 'app.tenant' } });
 const scores = Table.make('scores', { id: Schema.String, score: Schema.Finite });
 const scoresRetyped = Table.make('scores', { id: Schema.String, score: Schema.Int }, { retype: ['score'] });
-const drafts = Table.make('drafts', { id: Schema.String, note: Schema.NullOr(Schema.String) });
-const draftsNoteRequired = Table.make('drafts', { id: Schema.String, note: Schema.String }, { retype: ['note'] });
-const articles = Table.make('articles', { id: Schema.Int, title: Schema.String }, { fulltext: { columns: ['title'], tokenizer: Table.Tokenizer.Words({ configuration: 'simple', filters: ['unaccent'], tokenize: 'unicode61' }) } });
 const slugged = Table.make('legacy', { id: Schema.String, slug: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'upper']) }, { previousNames: { slug: 'lower' } });
-const legacyRetyped = Table.make('legacy', { id: Schema.String, lower: Schema.String.check(Schema.isLowercased()), state: Schema.Literals(['lower', 'text']) });
-const computed = Table.make('computed', { id: Schema.String, body: Schema.fromJsonString(Schema.Struct({ first: Schema.String, second: Schema.String })), label: Schema.String }, { generated: { label: { from: 'body', path: ['first'] } } });
-const recomputed = Table.make('computed', computed.schema.fields, { generated: { label: { from: 'body', path: ['second'] } } });
-const sourceTyped = Table.make('sourced', { id: Schema.String, score: Schema.Finite, high: Schema.BooleanFromBit }, { generated: { high: { where: { score: [1] } } } });
 const sourceRetyped = Table.make('sourced', { id: Schema.String, score: Schema.Int, high: Schema.BooleanFromBit }, { generated: { high: { where: { score: [1] } } }, retype: ['score'] });
-const accounts = { id: Schema.String, tenant: Schema.String };
-const scoped = Table.make('accounts', accounts, { tenant: { column: 'tenant', setting: 'app.tenant' } });
-const unscoped = Table.make('accounts', accounts);
+const sourceTyped = Table.make('sourced', { id: Schema.String, score: Schema.Finite, high: Schema.BooleanFromBit }, { generated: { high: { where: { score: [1] } } } });
 const unguarded = Table.make('accounts', accounts, { retiredIndexes: [['tenant']] });
-const longPrefixed = Table.make('café_long_table_name_for_utf8_identifier_truncation_tb', { id: Schema.String, measurement: Schema.String, first: Schema.String, second: Schema.String }, { indexes: [{ columns: ['measurement', 'first'] }, { columns: ['measurement', 'second'] }] });
+const unscoped = Table.make('accounts', accounts);
 
 const walls = Table.make(
     'readings_of_every_sensor_on_the_northern_and_southern_wall',
@@ -57,17 +74,8 @@ const columns = (table: string) =>
         (sql) => sql`SELECT a.attname AS name, format_type(a.atttypid, a.atttypmod) AS type, a.attnotnull::text AS required, a.attgenerated::text AS generated
             FROM pg_attribute a WHERE a.attrelid = ${table}::regclass AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum`,
     );
+
 const constraints = (table: string) => SqlClient.SqlClient.use((sql) => sql`SELECT n.contype::text AS kind, n.convalidated::text AS validated FROM pg_constraint n WHERE n.conrelid = ${table}::regclass AND n.contype IN ('n', 'c') ORDER BY n.conname`);
-const extensions = SqlClient.SqlClient.use((sql) => sql`SELECT e.extname AS name FROM pg_extension e WHERE e.extname <> 'plpgsql' ORDER BY e.extname`);
-const wordDictionaries = SqlSchema.findAll({
-    Request: Schema.Void,
-    Result: Schema.Struct({ configuration: Schema.String, dictionary: Schema.String }),
-    execute: () =>
-        SqlClient.SqlClient.use(
-            (sql) => sql`SELECT c.cfgname AS configuration, m.mapdict::regdictionary::text AS dictionary FROM pg_ts_config c JOIN pg_ts_config_map m ON m.mapcfg = c.oid
-                JOIN ts_token_type(c.cfgparser) t ON t.tokid = m.maptokentype WHERE c.cfgnamespace = current_schema()::regnamespace AND t.alias = 'word' ORDER BY m.mapseqno`,
-        ),
-})(undefined);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -79,7 +87,17 @@ const postgres = {
     reference: '23503',
     isolated: 1,
 };
+
 const finite = { id: 'a', ratio: 1, amount: '1', at: '2026-01-01T00:00:00.000Z' };
+
+const released = [
+    `CREATE TABLE "readings_of_every_sensor_on_the_northern_and_southern_wall" ("id" text NOT NULL,"sensor_name" text NOT NULL CONSTRAINT "readings_of_every_sensor_on_the_northern_and_southern_w_1n7br72" CHECK ("sensor_name" IN ('north', 'south')),"level" bigint NOT NULL DEFAULT 1 CONSTRAINT "readings_of_every_sensor_on_the_northern_and_southern_w_1ty1o52" CHECK ("level" BETWEEN -9007199254740991 AND 9007199254740991 AND "level" > 0),PRIMARY KEY ("id"))`,
+    `COMMENT ON COLUMN "readings_of_every_sensor_on_the_northern_and_southern_wall"."id" IS '{"origin":"id","generation":0,"digest":"728c20cb6abbffd6f37754e9a14bb1586e5d783dd6d141213cedcd5090072eb5"}'`,
+    `COMMENT ON COLUMN "readings_of_every_sensor_on_the_northern_and_southern_wall"."sensor_name" IS '{"origin":"sensor","generation":0,"digest":"fe2cd374537f2787a31af7de08f0993e6f276ed40cd46c905e06fda4facf92ee"}'`,
+    `COMMENT ON COLUMN "readings_of_every_sensor_on_the_northern_and_southern_wall"."level" IS '{"origin":"level","generation":1,"digest":"c234a572e2c0f49a7336b0f7e4b4c07680ffdd5621e24a5eaae5b90ab452aed3"}'`,
+    `CREATE INDEX "readings_of_every_sensor_on_the_northern_and_southern_wa_2aiyam" ON "readings_of_every_sensor_on_the_northern_and_southern_wall" ("sensor_name","level")`,
+];
+
 const unbounded = [
     { field: 'ratio', invalidValue: 'NaN' },
     { field: 'ratio', invalidValue: 'Infinity' },
@@ -89,14 +107,6 @@ const unbounded = [
     { field: 'at', invalidValue: 'infinity' },
     { field: 'at', invalidValue: '-infinity' },
 ] as const;
-
-const released = [
-    `CREATE TABLE "readings_of_every_sensor_on_the_northern_and_southern_wall" ("id" text NOT NULL,"sensor_name" text NOT NULL CONSTRAINT "readings_of_every_sensor_on_the_northern_and_southern_w_1n7br72" CHECK ("sensor_name" IN ('north', 'south')),"level" bigint NOT NULL DEFAULT 1 CONSTRAINT "readings_of_every_sensor_on_the_northern_and_southern_w_1ty1o52" CHECK ("level" BETWEEN -9007199254740991 AND 9007199254740991 AND "level" > 0),PRIMARY KEY ("id"))`,
-    `COMMENT ON COLUMN "readings_of_every_sensor_on_the_northern_and_southern_wall"."id" IS '{"origin":"id","generation":0,"digest":"728c20cb6abbffd6f37754e9a14bb1586e5d783dd6d141213cedcd5090072eb5"}'`,
-    `COMMENT ON COLUMN "readings_of_every_sensor_on_the_northern_and_southern_wall"."sensor_name" IS '{"origin":"sensor","generation":0,"digest":"fe2cd374537f2787a31af7de08f0993e6f276ed40cd46c905e06fda4facf92ee"}'`,
-    `COMMENT ON COLUMN "readings_of_every_sensor_on_the_northern_and_southern_wall"."level" IS '{"origin":"level","generation":1,"digest":"c234a572e2c0f49a7336b0f7e4b4c07680ffdd5621e24a5eaae5b90ab452aed3"}'`,
-    `CREATE INDEX "readings_of_every_sensor_on_the_northern_and_southern_wa_2aiyam" ON "readings_of_every_sensor_on_the_northern_and_southern_wall" ("sensor_name","level")`,
-];
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

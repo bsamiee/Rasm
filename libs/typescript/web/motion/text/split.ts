@@ -9,9 +9,8 @@ const Options = Schema.Struct({ text: Schema.String, unit: Schema.Literals(['wor
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const runsOf = ({ words }: TextSegmentation) => Array.match(words, { onEmpty: () => [], onNonEmpty: Array.groupWith((left, right) => (left.kind === 'space') === (right.kind === 'space')) });
-
 const blockOf = (element: HTMLElement): Element => (element.parentElement !== null && getComputedStyle(element).display === 'inline' ? blockOf(element.parentElement) : element);
+const runsOf = ({ words }: TextSegmentation) => Array.match(words, { onEmpty: () => [], onNonEmpty: Array.groupWith((left, right) => (left.kind === 'space') === (right.kind === 'space')) });
 
 const Lines = Mount.makeStream('SplitTextLines', {}, (node: HTMLElement) =>
     HtmlMount.size(blockOf(node)).pipe(

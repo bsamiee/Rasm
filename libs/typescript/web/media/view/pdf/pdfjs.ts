@@ -16,12 +16,10 @@ import { PdfjsAssets } from '#/view/pdf/pdfjs-assets';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DEFAULTS = { scale: 'auto', bounds: { minimum: 0.1, maximum: 25 } } as const satisfies { readonly scale: typeof DEFAULT_SCALE_VALUE; readonly bounds: { readonly minimum: typeof MIN_SCALE; readonly maximum: typeof MAX_SCALE } };
-
-const TEXT_LAYER = { Off: 0, Selectable: 1, SelectableByPermission: 2 } as const satisfies Record<string, (typeof TextLayerMode)[keyof typeof TextLayerMode]>;
-
-const FIND_TYPES = { Find: '', Again: 'again', Refine: 'refine', HighlightAll: 'highlightallchange' } as const;
-
+const EDITORS = { DISABLE: 'Disabled', NONE: 'None', FREETEXT: 'Text', HIGHLIGHT: 'Highlight', STAMP: 'Image', INK: 'Drawing', POPUP: 'Popup', SIGNATURE: 'Signature', COMMENT: 'Comment' } as const satisfies Record<keyof typeof AnnotationEditorType, string>;
 const FIND_STATUSES = { FOUND: 'Found', NOT_FOUND: 'NotFound', WRAPPED: 'Wrapped', PENDING: 'Pending' } as const satisfies Record<keyof typeof FindState, string>;
+const FIND_TYPES = { Find: '', Again: 'again', Refine: 'refine', HighlightAll: 'highlightallchange' } as const;
+const TEXT_LAYER = { Off: 0, Selectable: 1, SelectableByPermission: 2 } as const satisfies Record<string, (typeof TextLayerMode)[keyof typeof TextLayerMode]>;
 
 const KAF_AND_YEH = [
     ['ک', 'ی'],
@@ -29,8 +27,6 @@ const KAF_AND_YEH = [
 ] as const;
 
 const arabicDigits = ['arabext', 'arab'].flatMap((system) => Option.toArray(Digits.of(system)));
-
-const EDITORS = { DISABLE: 'Disabled', NONE: 'None', FREETEXT: 'Text', HIGHLIGHT: 'Highlight', STAMP: 'Image', INK: 'Drawing', POPUP: 'Popup', SIGNATURE: 'Signature', COMMENT: 'Comment' } as const satisfies Record<keyof typeof AnnotationEditorType, string>;
 
 const worker = Atom.make(
     Effect.acquireRelease(
@@ -45,14 +41,15 @@ const worker = Atom.make(
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ScaleValue = Schema.Union([Schema.Literals(['auto', 'page-actual', 'page-fit', 'page-height', 'page-width']), Schema.TemplateLiteral([Schema.Finite])]);
 const Editor = Schema.Literals(Struct.keys(EDITORS).map((key) => AnnotationEditorType[key])).transform(Record.values(EDITORS));
-const MatchesCount = Schema.Struct(Struct.Record(['current', 'total'], Schema.Int));
 const FindOptions = Schema.Struct(Struct.Record(['caseSensitive', 'entireWord', 'matchDiacritics'], Schema.Boolean));
 const FindStatus = Schema.Literals(Record.values(FIND_STATUSES));
-const Snapshot = Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, annotationEditorMode: Editor });
 const Gestures = Schema.Struct({ wheelSpeed: Schema.optionalKey(Schema.Finite), bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) });
+const MatchesCount = Schema.Struct(Struct.Record(['current', 'total'], Schema.Int));
+const ScaleValue = Schema.Union([Schema.Literals(['auto', 'page-actual', 'page-fit', 'page-height', 'page-width']), Schema.TemplateLiteral([Schema.Finite])]);
+const Snapshot = Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, annotationEditorMode: Editor });
 const step = Schema.Literals([-1, 1]);
+
 const Action = Schema.TaggedUnion({
     StepScale: { delta: step },
     SetScale: { value: ScaleValue },
@@ -64,6 +61,7 @@ const Action = Schema.TaggedUnion({
     Find: { query: Schema.String, options: Schema.optionalKey(FindOptions), kind: Schema.Literals(Struct.keys(FIND_TYPES)), previous: Schema.optional(Schema.Boolean) },
     CloseFind: {},
 });
+
 const Event = Schema.TaggedUnion({
     Ready: { pageLabels: Schema.NonEmptyArray(Schema.String), snapshot: Snapshot },
     ViewChanged: { snapshot: Snapshot },
@@ -84,17 +82,6 @@ const classifyOpenError = Match.type<unknown>().pipe(
     Match.orElse(() => ({ _tag: 'Unavailable' }) as const),
 );
 
-const spellings = (query: string) =>
-    Array.dedupe([
-        query,
-        ...KAF_AND_YEH.flatMap(([kaf, yeh]) => {
-            const respelled = query.replaceAll(/[كک]/gv, kaf).replaceAll(/[ىيی]/gv, yeh);
-            return [Digits.fold(respelled), ...arabicDigits.map((digits) => digits.format(respelled))];
-        }),
-    ]);
-
-const pageLabel = (labels: readonly string[] | null, index: number) => Array.get(labels ?? [], index).pipe(Option.filter(String.isNonEmpty));
-
 const open = Effect.fn('Pdfjs.open')(function* (source: DocumentInitParameters, subject: string) {
     const pool = yield* Atom.getResult(worker);
     const task = yield* Effect.acquireRelease(
@@ -103,6 +90,8 @@ const open = Effect.fn('Pdfjs.open')(function* (source: DocumentInitParameters, 
     );
     return yield* Effect.tryPromise({ try: () => task.promise, catch: (cause) => WebMediaError.from(classifyOpenError(cause), subject)(cause) });
 });
+
+const pageLabel = (labels: readonly string[] | null, index: number) => Array.get(labels ?? [], index).pipe(Option.filter(String.isNonEmpty));
 
 const pages = Effect.fnUntraced(function* (file: File, source: DocumentInitParameters) {
     const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
@@ -115,6 +104,15 @@ const pages = Effect.fnUntraced(function* (file: File, source: DocumentInitParam
     });
     return { count: document.numPages, pageAt, unreadable };
 });
+
+const spellings = (query: string) =>
+    Array.dedupe([
+        query,
+        ...KAF_AND_YEH.flatMap(([kaf, yeh]) => {
+            const respelled = query.replaceAll(/[كک]/gv, kaf).replaceAll(/[ىيی]/gv, yeh);
+            return [Digits.fold(respelled), ...arabicDigits.map((digits) => digits.format(respelled))];
+        }),
+    ]);
 
 const Pdfjs = {
     document: Atom.family((source: DocumentInitParameters & { readonly url: string | URL }) => Atom.make(open(source, `${source.url}`))),

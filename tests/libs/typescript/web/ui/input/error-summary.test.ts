@@ -4,9 +4,12 @@ import { Effect, Result, Schema, SchemaIssue } from 'effect';
 import { HtmlLocator, HtmlPlay } from 'effect/ui/html/testing';
 import { TestHost } from 'effect/ui/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const form = Schema.Struct({ contact: Schema.Struct({ email: Schema.String.check(Schema.isPattern(/@/v, { expected: 'email contains @' })) }), guests: Schema.Array(Schema.Struct({ age: Schema.Int.check(Schema.isGreaterThanOrEqualTo(18, { expected: 'adult age' })) })) });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const { issues } = Schema.decodeResult(form, { errors: 'all' })({ contact: { email: 'missing' }, guests: [{ age: 19 }, { age: 14 }] }).pipe(
     Result.flip,
     Result.map(({ issue }) => SchemaIssue.makeFormatterStandardSchemaV1()(issue)),

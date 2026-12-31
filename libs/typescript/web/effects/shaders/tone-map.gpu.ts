@@ -52,53 +52,6 @@ const layout = tgpu.bindGroupLayout({ toneValues: { uniform: Stage.uniforms(PARA
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const orderedThreshold = (site: d.v2f, order: number) => {
-    'use gpu';
-    let cell = d.vec2i(site);
-    let sum = d.i32(0);
-    for (let bit = 0; bit < d.i32(order); bit += 1) {
-        sum = sum * 4 + (((cell.x & 1) ^ (cell.y & 1)) * 2 + (cell.y & 1));
-        cell = d.vec2i(cell.x >> d.u32(1), cell.y >> d.u32(1));
-    }
-    return (d.f32(sum) + 0.5) / std.exp2(order * 2);
-};
-
-const spot = (local: d.v2f) => {
-    'use gpu';
-    const far = 2 * std.length(local);
-    const wedge = std.acos(std.clamp(1 / std.max(far, 1), 0, 1));
-    return std.min((Math.PI * far * far) / 4 - far * far * wedge + std.sqrt(std.max(far * far - 1, 0)), 1);
-};
-
-const threshold = (pixel: d.v2f, site: d.v2f, local: d.v2f) => {
-    'use gpu';
-    const arms = std.abs(local).mul(2);
-    switch (d.i32(layout.$.toneValues.screen)) {
-        case 2: {
-            return orderedThreshold(site, layout.$.toneValues.order);
-        }
-        case 3: {
-            return std.fract(52.9829 * std.fract(std.dot(site, d.vec2f(0.0671, 0.0058))));
-        }
-        case 4: {
-            return Random.hash(d.vec3f(std.floor(pixel), 5)).x;
-        }
-        case 5: {
-            return spot(local);
-        }
-        case 6: {
-            return arms.y;
-        }
-        case 7: {
-            const arm = 1 - std.min(arms.x, arms.y);
-            return 1 - arm * arm;
-        }
-        default: {
-            return 0.5;
-        }
-    }
-};
-
 const glow = (uv: d.v2f) => {
     'use gpu';
     const size = ShaderInputs.drawing.size();
@@ -148,6 +101,53 @@ const curve = (tone: d.v3f) => {
     return std.min(toed, d.vec3f(look.knee)).add(excess.div(excess.div(std.max(1 - look.knee, 1e-4)).add(1)));
 };
 
+const orderedThreshold = (site: d.v2f, order: number) => {
+    'use gpu';
+    let cell = d.vec2i(site);
+    let sum = d.i32(0);
+    for (let bit = 0; bit < d.i32(order); bit += 1) {
+        sum = sum * 4 + (((cell.x & 1) ^ (cell.y & 1)) * 2 + (cell.y & 1));
+        cell = d.vec2i(cell.x >> d.u32(1), cell.y >> d.u32(1));
+    }
+    return (d.f32(sum) + 0.5) / std.exp2(order * 2);
+};
+
+const spot = (local: d.v2f) => {
+    'use gpu';
+    const far = 2 * std.length(local);
+    const wedge = std.acos(std.clamp(1 / std.max(far, 1), 0, 1));
+    return std.min((Math.PI * far * far) / 4 - far * far * wedge + std.sqrt(std.max(far * far - 1, 0)), 1);
+};
+
+const threshold = (pixel: d.v2f, site: d.v2f, local: d.v2f) => {
+    'use gpu';
+    const arms = std.abs(local).mul(2);
+    switch (d.i32(layout.$.toneValues.screen)) {
+        case 2: {
+            return orderedThreshold(site, layout.$.toneValues.order);
+        }
+        case 3: {
+            return std.fract(52.9829 * std.fract(std.dot(site, d.vec2f(0.0671, 0.0058))));
+        }
+        case 4: {
+            return Random.hash(d.vec3f(std.floor(pixel), 5)).x;
+        }
+        case 5: {
+            return spot(local);
+        }
+        case 6: {
+            return arms.y;
+        }
+        case 7: {
+            const arm = 1 - std.min(arms.x, arms.y);
+            return 1 - arm * arm;
+        }
+        default: {
+            return 0.5;
+        }
+    }
+};
+
 const applyScreen = (tone: d.v3f, cut: number) => {
     'use gpu';
     const look = layout.$.toneValues;
@@ -175,7 +175,6 @@ const mapTone = (pixel: d.v2f) => {
     const value = std.select(ShaderInputs.drawing.sampleLevel(middle), ShaderInputs.drawing.sampleBicubic(middle), texels.x < extent.x && cell.x === 1);
     const colored = layer.colored > 0.5;
     const own = colored && look.gradientMap < 0.5;
-
     let tone = std.select(d.vec3f(std.select(value.x, ShaderInputs.luminance(value.rgb.div(std.max(value.w, 1e-4))), colored)), value.rgb, own);
     let tint = std.select(value.y, 0, colored);
     let alpha = std.select(1, value.w, colored);
@@ -201,7 +200,6 @@ const mapTone = (pixel: d.v2f) => {
     const kneeColor = curve(tone);
     const lit = std.select(kneeColor, linearToSrgb(kneeColor.div(body)).mul(body), colored);
     const grained = std.saturate(lit.add(look.grain * alpha * (Random.hash(d.vec3f(std.floor(pixel), 9 + layer.beat)).y - 0.5)));
-
     let level = d.vec3f(grained);
     let inked = d.vec3f(grained);
     if (look.screen > 0.5) {
@@ -216,7 +214,6 @@ const mapTone = (pixel: d.v2f) => {
     if (look.line > 0) {
         cover *= ShaderInputs.stripes(lit.x * look.levels, std.max(std.fwidth(lit.x * look.levels), 1e-5), look.line * density);
     }
-
     const row = tint + look.tintShift + std.dot(share.sub(0.5), look.tintAcross);
     const whole = std.select(ShaderInputs.rampColor(std.mix(inked.x, 1, look.swell * std.step(1e-4, level.x)), row).mul(alpha), d.vec4f(std.min(inked, d.vec3f(alpha)), alpha), own);
     const layerColor = whole.mul(cover * look.opacity * std.select(1, frontCoverage, own));

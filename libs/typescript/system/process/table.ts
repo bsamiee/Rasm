@@ -8,6 +8,7 @@ import { Signal } from '#/signal';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const OUTPUT = { env: { LC_ALL: 'C', TZ: 'UTC' }, accepts: (result: ProcessResult) => result.hasExitCode(0) || (result.hasExitCode(1) && result.stderr === '') };
 const READS = { concurrency: 'navigator' in globalThis ? navigator.hardwareConcurrency : 1 };
 
 // --- [PROCFS]
@@ -15,20 +16,22 @@ const READS = { concurrency: 'navigator' in globalThis ? navigator.hardwareConcu
 const BOOT_TIME = /^btime (?<seconds>\d+)$/mv;
 const WRITABLE = /^flags:\s*[0-7]*[1256]\n(?:mnt_id:\s*\d+\n)?ino:\s*(?<inode>\d+)$/mv;
 
-// --- [COMMAND_OUTPUT]
+// --- [COMMANDS]
 
 const ROWS = /^[\t ]*(?<pid>\d+)[\t ]+(?<parentPid>\d+)[\t ]+(?<started>\S+ +\S+ +\d+ +[\d:]+ +\d+)[\t ]+(?<commandLine>\S.*)$/gmv;
 const TIMES = /^[\t ]*(?<pid>\d+)[\t ]+(?<started>\S+ +\S+ +\d+ +[\d:]+ +\d+)[\t ]+(?:(?<days>\d+)-)?(?:(?<hours>\d+):)?(?<minutes>\d+):(?<seconds>\d+(?:\.\d+)?)[\t ]*$/gmv;
-const LSOF_ESCAPES: Record.ReadonlyRecord<string, string> = { '\\': '\\', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
-const LSOF_TEXT = new TextDecoder('utf-8', { ignoreBOM: true });
+
 const TIMEBASE_SIZE = 2 * Uint32Array.BYTES_PER_ELEMENT;
 const RUSAGE_SIZE = 96;
-const OUTPUT = { env: { LC_ALL: 'C', TZ: 'UTC' }, accepts: (result: ProcessResult) => result.hasExitCode(0) || (result.hasExitCode(1) && result.stderr === '') };
+
+const LSOF_ESCAPES: Record.ReadonlyRecord<string, string> = { '\\': '\\', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+const LSOF_TEXT = new TextDecoder('utf-8', { ignoreBOM: true });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Failure = PlatformError.PlatformError | ProcessError;
 type Instance = { readonly pid: number; readonly instance: string };
+
 interface Table<Paths, Metadata = { readonly dev?: bigint; readonly inode?: bigint }> {
     readonly instance: (pid: number) => Effect.Effect<Option.Option<string>, Failure>;
     readonly processes: Effect.Effect<readonly (Instance & { readonly parentPid: number; readonly started: DateTime.Utc; readonly commandLine: string })[], Failure>;
@@ -103,9 +106,7 @@ class ProcessTable extends Context.Service<ProcessTable, Table<readonly string[]
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const dataView = ({ buffer, byteOffset, byteLength }: Uint8Array) => new DataView(buffer, byteOffset, byteLength);
-const encodeSignal = Schema.encodeSync(Signal);
 const instances = (processes: readonly Instance[]) => Array.dedupe(processes.map(Struct.pick(['pid', 'instance'])));
-const missingCommand = ({ reason }: Failure) => reason._tag === 'NotFound' || (reason._tag === 'Exited' && reason.code === 127);
 const invalidData = (method: keyof ProcessTable['Service'] | 'clockRate', pathOrDescriptor?: string) => (cause: Schema.SchemaError) => PlatformError.systemError({ _tag: 'InvalidData', module: ProcessTable.key, method, pathOrDescriptor, cause });
 
 const unlessGone = <A, E extends Failure, R>(read: Effect.Effect<A, E, R>): Effect.Effect<Option.Option<A>, E, R> =>
@@ -122,6 +123,8 @@ const findInstances =
         const candidates = Map.groupBy(processes, Struct.get('pid'));
         return Array.match([...candidates.keys()], { onEmpty: () => Effect.succeed([]), onNonEmpty: (pids) => Effect.map(read(pids), (rows) => rows.filter(({ pid, instance }) => candidates.get(pid)?.some((asked) => asked.instance === instance))) });
     };
+
+const encodeSignal = Schema.encodeSync(Signal);
 
 const sendSignal = (processes: readonly Instance[], signal: ChildProcess.Signal) =>
     Array.match(processes, {
@@ -225,13 +228,12 @@ const readProc = Effect.fnUntraced(function* (fs: FileSystem.FileSystem) {
     };
 });
 
-// --- [COMMAND_OUTPUT]
+// --- [COMMANDS]
 
-const decodeLsof = Schema.decodeUnknownOption(
-    Schema.Struct({ pid: Pid, a: Schema.Literals(['w', 'u']), inode: Schema.optionalKey(Schema.BigIntFromString), k: Schema.optionalKey(Schema.BigIntFromString.check(Schema.isGreaterThanBigInt(0n))), t: Schema.Literal('REG'), path: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ pid: 'p', inode: 'i', path: 'n' })),
-);
 const decodeProcess = Schema.decodeUnknownOption(Schema.Struct({ pid: Pid, parentPid: Pid, started: Schema.DateTimeUtcFromString, commandLine: Schema.NonEmptyString }));
+const decodeStarted = Schema.decodeEffect(Schema.DateTimeUtcFromString);
 const decodeTime = Schema.decodeUnknownOption(Schema.Struct({ pid: Pid, started: Schema.DateTimeUtcFromString, ...Struct.Record(['days', 'hours'], Schema.UndefinedOr(Schema.FiniteFromString)), ...Struct.Record(['minutes', 'seconds'], Schema.FiniteFromString) }));
+
 const decodeRusage = Schema.decodeEffect(
     Schema.fromJsonString(
         Schema.Struct({
@@ -241,9 +243,14 @@ const decodeRusage = Schema.decodeEffect(
     ),
 );
 
-const decodeStarted = Schema.decodeEffect(Schema.DateTimeUtcFromString);
+const decodeLsof = Schema.decodeUnknownOption(
+    Schema.Struct({ pid: Pid, a: Schema.Literals(['w', 'u']), inode: Schema.optionalKey(Schema.BigIntFromString), k: Schema.optionalKey(Schema.BigIntFromString.check(Schema.isGreaterThanBigInt(0n))), t: Schema.Literal('REG'), path: Schema.NonEmptyString }).pipe(Schema.encodeKeys({ pid: 'p', inode: 'i', path: 'n' })),
+);
+
 const listProcesses = (...selection: Array.NonEmptyReadonlyArray<string>) =>
     Effect.map(runProcess(['ps', ...selection, '-ww', '-o', 'pid=,ppid=,lstart=,args='], OUTPUT), ({ stdout }) => Array.getSomes(stdout.matchAll(ROWS).map(({ groups }) => decodeProcess(groups))).map((row) => ({ ...row, instance: ProcessStat.instanceOf(row.started) })));
+
+const missingCommand = ({ reason }: Failure) => reason._tag === 'NotFound' || (reason._tag === 'Exited' && reason.code === 127);
 
 const readTimes = findInstances(
     Effect.fnUntraced(function* (pids: Array.NonEmptyReadonlyArray<number>) {

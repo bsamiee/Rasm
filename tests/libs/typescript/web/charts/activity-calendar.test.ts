@@ -11,7 +11,6 @@ it.prop(
         const from = Temporal.PlainDate.from('2020-01-01').add({ days: start });
         const { days, weeks, weekdays } = activityCalendar({ from, to: from.add({ days: length }) }, new Intl.Locale(locale));
         const places = days.map(({ week, weekday }) => week * 7 + weekday);
-
         assert.deepStrictEqual(
             days.map(({ date }) => date.toString()),
             Array.makeBy(length + 1, (index) => from.add({ days: index }).toString()),
@@ -42,6 +41,5 @@ it('names each month once, in the calendar of the reader', () => {
 
 it('is empty for a range that runs backwards', () => {
     const { days, weeks, months } = activityCalendar({ from: Temporal.PlainDate.from('2026-02-02'), to: Temporal.PlainDate.from('2026-02-01') }, new Intl.Locale('en'));
-
     assert.deepStrictEqual([days, weeks, months], [[], [], []]);
 });

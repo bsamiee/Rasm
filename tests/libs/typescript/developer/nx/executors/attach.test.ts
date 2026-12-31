@@ -9,10 +9,12 @@ import { describe, expect, vi } from 'vitest';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const manifest = { 'marker/project.json': Formatter.formatJson({ name: 'marker', targets: { pack: { executor: 'nx:noop', outputs: ['{projectRoot}/*.yak'] }, attach: { executor: '@rasm/nx:attach', dependsOn: ['pack'], inputs: [{ dependentTasksOutputFiles: '**/*' }] } } }) };
-const packed = { ...manifest, 'marker/marker-mac.yak': 'archive' };
 const matching = { name: 'marker-mac.yak', digest: 'sha256:0eb3e36bfb24dcd9bb1d1bece1531216b59539a8fde17ee80224af0653c92aa3' };
+const packed = { ...manifest, 'marker/marker-mac.yak': 'archive' };
+
 const answered = (...releases: readonly (object | null)[]) => `printf '%s\\n' '${Formatter.formatJson(releases.map((release) => ({ data: { repository: { release } } })))}'`;
 const holding = (...pages: readonly (readonly { readonly name: string; readonly digest: string | null }[])[]) => answered(...pages.map((nodes) => ({ releaseAssets: { nodes } })));
+
 const test = Workspace.it
     .extend('printed', { auto: true }, ({}) => vi.spyOn(console, 'log').mockReturnValue(undefined))
     .extend('graph', { scope: 'file' }, ({ fileWorkspace }) => fileWorkspace.write(packed).graph({}))
@@ -22,9 +24,11 @@ const test = Workspace.it
             .commands({ gh: `[ "$1 $2" = 'api graphql' ] && { ${lookup}; exit; }; printf '%s\\n' "$@" > '${ghArguments}'` })
             .write({ '.gitignore': '.bin\n*.yak\n*.txt\n', 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', ...files })
             .committed(...tags);
+
         const failure = await attachExecutor(options, workspace.context({ graph, project: 'marker', target: 'attach' }))
             .then(() => undefined)
             .catch((error: unknown) => error);
+
         return { failure, ghArguments: existsSync(ghArguments) ? readFileSync(ghArguments, 'utf-8').trim().split('\n') : [], printed: printed.mock.calls.flat() };
     });
 

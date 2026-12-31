@@ -7,6 +7,7 @@ import { decodeSse } from '#/sse/decode';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const contentType = 'text/event-stream';
+
 const reconnection = Schedule.min([Schedule.exponential('500 millis', 1.5), Schedule.spaced('5 seconds')]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

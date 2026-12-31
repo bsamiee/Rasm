@@ -21,10 +21,48 @@ import { Master } from '#/source/master';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Rendition = typeof Renderer.Rendition.Type;
 type Fonts = 'system' | readonly (string | Uint8Array | { readonly folder: string })[];
+type Rendition = typeof Renderer.Rendition.Type;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const openFonts = (fonts: Fonts) =>
+    fonts === 'system'
+        ? Effect.tryPromise({ try: (signal) => systemFontsAsync(signal), catch: IconographyError.from({ _tag: 'Render' }, 'system fonts') })
+        : Effect.acquireDisposable(Effect.sync(() => new fontdb.Database())).pipe(Effect.tap((database) => Effect.forEach(fonts, (font) => loadFont(database, font), { discard: true })));
+
+const loadFont = (database: fontdb.Database, font: Exclude<Fonts, 'system'>[number]) => {
+    const missing = IconographyError.from({ _tag: 'Missing', names: [Predicate.isString(font) ? font : 'font data'] }, 'fonts');
+    return Match.value(font).pipe(
+        Match.when(Predicate.isString, (file) => Effect.try({ try: () => database.loadFontFile(file), catch: missing })),
+        Match.when({ folder: Match.string }, ({ folder }) => Effect.tryPromise({ try: (signal) => database.loadFontsDirAsync(folder, signal), catch: missing })),
+        Match.orElse((data) => Effect.try({ try: () => database.loadFontData(data), catch: missing })),
+    );
+};
+
+const requireAssets = ({ tree, pendingImages, pendingFonts }: Parsed, subject: string): Result.Result<usvg.Tree, IconographyError> => Array.match([...pendingImages, ...pendingFonts], { onEmpty: () => Result.succeed(tree), onNonEmpty: (names) => Result.fail(IconographyError.of({ _tag: 'Missing', names }, subject)) });
+
+const colorOf = (red: number, green: number, blue: number): Color => Color.of(Color.gamuts.sRGB.space, [red / 0xff, green / 0xff, blue / 0xff]);
+
+const markColors = (master: Master, theme: IconTheme, nameOf: (part: string, index: number) => string) => {
+    const fixedColors = [Color.black, ...Array.filterMap(master.colors.fixed, Color.parse)];
+    const colors = theme.colors();
+    const markers = Iterator.from(Iterable.range(0))
+        .map((index) => ({ index, marker: colorOf(index % 0x1_00, Math.floor(index / 0x1_00), 0x80) }))
+        .filter(({ marker }) => fixedColors.every((color) => color.deltaE(marker, 'OK') >= Color.jnd))
+        .take(colors.length);
+    return Array.zipWith(colors, markers, (swatch, { index, marker }) => ({ ...swatch, marker, name: Option.map(swatch.part, (part) => nameOf(part, index)) }));
+};
+
+const attributesOf = (box: Box) => Record.map(Struct.pick(box, Struct.keys(Box.fields)), String);
+const nestElement = (root: Xml.Element, box: Box): Xml.Element => ({ ...root, attributes: { ...root.attributes, ...attributesOf(box), overflow: 'visible' } });
+
+const bytesOf = (view: Uint8Array) => new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+
+const decodeRendition = Schema.decodeUnknownEffect(Schema.toType(Renderer.Rendition));
+const isPartName = Schema.is(IconTheme.PartName);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Resvg = Renderer.driver(
     Effect.fnUntraced(function* ({ fonts: sources = [], maxPixels, ...defaults }: Omit<ParseOptions, 'dpi' | 'fontdb' | 'fonts' | 'resourcesDir' | 'styleSheet'> & Pick<RenderParams, 'maxPixels'> & { readonly fonts?: fontdb.Database | Fonts } = {}) {
@@ -122,43 +160,6 @@ const Resvg = Renderer.driver(
         };
     }),
 );
-
-const openFonts = (fonts: Fonts) =>
-    fonts === 'system'
-        ? Effect.tryPromise({ try: (signal) => systemFontsAsync(signal), catch: IconographyError.from({ _tag: 'Render' }, 'system fonts') })
-        : Effect.acquireDisposable(Effect.sync(() => new fontdb.Database())).pipe(Effect.tap((database) => Effect.forEach(fonts, (font) => loadFont(database, font), { discard: true })));
-
-const loadFont = (database: fontdb.Database, font: Exclude<Fonts, 'system'>[number]) => {
-    const missing = IconographyError.from({ _tag: 'Missing', names: [Predicate.isString(font) ? font : 'font data'] }, 'fonts');
-    return Match.value(font).pipe(
-        Match.when(Predicate.isString, (file) => Effect.try({ try: () => database.loadFontFile(file), catch: missing })),
-        Match.when({ folder: Match.string }, ({ folder }) => Effect.tryPromise({ try: (signal) => database.loadFontsDirAsync(folder, signal), catch: missing })),
-        Match.orElse((data) => Effect.try({ try: () => database.loadFontData(data), catch: missing })),
-    );
-};
-
-const requireAssets = ({ tree, pendingImages, pendingFonts }: Parsed, subject: string): Result.Result<usvg.Tree, IconographyError> => Array.match([...pendingImages, ...pendingFonts], { onEmpty: () => Result.succeed(tree), onNonEmpty: (names) => Result.fail(IconographyError.of({ _tag: 'Missing', names }, subject)) });
-
-const colorOf = (red: number, green: number, blue: number): Color => Color.of(Color.gamuts.sRGB.space, [red / 0xff, green / 0xff, blue / 0xff]);
-
-const markColors = (master: Master, theme: IconTheme, nameOf: (part: string, index: number) => string) => {
-    const fixedColors = [Color.black, ...Array.filterMap(master.colors.fixed, Color.parse)];
-    const colors = theme.colors();
-    const markers = Iterator.from(Iterable.range(0))
-        .map((index) => ({ index, marker: colorOf(index % 0x1_00, Math.floor(index / 0x1_00), 0x80) }))
-        .filter(({ marker }) => fixedColors.every((color) => color.deltaE(marker, 'OK') >= Color.jnd))
-        .take(colors.length);
-    return Array.zipWith(colors, markers, (swatch, { index, marker }) => ({ ...swatch, marker, name: Option.map(swatch.part, (part) => nameOf(part, index)) }));
-};
-
-const attributesOf = (box: Box) => Record.map(Struct.pick(box, Struct.keys(Box.fields)), String);
-
-const nestElement = (root: Xml.Element, box: Box): Xml.Element => ({ ...root, attributes: { ...root.attributes, ...attributesOf(box), overflow: 'visible' } });
-
-const bytesOf = (view: Uint8Array) => new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-
-const isPartName = Schema.is(IconTheme.PartName);
-const decodeRendition = Schema.decodeUnknownEffect(Schema.toType(Renderer.Rendition));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

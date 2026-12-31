@@ -17,11 +17,12 @@ import { Socket } from 'effect/socket';
 
 const events: Array.NonEmptyArray<CloudEvent> = [CloudEvent.make({ id: 'evt-17', source: '/orders', type: 'com.example.order', datacontenttype: 'application/json', data: Option.some(null) }), CloudEvent.make({ id: 'evt-18', source: '/orders', type: 'com.example.order' })];
 
+const layer = Layer.merge(layerTest, layerWebSocketConstructor);
+
 const serve = Effect.fnUntraced(function* <E>(connected: Effect.Effect<unknown, E, HttpServerRequest.HttpServerRequest | Scope.Scope>) {
     yield* HttpRouter.serve(HttpRouter.add('GET', '/events', Effect.as(connected, HttpServerResponse.empty())), { disableLogger: true, disableListenLog: true }).pipe(Layer.build);
     return yield* HttpServer.HttpServer.useSync(({ address }) => `${NetAddress.formatUrlUnsafe(address, 'ws')}/events`);
 });
-const layer = Layer.merge(layerTest, layerWebSocketConstructor);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

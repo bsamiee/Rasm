@@ -2,17 +2,19 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Array, Effect, Number, Option, Order, Schema } from 'effect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const byDistance = Order.mapInput(Number.Order, ({ distance }: { readonly distance: number }) => distance);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
-const pixels = (value: number) => Box.Extent.pipe(Schema.withConstructorDefault(Effect.succeed(value)));
-
 const Guide = Schema.Struct({ axis: Schema.Literals(['x', 'y']), position: Schema.Finite, start: Schema.Finite, end: Schema.Finite });
-
 const Item = Schema.Struct({ position: Point, size: Box.Size, scale: Positive, excludedIds: Schema.Array(Schema.String), targetId: Schema.Option(Schema.String) });
-
 const Result = Schema.Struct({ position: Point, targetId: Schema.Option(Schema.String), guides: Schema.Array(Guide) });
+
+const pixels = (value: number) => Box.Extent.pipe(Schema.withConstructorDefault(Effect.succeed(value)));
 
 const Rule = Schema.TaggedUnion({
     Points: { targets: Schema.Array(Schema.Struct({ id: Schema.String, position: Point })), captureRadius: pixels(8), releaseRadius: pixels(12), switchDistance: pixels(2) },
@@ -23,8 +25,6 @@ const Rule = Schema.TaggedUnion({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const alignmentLines = { x: ({ minX, maxX, center }: Box) => [minX, center.x, maxX], y: ({ minY, maxY, center }: Box) => [minY, center.y, maxY] };
-
-const byDistance = Order.mapInput(Number.Order, ({ distance }: { readonly distance: number }) => distance);
 
 const nearest = <A extends { readonly distance: number }>(candidates: readonly A[]): Option.Option<A> => Array.match(candidates, { onEmpty: Option.none<A>, onNonEmpty: (measuredCandidates) => Option.some(Array.min(measuredCandidates, byDistance)) });
 

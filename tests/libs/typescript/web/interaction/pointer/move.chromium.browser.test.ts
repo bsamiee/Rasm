@@ -21,7 +21,6 @@ it.live.each([
     Effect.gen(function* () {
         const { expectStatus } = yield* openCase(state);
         yield* scroll;
-
         yield* Effect.promise(() => expect.poll(() => window.scrollY).toBeGreaterThan(0));
         yield* expectStatus('Reports', '');
     }),
@@ -35,7 +34,6 @@ it.live.each([
     Effect.gen(function* () {
         const { expectStatus } = yield* openCase(state);
         yield* finger.swipe(offset, rested);
-
         yield* expectStatus('Reports', new RegExp(`^from .* to ${offset.x},${offset.y}$`, 'v'));
         assert.strictEqual(window.scrollY, 0);
     }),
@@ -46,7 +44,6 @@ it.live(
     Effect.fnUntraced(function* () {
         const { expectStatus } = yield* openCase(MoveCases.gripped);
         yield* DeviceInput.touch(page.getByRole('button', { name: 'Rotate sheet' })).swipe({ x: 0, y: 60 });
-
         yield* expectStatus('Reports', /^from .* to 0,60$/v);
         assert.strictEqual(window.scrollY, 0);
     }),

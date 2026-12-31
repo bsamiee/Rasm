@@ -3,7 +3,7 @@ import { Array } from 'effect';
 import { expect } from 'vitest';
 import { it } from '#/unpacked-extension';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const existingRows = (page: Page, ids: readonly string[]) =>
     page.evaluate((rowIds) => {

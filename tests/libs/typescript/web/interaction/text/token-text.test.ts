@@ -2,15 +2,15 @@ import { assert, describe, it } from '@effect/vitest';
 import { TokenText } from '@rasm/web-interaction/text/token-text';
 import { Arbitrary, Schema } from 'effect';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decode = Schema.decodeSync(TokenText.Markup);
+const encode = Schema.encodeSync(TokenText.Markup);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const ada = { type: 'person', value: 'ada', label: 'Ada' };
-
 const plan = { type: 'file', value: String.raw`C:\plans (new)\A-101.pdf`, label: String.raw`A-101 [rev \ B]` };
-
-const decode = Schema.decodeSync(TokenText.Markup);
-
-const encode = Schema.encodeSync(TokenText.Markup);
 
 const drafts = Schema.Union([Schema.Literals(['\\', '[@', '](', ')', '[@Ada](person:ada)', '\n', '\uFFFC']), Schema.String, Schema.toType(TokenText.Token)]).pipe(
     Arbitrary.schema,

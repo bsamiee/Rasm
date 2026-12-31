@@ -11,11 +11,10 @@ import { PictureCases } from '#/view/picture.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const painted = (fill: string) => ({ type: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" fill="${fill}"/></svg>` });
-
 const facade = page.getByRole('img', { name: 'Courtyard facade' });
-
 const drawn = Effect.suspend(() => Effect.map(pixelsOf(facade.element()), (pixels) => pixels.at(120, 80)));
+
+const painted = (fill: string) => ({ type: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160"><rect width="240" height="160" fill="${fill}"/></svg>` });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

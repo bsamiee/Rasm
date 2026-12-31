@@ -23,61 +23,19 @@ import { ScrollMode, SpreadMode } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
 import { WebMediaError } from '#/errors';
 import { Pdfjs } from '#/view/pdf/pdfjs';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const fitScales = ['page-fit', 'page-width'] as const satisfies readonly (typeof Pdfjs.ScaleValue.Type)[];
-
-const editorIcons = { Highlight: Highlighter, Text: Type, Drawing: PenLine } as const satisfies Partial<Record<typeof Pdfjs.Editor.Type, IconNode>>;
-
-const FIND_OPTIONS = { caseSensitive: 'caseSensitive', entireWord: 'wholeWord', matchDiacritics: 'matchDiacritics' } as const satisfies Record<keyof typeof Pdfjs.FindOptions.Type, typeof FindQuery.Option.Type>;
-
-const previewOptions = { disableStream: true, disableAutoFetch: true, removePageBorders: true, annotationEditorMode: AnnotationEditorType.DISABLE, annotationMode: AnnotationMode.ENABLE, text: 'Off', scrollMode: ScrollMode.PAGE, spreadMode: SpreadMode.NONE } as const;
-
-const PageRef = Html.ref('PdfReaderPage', 'input');
-
-const readNumber = Schema.decodeOption(Digits.Numeral);
-
-const formatPageLabel = (pageLabel: string, format: Format) => Option.match(readNumber(pageLabel), { onNone: () => pageLabel, onSome: (page) => format.number(page, { useGrouping: false }) });
-
-const toolTexts = translate(
-    'en',
-    { tools: 'Document tools', zoomOut: 'Zoom out', zoomIn: 'Zoom in', fit: 'Fit', 'page-fit': 'Fit page', 'page-width': 'Fit width', rotate: 'Rotate', pan: 'Pan', annotate: 'Annotate', Highlight: 'Highlight', Text: 'Text', Drawing: 'Draw' },
-    {
-        fa: { tools: 'ابزارهای سند', zoomOut: 'کوچک‌نمایی', zoomIn: 'بزرگ‌نمایی بیشتر', fit: 'اندازه', 'page-fit': 'اندازهٔ صفحه', 'page-width': 'اندازهٔ عرض', rotate: 'چرخش', pan: 'جابه‌جایی', annotate: 'حاشیه‌نویسی', Highlight: 'برجسته‌سازی', Text: 'متن', Drawing: 'طراحی' },
-        ar: { tools: 'أدوات المستند', zoomOut: 'تصغير', zoomIn: 'تكبير', fit: 'ملاءمة', 'page-fit': 'ملاءمة الصفحة', 'page-width': 'ملاءمة العرض', rotate: 'تدوير', pan: 'تحريك', annotate: 'إضافة تعليقات', Highlight: 'تمييز', Text: 'نص', Drawing: 'رسم' },
-    },
-);
-
-const documentTexts = translate(
-    'en',
-    { document: 'Document', find: 'Find', download: 'Download', saveFailed: 'Download failed', page: 'Page', pages: (count: number, format: Format) => `of ${format.number(count)}`, missingPage: 'No such page' },
-    {
-        fa: { document: 'سند', find: 'جست‌وجو', download: 'بارگیری', saveFailed: 'بارگیری انجام نشد', page: 'صفحه', pages: (count, format) => `از ${format.number(count)}`, missingPage: 'چنین صفحه‌ای نیست' },
-        ar: { document: 'المستند', find: 'بحث', download: 'تنزيل', saveFailed: 'تعذّر التنزيل', page: 'الصفحة', pages: (count, format) => `من ${format.number(count)}`, missingPage: 'لا توجد صفحة كهذه' },
-    },
-);
-
-const passwordTexts = translate(
-    'en',
-    { locked: 'Password required', unlock: 'Enter the password to open this document.', password: 'Password', rejected: 'Incorrect password', open: 'Open' },
-    {
-        fa: { locked: 'گذرواژه لازم است', unlock: 'برای باز کردن این سند گذرواژه را وارد کنید.', password: 'گذرواژه', rejected: 'گذرواژه نادرست است', open: 'باز کردن' },
-        ar: { locked: 'كلمة المرور مطلوبة', unlock: 'أدخل كلمة المرور لفتح هذا المستند.', password: 'كلمة المرور', rejected: 'كلمة المرور غير صحيحة', open: 'فتح' },
-    },
-);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Source = Schema.Struct({ url: Schema.String, enableXfa: Schema.optionalKey(Schema.Boolean) });
 const Mode = Schema.TaggedUnion({ Preview: {}, Full: { gestures: Schema.optionalKey(Pdfjs.Gestures), pageStep: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))) } });
+const Source = Schema.Struct({ url: Schema.String, enableXfa: Schema.optionalKey(Schema.Boolean) });
 const Saved = Schema.TaggedStruct('Saved', { document: Schema.Uint8Array });
 const SaveFailed = Schema.TaggedStruct('SaveFailed', Struct.pick(Pdfjs.Event.cases.Failed.fields, ['reason', 'message']));
 const Events = Schema.Union([Pdfjs.Event, Saved, SaveFailed]);
 const Engine = Schema.declare((value): value is Effect.Success<ReturnType<typeof Pdfjs.mount>> => Predicate.hasProperty(value, 'dispatch'));
-const Secret = Schema.String.pipe(Schema.Redacted);
 const FindState = Schema.Struct({ query: FindQuery, status: Pdfjs.FindStatus, matches: Pdfjs.MatchesCount });
+const Secret = Schema.String.pipe(Schema.Redacted);
 const State = Schema.Union([Schema.TaggedStruct('Opening', {}), Schema.TaggedStruct('Locked', { failure: Pdfjs.Event.cases.Failed, draft: Secret, rejected: Schema.Boolean }), Pdfjs.Event.cases.Ready]).pipe(Schema.toTaggedUnion('_tag'));
 const Model = Schema.Struct({ attempt: Schema.Int, engine: Schema.Option(Engine), password: Schema.Option(Secret), state: State, pageText: Schema.Option(Schema.Struct({ text: Schema.String, missing: Schema.Boolean })), pan: Schema.Boolean, find: Schema.Option(FindState), saveFailed: Schema.Boolean });
+
 const Message = UiSchema.TaggedEnum({
     Started: { engine: Engine },
     Received: { event: Events },
@@ -97,7 +55,47 @@ const Message = UiSchema.TaggedEnum({
     PasswordDismissed: {},
 });
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const FIND_OPTIONS = { caseSensitive: 'caseSensitive', entireWord: 'wholeWord', matchDiacritics: 'matchDiacritics' } as const satisfies Record<keyof typeof Pdfjs.FindOptions.Type, typeof FindQuery.Option.Type>;
+const editorIcons = { Highlight: Highlighter, Text: Type, Drawing: PenLine } as const satisfies Partial<Record<typeof Pdfjs.Editor.Type, IconNode>>;
+const emptySearch: typeof FindState.Type = { query: FindQuery.empty, status: 'Pending', matches: { current: 0, total: 0 } };
+const fitScales = ['page-fit', 'page-width'] as const satisfies readonly (typeof Pdfjs.ScaleValue.Type)[];
+const previewOptions = { disableStream: true, disableAutoFetch: true, removePageBorders: true, annotationEditorMode: AnnotationEditorType.DISABLE, annotationMode: AnnotationMode.ENABLE, text: 'Off', scrollMode: ScrollMode.PAGE, spreadMode: SpreadMode.NONE } as const;
+
+const PageRef = Html.ref('PdfReaderPage', 'input');
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const documentTexts = translate(
+    'en',
+    { document: 'Document', find: 'Find', download: 'Download', saveFailed: 'Download failed', page: 'Page', pages: (count: number, format: Format) => `of ${format.number(count)}`, missingPage: 'No such page' },
+    {
+        fa: { document: 'سند', find: 'جست‌وجو', download: 'بارگیری', saveFailed: 'بارگیری انجام نشد', page: 'صفحه', pages: (count, format) => `از ${format.number(count)}`, missingPage: 'چنین صفحه‌ای نیست' },
+        ar: { document: 'المستند', find: 'بحث', download: 'تنزيل', saveFailed: 'تعذّر التنزيل', page: 'الصفحة', pages: (count, format) => `من ${format.number(count)}`, missingPage: 'لا توجد صفحة كهذه' },
+    },
+);
+
+const passwordTexts = translate(
+    'en',
+    { locked: 'Password required', unlock: 'Enter the password to open this document.', password: 'Password', rejected: 'Incorrect password', open: 'Open' },
+    {
+        fa: { locked: 'گذرواژه لازم است', unlock: 'برای باز کردن این سند گذرواژه را وارد کنید.', password: 'گذرواژه', rejected: 'گذرواژه نادرست است', open: 'باز کردن' },
+        ar: { locked: 'كلمة المرور مطلوبة', unlock: 'أدخل كلمة المرور لفتح هذا المستند.', password: 'كلمة المرور', rejected: 'كلمة المرور غير صحيحة', open: 'فتح' },
+    },
+);
+
+const toolTexts = translate(
+    'en',
+    { tools: 'Document tools', zoomOut: 'Zoom out', zoomIn: 'Zoom in', fit: 'Fit', 'page-fit': 'Fit page', 'page-width': 'Fit width', rotate: 'Rotate', pan: 'Pan', annotate: 'Annotate', Highlight: 'Highlight', Text: 'Text', Drawing: 'Draw' },
+    {
+        fa: { tools: 'ابزارهای سند', zoomOut: 'کوچک‌نمایی', zoomIn: 'بزرگ‌نمایی بیشتر', fit: 'اندازه', 'page-fit': 'اندازهٔ صفحه', 'page-width': 'اندازهٔ عرض', rotate: 'چرخش', pan: 'جابه‌جایی', annotate: 'حاشیه‌نویسی', Highlight: 'برجسته‌سازی', Text: 'متن', Drawing: 'طراحی' },
+        ar: { tools: 'أدوات المستند', zoomOut: 'تصغير', zoomIn: 'تكبير', fit: 'ملاءمة', 'page-fit': 'ملاءمة الصفحة', 'page-width': 'ملاءمة العرض', rotate: 'تدوير', pan: 'تحريك', annotate: 'إضافة تعليقات', Highlight: 'تمييز', Text: 'نص', Drawing: 'رسم' },
+    },
+);
+
+const readNumber = Schema.decodeOption(Digits.Numeral);
+const formatPageLabel = (pageLabel: string, format: Format) => Option.match(readNumber(pageLabel), { onNone: () => pageLabel, onSome: (page) => format.number(page, { useGrouping: false }) });
 
 const findPage = ({ state, pageText }: typeof Model.Type, locale: Intl.Locale | undefined) =>
     Option.gen(function* () {
@@ -113,10 +111,9 @@ const findPage = ({ state, pageText }: typeof Model.Type, locale: Intl.Locale | 
 
 const requestAction = (action: typeof Pdfjs.Action.Type) => Message.Requested({ action });
 const goToPage = (page: number) => requestAction(Pdfjs.Action.cases.GoToPage.make({ page }));
+const findAction = (query: FindQuery, kind: typeof Pdfjs.Action.cases.Find.fields.kind.Type, previous?: boolean) => Pdfjs.Action.cases.Find.make({ query: query.pattern, options: Record.map(FIND_OPTIONS, (flag) => query.has(flag)), kind, previous });
 
 const createModel = (attempt: number): typeof Model.Type => ({ attempt, engine: Option.none(), password: Option.none(), state: State.cases.Opening.make({}), pageText: Option.none(), pan: false, find: Option.none(), saveFailed: false });
-
-const emptySearch: typeof FindState.Type = { query: FindQuery.empty, status: 'Pending', matches: { current: 0, total: 0 } };
 
 const FindShortcut = Mount.makeStream('PdfReaderFindShortcut', {}, (node: HTMLElement) => Stream.suspend(() => Shortcuts.stream({ find: { hotkey: 'Mod+F', scope: KeyScope.of(node) } }, { whileModal: true })));
 
@@ -148,7 +145,6 @@ const Viewer = Mount.makeStream('PdfReader', { args: { source: Source, page: Sch
 );
 
 const Dispatch = Command.make('PdfReader.Dispatch', { args: { engine: Engine, action: Pdfjs.Action }, mode: 'queue' }, ({ engine, action }) => Effect.as(engine.dispatch(action), Component.noop));
-
 const dispatch = ({ engine }: typeof Model.Type, action: typeof Pdfjs.Action.Type) => Option.toArray(Option.map(engine, (started) => Dispatch.make({ engine: started, action })));
 
 const Save = Command.make('PdfReader.Save', { args: { engine: Engine, url: Schema.String } }, ({ engine, url }) =>
@@ -160,10 +156,6 @@ const Save = Command.make('PdfReader.Save', { args: { engine: Engine, url: Schem
 );
 
 const selectPage = HtmlCommand.Select.make({ ref: PageRef }).pipe(Command.asNoop);
-
-const findAction = (query: FindQuery, kind: typeof Pdfjs.Action.cases.Find.fields.kind.Type, previous?: boolean) => Pdfjs.Action.cases.Find.make({ query: query.pattern, options: Record.map(FIND_OPTIONS, (flag) => query.has(flag)), kind, previous });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PdfReader = Object.assign(
     Html.component({ name: 'PdfReader', props: Schema.Struct({ source: Source, page: Schema.Int, mode: Mode }), model: Model, message: Message, events: Events, slots: ['actions'], reads: Localized.reads, restore: false }).make({

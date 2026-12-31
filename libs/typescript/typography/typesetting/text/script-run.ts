@@ -4,24 +4,18 @@ import { Span } from '#/text/span';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SCRIPTS = CodePointMapData16.createScript();
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 const LETTERS = CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup.letter());
+const SCRIPTS = CodePointMapData16.createScript();
+const SPACINGS = { block: [CodePointMapData8.createEastAsianWidth(), EastAsianWidth.Wide], clustered: [CodePointMapData8.createLineBreak(), LineBreak.ComplexContext], cursive: [CodePointMapData8.createJoiningType(), JoiningType.DualJoining] } as const;
 const UNRESOLVED = new Set([Script.Common, Script.Inherited, Script.Unknown]);
 const WIDE = new Set([EastAsianWidth.Wide, EastAsianWidth.Fullwidth]);
-const SPACINGS = { block: [CodePointMapData8.createEastAsianWidth(), EastAsianWidth.Wide], clustered: [CodePointMapData8.createLineBreak(), LineBreak.ComplexContext], cursive: [CodePointMapData8.createJoiningType(), JoiningType.DualJoining] } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class ScriptRun extends Data.Class<{ readonly span: Span; readonly code: string; readonly spacing: keyof typeof SPACINGS | 'other' }> {
-    static readonly #spacing = Function.memoize((script: Script) =>
-        pipe(
-            SPACINGS,
-            Record.findFirst(([property, value]) => !UNRESOLVED.has(script) && Iterator.from(SCRIPTS.iterRangesForValue(script.toIntegerValue())).some((codePoint) => LETTERS.contains(codePoint) && property.get(codePoint) === value.toIntegerValue())),
-            Option.match({ onNone: () => 'other' as const, onSome: Tuple.get(0) }),
-        ),
-    );
     static readonly #characters = new Map<string, ReturnType<typeof describe>>();
+
     static readonly of = (text: string, range: Span = Span.of(text)): Array.NonEmptyReadonlyArray<ScriptRun> => {
         const [last, closed] = Array.mapAccum(range.slice(text), { start: range.start, offset: range.start, current: Array.empty<Script>(), script: Script.Common, brackets: Array.empty<{ readonly opener: number; readonly script: Option.Option<Script> }>() }, (state, character) => {
             const { codePoint, scripts, neutral, explicitScripts, type, mirror } = ScriptRun.#characters.getOrInsertComputed(character, describe);
@@ -60,6 +54,14 @@ class ScriptRun extends Data.Class<{ readonly span: Span; readonly code: string;
             });
         });
     };
+
+    static readonly #spacing = Function.memoize((script: Script) =>
+        pipe(
+            SPACINGS,
+            Record.findFirst(([property, value]) => !UNRESOLVED.has(script) && Iterator.from(SCRIPTS.iterRangesForValue(script.toIntegerValue())).some((codePoint) => LETTERS.contains(codePoint) && property.get(codePoint) === value.toIntegerValue())),
+            Option.match({ onNone: () => 'other' as const, onSome: Tuple.get(0) }),
+        ),
+    );
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -20,9 +20,7 @@ const properties = { x: '--drag-x', y: '--drag-y' } as const;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Bounds = Schema.TaggedUnion({ Box: RubberBand.Bounds.fields, Within: { selector: Schema.String } });
-
 const Args = Schema.Struct({ ...Pan.fields, velocityWindow: Schema.optionalKey(Schema.Duration), offset: Schema.optionalKey(Point), bounds: Schema.optionalKey(Bounds), rubberBand: Schema.optionalKey(RubberBand), momentum: Schema.optionalKey(Momentum.Options), snap: Schema.optionalKey(Snap.Places) });
-
 const Event = Schema.TaggedUnion({ Started: { grip: Point }, Released: { offset: Point, velocity: Point, target: Point, heading: Schema.Finite }, Settled: { offset: Point }, Cancelled: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

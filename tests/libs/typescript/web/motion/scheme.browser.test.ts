@@ -11,8 +11,6 @@ import { vi } from 'vitest';
 
 const scheme = MotionScheme.of({ visualDuration: '200 millis', ratio: 3, bounce: 0.4 });
 
-const read = (node: Element) => ({ ...Record.map(MotionToken.scale, (_, token) => MotionToken.timing(node, token).duration), hasTravel: MotionToken.hasTravel(node) });
-
 const furthest = (node: Element, easing: string) => {
     const effect = new KeyframeEffect(node, [], { duration: 100, easing, fill: 'both' });
     const animation = new Animation(effect);
@@ -25,6 +23,8 @@ const furthest = (node: Element, easing: string) => {
     );
 };
 
+const read = (node: Element) => ({ ...Record.map(MotionToken.scale, (_, token) => MotionToken.timing(node, token).duration), hasTravel: MotionToken.hasTravel(node) });
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
@@ -33,7 +33,6 @@ it.effect(
         yield* attachElement('style', { textContent: scheme.toCss() });
         const node = yield* attachElement('div');
         const timings = Record.map(MotionToken.scale, (_, token) => MotionToken.timing(node, token));
-
         (['spatial', 'effects'] as const).forEach((family) => {
             assert.approximately(timings[family].duration / timings[`${family}-fast`].duration, 3, 0.05);
             assert.approximately(timings[`${family}-slow`].duration / timings[family].duration, 3, 0.05);

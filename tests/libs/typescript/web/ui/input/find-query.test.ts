@@ -7,7 +7,9 @@ import { Array, Option, Result } from 'effect';
 
 const findSpans = (query: FindQuery, text: string, selection?: readonly { readonly start: number; readonly end: number }[]) => Result.getOrThrow(query.search(text, selection)).spans.map(({ start, end }) => [start, end]);
 
-// --- [SEARCH] --------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [SEARCHING]
 
 it.each([
     {
@@ -66,7 +68,7 @@ it('says what is wrong with an expression', () => {
     );
 });
 
-// --- [STEP] ----------------------------------------------------------------------------
+// --- [STEPPING]
 
 it('steps from nothing to the first or last match, and past the end only where it wraps', () => {
     const text = 'wall wall wall';
@@ -74,12 +76,11 @@ it('steps from nothing to the first or last match, and past the end only where i
         Array.scan(offsets, FindQuery.empty.update({ pattern: 'wall', options }), (query, offset) => query.step(Result.getOrThrow(query.search(text)), offset))
             .slice(1)
             .map((query) => Result.getOrThrow(query.search(text)).activeIndex);
-
     assert.deepStrictEqual(visitMatches(['wrapAround'], [1, 1, 1, 1, -1]), [0, 1, 2, 0, 2]);
     assert.deepStrictEqual(visitMatches([], [-1, 1, -1]), [2, 2, 1]);
 });
 
-// --- [REPLACE] -------------------------------------------------------------------------
+// --- [REPLACING]
 
 it('replaces one match and goes to the next without finding its own text', () => {
     const query = FindQuery.empty.update({ pattern: 'foo', replacement: 'foofoo', anchor: { offset: 0, skipsEmptyMatch: false } });

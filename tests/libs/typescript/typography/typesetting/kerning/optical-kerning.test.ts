@@ -9,14 +9,17 @@ import { fonts } from '#/fonts';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const SOURCE_SERIF = readFileSync(new URL(import.meta.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2')));
 const NASKH = readFileSync(new URL(import.meta.resolve('@fontsource-variable/noto-naskh-arabic/files/noto-naskh-arabic-arabic-wght-normal.woff2')));
+const SOURCE_SERIF = readFileSync(new URL(import.meta.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2')));
+
 const LOWERCASE = [
     { name: 'o', unicode: 0x6f, advance: 500, left: 50, right: 450, top: 500 },
     { name: 'x', unicode: 0x78, advance: 500, left: 50, right: 450, top: 500 },
 ];
+
 const REFERENCED = sampleFont({ glyphs: [...LOWERCASE, { name: 'n', unicode: 0x6e, advance: 500, left: 50, right: 450, top: 500 }, { name: 'H', unicode: 0x48, advance: 750, left: 100, right: 650, top: 750 }, { name: 'O', unicode: 0x4f, advance: 750, left: 100, right: 650, top: 750 }] });
 const UNREFERENCED = sampleFont({ glyphs: LOWERCASE });
+
 const PRIOR = { depth: 0.25, scale: 0.5, residual: 0 };
 
 const kerned = Effect.fnUntraced(function* (font: Uint8Array, kerning: (typeof CharacterStyle.Kerning)['Encoded']) {

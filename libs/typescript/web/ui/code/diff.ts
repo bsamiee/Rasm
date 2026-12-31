@@ -12,24 +12,17 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const HUNK = /^@@ -(?<before>\d+)(?:,(?<beforeLines>\d+))? \+(?<after>\d+)(?:,(?<afterLines>\d+))? @@/v;
-
+const BINARY = /^Binary files (?<before>.+) and (?<after>.+) differ$/v;
+const ESCAPED = /\\(?<octal>[0-7]{3})|\\(?<letter>.)|[^\\]+/gv;
 const GIT = /^diff --git (?<before>"?(?:\w\/)?(?<path>.+?)"?) (?<after>"?(?:\w\/)?\k<path>"?)$/v;
+const HUNK = /^@@ -(?<before>\d+)(?:,(?<beforeLines>\d+))? \+(?<after>\d+)(?:,(?<afterLines>\d+))? @@/v;
+const PIECES = /[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gv;
 
 const PREFIXES = new Set(['a/ b/', 'c/ i/', 'i/ w/', 'c/ w/', 'o/ w/', '1/ 2/', 'i/ c/', 'w/ i/', 'w/ c/', 'w/ o/']);
 
-const BINARY = /^Binary files (?<before>.+) and (?<after>.+) differ$/v;
-
-const ESCAPED = /\\(?<octal>[0-7]{3})|\\(?<letter>.)|[^\\]+/gv;
-
-const PIECES = /[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gv;
-
-const escapeBytes: Readonly<Record<string, number>> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
-
-const rowKinds = { Equal: { before: 1, after: 1, element: 'div', change: undefined, label: undefined }, Delete: { before: 1, after: 0, element: 'del', change: 'delete', label: 'deleted' }, Insert: { before: 0, after: 1, element: 'ins', change: 'insert', label: 'inserted' } } as const;
-
 const decisionKeys: Readonly<Record<string, boolean>> = { Enter: true, Backspace: false };
-
+const escapeBytes: Readonly<Record<string, number>> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+const rowKinds = { Equal: { before: 1, after: 1, element: 'div', change: undefined, label: undefined }, Delete: { before: 1, after: 0, element: 'del', change: 'delete', label: 'deleted' }, Insert: { before: 0, after: 1, element: 'ins', change: 'insert', label: 'inserted' } } as const;
 const tagsBySign: Readonly<Record<string, Tag>> = { '-': 'Delete', '+': 'Insert' };
 
 const statusHeaders = [
@@ -40,6 +33,48 @@ const statusHeaders = [
     ['rename from ', 'renamed'],
     ['copy from ', 'copied'],
 ] as const;
+
+const RootRef = Html.ref('CodeDiffRoot', 'section');
+const ChangeRef = Html.ref('CodeDiffChange', 'div');
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Line = typeof CodeLine.Type;
+type Marks = readonly (typeof CodeLine.Mark.Type)[];
+
+const Tag = Schema.Literals(Struct.keys(rowKinds));
+type Tag = typeof Tag.Type;
+const Row = Schema.Struct({ _tag: Tag, text: Schema.String, before: Schema.Natural, after: Schema.Natural });
+type Row = typeof Row.Type;
+const Hunk = Schema.Struct({ before: Schema.Natural, after: Schema.Natural, rows: Schema.Array(Row) });
+type Hunk = typeof Hunk.Type;
+
+type Count = Omit<Hunk, 'rows'>;
+type ClassifiedLine = { readonly line: string; readonly hunk?: Count; readonly row?: TextDiff.HunkLine; readonly startsFile?: boolean };
+type ClassifierState = Count & { readonly isHeader: boolean };
+type MarksByRow = ReadonlyMap<Row, Marks>;
+
+const PatchFile = Schema.Struct({
+    before: Schema.optionalKey(Schema.String),
+    after: Schema.optionalKey(Schema.String),
+    mode: Schema.optionalKey(Schema.Struct({ before: Schema.String, after: Schema.String })),
+    status: Schema.Literals(['added', 'deleted', 'renamed', 'copied', 'changed']),
+    isBinary: Schema.Boolean,
+    additions: Schema.Natural,
+    deletions: Schema.Natural,
+    hunks: Schema.Array(Hunk),
+});
+
+const Address = Schema.Struct({ side: Schema.Literals(['before', 'after']), line: Schema.Natural });
+const Texts = Schema.Struct({ before: Schema.String, after: Schema.String });
+const Decision = Schema.Struct({ ...Texts.fields, isKept: Schema.Boolean, remainingCount: Schema.Natural });
+const Source = Schema.Union([Schema.Struct({ file: PatchFile }), Schema.Struct({ ...Texts.fields, context: Schema.optionalKey(Schema.Natural) })]);
+const Props = Schema.Struct({ source: Source, language: Schema.String, label: Schema.String, layout: Schema.optionalKey(Schema.Literals(['unified', 'split'])), lineWrapping: Schema.optionalKey(Schema.Boolean), hasLineButtons: Schema.Boolean, hasDecisions: Schema.Boolean });
+
+const Events = UiSchema.TaggedEnum({ LinePressed: { address: Address }, ChangeDecided: Decision.fields });
+const Message = UiSchema.TaggedEnum({ GapExpanded: { from: Schema.Natural }, LinePressed: { address: Address }, FocusMoved: {}, ChangeDecided: { index: Schema.Natural, isKept: Schema.Boolean }, SourceChanged: {} });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const messages = translate(
     'en',
@@ -80,61 +115,9 @@ const messages = translate(
     },
 );
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Tag = Schema.Literals(Struct.keys(rowKinds));
-
-const Row = Schema.Struct({ _tag: Tag, text: Schema.String, before: Schema.Natural, after: Schema.Natural });
-
-const Hunk = Schema.Struct({ before: Schema.Natural, after: Schema.Natural, rows: Schema.Array(Row) });
-
-const PatchFile = Schema.Struct({
-    before: Schema.optionalKey(Schema.String),
-    after: Schema.optionalKey(Schema.String),
-    mode: Schema.optionalKey(Schema.Struct({ before: Schema.String, after: Schema.String })),
-    status: Schema.Literals(['added', 'deleted', 'renamed', 'copied', 'changed']),
-    isBinary: Schema.Boolean,
-    additions: Schema.Natural,
-    deletions: Schema.Natural,
-    hunks: Schema.Array(Hunk),
-});
-
-const Address = Schema.Struct({ side: Schema.Literals(['before', 'after']), line: Schema.Natural });
-
-const Texts = Schema.Struct({ before: Schema.String, after: Schema.String });
-
-const Decision = Schema.Struct({ ...Texts.fields, isKept: Schema.Boolean, remainingCount: Schema.Natural });
-
-const Source = Schema.Union([Schema.Struct({ file: PatchFile }), Schema.Struct({ ...Texts.fields, context: Schema.optionalKey(Schema.Natural) })]);
-
-const Props = Schema.Struct({ source: Source, language: Schema.String, label: Schema.String, layout: Schema.optionalKey(Schema.Literals(['unified', 'split'])), lineWrapping: Schema.optionalKey(Schema.Boolean), hasLineButtons: Schema.Boolean, hasDecisions: Schema.Boolean });
-
-const Message = UiSchema.TaggedEnum({ GapExpanded: { from: Schema.Natural }, LinePressed: { address: Address }, FocusMoved: {}, ChangeDecided: { index: Schema.Natural, isKept: Schema.Boolean }, SourceChanged: {} });
-
-const Events = UiSchema.TaggedEnum({ LinePressed: { address: Address }, ChangeDecided: Decision.fields });
-
-type Tag = typeof Tag.Type;
-
-type Row = typeof Row.Type;
-
-type Hunk = typeof Hunk.Type;
-
-type Count = Omit<Hunk, 'rows'>;
-
-type Line = typeof CodeLine.Type;
-
-type Marks = readonly (typeof CodeLine.Mark.Type)[];
-
-type MarksByRow = ReadonlyMap<Row, Marks>;
-
-type ClassifiedLine = { readonly line: string; readonly hunk?: Count; readonly row?: TextDiff.HunkLine; readonly startsFile?: boolean };
-
-type ClassifierState = Count & { readonly isHeader: boolean };
-
-// --- [PATCH] ---------------------------------------------------------------------------
+// --- [PATCH]
 
 const advance = ({ before, after }: Count, tag: Tag) => ({ before: before + rowKinds[tag].before, after: after + rowKinds[tag].after });
-
 const numberRows = (start: Count, lines: readonly TextDiff.HunkLine[]): Hunk => ({ ...start, rows: Array.mapAccum(lines, start, (position, { _tag, text }) => [advance(position, _tag), { _tag, text, ...position }])[1] });
 
 const classifyHeader = ({ isHeader }: ClassifierState, line: string, next = ''): readonly [ClassifierState, ClassifiedLine] => {
@@ -231,18 +214,7 @@ const parsePatch = (patch: string): readonly (typeof PatchFile.Type)[] => {
           );
 };
 
-// --- [TEXTS] ---------------------------------------------------------------------------
-
-const getHunks = Function.memoize((source: typeof Source.Type): readonly Hunk[] =>
-    'file' in source
-        ? source.file.hunks
-        : TextDiff.hunks(TextDiff.lines(source.before, source.after), { context: source.context }).map(({ beforeStart, afterStart, lines }) =>
-              numberRows(
-                  { before: beforeStart + 1, after: afterStart + 1 },
-                  lines.map(({ _tag, text }) => ({ _tag, text: text.replace(/\r?\n$/v, '') })),
-              ),
-          ),
-);
+// --- [TEXTS]
 
 const diffWords = (before: Row, after: Row): readonly (readonly [Row, Marks])[] => {
     const edits = TextDiff.diff(before.text.match(PIECES) ?? [], after.text.match(PIECES) ?? []);
@@ -268,7 +240,18 @@ const diffWords = (before: Row, after: Row): readonly (readonly [Row, Marks])[] 
         : [];
 };
 
-// --- [ROWS] ----------------------------------------------------------------------------
+const getHunks = Function.memoize((source: typeof Source.Type): readonly Hunk[] =>
+    'file' in source
+        ? source.file.hunks
+        : TextDiff.hunks(TextDiff.lines(source.before, source.after), { context: source.context }).map(({ beforeStart, afterStart, lines }) =>
+              numberRows(
+                  { before: beforeStart + 1, after: afterStart + 1 },
+                  lines.map(({ _tag, text }) => ({ _tag, text: text.replace(/\r?\n$/v, '') })),
+              ),
+          ),
+);
+
+// --- [ROWS]
 
 const getAddress = ({ _tag, before, after }: Row): typeof Address.Type => (_tag === 'Delete' ? { side: 'before', line: before } : { side: 'after', line: after });
 
@@ -322,9 +305,7 @@ const createSections = (source: typeof Source.Type, expandedGaps: HashSet.HashSe
     });
 };
 
-const RootRef = Html.ref('CodeDiffRoot', 'section');
-
-const ChangeRef = Html.ref('CodeDiffChange', 'div');
+// --- [RENDERING]
 
 const Diff = Html.component({
     name: 'CodeDiff',

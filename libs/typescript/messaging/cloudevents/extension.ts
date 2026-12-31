@@ -13,9 +13,11 @@ class Extension<S extends Fields = Fields> extends Data.Class<{ readonly schema:
     static readonly Correlation = new Extension({ schema: Schema.Struct(Struct.Record(['correlationid', 'causationid'], Schema.optionalKey(CloudEvent.NonEmptyString))).check(Schema.isMinProperties(1)) });
     static readonly DataClassification = new Extension({ schema: Schema.Struct({ dataclassification: CloudEvent.NonEmptyString, ...Struct.Record(['dataregulation', 'datacategory'], Schema.optionalKey(CloudEvent.NonEmptyString)) }) });
     static readonly Dataref = new Extension({ schema: Schema.Struct({ dataref: CloudEvent.UriReference }) });
+
     static readonly Deprecation = new Extension({
         schema: Schema.Struct({ deprecated: CloudEvent.Boolean.check(Schema.makeFilter((deprecated) => deprecated, { expected: 'true' })), ...Struct.Record(['deprecationfrom', 'deprecationsunset'], Schema.optionalKey(CloudEvent.Timestamp)), deprecationmigration: Schema.optionalKey(CloudEvent.Uri) }),
     });
+
     static readonly Descriptor = new Extension({ schema: Schema.Struct({ describedby: CloudEvent.Uri.check(Schema.isPattern(/^https?:\/\/[^#\/?][^#]*$/iv, { expected: 'absolute HTTP(S) URI without a fragment' })) }) });
     static readonly DistributedTracing = new Extension({ schema: Schema.Struct({ traceparent: Schema.String.check(Schema.makeFilter((traceparent) => Option.isSome(HttpTraceContext.w3c(Headers.fromInput({ traceparent }))), { expected: 'W3C traceparent' })), tracestate: Schema.optionalKey(CloudEvent.String) }) });
     static readonly ExpiryTime = new Extension({ schema: Schema.Struct({ expirytime: CloudEvent.Timestamp }) });

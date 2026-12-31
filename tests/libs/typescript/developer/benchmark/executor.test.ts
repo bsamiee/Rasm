@@ -11,6 +11,8 @@ import { expect, vi } from 'vitest';
 
 const decodeReport = Schema.decodeSync(Comparison.Json);
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const bench = benchmarkExecutor(
     { description: 'Times one case by the duration its checkout states', options: { compared: Schema.Boolean, suites: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)), folder: Schema.optionalKey(Schema.String) }, thresholds: { noiseFloorNs: 0, minDeltaRatio: 0.02 } },
     ({ compared, suites, folder }) =>
@@ -22,8 +24,6 @@ const bench = benchmarkExecutor(
             prepare: ({ root }) => Effect.succeed(() => Effect.sync(() => ({ benchmarks: [{ name: 'hot', metrics: { wall_ns: { samples: [globalThis.Number(readFileSync(join(root, 'duration.txt'), 'utf-8'))] as const, unit: 'ns' } } }] }))),
         }),
 );
-
-// --- [FIXTURES] ------------------------------------------------------------------------
 
 const test = Workspace.it.extend('timed', async ({ workspace }) => {
     const graph = await workspace.write({ '.gitignore': '.bin/\n.cache/\nreports/\n', 'package.json': '{ "name": "repo", "workspaces": ["lib"] }', 'package-lock.json': '{}', 'lib/package.json': '{ "name": "lib", "nx": { "targets": { "bench": { "executor": "nx:noop" } } } }', 'duration.txt': '1000' }).graph({});

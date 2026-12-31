@@ -4,9 +4,8 @@ import { WireFormat } from '#/wire-format';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const integers = { 4: { read: (bytes: Buffer) => bytes.readInt32BE(), write: (bytes: Buffer, id: number) => bytes.writeInt32BE(id) }, 8: { read: (bytes: Buffer) => Number(bytes.readBigInt64BE()), write: (bytes: Buffer, id: number) => bytes.writeBigInt64BE(BigInt(id)) } };
-
 const idOptions = ['contentId', 'globalId'] as const;
+const integers = { 4: { read: (bytes: Buffer) => bytes.readInt32BE(), write: (bytes: Buffer, id: number) => bytes.writeInt32BE(id) }, 8: { read: (bytes: Buffer) => Number(bytes.readBigInt64BE()), write: (bytes: Buffer, id: number) => bytes.writeBigInt64BE(BigInt(id)) } };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,13 +28,14 @@ class ApicurioWireFormat extends WireFormat {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const requireId = Schema.decodeUnknownSync(Schema.Natural);
-const decodeText = Schema.decodeUnknownSync(Schema.BigIntFromString);
 
 const encodeId = (width: Width, id: number | undefined) => {
     const bytes = Buffer.alloc(width);
     integers[width].write(bytes, requireId(id));
     return bytes;
 };
+
+const decodeText = Schema.decodeUnknownSync(Schema.BigIntFromString);
 
 const decodeHeader = Match.type<unknown>().pipe(
     Match.when(Predicate.isUint8Array, ({ buffer, byteOffset, byteLength }) => {

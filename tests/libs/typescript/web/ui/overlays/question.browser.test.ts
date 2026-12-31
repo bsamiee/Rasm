@@ -13,11 +13,18 @@ import { UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { page, userEvent } from 'vitest/browser';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ RequestedDeletion: {}, Deleted: {}, Kept: {} });
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const deletion = { title: 'Delete sheet?', description: 'This cannot be undone' };
+
+const deletionAnswers = [
+    { label: 'Keep', value: 'kept' },
+    { label: 'Delete', tone: 'danger', value: 'deleted' },
+] as const;
 
 const Sheets = Html.component({ name: 'Sheets', props: Schema.Struct({ editing: Schema.Boolean }), model: Schema.String, message: Message, reads: Localized.reads }).make({
     init: () => 'nothing',
@@ -50,14 +57,8 @@ const mountPage = Effect.fnUntraced(function* (editing = false) {
 
 const click = (name: string, role: 'alertdialog' | 'dialog' = 'alertdialog') => Effect.promise(() => page.getByRole(role).getByRole('button', { name, exact: true }).click());
 
-const expectVisible = (name: string, role: 'alertdialog' | 'dialog' = 'alertdialog') => Effect.promise(() => expect.element(page.getByRole(role, { name })).toBeVisible());
-
 const expectAbsent = (name: string, role: 'alertdialog' | 'dialog' = 'alertdialog') => Effect.promise(() => expect.element(page.getByRole(role, { name })).not.toBeInTheDocument());
-
-const deletionAnswers = [
-    { label: 'Keep', value: 'kept' },
-    { label: 'Delete', tone: 'danger', value: 'deleted' },
-] as const;
+const expectVisible = (name: string, role: 'alertdialog' | 'dialog' = 'alertdialog') => Effect.promise(() => expect.element(page.getByRole(role, { name })).toBeVisible());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -90,7 +91,6 @@ it.live(
         yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
         assert.strictEqual((yield* Fiber.join(failedAnswer)).reason._tag, 'Rejected');
         yield* expectAbsent('Delete sheet?');
-
         const dismissedAnswer = yield* Effect.forkChild(Question.ask<string>({ ...deletion, answers: [{ label: 'Keep' }, { label: 'Delete', tone: 'danger', value: 'deleted' }], dismissValue: 'later' }));
         yield* expectVisible('Delete sheet?');
         yield* click('Keep');
@@ -211,7 +211,6 @@ it.live(
         yield* expectVisible('Delete sheet?');
         const paintedBackdrops = [...container.querySelectorAll('.part-backdrop')].map((backdrop) => getComputedStyle(backdrop).backgroundColor).filter((color) => color !== 'rgba(0, 0, 0, 0)');
         assert.lengthOf(paintedBackdrops, 1);
-
         yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
         assert.strictEqual(yield* Fiber.join(deleteAnswer), 'later');
         yield* expectAbsent('Delete sheet?');

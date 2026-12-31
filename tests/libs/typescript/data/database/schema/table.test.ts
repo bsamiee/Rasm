@@ -16,16 +16,6 @@ const fields = { id: Schema.String, label: Schema.String, payload: Schema.fromJs
 const previousSchemas = { payload: [Earlier.pipe(Schema.fromJsonString)] };
 const docs = Table.make('docs', fields, { previousSchemas, unreadable: 'omit' });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const insertDocument = ({ id, label, payload }: { readonly id: string; readonly label: string; readonly payload: unknown }) => SqlClient.SqlClient.use((sql) => sql`INSERT INTO docs (id, label, payload) VALUES (${id}, ${label}, ${Formatter.formatJson(payload)})`);
-const rawRows = SqlSchema.findAll({ Request: Schema.Void, Result: Schema.Struct({ id: Schema.String, label: Schema.String, payload: Schema.fromJsonString(Schema.Json) }), execute: () => SqlClient.SqlClient.use((sql) => sql.withoutTransforms()`SELECT id, label, payload FROM docs ORDER BY id`) })(undefined);
-const withReportedRows = Effect.fnUntraced(function* <A, E, R>(query: Effect.Effect<A, E, R>) {
-    const lines = yield* Queue.unbounded<unknown>();
-    const result = yield* Effect.provide(Effect.result(query), Layer.merge(Logger.layer([Logger.make(({ logLevel, fiber }) => Queue.offerUnsafe(lines, [logLevel, fiber.getRef(References.CurrentLogAnnotations)]))]), Layer.succeed(References.MinimumLogLevel, 'Debug')));
-    return { result: Result.mapError(result, () => 'refused'), reported: yield* Queue.clear(lines) };
-});
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const newer = { id: 'a', label: 'next', payload: { version: 3, blocks: [] } };
@@ -37,6 +27,7 @@ const rewritten = { ...other, payload: { version: 2, title: 'Rewritten', tags: [
 const releases = [newer, current, earlier, other];
 const readable = [current, upgraded, { ...other, payload: { version: 2, title: 'Gamma', tags: [] } }];
 const unread = ['Info', { table: 'docs', id: newer.id }];
+
 const reads = Record.map({ omit: { unreadable: 'omit' }, delete: { unreadable: 'delete' }, fail: {} } as const, (option) => {
     const table = Table.make('docs', fields, { previousSchemas, ...option });
     const resolver = table.resolver();
@@ -52,6 +43,7 @@ const reads = Record.map({ omit: { unreadable: 'omit' }, delete: { unreadable: '
         ),
     };
 });
+
 const states = Array.cartesian(
     ['select', 'get', 'resolver'] as const,
     [
@@ -62,6 +54,15 @@ const states = Array.cartesian(
         { label: 'keeps what another connection writes after the read', policy: 'omit', file: 'changed', result: Result.succeed(readable), reported: [unread], stored: [newer, current, { ...upgraded, label: 'edited' }, rewritten] },
     ] as const,
 ).map(([entry, state]) => ({ entry, ...state }));
+
+const insertDocument = ({ id, label, payload }: { readonly id: string; readonly label: string; readonly payload: unknown }) => SqlClient.SqlClient.use((sql) => sql`INSERT INTO docs (id, label, payload) VALUES (${id}, ${label}, ${Formatter.formatJson(payload)})`);
+const rawRows = SqlSchema.findAll({ Request: Schema.Void, Result: Schema.Struct({ id: Schema.String, label: Schema.String, payload: Schema.fromJsonString(Schema.Json) }), execute: () => SqlClient.SqlClient.use((sql) => sql.withoutTransforms()`SELECT id, label, payload FROM docs ORDER BY id`) })(undefined);
+
+const withReportedRows = Effect.fnUntraced(function* <A, E, R>(query: Effect.Effect<A, E, R>) {
+    const lines = yield* Queue.unbounded<unknown>();
+    const result = yield* Effect.provide(Effect.result(query), Layer.merge(Logger.layer([Logger.make(({ logLevel, fiber }) => Queue.offerUnsafe(lines, [logLevel, fiber.getRef(References.CurrentLogAnnotations)]))]), Layer.succeed(References.MinimumLogLevel, 'Debug')));
+    return { result: Result.mapError(result, () => 'refused'), reported: yield* Queue.clear(lines) };
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

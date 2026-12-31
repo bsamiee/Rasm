@@ -18,6 +18,8 @@ const OUTPUT_FILE = fakeHostObject<File>({ nativePath: '/tmp/preview.png' });
 // --- [TESTS] ---------------------------------------------------------------------------
 
 FakeIllustrator.suite('Illustrator', (it) => {
+    // --- [OBJECTS]
+
     it.effect(
         'resolves documents by path, artboards and layers by index, and page items by UUID',
         Effect.fnUntraced(function* () {
@@ -69,12 +71,16 @@ FakeIllustrator.suite('Illustrator', (it) => {
         }),
     );
 
+    // --- [HOST]
+
     it.effect('names its bundle by the address its installation has', () =>
         Illustrator.bundle.pipe(
             Effect.provide(Path.layer),
             Effect.map(({ href }) => assert.strictEqual(href, 'file:///Applications/Illustrator/Adobe%20Illustrator.app/')),
         ),
     );
+
+    // --- [EXECUTION]
 
     it.effect(
         'hides alerts until the scope that suppressed them fails',
@@ -133,7 +139,5 @@ FakeIllustrator.suite('Illustrator', (it) => {
         }),
     );
 });
-
-// --- [CONTRACT]
 
 illustratorContract.onFake(FakeIllustrator.layer, { execute: Illustrator.execute, state: FakeIllustrator.useSync(({ documents: [, document] }) => ({ document: document.fullName, item: 'item-b' })) });

@@ -4,8 +4,6 @@ import { Dictionary } from '#/dictionary.node';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeRunConfig = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
-
 const readIllustratorPreferences = Effect.fnUntraced(function* <S extends Schema.Constraint>(application: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'channel' | 'version'>, schema: S) {
     const decodePreferences = Schema.decodeEffect(Dictionary.pipe(Schema.decodeTo(schema)));
     const [path, files, { settings }] = yield* Effect.all([Path.Path, FileSystem.FileSystem, AdobeInstallation]);
@@ -26,6 +24,8 @@ const readIllustratorPreferences = Effect.fnUntraced(function* <S extends Schema
             ),
     );
 });
+
+const decodeRunConfig = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

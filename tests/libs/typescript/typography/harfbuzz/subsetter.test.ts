@@ -10,7 +10,10 @@ import { Array, Effect, Schema } from 'effect';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const SOURCE = sampleFont();
+
+const opened = (file: Uint8Array | undefined) => Effect.map(Effect.fromNullishOr(file), (data) => new Font(new Face(new Blob(data))));
 const owned = <A extends Disposable>(acquire: () => A | undefined) => Effect.sync(acquire).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.acquireDisposable);
+
 const keeping = Effect.fnUntraced(function* (codePoints: readonly number[], font: Uint8Array = SOURCE) {
     const subsetter = yield* Effect.promise(() => Subsetter.instantiate());
     const face = yield* owned(() => subsetter.createFace(font));
@@ -19,6 +22,7 @@ const keeping = Effect.fnUntraced(function* (codePoints: readonly number[], font
     unicodes.add(codePoints);
     return { subsetter, face, input, unicodes };
 });
+
 const reopened = Effect.fnUntraced(function* <A extends Disposable & { readonly ptr: number }>(open: () => A | undefined, cut: (resource: A) => Uint8Array | undefined) {
     const several = Effect.all(Array.replicate(owned(open), 8));
     const [first, ...before] = yield* several;
@@ -29,7 +33,6 @@ const reopened = Effect.fnUntraced(function* <A extends Disposable & { readonly 
     const live = [...before, ...second, ...(yield* several)];
     return { isAddressReused: second.some(({ ptr }) => ptr === first.ptr), addresses: new Set(live.map(({ ptr }) => ptr)).size, cuts: live.map(cut), expected };
 });
-const opened = (file: Uint8Array | undefined) => Effect.map(Effect.fromNullishOr(file), (data) => new Font(new Face(new Blob(data))));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

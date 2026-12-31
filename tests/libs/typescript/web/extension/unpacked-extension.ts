@@ -7,7 +7,7 @@ import { Array, Effect } from 'effect';
 import { inject, test } from 'vitest';
 import manifest from '#/sample-extension/manifest.json' with { type: 'json' };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const launchChrome = Effect.gen(function* () {
     const { origin } = new URL(yield* Effect.fromOption(Array.head(manifest.host_permissions)));
@@ -21,8 +21,6 @@ const launchChrome = Effect.gen(function* () {
     );
     return { context, load, ...(yield* load) };
 });
-
-// --- [FIXTURES] ------------------------------------------------------------------------
 
 const it = test.extend<{ $file: { readonly chrome: Effect.Success<typeof launchChrome> }; $test: { readonly page: Page; readonly pressToolbar: (page: Page) => Promise<void>; readonly website: Page } }>({
     chrome: [

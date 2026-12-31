@@ -10,11 +10,11 @@ const GRAMMAR = new RegExp(String.raw`^[\t\n\f\r ]*([+-]?(?:\d+(?:\.\d+)?|\.\d+)
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Unit = Schema.Literals(Struct.keys(PER_INCH));
-
 const Percentage = Schema.TaggedStruct('Percentage', { value: Schema.Finite });
 
 class Length extends Schema.TaggedClass<Length, { readonly brand: unique symbol }>()('Length', { value: Schema.Finite, unit: Unit }) {
     static readonly Percentage = Percentage;
+
     static readonly Css = Schema.String.pipe(
         Schema.decodeTo(
             Schema.Union([Length, Percentage]),
@@ -33,6 +33,7 @@ class Length extends Schema.TaggedClass<Length, { readonly brand: unique symbol 
     );
 
     static readonly of = (value: number, unit: typeof Unit.Type): Length => Length.make({ value, unit });
+
     static readonly natural = ({ width, height, viewBox }: { readonly width: Option.Option<typeof Length.Css.Type>; readonly height: Option.Option<typeof Length.Css.Type>; readonly viewBox: Option.Option<Box> }, dpi?: number): Option.Option<typeof Box.Size.Type> => {
         const lengths = Record.map({ width, height }, (side) =>
             side.pipe(
@@ -49,6 +50,7 @@ class Length extends Schema.TaggedClass<Length, { readonly brand: unique symbol 
     to(unit: typeof Unit.Type): number {
         return (this.value / PER_INCH[this.unit]) * PER_INCH[unit];
     }
+
     toPixels(dpi: number = PER_INCH.px): number {
         return this.unit === 'px' ? this.value : this.to('in') * dpi;
     }

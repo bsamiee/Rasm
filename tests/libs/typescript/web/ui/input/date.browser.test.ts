@@ -11,13 +11,10 @@ import { DateCases } from '#/input/date.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const box = (name: string) => page.getByRole('textbox', { name, exact: true });
-
 const button = (name: string) => page.getByRole('button', { name });
-
 const dayButton = (day: string, locale: string) => button(DateTime.formatUtc(DateTime.makeUnsafe(day), { locale, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }));
 
 const press = (target: Locator) => Effect.promise(() => userEvent.click(target));
-
 const type = (name: string, text: string) => Effect.promise(() => userEvent.fill(box(name), text));
 
 // --- [TESTS] ---------------------------------------------------------------------------

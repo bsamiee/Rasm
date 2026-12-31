@@ -19,9 +19,7 @@ import { Part } from '#/part';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const containerTags = ['div', 'ol', 'section', 'table', 'tbody', 'ul'] as const;
-
 const rowTags = ['article', 'div', 'li', 'tr'] as const;
-
 const triggerTags = ['a', 'button', 'div', 'th'] as const;
 
 const selectionRoles: ReadonlySet<string> = new Set(['grid', 'listbox', 'option', 'row']);
@@ -30,6 +28,8 @@ const SearchRef = Html.ref('CollectionSearch', 'input');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type CanDrop<Item> = (item: Item, destination: { readonly list: string }) => boolean | string;
+type Interval = NonNullable<NonNullable<CollectionQuery['group']>['by']>;
 type QueryChange = CollectionQuery | ((current: CollectionQuery) => CollectionQuery);
 
 interface Row<Item> {
@@ -63,17 +63,6 @@ interface Collection<Item, Msg, R = never> {
     readonly text: (id: string, field: string) => View.Input<Msg>;
 }
 
-interface FieldTexts<A> extends NonNullable<NonNullable<Parameters<typeof RecordFields>[1]>[string]> {
-    format?(value: Exclude<A, null | undefined>, format: Format): string;
-}
-
-interface CollectionSelection<Item> {
-    readonly ids: ReadonlySet<string>;
-    readonly except: CollectionQuery | null;
-    readonly count: number | null;
-    readonly rows: readonly Item[];
-}
-
 interface CollectionMove<Item> {
     readonly ids: readonly string[];
     readonly from: string | null;
@@ -82,7 +71,12 @@ interface CollectionMove<Item> {
     readonly items: readonly Item[];
 }
 
-type CanDrop<Item> = (item: Item, destination: { readonly list: string }) => boolean | string;
+interface CollectionSelection<Item> {
+    readonly ids: ReadonlySet<string>;
+    readonly except: CollectionQuery | null;
+    readonly count: number | null;
+    readonly rows: readonly Item[];
+}
 
 interface CollectionOptions<Item, Name extends string, Msg, R, E> extends Part {
     readonly key?: string;
@@ -113,11 +107,20 @@ interface CollectionOptions<Item, Name extends string, Msg, R, E> extends Part {
     readonly empty?: { readonly label: string; readonly description?: string; readonly trailing?: View.Input<Msg, R> };
 }
 
+interface FieldTexts<A> extends NonNullable<NonNullable<Parameters<typeof RecordFields>[1]>[string]> {
+    format?(value: Exclude<A, null | undefined>, format: Format): string;
+}
+
 interface Entry<Item> extends Pick<Row<Item>, 'id' | 'item' | 'list' | 'depth'> {
     readonly index: number;
     readonly disabled: boolean | string;
     readonly isBranch: boolean;
     readonly values: Record.ReadonlyRecord<string, unknown>;
+}
+
+interface Moving {
+    readonly labels: readonly string[];
+    readonly place: string;
 }
 
 interface Source<Item> {
@@ -154,11 +157,6 @@ const Message = UiSchema.TaggedEnum({
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-interface Moving {
-    readonly labels: readonly string[];
-    readonly place: string;
-}
 
 const texts = translate(
     'en',
@@ -256,14 +254,10 @@ const texts = translate(
     },
 );
 
-// --- [READING]
-
 const toDateTime = (value: unknown): Option.Option<DateTime.DateTime> =>
     Option.map(DateTime.isDateTime(value) ? Option.some<DateTime.DateTime>(value) : Option.map(Option.liftPredicate(value, Predicate.isDate), DateTime.fromDateUnsafe), (dateTime) => (DateTime.isZoned(dateTime) ? dateTime : DateTime.setZone(dateTime, DateTime.zoneMakeLocal())));
 
 const toPresent = (value: unknown): Option.Option<unknown> => Option.filter(Option.isOption(value) ? value : Option.fromNullishOr(value), (text) => text !== '');
-
-type Interval = NonNullable<NonNullable<CollectionQuery['group']>['by']>;
 
 const calendarUnits: Record.ReadonlyRecord<Exclude<Interval, number>, { readonly start: (dateTime: DateTime.DateTime) => DateTime.DateTime; readonly title: (start: DateTime.DateTime, format: Format) => string }> = {
     day: { start: DateTime.startOf('day'), title: (start, format) => format.date(start, { dateStyle: 'full' }) },
@@ -467,7 +461,9 @@ const Collection = {
                 findRanges: (id: string, name: string) => matches?.get(id)?.ranges(name) ?? [],
             };
         };
+
         const getCache = Function.memoize((_items: readonly Item[]) => MutableRef.make<{ readonly inputs: readonly [Source<Item>['total'], CollectionQuery, ReturnType<typeof texts>]; readonly arrangement: ReturnType<typeof arrange> } | undefined>(undefined));
+
         const arrangeCached = (source: Source<Item>, query: CollectionQuery, messages: ReturnType<typeof texts>) => {
             const cache = getCache(source.items);
             const inputs = [source.total, query, messages] as const;
@@ -492,6 +488,7 @@ const Collection = {
         });
 
         const rulesFor = Function.memoize(DragPlacement.of);
+
         const readBoard = ({ entriesById, idsByList, query, still }: ReturnType<typeof arrange>, { accept, capacity, dragType, hasOwnLists, selected }: typeof Props.Type, { refused, selection }: typeof State.Type): typeof DragPlacement.Board.Type => {
             const lists = query.group === null ? idsByList : Record.remove(idsByList, '');
             const limit = (id: string) => (Predicate.isNumber(capacity) ? capacity : capacity?.[id]);
@@ -824,6 +821,7 @@ const Collection = {
                 };
             },
         });
+
         const DecoratedRows = Part(Rows);
 
         return <Msg, R = never, E = never>(h: Localized<Msg>, options: CollectionOptions<Item, keyof F & string, Msg, R, E>) => {

@@ -20,6 +20,15 @@ import { sampleMedia } from '#/sample-media.browser';
 
 const Message = UiSchema.TaggedEnum({ Pressed: { player: Schema.String, time: Schema.Finite }, Heard: { player: Schema.String, event: Playback } });
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const awaitEvent = (player: HTMLMediaElement, type: 'ended' | 'play' | 'timeupdate') =>
+    Effect.callback<void>((resume, signal) => {
+        player.addEventListener(type, () => resume(Effect.void), { signal });
+    });
+
+const element = (container: Element, selector: string) => Effect.fromNullishOr(container.querySelector<HTMLVideoElement>(selector));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const options = { ladder: Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 32 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }), peakCount: 8 } as const;
@@ -32,6 +41,15 @@ const recorded = Effect.fnUntraced(function* (format: Parameters<typeof sampleMe
     );
     const asset = yield* Effect.flatMap(ingestFile(file, options), ({ asset: described }) => Effect.fromOption(Option.liftPredicate(described, MediaAsset.isAnyOf(['audio', 'video']))));
     return { asset, file, src };
+});
+
+const Background = Html.component({ name: 'Background', props: Schema.Struct({ policy: Schema.Literals(['system', 'reduced']), video: MediaAsset.cases.video, src: Schema.String }), model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => {
+        const { policy, video, src } = h.props;
+        return MotionPolicy(h, { props: { policy }, view: ({ region }) => region(h.div).children(VideoPlayer(h, { props: { video, source: VideoPlayer.Source.cases.Progressive.make({ src }), presentation: VideoPlayer.Presentation.cases.Background.make({}), active: true, tracks: [] } })) });
+    },
 });
 
 const Cinema = Html.component({ name: 'Cinema', props: Schema.Struct({ video: MediaAsset.cases.video, src: Schema.String }), model: Schema.Struct({ heard: Schema.Array(Schema.String) }), message: Message }).make({
@@ -58,15 +76,6 @@ const Cinema = Html.component({ name: 'Cinema', props: Schema.Struct({ video: Me
         ),
 });
 
-const Background = Html.component({ name: 'Background', props: Schema.Struct({ policy: Schema.Literals(['system', 'reduced']), video: MediaAsset.cases.video, src: Schema.String }), model: Schema.Null, message: Schema.Never }).make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (h) => {
-        const { policy, video, src } = h.props;
-        return MotionPolicy(h, { props: { policy }, view: ({ region }) => region(h.div).children(VideoPlayer(h, { props: { video, source: VideoPlayer.Source.cases.Progressive.make({ src }), presentation: VideoPlayer.Presentation.cases.Background.make({}), active: true, tracks: [] } })) });
-    },
-});
-
 const Skinned = Html.component({ name: 'Skinned', props: Schema.Struct({ video: MediaAsset.cases.video, src: Schema.String, locale: Locale }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
@@ -78,13 +87,6 @@ const Skinned = Html.component({ name: 'Skinned', props: Schema.Struct({ video: 
         });
     },
 });
-
-const awaitEvent = (player: HTMLMediaElement, type: 'ended' | 'play' | 'timeupdate') =>
-    Effect.callback<void>((resume, signal) => {
-        player.addEventListener(type, () => resume(Effect.void), { signal });
-    });
-
-const element = (container: Element, selector: string) => Effect.fromNullishOr(container.querySelector<HTMLVideoElement>(selector));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

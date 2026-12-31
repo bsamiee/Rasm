@@ -7,6 +7,7 @@ import type { OtlpResource } from 'effect/observability';
 
 const NEEDS_QUOTING = /[\s\p{Cc}"=]/v;
 const INVALID_KEY_CHAR = new RegExp(NEEDS_QUOTING.source, 'gv');
+
 const SEVERITY_NUMBERS: Record.ReadonlyRecord<LogLevel.LogLevel, number> = { All: 0, Trace: 1, Debug: 5, Info: 9, Warn: 13, Error: 17, Fatal: 21, None: 0 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

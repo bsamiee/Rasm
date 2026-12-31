@@ -121,11 +121,9 @@ class GamutBoundary extends Schema.Class<GamutBoundary, { readonly brand: unique
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const HUE_BISECTOR = bisector(({ hue }: typeof Leaf.Type) => hue);
-
 const LIGHTNESS_BISECTOR = bisector(([lightness]: Coordinates) => lightness);
 
 const BY_LIGHTNESS = Order.mapInput(Order.Number, ([lightness]: Coordinates) => lightness);
-
 const BY_CHROMA = Order.mapInput(Order.Number, ([, chroma]: Coordinates) => chroma);
 
 const chromaBetween =

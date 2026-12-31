@@ -5,6 +5,12 @@ import { Array, Function, Iterable, Number, Option, Order, Record, Result, pipe 
 import { Color } from '#/color';
 import { Deficiency } from '#/vision/deficiency';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BY_SEPARATION: Order.Order<{ readonly weakest: number; readonly closest: number; readonly total: number }> = Order.flip(Order.Struct({ weakest: Order.mapInput(Number.Order, Number.min(1)), closest: Number.Order, total: Number.Order }));
+
+const DICHROMACIES = Array.map(['L', 'M'] as const, (cone) => Deficiency.cases.Anomaly.make({ cone, severity: 1 }));
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Mark = { readonly faintest: Color; readonly strongest: Color; readonly isLegible: (color: Color) => boolean };
@@ -116,10 +122,6 @@ const chromatic = (hue: number, marks: readonly Mark[], { count, hues, gamut, ch
     );
     return Iterator.from(Iterable.takeWhile(palettes, Array.isArrayNonEmpty)).reduce((_, series) => series, openings)[0]?.slots ?? [];
 };
-
-const BY_SEPARATION: Order.Order<{ readonly weakest: number; readonly closest: number; readonly total: number }> = Order.flip(Order.Struct({ weakest: Order.mapInput(Number.Order, Number.min(1)), closest: Number.Order, total: Number.Order }));
-
-const DICHROMACIES = Array.map(['L', 'M'] as const, (cone) => Deficiency.cases.Anomaly.make({ cone, severity: 1 }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

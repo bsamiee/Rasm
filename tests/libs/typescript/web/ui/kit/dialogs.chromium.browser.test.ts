@@ -14,13 +14,15 @@ import { type Locator, page, userEvent } from 'vitest/browser';
 import { DialogCases } from '#/kit/dialogs.cases';
 import { openDrawer } from '#/kit/open-drawer.browser';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Message = UiSchema.TaggedEnum({ Closed: { reason: Schema.String } });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const viewport = page.getByTestId('viewport');
 
 const readSwipeMovement = (layers: Locator, axis: 'x' | 'y') => Number.parseFloat(getComputedStyle(layers.element()).getPropertyValue(`--drawer-swipe-movement-${axis}`));
-
-const Message = UiSchema.TaggedEnum({ Closed: { reason: Schema.String } });
 
 const Sheet = Html.component({ name: 'Sheet', model: Schema.String, message: Message, reads: Localized.reads }).make({
     init: () => '',

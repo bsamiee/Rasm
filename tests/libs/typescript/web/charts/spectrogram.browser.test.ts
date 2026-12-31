@@ -13,9 +13,11 @@ import { Case } from 'effect/ui/testing';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const RATE = 44_100;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const listening = (hertz: number) =>
     Effect.promise(async () => {
@@ -61,7 +63,6 @@ it.effect.each([{ hertz: 300 }, { hertz: 1000 }, { hertz: 6000 }])(
         const up = Math.log(hertz / 20) / Math.log(RATE / 2 / 20);
         assert.approximately(drawn, up, 0.03);
         yield* Effect.forEach([canvas.clientWidth / 2, canvas.clientWidth - 3], (x) => Effect.promise(() => userEvent.hover(canvas, { position: { x, y: (1 - up) * canvas.clientHeight } })), { discard: true });
-
         const reading = () => /, (?<frequency>[\d,]+) Hz, (?<level>[\d\-]+) dB/v.exec(canvas.ariaValueText ?? '') ?? [];
         yield* passUntil(() => reading().length > 0);
         const [, frequency = '', level = ''] = reading();
@@ -77,7 +78,6 @@ it.effect(
         const { canvas, passUntil, shades } = yield* drawTone(1000);
         const light = shades(canvas.width - 2, 1);
         yield* emulateMedia({ colorScheme: 'dark' });
-
         const kept = () => light.intersection(shades(0, canvas.width)).size;
         yield* passUntil(() => kept() === 0, 25);
         assert.strictEqual(kept(), 0);

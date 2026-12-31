@@ -9,21 +9,18 @@ import { BlockCases } from '#/code/block.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const parts = (container: HTMLElement, name: string) => [...container.querySelectorAll<HTMLElement>(`.part-${name}`)];
-
-const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
+const clean = 'const total = items.reduce((sum, { price }) => sum + price, 0);\n\nexport const label = `Total ${total}`;\nconst old = 1;';
 
 const click = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
-
-const clean = 'const total = items.reduce((sum, { price }) => sum + price, 0);\n\nexport const label = `Total ${total}`;\nconst old = 1;';
+const isAtEnd = ({ scrollTop, scrollHeight, clientHeight }: HTMLElement) => scrollHeight - clientHeight - scrollTop <= 2;
+const parts = (container: HTMLElement, name: string) => [...container.querySelectorAll<HTMLElement>(`.part-${name}`)];
+const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
 
 const selected = (container: HTMLElement) => {
     const code = container.querySelector('code');
     getSelection()?.selectAllChildren(code ?? container);
     return getSelection()?.toString().replace(/\n$/v, '');
 };
-
-const isAtEnd = ({ scrollTop, scrollHeight, clientHeight }: HTMLElement) => scrollHeight - clientHeight - scrollTop <= 2;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -62,7 +59,6 @@ it.live.each([
     Effect.fnUntraced(function* ({ code, meta = 'title="x y.ts"', visibleCode, expectedMarks }) {
         const { container } = yield* openCase({ ...BlockCases.source, props: { code, pieces: [], language: '', meta } });
         const lines = parts(container, 'CodeBlock-line');
-
         assert.strictEqual(lines.map(({ textContent }) => textContent).join(''), visibleCode);
         assert.deepStrictEqual(
             lines.flatMap((line) => [line, ...line.querySelectorAll<HTMLElement>('[data-mark]')]).flatMap(({ dataset: { mark }, textContent }) => (mark === undefined ? [] : [`${mark} ${textContent.trimEnd()}`])),
@@ -191,7 +187,6 @@ it.live(
         yield* click('Add');
         yield* waitUntil(() => ['keyword', 'string'].every((role) => readRoles(20).includes(role)), true);
         const redrawnLines = observer.takeRecords().flatMap(({ target }) => finishedLines.filter((line) => line.contains(target)));
-
         assert.deepStrictEqual([halfWrittenRoles, redrawnLines, parts(container, 'CodeBlock-line').slice(0, 20)], [[], [], finishedLines]);
     }, Effect.scoped),
 );

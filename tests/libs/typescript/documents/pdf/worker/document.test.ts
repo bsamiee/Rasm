@@ -10,7 +10,7 @@ import { Image } from 'mupdf';
 import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const save = Effect.flatMap((document: PdfDocument) => document.save());
 

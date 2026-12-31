@@ -6,6 +6,8 @@ import type { Extension } from '#/extension';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Input = Omit<Parameters<typeof CloudEvent.create>[0], 'source' | 'data' | 'extensions'> & { readonly source?: string | undefined; readonly data?: unknown; readonly extensions?: unknown };
+
 interface Definition {
     readonly data?: Schema.ConstraintCodec<unknown, unknown, never, never>;
     readonly extensions?: Pick<Extension, 'schema'>;
@@ -13,9 +15,10 @@ interface Definition {
     readonly datacontenttype?: string;
     readonly dataschema?: string;
 }
+
 type Payload<D extends Definition> = D extends { readonly data: infer S extends Schema.Top } ? S['Type'] : unknown;
 type Decoded<D extends Definition> = D extends Definition ? { readonly event: CloudEvent<Payload<D>>; readonly data: Payload<D>; readonly extensions: D extends Required<Pick<Definition, 'extensions'>> ? D['extensions']['schema']['Type'] : CloudEvent['extensions'] } : never;
-type Input = Omit<Parameters<typeof CloudEvent.create>[0], 'source' | 'data' | 'extensions'> & { readonly source?: string | undefined; readonly data?: unknown; readonly extensions?: unknown };
+
 type CatalogInput<D extends Record.ReadonlyRecord<string, Definition>> = Omit<Input, 'type' | 'data' | 'extensions'> &
     {
         readonly [K in keyof D & string]: { readonly type: K; readonly extensions?: Decoded<D[K]>['extensions'] | undefined } & (undefined extends Payload<D[K]> ? { readonly data?: Payload<D[K]> } : Pick<Decoded<D[K]>, 'data'>);
@@ -23,20 +26,6 @@ type CatalogInput<D extends Record.ReadonlyRecord<string, Definition>> = Omit<In
 
 class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Definition>> extends Data.Class<{ readonly definitions: Definitions }> {
     readonly #codecs = Record.map(this.definitions, ({ data = Schema.Unknown, extensions, ...defaults }: Definition) => ({ defaults, data: codec('data', data), extensions: codec('extensions', extensions?.schema ?? CloudEvent.fields.extensions) }));
-
-    #codec(type: string) {
-        return Result.fromOption(Record.get(this.#codecs, type), unknownType(type));
-    }
-
-    #fields(input: Input) {
-        return Result.gen(this, function* () {
-            const { defaults, data, extensions } = yield* this.#codec(input.type);
-            const source = yield* Result.fromNullishOr(input.source ?? defaults.source, CloudEventError.from({ _tag: 'Malformed' }, 'source'));
-            return { ...defaults, ...input, source, data: Option.fromUndefinedOr(yield* data.make(input.data)), extensions: yield* extensions.encode(input.extensions ?? {}) };
-        });
-    }
-
-    // --- [CONSTRUCTION]
 
     of<const Event extends CatalogInput<Definitions> & { readonly id: string }>(input: Event): Result.Result<CloudEvent<Payload<Definitions[Event['type']]>>, CloudEventError>;
     of(input: Input & { readonly id: string }): Result.Result<CloudEvent, CloudEventError> {
@@ -47,8 +36,6 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
     create(input: Input): Effect.Effect<CloudEvent, CloudEventError, SecureRandom.SecureRandom> {
         return this.#fields(input).pipe(Effect.fromResult, Effect.flatMap(CloudEvent.create));
     }
-
-    // --- [EVENTS]
 
     is(event: CloudEvent): event is CloudEvent<Payload<Definitions[keyof Definitions]>> {
         return Option.exists(Record.get(this.#codecs, event.type), ({ data, extensions }) => data.is(Option.getOrUndefined(event.data)) && Result.isSuccess(extensions.decode(event.extensions)));
@@ -87,16 +74,28 @@ class EventCatalog<const Definitions extends Record.ReadonlyRecord<string, Defin
     jsonSchemas(options?: Schema.ToJsonSchemaOptions): Record.ReadonlyRecord<string, JsonSchema.Document<'draft-2020-12'>> {
         return Record.map(this.definitions, ({ data = Schema.Unknown }: Definition) => Schema.toJsonSchemaDocument(data, options));
     }
+
+    #codec(type: string) {
+        return Result.fromOption(Record.get(this.#codecs, type), unknownType(type));
+    }
+
+    #fields(input: Input) {
+        return Result.gen(this, function* () {
+            const { defaults, data, extensions } = yield* this.#codec(input.type);
+            const source = yield* Result.fromNullishOr(input.source ?? defaults.source, CloudEventError.from({ _tag: 'Malformed' }, 'source'));
+            return { ...defaults, ...input, source, data: Option.fromUndefinedOr(yield* data.make(input.data)), extensions: yield* extensions.encode(input.extensions ?? {}) };
+        });
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const unknownType = (type: string) => CloudEventError.from({ _tag: 'UnknownEventType' }, type);
 
 const codec = <I>(subject: string, schema: Schema.ConstraintCodec<unknown, I, never, never>) => {
     const mapSchemaError = <Arguments extends readonly unknown[], A>(run: (...input: Arguments) => Result.Result<A, unknown>) => flow(run, Result.mapError(CloudEventError.from({ _tag: 'Malformed' }, subject)));
     return { is: Schema.is(schema), make: mapSchemaError(Schema.decodeUnknownResult(Schema.toType(schema))), decode: mapSchemaError(Schema.decodeUnknownResult(schema)), encode: mapSchemaError(Schema.encodeUnknownResult(schema)) };
 };
+
+const unknownType = (type: string) => CloudEventError.from({ _tag: 'UnknownEventType' }, type);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

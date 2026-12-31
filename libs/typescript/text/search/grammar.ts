@@ -23,16 +23,13 @@ class Grammar<in A = unknown, S extends string = never, F extends string = never
             .flatMap(([scope, { tokens }]) => tokens.map((token) => [token.toLowerCase(), scope] as const))
             .toReversed(),
     );
+
     readonly #filters = [
         ...rowsOf(this.flags).map(([key, { key: name, values, matches }]) => ({ name: name.toLowerCase(), key, matches, values: UndefinedOr.map(values, (names) => new Set(names.map((value) => value.toLowerCase()))) })),
         ...rowsOf(this.fields).flatMap(([key, { aliases = [], matches }]) => [key, ...aliases].map((name) => ({ name: name.toLowerCase(), key, matches, values: undefined }))),
     ];
 
     readonly #matches = new Map(this.#filters.toReversed().map(({ key, matches }) => [key, matches] as const));
-
-    accepts(item: A, { scopes, filters }: Pick<ReturnType<Grammar<A, S, F, G>['parse']>, 'scopes' | 'filters'>): boolean {
-        return scopes.every((name) => this.scopes?.[name]?.matches?.(item) ?? true) && filters.every(({ key, value, negated }) => (this.#matches.get(key)?.(item, value) ?? !negated) !== negated);
-    }
 
     parse(input: string) {
         const tokens = Array.fromIterable(input.matchAll(TOKEN)).flatMap(({ 0: token, index, groups }): readonly Token<S, F | G>[] => {
@@ -60,6 +57,10 @@ class Grammar<in A = unknown, S extends string = never, F extends string = never
             freeText: valuesOf('Phrase', 'Term').join(' '),
             tokens,
         };
+    }
+
+    accepts(item: A, { scopes, filters }: Pick<ReturnType<Grammar<A, S, F, G>['parse']>, 'scopes' | 'filters'>): boolean {
+        return scopes.every((name) => this.scopes?.[name]?.matches?.(item) ?? true) && filters.every(({ key, value, negated }) => (this.#matches.get(key)?.(item, value) ?? !negated) !== negated);
     }
 }
 

@@ -20,6 +20,37 @@ import { Theme } from '#/theme';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const colors = { accent: ['color', 'tones', 'accent'], light: ['color', 'canvas', 'light'], dark: ['color', 'canvas', 'dark'] } as const;
+
+const cornerScale = NumericScale.make({ minimum: 0, maximum: 2, step: 0.0625 });
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+declare global {
+    var queryLocalFonts: (() => Promise<readonly { readonly family: string }[]>) | undefined;
+}
+
+const Families = Schema.Array(Schema.String);
+
+const Events = UiSchema.TaggedEnum({ Submitted: { document: ThemeDocument } });
+
+const Message = UiSchema.TaggedEnum({
+    Edited: { path: Schema.Array(Schema.String), value: Schema.optionalKey(Schema.Json) },
+    Renamed: { name: Schema.String },
+    ParentSelected: { parent: Schema.String },
+    EditCommitted: {},
+    Undone: {},
+    Redone: {},
+    Discarded: {},
+    SaveRequested: {},
+    FontsMeasured: { missing: Families, canList: Schema.Boolean },
+    FontsRequested: {},
+    FontsListed: { families: Families },
+    FontsRefused: {},
+});
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const texts = translate(
     'en',
     {
@@ -106,37 +137,6 @@ const texts = translate(
         },
     },
 );
-
-const colors = { accent: ['color', 'tones', 'accent'], light: ['color', 'canvas', 'light'], dark: ['color', 'canvas', 'dark'] } as const;
-
-const cornerScale = NumericScale.make({ minimum: 0, maximum: 2, step: 0.0625 });
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-declare global {
-    var queryLocalFonts: (() => Promise<readonly { readonly family: string }[]>) | undefined;
-}
-
-const Families = Schema.Array(Schema.String);
-
-const Message = UiSchema.TaggedEnum({
-    Edited: { path: Schema.Array(Schema.String), value: Schema.optionalKey(Schema.Json) },
-    Renamed: { name: Schema.String },
-    ParentSelected: { parent: Schema.String },
-    EditCommitted: {},
-    Undone: {},
-    Redone: {},
-    Discarded: {},
-    SaveRequested: {},
-    FontsMeasured: { missing: Families, canList: Schema.Boolean },
-    FontsRequested: {},
-    FontsListed: { families: Families },
-    FontsRefused: {},
-});
-
-const Events = UiSchema.TaggedEnum({ Submitted: { document: ThemeDocument } });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isObject = Schema.is(Schema.JsonObject);
 

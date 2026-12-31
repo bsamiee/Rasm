@@ -44,8 +44,6 @@ class Parameter extends Data.Class<{ readonly slots: Option.Option<Slots>; reado
         );
     }
 
-    // --- [READING]
-
     get items(): Option.Option<readonly string[]> {
         return Option.map(this.slots, (slots) => slots.map(([, text]) => text));
     }
@@ -54,8 +52,18 @@ class Parameter extends Data.Class<{ readonly slots: Option.Option<Slots>; reado
         return this.list ? Option.none() : Option.flatMap(this.slots, (slots) => Option.fromUndefinedOr(slots[0]?.[1]));
     }
 
+    // --- [READING]
+
     isEmpty(colon: boolean, { isZsh }: Dialect): Option.Option<boolean> {
         return Option.map(this.slots, (slots) => (slots.length === 0 ? colon || !this.list || !isZsh : colon && slots.length === 1 && slots[0]?.[1] === '' && !(isZsh && this.list && this.spread)));
+    }
+
+    exists(dialect: Dialect): Parameter {
+        return this.set(Option.map(this.isEmpty(false, dialect), (unset) => (unset ? '0' : '1')));
+    }
+
+    measure(): Parameter {
+        return this.set(this.list ? Option.map(this.slots, ({ length }) => `${length}`) : Option.flatMap(this.slots, (slots) => Option.map(ascii(slots[0]?.[1] ?? ''), ({ length }) => `${length}`)));
     }
 
     referTo(name: string): Parameter {
@@ -137,14 +145,6 @@ class Parameter extends Data.Class<{ readonly slots: Option.Option<Slots>; reado
         return this.#with({ slots: invalid ? Option.none() : select(), list: false });
     }
 
-    #at(position: Option.Option<bigint>, dialect: Dialect, project: (slots: Slots, key: bigint) => Slots) {
-        return Option.zipWith(this.slots, position, (slots, index) => project(slots, keyOf(index, extent(slots), dialect)));
-    }
-
-    #isText({ isZsh }: Dialect) {
-        return isZsh && !this.list && !Option.exists(this.slots, Array.isReadonlyArrayEmpty);
-    }
-
     slice([from = 0n, count]: readonly bigint[], zero: Option.Option<string>, { isZsh }: Dialect): Parameter {
         const cut = <A extends { readonly length: number; slice: (start: number, end: number) => A }>(whole: A): Option.Option<A> => {
             const offset = Number.Number(from) + (from < 0n ? whole.length : 0) - (isZsh && Option.isSome(zero) && from > 0n ? 1 : 0);
@@ -169,12 +169,12 @@ class Parameter extends Data.Class<{ readonly slots: Option.Option<Slots>; reado
         return this.list ? this.#with({ slots: select() }) : this.map(flow(ascii, Option.flatMap(cut)));
     }
 
-    exists(dialect: Dialect): Parameter {
-        return this.set(Option.map(this.isEmpty(false, dialect), (unset) => (unset ? '0' : '1')));
+    #at(position: Option.Option<bigint>, dialect: Dialect, project: (slots: Slots, key: bigint) => Slots) {
+        return Option.zipWith(this.slots, position, (slots, index) => project(slots, keyOf(index, extent(slots), dialect)));
     }
 
-    measure(): Parameter {
-        return this.set(this.list ? Option.map(this.slots, ({ length }) => `${length}`) : Option.flatMap(this.slots, (slots) => Option.map(ascii(slots[0]?.[1] ?? ''), ({ length }) => `${length}`)));
+    #isText({ isZsh }: Dialect) {
+        return isZsh && !this.list && !Option.exists(this.slots, Array.isReadonlyArrayEmpty);
     }
 
     // --- [TRANSFORMING]
@@ -263,6 +263,7 @@ const indexed = (items: readonly string[], start = 0n): Slots => items.map((text
 const extent = (slots: Slots) => (slots.at(-1)?.[0] ?? -1n) + 1n;
 const keyOf = (index: bigint, end: bigint, { options }: Dialect) => (index < 0n ? end + index : index - BigInt(!options.ksharrays));
 const ascii = Option.liftPredicate((text: string) => /^\p{ASCII}*$/v.test(text));
+
 const modifiers: Record.ReadonlyRecord<string, (text: string, pwd: Option.Option<string>) => Option.Option<string>> = {
     t: (text) => Option.some(finalComponent.exec(text)?.groups?.['name'] ?? ''),
     h: (text) => Option.some(text.slice(0, finalComponent.exec(text)?.index ?? 0) || (text.startsWith('/') ? '/' : '.')),
@@ -274,6 +275,7 @@ const modifiers: Record.ReadonlyRecord<string, (text: string, pwd: Option.Option
 };
 
 const stepAt = (text: string, index: number) => ((text.codePointAt(index) ?? 0) > 0xff_ff ? 2 : 1);
+
 const findSpan = (text: string, pattern: Field, spans: Iterable<Span>): Option.Option<Option.Option<Span>> =>
     Iterable.findFirst(spans, (span) => {
         const matches = pattern.matches(text.slice(...span));

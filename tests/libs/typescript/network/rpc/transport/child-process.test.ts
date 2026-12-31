@@ -12,11 +12,11 @@ import { Child } from '#/transport/child';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Worker = RpcGroup.make(Rpc.make('run', { success: Schema.Int }), Rpc.make('crash'));
+
 const Request = Schema.TaggedStruct('Request', { id: Schema.Int, tag: Schema.String });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const Worker = RpcGroup.make(Rpc.make('run', { success: Schema.Int }), Rpc.make('crash'));
 
 const connect = <Rpcs extends Rpc.Any, E, R>(group: RpcGroup.RpcGroup<Rpcs>, spawn: ChildProcessTransport<E, R>['spawn'], options?: Parameters<ChildProcessTransport<E, R>['makeProtocol']>[0]) =>
     RpcClient.make(group).pipe(Effect.provideServiceEffect(RpcClient.Protocol, new ChildProcessTransport({ spawn }).makeProtocol(options)), Effect.provide(RpcSerialization.layerNdjson));

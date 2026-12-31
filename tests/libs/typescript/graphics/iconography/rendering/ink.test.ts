@@ -12,9 +12,10 @@ import { Xml } from 'effect/encoding';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const BASE = Ink.Layer.cases.Fill.make({ region: Region.of(Schema.decodeSync(Path.Svg)('M4 16H20V20H4Z')), paint: Ink.Paint.cases.Fixed.make({ color: Color.of(Color.gamuts.sRGB.space, [1, 0, 0]) }), opacity: 1 });
 const CANVAS = Box.make({ x: 0, y: 0, width: 24, height: 24 });
 const RAIL = Ink.Layer.cases.Stroke.make({ path: Schema.decodeSync(Path.Svg)('M4 12H20'), stroke: Stroke.make({ width: 2 }), paint: Ink.Paint.cases.Part.make({ name: 'rail' }), opacity: 0.5 });
-const BASE = Ink.Layer.cases.Fill.make({ region: Region.of(Schema.decodeSync(Path.Svg)('M4 16H20V20H4Z')), paint: Ink.Paint.cases.Fixed.make({ color: Color.of(Color.gamuts.sRGB.space, [1, 0, 0]) }), opacity: 1 });
+
 const TAPER = Ink.Layer.cases.Stroke.make({
     ...RAIL,
     stroke: Stroke.make({
@@ -28,6 +29,7 @@ const TAPER = Ink.Layer.cases.Stroke.make({
     }),
     paint: Ink.Paint.cases.Current.make({}),
 });
+
 const ICON = Ink.make({ canvas: CANVAS, layers: [RAIL, BASE] });
 
 // --- [TESTS] ---------------------------------------------------------------------------

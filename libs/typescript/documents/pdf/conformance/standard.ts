@@ -55,7 +55,6 @@ const FAMILIES = {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Levels = Exclude<Level, 'none'> | CheckOnlyLevel | `${ValidationProfile}` | 'ua2';
-
 type Families = Record.ReadonlyRecord<string, { readonly levelPrefix: string; readonly parts: Record.ReadonlyRecord<string, readonly string[]> }>;
 
 type Facts<F extends Families> = {
@@ -73,7 +72,6 @@ const { levels, attributes } = pipe(
 );
 
 const Literals = Schema.Literals<[Levels, (typeof levels)[number]] extends [(typeof levels)[number], Levels] ? typeof levels : never>(levels);
-
 const Timestamp = Schema.String.pipe(Schema.decodeTo(Schema.DateTimeUtc, { decode: SchemaGetter.dateTimeUtcFromInput(), encode: SchemaGetter.transform((instant) => DateTime.formatIso(instant).replace(/\.\d+Z$/v, 'Z')) }));
 
 const designation = (standard: typeof Literals.Type) => {
@@ -84,7 +82,6 @@ const designation = (standard: typeof Literals.Type) => {
 };
 
 type Standard = typeof Standard.Type;
-
 const Standard = Object.assign(Literals, {
     Timestamp,
     attributes,

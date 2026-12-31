@@ -12,9 +12,8 @@ const Token = Schema.Literals(Struct.keys(scale));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const referenceDuration = memo(() => Transition.spring('1 second').timing().duration);
-
 const advances = (node: Element) => node.ownerDocument.visibilityState === 'visible';
+const referenceDuration = memo(() => Transition.spring('1 second').timing().duration);
 
 const MotionToken = Object.assign(Token, {
     scale,

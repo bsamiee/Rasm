@@ -56,19 +56,6 @@ FakeInDesign.suite('InDesign', (suite) => {
     );
 
     suite.effect(
-        'selects a tool by its member name, and refuses a name InDesign has no tool for',
-        Effect.fnUntraced(function* () {
-            const [{ app }, { UITools }] = yield* Effect.all([FakeInDesign, InDesign]);
-            const toolBoxTools = { currentTool: UITools.SELECTION_TOOL };
-            Object.assign(app, { toolBoxTools });
-            assert.strictEqual((yield* Effect.flip(InDesign.selectTool('LASSO_TOOL')))._tag, 'SearchError');
-            assert.isTrue(toolBoxTools.currentTool.equals(UITools.SELECTION_TOOL));
-            yield* InDesign.selectTool('HAND_TOOL');
-            assert.isTrue(toolBoxTools.currentTool.equals(UITools.HAND_TOOL));
-        }),
-    );
-
-    suite.effect(
         'refuses a range InDesign cannot resolve without trying its parent or siblings',
         Effect.fnUntraced(function* () {
             const { app } = yield* FakeInDesign;
@@ -77,6 +64,16 @@ FakeInDesign.suite('InDesign', (suite) => {
             const failed = yield* Effect.flip(InDesign.resolve(yield* Specifier.parse('(/document[0]/page[0] to /document[0]/page[1])')));
             assert.include(failed, { _tag: 'SearchError', subject: 'range' });
             assert.strictEqual(doScript.mock.calls.length, 1);
+        }),
+    );
+
+    suite.effect(
+        'refuses something that is no document with the documents that are open',
+        Effect.fnUntraced(function* () {
+            const { app } = yield* FakeInDesign;
+            const open = FakeInDesign.domObject('Document', '/document[@id=7]', { createTOC: () => undefined });
+            Object.assign(app, { doScript: () => FakeInDesign.domObject('Page', '/document[@id=7]/page[@id=9]', {}), documents: FakeInDesign.collection([open]) });
+            assert.deepStrictEqual((yield* Effect.flip(InDesign.document(yield* Specifier.parse('/document[@id=7]/page[@id=9]')))).candidates, ['/document[@id=7]']);
         }),
     );
 
@@ -135,8 +132,6 @@ FakeInDesign.suite('InDesign', (suite) => {
         }),
     );
 
-    // --- [RENDERS]
-
     suite.effect(
         'refuses a master spread page before exporting anything',
         Effect.fnUntraced(function* () {
@@ -190,8 +185,6 @@ FakeInDesign.suite('InDesign', (suite) => {
         }, Effect.provide(layer)),
     );
 
-    // --- [EXPORTS]
-
     suite.effect.each([
         { ending: 'AFTER_EXPORT', outcome: { read: [0, 40, 100], failed: undefined, cancelled: 0 } },
         { ending: 'FAILED_EXPORT', outcome: { read: [0, 40, 100], failed: 'The disk is full', cancelled: 1 } },
@@ -234,16 +227,17 @@ FakeInDesign.suite('InDesign', (suite) => {
     );
 
     suite.effect(
-        'refuses something that is no document with the documents that are open',
+        'selects a tool by its member name, and refuses a name InDesign has no tool for',
         Effect.fnUntraced(function* () {
-            const { app } = yield* FakeInDesign;
-            const open = FakeInDesign.domObject('Document', '/document[@id=7]', { createTOC: () => undefined });
-            Object.assign(app, { doScript: () => FakeInDesign.domObject('Page', '/document[@id=7]/page[@id=9]', {}), documents: FakeInDesign.collection([open]) });
-            assert.deepStrictEqual((yield* Effect.flip(InDesign.document(yield* Specifier.parse('/document[@id=7]/page[@id=9]')))).candidates, ['/document[@id=7]']);
+            const [{ app }, { UITools }] = yield* Effect.all([FakeInDesign, InDesign]);
+            const toolBoxTools = { currentTool: UITools.SELECTION_TOOL };
+            Object.assign(app, { toolBoxTools });
+            assert.strictEqual((yield* Effect.flip(InDesign.selectTool('LASSO_TOOL')))._tag, 'SearchError');
+            assert.isTrue(toolBoxTools.currentTool.equals(UITools.SELECTION_TOOL));
+            yield* InDesign.selectTool('HAND_TOOL');
+            assert.isTrue(toolBoxTools.currentTool.equals(UITools.HAND_TOOL));
         }),
     );
-
-    // --- [HOST]
 
     suite.effect.each([
         { fullName: 'file:///Applications/Adobe%20InDesign%202026.app/Contents/MacOS/Adobe%20InDesign%202026', bundle: 'file:///Applications/Adobe%20InDesign%202026.app/' },

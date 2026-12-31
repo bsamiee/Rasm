@@ -12,6 +12,13 @@ import { UndoHistory } from '#/undo-history';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Span = typeof TokenText.Span.Type;
+
+interface Draft {
+    readonly value: TokenText;
+    readonly selection: Span;
+}
+
 const Args = Schema.Struct({
     value: TokenText,
     readOnly: Schema.optional(Schema.Boolean),
@@ -35,11 +42,9 @@ const Event = UiSchema.TaggedEnum({
     Received: { ...ClipboardItems.Paste, selection: TokenText.Span },
 });
 
-type Span = typeof TokenText.Span.Type;
-
-interface Draft {
-    readonly value: TokenText;
-    readonly selection: Span;
+interface Cause {
+    readonly by: Extract<typeof Event.Type, { readonly _tag: 'Edited' }>['by'];
+    readonly time?: number | undefined;
 }
 
 interface State {
@@ -59,18 +64,10 @@ interface State {
 
 type Reply = NonNullable<ReturnType<NonNullable<Parameters<typeof track<typeof Args.Type, State, typeof Event.Type>>[0]['onElapsed']>>>;
 
-interface Cause {
-    readonly by: Extract<typeof Event.Type, { readonly _tag: 'Edited' }>['by'];
-    readonly time?: number | undefined;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const caretAt = (offset: number): Span => ({ start: offset, end: offset });
-
 const isCaret = ({ start, end }: Span): boolean => start === end;
-
-// --- [EDITS]
 
 const mapOffset =
     ({ start, end, inserted }: ReturnType<TokenText['change']>) =>
@@ -203,6 +200,16 @@ const reports = (node: HTMLElement, initialArgs: typeof Args.Type, changes?: Str
         return applyEdit(state, { value, selection }, args, cause);
     };
 
+    const whenEditable =
+        <E>(handle: (state: State, event: E, args: typeof Args.Type) => Option.Option<Reply>, isReading = false) =>
+        (state: State, event: E, args: typeof Args.Type): Reply | undefined => {
+            const selected = readSelection(state, args);
+            return Option.match(args.readOnly === true && !isReading ? Option.none() : handle(selected.state, event, args), {
+                onNone: () => (selected.emit.length === 0 && selected.state.requestedSelection === state.requestedSelection ? undefined : selected),
+                onSome: (reply) => ({ ...reply, emit: [...selected.emit, ...(reply.emit ?? [])] }),
+            });
+        };
+
     // --- [KEYS]
 
     const stepOverToken = (state: State, isRightward: boolean, isExtending: boolean): Option.Option<Reply> => {
@@ -317,18 +324,9 @@ const reports = (node: HTMLElement, initialArgs: typeof Args.Type, changes?: Str
         return Option.map(Option.fromNullOr(dataTransfer), (data) => (isOutside ? insertData(state, data, rest, target, args) : { state, consume: true }));
     };
 
-    const whenEditable =
-        <E>(handle: (state: State, event: E, args: typeof Args.Type) => Option.Option<Reply>, isReading = false) =>
-        (state: State, event: E, args: typeof Args.Type): Reply | undefined => {
-            const selected = readSelection(state, args);
-            return Option.match(args.readOnly === true && !isReading ? Option.none() : handle(selected.state, event, args), {
-                onNone: () => (selected.emit.length === 0 && selected.state.requestedSelection === state.requestedSelection ? undefined : selected),
-                onSome: (reply) => ({ ...reply, emit: [...selected.emit, ...(reply.emit ?? [])] }),
-            });
-        };
+    // --- [LIFECYCLE]
 
     const initial = UndoHistory.start({ value: initialArgs.value, selection: caretAt(initialArgs.value.length) });
-
     return track.reports<typeof Args.Type, State, typeof Event.Type>(
         {
             initial: { history: initial, sentEdits: [{ value: initialArgs.value, history: initial }], receivedCount: 0, ownerChanges: [], focused: node.matches(':focus'), match: Option.none(), visibleMatch: Option.none(), dismissedSigns: [], compositionEndTime: -Infinity },
@@ -391,7 +389,6 @@ const reports = (node: HTMLElement, initialArgs: typeof Args.Type, changes?: Str
 };
 
 const mount = Mount.makeStream('TextEditor', { args: Args }, reports);
-
 const TextEditor = Object.assign((args: typeof Args.Type) => Mount.map(mount(args), (report) => report()), { Args, Event });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

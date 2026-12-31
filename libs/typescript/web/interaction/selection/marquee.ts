@@ -10,13 +10,13 @@ import { withLatest } from '#/with-latest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Args = Schema.Struct({ item: Schema.String, ignore: Schema.optional(Schema.String), threshold: Schema.optional(Schema.Finite), hold: Schema.optional(Schema.Duration), disabled: Schema.optional(Schema.Boolean) });
-
 interface Drawing {
     readonly space: CoordinateSpace;
     readonly from: Point;
     readonly itemBoxes: MutableHashMap.MutableHashMap<string, DOMRect>;
 }
+
+const Args = Schema.Struct({ item: Schema.String, ignore: Schema.optional(Schema.String), threshold: Schema.optional(Schema.Finite), hold: Schema.optional(Schema.Duration), disabled: Schema.optional(Schema.Boolean) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

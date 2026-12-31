@@ -101,9 +101,9 @@ class ProtobufSchemaFormat<Desc extends DescMessage> extends SchemaFormat<Messag
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const joinRegistries = (registry: Registry, extra: Registry | undefined) => (extra === undefined ? registry : createRegistry(registry, extra));
-
 const filesOf = (file: DescFile): readonly DescFile[] => [file, ...file.dependencies.flatMap(filesOf)];
+
+const joinRegistries = (registry: Registry, extra: Registry | undefined) => (extra === undefined ? registry : createRegistry(registry, extra));
 
 const pathKeys = Match.type<Path[number]>().pipe(
     Match.discriminatorsExhaustive('kind')({

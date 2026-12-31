@@ -17,6 +17,8 @@ const Decision = Schema.Struct({ ...Approval.fields, ...Struct.pick(Prompt.ToolA
 class Conversation extends Data.Class<{ readonly thread: ChatThread.ChatThread }> {
     static readonly Decision = Decision;
 
+    static readonly approvalActions = (approvalId: string, labels: { readonly approve?: string | undefined; readonly reject?: string | undefined } = {}) => [approve.of({ approvalId }, { label: labels.approve }), reject.of({ approvalId }, { label: labels.reject })] as const;
+
     static readonly layerApprovals = <R = never>(onDecision: (decision: typeof Decision.Type, message: Prompt.ToolMessage) => Effect.Effect<unknown, never, R>, { rejection }: { readonly rejection?: { readonly title: string; readonly label: string; readonly placeholder?: string | undefined } | undefined } = {}) => {
         const rejectionModal = ChatInteraction.modal('tool_rejection', { title: rejection?.title ?? reject.label, metadata: Approval, fields: { reason: ChatInteraction.textInput({ label: 'Reason', multiline: true, optional: true, ...rejection }) } });
         const answers = ChatInteraction.group(approve, reject, rejectionModal);
@@ -46,12 +48,10 @@ class Conversation extends Data.Class<{ readonly thread: ChatThread.ChatThread }
         );
     };
 
-    static readonly approvalActions = (approvalId: string, labels: { readonly approve?: string | undefined; readonly reject?: string | undefined } = {}) => [approve.of({ approvalId }, { label: labels.approve }), reject.of({ approvalId }, { label: labels.reject })] as const;
-
     readPrompt({
         system,
-        from,
         maxMessages = 50,
+        from,
         includeOpener = true,
         fallbackMessages = [],
         attachments,
@@ -126,13 +126,18 @@ class Conversation extends Data.Class<{ readonly thread: ChatThread.ChatThread }
             const chat = yield* Chat.Chat;
             const descriptor = yield* chat.descriptor(this.thread.platform);
             const edit = descriptor.capabilities.has('edit') ? request.edit : undefined;
-            const subject = toolName === undefined ? `Tool call \`${toolCallId}\`` : `Tool \`${toolName}\` (\`${toolCallId}\`)`;
+            const subject = UndefinedOr.match(toolName, { onUndefined: () => `Tool call \`${toolCallId}\``, onDefined: (name) => `Tool \`${name}\` (\`${toolCallId}\`)` });
             const { content, degraded } = degradeContent(descriptor, { markdown: [edit?.markdown, `${subject} requires approval.`, summary].filter(Predicate.isNotUndefined).join('\n\n'), actions: Conversation.approvalActions(approvalId, labels) });
             const messageId = yield* UndefinedOr.match(edit, { onUndefined: () => Effect.map(chat.post(this.thread, content), ({ id }) => id), onDefined: (part) => Effect.as(chat.edit(this.thread, part.messageId, content), part.messageId) });
             return { messageId, degraded };
         }).pipe(Effect.withSpan('Conversation.requestApproval'));
     }
 }
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const approve = ChatInteraction.button('tool_approve', { label: 'Approve', style: 'primary', value: Approval });
+const reject = ChatInteraction.button('tool_reject', { label: 'Reject', style: 'danger', value: Approval });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -152,11 +157,6 @@ const chooseAttachments = (messages: readonly ChatMessage.ChatMessage[], policy:
     const [, latestFirst] = Array.mapAccum(messages.toReversed(), maxFiles, (remainingFiles, { author, attachments }) => Array.mapAccum(policy === undefined || author.isSelf ? [] : attachments, remainingFiles, choose));
     return { maxBytes, choices: latestFirst.toReversed() };
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const approve = ChatInteraction.button('tool_approve', { label: 'Approve', style: 'primary', value: Approval });
-const reject = ChatInteraction.button('tool_reject', { label: 'Reject', style: 'danger', value: Approval });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

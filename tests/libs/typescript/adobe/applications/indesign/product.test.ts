@@ -6,7 +6,22 @@ import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { Array, Effect, Function, Option, Result, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const CLOSED = { constructorName: 'Page', isValid: false, name: 'gone', toSpecifier: () => '/document[@id=1]//page[@id=206]' };
+const PAGE = { constructorName: 'Page', isValid: true, name: '1', toSpecifier: () => '/document[@id=1]//page[@id=205]' };
+const PREFERENCES = { enableRedraw: true, measurementUnit: 'MILLIMETERS', userInteractionLevel: 'INTERACT_WITH_ALL' };
+
+const rollBackOnThrow =
+    (observe: (error: unknown) => void = Function.constVoid) =>
+    (step: () => void): void =>
+        Result.match(Result.try(step), {
+            onSuccess: Function.constVoid,
+            onFailure: (error) => {
+                observe(error);
+                throw new Error('Uncaught JavaScript exception', { cause: error });
+            },
+        });
 
 const runScript = Effect.fnUntraced(function* (body: string, callStep: (step: () => void) => void, withoutHostModule: boolean = false) {
     const script = yield* InDesignProduct.script.compiler.compile(body);
@@ -33,27 +48,12 @@ const runScript = Effect.fnUntraced(function* (body: string, callStep: (step: ()
     const answers = yield* Effect.forEach(setResult.mock.calls, ([reply]) => Effect.result(script.decode(Schema.Json)(reply)));
     return { steps: undo.mock.calls.flat(), answers, preferences: scriptPreferences, restored };
 });
-const takeFailure = (answers: Effect.Success<ReturnType<typeof runScript>>['answers']) => Effect.fromOption(Array.head(answers)).pipe(Effect.flatMap(Effect.fromResult), Effect.flip, Effect.filterOrFail(Schema.is(ObjectModelError)));
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const PREFERENCES = { enableRedraw: true, measurementUnit: 'MILLIMETERS', userInteractionLevel: 'INTERACT_WITH_ALL' };
-const PAGE = { constructorName: 'Page', isValid: true, name: '1', toSpecifier: () => '/document[@id=1]//page[@id=205]' };
-const CLOSED = { constructorName: 'Page', isValid: false, name: 'gone', toSpecifier: () => '/document[@id=1]//page[@id=206]' };
-
-const rollBackOnThrow =
-    (observe: (error: unknown) => void = Function.constVoid) =>
-    (step: () => void): void =>
-        Result.match(Result.try(step), {
-            onSuccess: Function.constVoid,
-            onFailure: (error) => {
-                observe(error);
-                throw new Error('Uncaught JavaScript exception', { cause: error });
-            },
-        });
 const runStep = (step: () => void): void => {
     step();
 };
+
+const takeFailure = (answers: Effect.Success<ReturnType<typeof runScript>>['answers']) => Effect.fromOption(Array.head(answers)).pipe(Effect.flatMap(Effect.fromResult), Effect.flip, Effect.filterOrFail(Schema.is(ObjectModelError)));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -11,6 +11,10 @@ import type { Endpoint } from '#/endpoint';
 import type { WebhookError } from '#/errors';
 import type { SignatureScheme } from '#/signing/signature-scheme';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CurrentAttempt = Context.Reference<HttpClient.HttpClient.With<HttpClientError.HttpClientError | SigningError>['execute']>('@rasm/webhooks/sender/CurrentAttempt', { defaultValue: () => () => Effect.die(new Cause.IllegalArgumentError('the client of a sender sends its deliveries alone')) });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Signer = Effect.Success<ReturnType<SignatureScheme['loadSigner']>>;
@@ -23,16 +27,19 @@ interface Destination<K> {
     readonly egress?: EgressPolicy | undefined;
     readonly timeout?: Duration.Input | undefined;
 }
+
 interface Outgoing<A> {
     readonly id?: string | undefined;
     readonly event: A;
     readonly headers?: Headers.Input | undefined;
 }
+
 interface Message {
     readonly id: string;
     readonly body: Uint8Array;
     readonly headers: Headers.Headers;
 }
+
 interface Policy<S extends Schema.Top, K> {
     readonly endpoint: Endpoint<S>;
     readonly signer: Signer;
@@ -43,8 +50,6 @@ interface Policy<S extends Schema.Top, K> {
     readonly timeout: Duration.Input;
     readonly origin: string | undefined;
 }
-
-const CurrentAttempt = Context.Reference<HttpClient.HttpClient.With<HttpClientError.HttpClientError | SigningError>['execute']>('@rasm/webhooks/sender/CurrentAttempt', { defaultValue: () => () => Effect.die(new Cause.IllegalArgumentError('the client of a sender sends its deliveries alone')) });
 
 class Sender<S extends Schema.Top = Schema.Top, K = never, E = never, R = never> {
     static readonly metrics = new OperationMetrics({

@@ -6,10 +6,13 @@ import { DateTime, Effect, Layer, Number, Redacted, Ref, Schema } from 'effect';
 import { FetchHttpClient, HttpClientRequest, HttpServerRequest } from 'effect/http';
 import { outcome } from '#/outcome';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const payload = Schema.Struct({ at: Schema.DateTimeUtcFromString, attempts: Schema.Int });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
-const payload = Schema.Struct({ at: Schema.DateTimeUtcFromString, attempts: Schema.Int });
 const orders = Endpoint.make({ scheme: HeaderScheme.standard, payload });
 const secrets = [Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw')] as const;
 const services = Layer.merge(layer, FetchHttpClient.layer);
@@ -32,6 +35,15 @@ it.effect.each([
         const event = yield* Schema.decodeEffect(codec)(encoder.encode(incomingBody));
         assert.deepStrictEqual(event, { at: DateTime.makeUnsafe('2024-03-01T09:08:07Z'), attempts: 2 });
         assert.deepStrictEqual(yield* Schema.encodeEffect(codec)(event), encoder.encode(outgoingBody));
+    }),
+);
+
+it.effect(
+    'refuses a string holding a byte that is no UTF-8',
+    Effect.fnUntraced(function* () {
+        const { codec } = Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.String });
+        const failure = yield* Effect.flip(Schema.decodeEffect(codec)(Uint8Array.of(0x22, 0xff, 0x22)));
+        assert.include(failure.message, 'byte sequence');
     }),
 );
 
@@ -66,13 +78,4 @@ it.effect(
         const answers = yield* Effect.replicateEffect(outcome(receiver.verify(HttpServerRequest.fromClientRequest(signedRequest))), 2);
         assert.deepStrictEqual([answers, yield* Ref.get(reads)], [['accepted', 'accepted'], 1]);
     }, Effect.provide(services)),
-);
-
-it.effect(
-    'refuses a string holding a byte that is no UTF-8',
-    Effect.fnUntraced(function* () {
-        const { codec } = Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.String });
-        const failure = yield* Effect.flip(Schema.decodeEffect(codec)(Uint8Array.of(0x22, 0xff, 0x22)));
-        assert.include(failure.message, 'byte sequence');
-    }),
 );

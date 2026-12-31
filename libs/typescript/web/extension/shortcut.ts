@@ -28,16 +28,16 @@ class ExtensionShortcut extends Data.Class<{ readonly name: string; readonly des
         }),
     );
 
-    static readonly openSettings = ExtensionError.call('shortcuts page', () => browser.tabs.create({ url: 'chrome://extensions/shortcuts' }));
+    get isMissing(): boolean {
+        return this.keys === '' && Option.isSome(this.suggestion);
+    }
 
     static readonly openMissing = Effect.fnUntraced(function* <E = never, R = never>(open?: Effect.Effect<unknown, E, R>) {
         const shortcuts = yield* ExtensionShortcut.list;
         yield* shortcuts.some(({ isMissing }) => isMissing) ? (open ?? ExtensionShortcut.openSettings) : Effect.void;
     });
 
-    get isMissing(): boolean {
-        return this.keys === '' && Option.isSome(this.suggestion);
-    }
+    static readonly openSettings = ExtensionError.call('shortcuts page', () => browser.tabs.create({ url: 'chrome://extensions/shortcuts' }));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

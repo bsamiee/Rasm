@@ -9,9 +9,8 @@ import { UiError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const BRACKET = /(?<bracket>[\(\)\[\]\{\}])/v;
-
 const BLANK = /^\s*$/v;
+const BRACKET = /(?<bracket>[\(\)\[\]\{\}])/v;
 
 const empty = CodeLine.fromText('');
 
@@ -56,23 +55,15 @@ const scopes: Record.ReadonlyRecord<Exclude<(typeof CodeLine.Role)['Type'], 'bra
 
 const roles = Struct.keys(scopes);
 
-const encodeRole = (index: number) => `#${index.toString(16).padStart(6, '0')}`;
-
-const theme = { name: 'roles', type: 'light', fg: encodeRole(0), bg: '#ffffff', settings: [{ settings: { foreground: encodeRole(0), background: '#ffffff' } }, ...roles.map((role, index) => ({ scope: [...scopes[role]], settings: { foreground: encodeRole(index + 1) } }))] } satisfies ThemeRegistrationResolved;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Line = typeof CodeLine.Type;
-
+type Options = { readonly grammars?: Record.ReadonlyRecord<string, () => Promise<{ readonly default: LanguageRegistration[] }>> | undefined; readonly engine?: (() => Promise<RegexEngine>) | undefined; readonly tokenizeTimeLimit?: Duration.Input | undefined };
 type Role = (typeof CodeLine.Role)['Type'];
-
 type Segment = readonly [text: string, role: Role | undefined];
-
-const Change = Schema.Struct({ prefixLength: Schema.Natural, suffixLength: Schema.Natural, lines: Schema.Array(CodeLine) });
-
 type TokenizedLine<State> = { readonly startState: State; readonly line: Line; readonly endState: State };
 
-type Options = { readonly grammars?: Record.ReadonlyRecord<string, () => Promise<{ readonly default: LanguageRegistration[] }>> | undefined; readonly engine?: (() => Promise<RegexEngine>) | undefined; readonly tokenizeTimeLimit?: Duration.Input | undefined };
+const Change = Schema.Struct({ prefixLength: Schema.Natural, suffixLength: Schema.Natural, lines: Schema.Array(CodeLine) });
 
 class CodeHighlighter extends Context.Service<CodeHighlighter, { readonly highlight: (language: string, code: string) => Effect.Effect<readonly Line[], UiError> }>()('@rasm/web-ui/code/highlighter/CodeHighlighter') {
     static readonly layer = (options: Options = {}): Layer.Layer<CodeHighlighter> => Layer.effect(this, make(options));
@@ -141,11 +132,6 @@ class LineCache<State> {
         this.#isSameState = isSameState;
     }
 
-    set(text: string, tokenizedLine: TokenizedLine<State>): TokenizedLine<State> {
-        this.#currentGeneration.set(text, [...(this.#currentGeneration.get(text) ?? []), tokenizedLine]);
-        return tokenizedLine;
-    }
-
     evict(lines: number): void {
         const isStale = this.#currentGeneration.size > 2 * lines;
         this.#previousGeneration = isStale ? this.#currentGeneration : this.#previousGeneration;
@@ -156,12 +142,18 @@ class LineCache<State> {
         const findEntry = (entries: readonly TokenizedLine<State>[] = []) => Array.findFirst(entries, ({ startState }) => this.#isSameState(startState, state));
         return Option.orElse(findEntry(this.#currentGeneration.get(text)), () => Option.map(findEntry(this.#previousGeneration.get(text)), (tokenizedLine) => this.set(text, tokenizedLine)));
     }
+
+    set(text: string, tokenizedLine: TokenizedLine<State>): TokenizedLine<State> {
+        this.#currentGeneration.set(text, [...(this.#currentGeneration.get(text) ?? []), tokenizedLine]);
+        return tokenizedLine;
+    }
 }
 
-// --- [LOADING] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [LOADING]
 
 const loadModule = <A>(subject: string, module: () => Promise<A>): Effect.Effect<A, UiError> => Effect.tryPromise({ try: module, catch: UiError.from({ _tag: 'Missing' }, subject) });
-
 const timeToLive = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
 
 const workerProtocol = Effect.map(
@@ -169,7 +161,11 @@ const workerProtocol = Effect.map(
     ({ Rpc, RpcClient, RpcGroup, RpcServer }) => ({ RpcClient, RpcServer, group: RpcGroup.make(Rpc.make('change', { payload: { language: Schema.String, previous: Schema.String, code: Schema.String }, success: Change, error: UiError })) }),
 );
 
-// --- [LINES] ---------------------------------------------------------------------------
+// --- [LINES]
+
+const encodeRole = (index: number) => `#${index.toString(16).padStart(6, '0')}`;
+
+const theme = { name: 'roles', type: 'light', fg: encodeRole(0), bg: '#ffffff', settings: [{ settings: { foreground: encodeRole(0), background: '#ffffff' } }, ...roles.map((role, index) => ({ scope: [...scopes[role]], settings: { foreground: encodeRole(index + 1) } }))] } satisfies ThemeRegistrationResolved;
 
 const createLine = (segments: readonly Segment[]): Line => {
     const [, segmentsWithRole] = Array.mapAccum<Segment[1], Segment, Segment>(

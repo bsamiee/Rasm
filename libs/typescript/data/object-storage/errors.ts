@@ -2,10 +2,6 @@ import { ReasonError } from '@rasm/errors/reason';
 import { Effect, Option, Record, Result, Schema, Stream } from 'effect';
 import { Headers } from 'effect/http';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const isRetryAfter = Schema.is(Schema.RetryAfter);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class ObjectStorageError extends ReasonError.tagged<ObjectStorageError>()(
@@ -30,6 +26,10 @@ class ObjectStorageError extends ReasonError.tagged<ObjectStorageError>()(
         });
     };
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isRetryAfter = Schema.is(Schema.RetryAfter);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

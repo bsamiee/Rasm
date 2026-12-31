@@ -8,13 +8,13 @@ import { fakeUxpRuntime } from '#/fake-uxp-runtime';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CONTENTS = { 'a/b/c': 'inner', 'a/f': 'beside', 'd/e': 'other' };
 const REFUSED = 'copy refused';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const EntryPath = Schema.Literals(['a', 'a/b', 'a/b/c', 'd', 'd/e']);
 const Text = Schema.String.check(Schema.isMaxLength(6));
+
 const Operation = Schema.TaggedUnion({
     Copy: { from: EntryPath, to: EntryPath, overwrite: Schema.Boolean },
     CopyFile: { from: EntryPath, to: EntryPath },
@@ -27,30 +27,21 @@ const Operation = Schema.TaggedUnion({
     Stat: { path: EntryPath },
     Write: { path: EntryPath, text: Text, flag: Schema.Literals(['w', 'wx', 'a']) },
 });
+
 const Offset = Schema.BigInt.check(Schema.isBetweenBigInt({ minimum: -4n, maximum: 8n }));
 const FileOperation = Schema.TaggedUnion({ Read: { size: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 })), position: Schema.optionalKey(Offset) }, Seek: { offset: Offset, from: Schema.Literals(['start', 'current']) }, Write: { text: Schema.String.check(Schema.isMaxLength(6)) } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const buildFiles = Effect.fnUntraced(function* () {
-    const { fs } = yield* fakeUxpRuntime();
-    return { module: fs, files: Context.get(yield* Layer.build(UxpHost.layer), FileSystem.FileSystem) };
-});
-const settle = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>) => Effect.match(effect, { onSuccess: (value): unknown => value, onFailure: ({ reason }) => ({ refusal: reason._tag }) });
 const listNames = (files: FileSystem.FileSystem, folder: string, recursive: boolean) => Effect.map(files.readDirectory(folder, { recursive }), Array.sort(Order.String));
+const settle = <A>(effect: Effect.Effect<A, PlatformError.PlatformError>) => Effect.match(effect, { onSuccess: (value): unknown => value, onFailure: ({ reason }) => ({ refusal: reason._tag }) });
+
 const contentsOf = (files: FileSystem.FileSystem, folder: string) =>
     Effect.flatMap(
         listNames(files, folder, true),
         Effect.forEach((name) => Effect.map(Effect.option(files.readFileString(`${folder}/${name}`)), (text) => [name, text] as const)),
     );
-const reset = Effect.fnUntraced(function* (files: FileSystem.FileSystem, folder: string) {
-    const { dirname } = yield* Path.Path;
-    yield* Effect.flatMap(
-        files.readDirectory(folder),
-        Effect.forEach((name) => files.remove(`${folder}/${name}`, { recursive: true }), { discard: true }),
-    );
-    yield* Effect.forEach(Record.toEntries(CONTENTS), ([name, text]) => Effect.andThen(files.makeDirectory(dirname(`${folder}/${name}`), { recursive: true }), files.writeFileString(`${folder}/${name}`, text)), { discard: true });
-});
+
 const perform = (files: FileSystem.FileSystem, folder: string) => {
     const resolve = (path: string) => `${folder}/${path}`;
     return Operation.match({
@@ -66,6 +57,7 @@ const perform = (files: FileSystem.FileSystem, folder: string) => {
         Write: ({ path, text, flag }) => settle(files.writeFileString(resolve(path), text, { flag })),
     });
 };
+
 const operate = (file: FileSystem.File) =>
     FileOperation.match({
         Read: ({ size, ...options }) =>
@@ -78,6 +70,24 @@ const operate = (file: FileSystem.File) =>
         Seek: ({ offset, from }) => settle(file.seek(offset, from)),
         Write: ({ text }) => settle(file.writeAll(new TextEncoder().encode(text))),
     });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const CONTENTS = { 'a/b/c': 'inner', 'a/f': 'beside', 'd/e': 'other' };
+
+const buildFiles = Effect.fnUntraced(function* () {
+    const { fs } = yield* fakeUxpRuntime();
+    return { module: fs, files: Context.get(yield* Layer.build(UxpHost.layer), FileSystem.FileSystem) };
+});
+
+const reset = Effect.fnUntraced(function* (files: FileSystem.FileSystem, folder: string) {
+    const { dirname } = yield* Path.Path;
+    yield* Effect.flatMap(
+        files.readDirectory(folder),
+        Effect.forEach((name) => files.remove(`${folder}/${name}`, { recursive: true }), { discard: true }),
+    );
+    yield* Effect.forEach(Record.toEntries(CONTENTS), ([name, text]) => Effect.andThen(files.makeDirectory(dirname(`${folder}/${name}`), { recursive: true }), files.writeFileString(`${folder}/${name}`, text)), { discard: true });
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

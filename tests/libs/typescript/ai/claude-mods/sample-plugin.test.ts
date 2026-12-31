@@ -5,10 +5,12 @@ import { runProcess } from '@rasm/process/run';
 import { Effect, Function } from 'effect';
 import { inject } from 'vitest';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const CASE = /^\((?<verdict>fail|pass)\) (?<name>.*?)(?: \[[\d.]+ms\])?\n(?<report>(?: .*\n|\n(?= {2}))*)/gmv;
 const COUNT = /^Ran (?<count>\d+) tests? across/mv;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const { stdout, stderr } = await runProcess(['claude', 'plugin', 'test', join(inject('plugins'), 'sample-plugin')], { accepts: Function.constTrue }).pipe(Effect.provide(layer), Effect.runPromise);
 const report = `${stderr}${stdout}`;

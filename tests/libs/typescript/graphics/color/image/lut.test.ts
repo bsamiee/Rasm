@@ -10,20 +10,21 @@ import { deviations } from '#/deviations';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SIZE = 5;
-
 const SRGB = { input: spaces.sRGB, output: spaces.sRGB };
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const halfGreen = ({ space, coords: [red, green, blue] }: Color) => Color.of(space, [red, (green ?? 0) / 2, blue]);
-
-const HALF_GREEN = Lut.of(halfGreen, { ...SRGB, size: SIZE, dims: 3 }).pipe(Result.getOrThrow);
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const rowsOf = (text: string) =>
     text
         .split('\n')
         .filter((line) => /^-?\d/v.test(line))
         .map((line) => line.split(' ').map(Number));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const halfGreen = ({ space, coords: [red, green, blue] }: Color) => Color.of(space, [red, (green ?? 0) / 2, blue]);
+
+const HALF_GREEN = Lut.of(halfGreen, { ...SRGB, size: SIZE, dims: 3 }).pipe(Result.getOrThrow);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

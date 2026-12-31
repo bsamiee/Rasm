@@ -5,9 +5,11 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Stepped: { step: Schema.NullOr(Schema.Int), ending: Schema.String }, Pressed: {} });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Studio = Html.component({ name: 'Studio', props: Schema.Struct({ language: Schema.optionalKey(Schema.String) }), model: Schema.Struct({ events: Schema.Array(Schema.String), presses: Schema.Int }), message: Message, reads: Localized.reads }).make({
     init: () => ({ events: [], presses: 0 }),

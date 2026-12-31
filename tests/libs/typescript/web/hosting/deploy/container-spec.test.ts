@@ -19,7 +19,6 @@ it.effect.each([
     Effect.fnUntraced(function* ({ environment, bucket, database, cache, protect, expiry }) {
         const app = App.make({ name: 'drawing', env: { DB: App.Binding.Sqlite(), CACHE: App.Binding.Kv(), EXPORTS: App.Binding.Bucket({ abortMultipartUpload: Duration.days(7), expire: { production: { 'expired/': Duration.days(3) }, preview: { 'expired/': Duration.days(1) } } }) } });
         const spec = yield* containerSpec({ app, environment, port: 8093, bundle: 'dist/build', runtime: { version: 'v27.0.0', releaseUrl: 'https://releases.example/node/v27.0.0' } });
-
         assert.deepStrictEqual(
             { context: spec.image.context, env: spec.env, volumes: spec.volumes, buckets: spec.buckets, archives: ['x64', 'arm64'].map((arch) => spec.image.dockerfile.includes(`https://releases.example/node/v27.0.0/node-v27.0.0-linux-${arch}.tar.xz`)) },
             {
@@ -49,7 +48,6 @@ it.layer(layer)('readiness command', (methods) => {
             const spec = yield* containerSpec({ app: App.make({ name: 'drawing', env: {} }), port, environment: 'preview', bundle: 'dist' });
             const [, program, ...args] = spec.readiness.command;
             const probe = yield* ChildProcessSpawner.ChildProcessSpawner.use((spawner) => spawner.spawn(ChildProcess.make(program, args, { stdin: 'ignore' })));
-
             assert.strictEqual(yield* probe.exitCode, exit);
         }, Effect.scoped),
     );

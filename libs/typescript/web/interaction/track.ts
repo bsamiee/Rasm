@@ -3,6 +3,8 @@ import { Renderer } from 'effect/ui';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const microtask = Effect.promise(() => Promise.resolve());
+
 const pointerEvents = ['pointercancel', 'pointerdown', 'pointerenter', 'pointerleave', 'pointermove', 'pointerout', 'pointerover', 'pointerup'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,8 +39,6 @@ interface Tracking<Args, State, Out> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const microtask = Effect.promise(() => Promise.resolve());
 
 const reports = <Args, State, Out>({ initial, listeners, onElapsed, onFlush, onTaken, onAnswer, draw, clear }: Tracking<Args, State, Out>, args: Args, changes: Stream.Stream<Args> = Stream.succeed(args)): Stream.Stream<() => Out> =>
     Stream.callback<() => Out>((queue) =>

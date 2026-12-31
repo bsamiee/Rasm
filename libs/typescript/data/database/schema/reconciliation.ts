@@ -10,19 +10,19 @@ import type { SqlDialect } from '#/sql-dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type DdlCompiler = SqlDialect['Service']['ddl'];
+type Plan = Effect.Success<ReturnType<SqlDialect['Service']['plan']>>;
+type TableIndex = ReturnType<NonNullable<DdlCompiler['fulltext']>>['indexes'][number] & { readonly declared: Option.Option<TableDefinition['indexes'][number]> };
+type CompiledTable = Effect.Success<ReturnType<typeof compileTables>>[number];
+type MatchedTable<L extends ObservedTable> = ReturnType<typeof diffTable<L>>;
+type Reconciliation<L extends ObservedTable> = ReturnType<typeof diff<L>>;
+
 interface ObservedTable {
     readonly name: string;
     readonly identity: Option.Option<ObjectIdentity>;
     readonly columns: readonly (Pick<ObservedTable, 'name' | 'identity'> & { readonly sources?: readonly string[] })[];
     readonly references: readonly { readonly columns: Array.NonEmptyReadonlyArray<string>; readonly target: string }[];
 }
-type DdlCompiler = SqlDialect['Service']['ddl'];
-type Plan = Effect.Success<ReturnType<SqlDialect['Service']['plan']>>;
-type TableIndex = ReturnType<NonNullable<DdlCompiler['fulltext']>>['indexes'][number] & { readonly declared: Option.Option<TableDefinition['indexes'][number]> };
-type CompiledTable = Effect.Success<ReturnType<typeof compileTables>>[number];
-type MatchedTable<L extends ObservedTable> = ReturnType<typeof diffTable<L>>;
-
-type Reconciliation<L extends ObservedTable> = ReturnType<typeof diff<L>>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -37,8 +37,9 @@ const dependencies = <T extends { readonly declared: Pick<TableDefinition, 'name
     });
     return { type: 'directed', nodes: tables.map((data, index) => ({ index, data })), edges: edges.map((edge, index) => ({ ...edge, index })) } as const;
 };
-const isPopulated = SqlSchema.findOne({ Request: Schema.String, Result: Schema.Struct({ populated: Schema.BooleanFromBit }), execute: (name) => SqlClient.SqlClient.use((sql) => sql`SELECT EXISTS (SELECT 1 FROM ${sql(name)}) AS populated`) });
+
 const digest = (text: string): Effect.Effect<string> => Digest.Digest.use((service) => service.digestHex(Digest.sha256, new TextEncoder().encode(text))).pipe(Effect.provide(Digest.layerWebCrypto));
+
 const compileTables = (sql: SqlClient.SqlClient, ddl: DdlCompiler, database: ReturnType<Database['define']>, identifier: (parts: readonly string[]) => string) => {
     const quoted = (name: string): Statement.Fragment => sql`${sql(name)}`;
     return Effect.forEach(
@@ -172,6 +173,7 @@ const compileTables = (sql: SqlClient.SqlClient, ddl: DdlCompiler, database: Ret
         { concurrency: 'unbounded' },
     );
 };
+
 const diff = <L extends ObservedTable>(observed: readonly L[], tables: readonly CompiledTable[], retired: readonly string[], sql: SqlClient.SqlClient, ddl: DdlCompiler, identifier: (parts: readonly string[]) => string) => {
     const tableMatches = matchLive(observed, { retired, declared: tables, nameOf: ({ declared }) => declared.name });
     const [matched, created] = Array.partition(tableMatches.matches, ({ item, liveRow, ...claim }) => Option.match(liveRow, { onNone: () => Result.fail(item), onSome: (live) => Result.succeed(diffTable({ ...claim, table: item, live }, identifier)) }));
@@ -242,65 +244,6 @@ const diff = <L extends ObservedTable>(observed: readonly L[], tables: readonly 
     return { matched, created: orderCreated(created), removed, populated, resolveTarget, plan };
 };
 
-const matchLive = <R extends ObservedTable['columns'][number], D extends { readonly identity: ObjectIdentity }>(live: readonly R[], { retired, declared, nameOf }: { readonly retired: readonly string[]; readonly declared: readonly D[]; readonly nameOf: (item: D) => string }) => {
-    const generations = Map.groupBy(retired, Function.identity);
-    const rows = live.map((row, position) => ({ row, position, ...Option.getOrElse(row.identity, () => ({ origin: row.name, generation: 0 })) }));
-    const [superseded, standing] = Array.partition(
-        rows,
-        Filter.fromPredicate(({ row, generation }) => generation < (generations.get(row.name)?.length ?? 0)),
-    );
-    const names = new Map(standing.map((entry) => [entry.row.name, entry]));
-    const origins = Map.groupBy(standing, Struct.get('origin'));
-    const sources = new Map(rows.map((entry) => [entry.row.name, entry]));
-    const renameTargets = new Map(declared.filter((item) => item.identity.origin !== nameOf(item) && sources.has(item.identity.origin)).map((item) => [item.identity.origin, item]));
-    const canRename = (item: D, path: readonly D[] = []): boolean =>
-        path.includes(item) ? path.some((step) => names.get(nameOf(step))?.origin !== step.identity.origin) : !names.has(nameOf(item)) || UndefinedOr.match(renameTargets.get(nameOf(item)), { onUndefined: Function.constFalse, onDefined: (target) => canRename(target, [...path, item]) });
-    const liveByName = (item: D) => Array.fromNullishOr(names.get(nameOf(item)));
-    const candidatePasses: readonly ((item: D, assignedNames: HashSet.HashSet<string>) => readonly (typeof rows)[number][])[] = [
-        (item) => (renameTargets.get(item.identity.origin) === item && canRename(item) ? Array.fromNullishOr(sources.get(item.identity.origin)).map((entry) => ({ ...entry, generation: item.identity.generation, origin: names.has(nameOf(item)) ? item.identity.origin : entry.origin })) : []),
-        (item) => liveByName(item).filter(({ generation }) => generation === item.identity.generation),
-        (item, assignedNames) =>
-            liveByName(item).some(({ row }) => !HashSet.has(assignedNames, row.name))
-                ? []
-                : [item.identity.origin, nameOf(item)]
-                      .flatMap((origin) => origins.get(origin) ?? [])
-                      .filter(({ generation }) => generation === item.identity.generation)
-                      .toSorted((left, right) => left.position - right.position),
-        liveByName,
-    ];
-    const [claimed, resolved] = candidatePasses.reduce(
-        ([claimedNames, items], candidates) =>
-            Array.mapAccum(items, claimedNames, (assignedNames, { item, choice }) => {
-                const candidate = Option.orElse(choice, () => Array.findFirst(candidates(item, assignedNames), ({ row }) => !HashSet.has(assignedNames, row.name)));
-                return [Option.match(candidate, { onNone: () => assignedNames, onSome: ({ row }) => HashSet.add(assignedNames, row.name) }), { item, choice: candidate }];
-            }),
-        [HashSet.empty<string>(), declared.map((item) => ({ item, choice: Option.none<(typeof rows)[number]>() }))],
-    );
-    const matches = resolved.map(({ item, choice }) => ({
-        item,
-        liveRow: Option.map(choice, Struct.get('row')),
-        owned: Option.exists(choice, ({ generation }) => generation === item.identity.generation),
-        identity: Option.match(choice, { onNone: () => item.identity, onSome: ({ origin, generation }): ObjectIdentity => ({ origin, generation }) }),
-        recorded: Option.flatMap(choice, ({ row }) => row.identity),
-    }));
-    return { matches, claimed, retiring: superseded.map(Struct.get('row')).filter(({ name }) => !HashSet.has(claimed, name)) };
-};
-const orderRenames = (renames: readonly { readonly from: string; readonly to: string }[], identifier: (parts: readonly string[]) => string): readonly { readonly from: string; readonly to: string }[] => {
-    const currentNames = new Set(renames.map(Struct.get('from')));
-    const [blocked, ready] = Array.partition(
-        renames,
-        Filter.fromPredicate(({ to }) => currentNames.has(to)),
-    );
-    return ready.length > 0
-        ? [...ready, ...orderRenames(blocked, identifier)]
-        : Array.match(blocked, {
-              onEmpty: Array.empty,
-              onNonEmpty: ([{ from, to }, ...rest]) => {
-                  const interim = identifier(['', to, '_renamed']);
-                  return [{ from, to: interim }, ...orderRenames([...rest, { from: interim, to }], identifier)];
-              },
-          });
-};
 const diffTable = <L extends ObservedTable>({ table, live, owned, identity, recorded }: { readonly table: CompiledTable; readonly live: L; readonly owned: boolean; readonly identity: ObjectIdentity; readonly recorded: Option.Option<ObjectIdentity> }, identifier: (parts: readonly string[]) => string) => {
     const columns: readonly L['columns'][number][] = live.columns;
     const { matches, claimed, retiring } = matchLive(columns, { retired: owned ? table.declared.retired.columns : [], declared: table.definitions, nameOf: ({ column }) => column.name });
@@ -363,6 +306,68 @@ const diffTable = <L extends ObservedTable>({ table, live, owned, identity, reco
         },
     };
 };
+
+const matchLive = <R extends ObservedTable['columns'][number], D extends { readonly identity: ObjectIdentity }>(live: readonly R[], { retired, declared, nameOf }: { readonly retired: readonly string[]; readonly declared: readonly D[]; readonly nameOf: (item: D) => string }) => {
+    const generations = Map.groupBy(retired, Function.identity);
+    const rows = live.map((row, position) => ({ row, position, ...Option.getOrElse(row.identity, () => ({ origin: row.name, generation: 0 })) }));
+    const [superseded, standing] = Array.partition(
+        rows,
+        Filter.fromPredicate(({ row, generation }) => generation < (generations.get(row.name)?.length ?? 0)),
+    );
+    const names = new Map(standing.map((entry) => [entry.row.name, entry]));
+    const origins = Map.groupBy(standing, Struct.get('origin'));
+    const sources = new Map(rows.map((entry) => [entry.row.name, entry]));
+    const renameTargets = new Map(declared.filter((item) => item.identity.origin !== nameOf(item) && sources.has(item.identity.origin)).map((item) => [item.identity.origin, item]));
+    const canRename = (item: D, path: readonly D[] = []): boolean =>
+        path.includes(item) ? path.some((step) => names.get(nameOf(step))?.origin !== step.identity.origin) : !names.has(nameOf(item)) || UndefinedOr.match(renameTargets.get(nameOf(item)), { onUndefined: Function.constFalse, onDefined: (target) => canRename(target, [...path, item]) });
+    const liveByName = (item: D) => Array.fromNullishOr(names.get(nameOf(item)));
+    const candidatePasses: readonly ((item: D, assignedNames: HashSet.HashSet<string>) => readonly (typeof rows)[number][])[] = [
+        (item) => (renameTargets.get(item.identity.origin) === item && canRename(item) ? Array.fromNullishOr(sources.get(item.identity.origin)).map((entry) => ({ ...entry, generation: item.identity.generation, origin: names.has(nameOf(item)) ? item.identity.origin : entry.origin })) : []),
+        (item) => liveByName(item).filter(({ generation }) => generation === item.identity.generation),
+        (item, assignedNames) =>
+            liveByName(item).some(({ row }) => !HashSet.has(assignedNames, row.name))
+                ? []
+                : [item.identity.origin, nameOf(item)]
+                      .flatMap((origin) => origins.get(origin) ?? [])
+                      .filter(({ generation }) => generation === item.identity.generation)
+                      .toSorted((left, right) => left.position - right.position),
+        liveByName,
+    ];
+    const [claimed, resolved] = candidatePasses.reduce(
+        ([claimedNames, items], candidates) =>
+            Array.mapAccum(items, claimedNames, (assignedNames, { item, choice }) => {
+                const candidate = Option.orElse(choice, () => Array.findFirst(candidates(item, assignedNames), ({ row }) => !HashSet.has(assignedNames, row.name)));
+                return [Option.match(candidate, { onNone: () => assignedNames, onSome: ({ row }) => HashSet.add(assignedNames, row.name) }), { item, choice: candidate }];
+            }),
+        [HashSet.empty<string>(), declared.map((item) => ({ item, choice: Option.none<(typeof rows)[number]>() }))],
+    );
+    const matches = resolved.map(({ item, choice }) => ({
+        item,
+        liveRow: Option.map(choice, Struct.get('row')),
+        owned: Option.exists(choice, ({ generation }) => generation === item.identity.generation),
+        identity: Option.match(choice, { onNone: () => item.identity, onSome: ({ origin, generation }): ObjectIdentity => ({ origin, generation }) }),
+        recorded: Option.flatMap(choice, ({ row }) => row.identity),
+    }));
+    return { matches, claimed, retiring: superseded.map(Struct.get('row')).filter(({ name }) => !HashSet.has(claimed, name)) };
+};
+
+const orderRenames = (renames: readonly { readonly from: string; readonly to: string }[], identifier: (parts: readonly string[]) => string): readonly { readonly from: string; readonly to: string }[] => {
+    const currentNames = new Set(renames.map(Struct.get('from')));
+    const [blocked, ready] = Array.partition(
+        renames,
+        Filter.fromPredicate(({ to }) => currentNames.has(to)),
+    );
+    return ready.length > 0
+        ? [...ready, ...orderRenames(blocked, identifier)]
+        : Array.match(blocked, {
+              onEmpty: Array.empty,
+              onNonEmpty: ([{ from, to }, ...rest]) => {
+                  const interim = identifier(['', to, '_renamed']);
+                  return [{ from, to: interim }, ...orderRenames([...rest, { from: interim, to }], identifier)];
+              },
+          });
+};
+
 const orderCreated = (unordered: readonly CompiledTable[]) => {
     const graph = dependencies(unordered);
     const componentOf = new Map(Graph.stronglyConnectedComponents(Graph.fromSnapshot(graph)).flatMap((component, group) => component.map((node) => [node, group] as const)));
@@ -375,6 +380,8 @@ const orderCreated = (unordered: readonly CompiledTable[]) => {
         .map(([index, entry]) => ({ ...entry, deferred: (deferredByChild.get(index) ?? []).map(Struct.get('data')) }))
         .toArray();
 };
+
+const isPopulated = SqlSchema.findOne({ Request: Schema.String, Result: Schema.Struct({ populated: Schema.BooleanFromBit }), execute: (name) => SqlClient.SqlClient.use((sql) => sql`SELECT EXISTS (SELECT 1 FROM ${sql(name)}) AS populated`) });
 
 const Reconciliation = {
     dependencies,

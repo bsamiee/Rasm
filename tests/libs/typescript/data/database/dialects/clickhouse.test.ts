@@ -12,9 +12,10 @@ import { reconciliationCases } from '#/reconciliation-cases';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const person = { id: Schema.String, label: Schema.String, rank: Schema.Int };
-const people = Table.make('people', person);
-const peopleLabelRetyped = Table.make('people', { ...person, label: Schema.Int }, { retype: ['label'] });
+class Server extends Context.Service<Server, { readonly container: StartedClickHouseContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/clickhouse.test/Server') {}
+
+const amounts = Table.make('amounts', { id: Schema.String, amount: Schema.BigDecimalFromString });
+
 const measures = Table.make('measures', {
     id: Table.Uuid,
     label: Schema.String,
@@ -37,29 +38,7 @@ const measures = Table.make('measures', {
     extra: Schema.StructWithRest(Schema.Struct({ name: Schema.String }), [Schema.Record(Schema.String, Schema.String)]).pipe(Schema.Array, Schema.fromJsonString),
     required: Schema.NonEmptyArray(Schema.String).pipe(Schema.fromJsonString),
 });
-const reading = { id: Schema.String, at: Schema.DateTimeUtcFromString, version: Schema.Int, value: Schema.Finite };
-const readings = Table.make('readings', reading, { mergeTree: { ttl: { column: 'at', after: '30 days' }, version: 'version', codecs: { value: ['Gorilla', 'ZSTD(3)'] } } });
-const readingsShortTtl = Table.make('readings', reading, { mergeTree: { ttl: { column: 'at', after: '7 days' }, version: 'version' } });
-const visit = { id: Schema.String, tenant: Schema.Int, at: Schema.DateTimeUtcFromString, email: Schema.String, version: Schema.Int };
-const versioned = { version: 'version' } as const;
-const visits = Table.make('visits', visit, { mergeTree: versioned });
-const indexedVisits = Table.make('visits', visit, {
-    mergeTree: versioned,
-    indexes: [
-        { columns: ['tenant', 'at'], include: ['email'] },
-        { columns: ['at'], method: 'brin' },
-        { columns: ['email'], method: 'gin' },
-    ],
-});
-const released = Table.make('visits', { id: Schema.String, at: Schema.DateTimeUtcFromString, revision: Schema.Int, ratio: Schema.Finite }, { mergeTree: { ttl: { column: 'at', after: '30 days' }, version: 'revision', codecs: { ratio: ['Gorilla', 'ZSTD(3)'] } }, indexes: [{ columns: ['at'], method: 'brin' }] });
-const visitsWithoutIndexes = Table.make('visits', visit, {
-    mergeTree: versioned,
-    indexes: [{ columns: ['tenant', 'at'], include: ['email'] }],
-    retiredIndexes: [
-        ['at', 'brin'],
-        ['email', 'gin'],
-    ],
-});
+
 const metrics = Table.make('metricEvents', {
     id: Table.Uuid,
     groupName: Schema.String,
@@ -76,21 +55,40 @@ const metrics = Table.make('metricEvents', {
     points: Schema.Struct({ name: Schema.String, score: Schema.Finite }).pipe(Schema.Array, Schema.fromJsonString),
     note: Schema.NullOr(Schema.String),
 });
-const amounts = Table.make('amounts', { id: Schema.String, amount: Schema.BigDecimalFromString });
+
+const person = { id: Schema.String, label: Schema.String, rank: Schema.Int };
+const people = Table.make('people', person);
+const peopleLabelRetyped = Table.make('people', { ...person, label: Schema.Int }, { retype: ['label'] });
+
 const plans = Table.make('plans', { id: Table.Uuid, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String })), plan: Schema.String }, { generated: { plan: { from: 'body', path: ['plan'] } } });
-class Server extends Context.Service<Server, { readonly container: StartedClickHouseContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/clickhouse.test/Server') {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const reading = { id: Schema.String, at: Schema.DateTimeUtcFromString, version: Schema.Int, value: Schema.Finite };
+const readings = Table.make('readings', reading, { mergeTree: { ttl: { column: 'at', after: '30 days' }, version: 'version', codecs: { value: ['Gorilla', 'ZSTD(3)'] } } });
+const readingsShortTtl = Table.make('readings', reading, { mergeTree: { ttl: { column: 'at', after: '7 days' }, version: 'version' } });
 
-const describeTable = (table: string) =>
-    SqlClient.SqlClient.use((sql) =>
-        Effect.all({
-            table: sql`SELECT engine, partition_key AS partition, primary_key AS key, sorting_key AS sorting FROM system.tables WHERE database = currentDatabase() AND name = ${table}`,
-            codecs: sql`SELECT name, compression_codec AS codec FROM system.columns WHERE database = currentDatabase() AND table = ${table} AND compression_codec != '' ORDER BY position`,
-            skipping: sql`SELECT type_full AS type, expr AS expression FROM system.data_skipping_indices WHERE database = currentDatabase() AND table = ${table} ORDER BY expr`,
-            projections: sql`SELECT query FROM system.projections WHERE database = currentDatabase() AND table = ${table} ORDER BY name`,
-        }),
-    );
+const released = Table.make('visits', { id: Schema.String, at: Schema.DateTimeUtcFromString, revision: Schema.Int, ratio: Schema.Finite }, { mergeTree: { ttl: { column: 'at', after: '30 days' }, version: 'revision', codecs: { ratio: ['Gorilla', 'ZSTD(3)'] } }, indexes: [{ columns: ['at'], method: 'brin' }] });
+
+const versioned = { version: 'version' } as const;
+const visit = { id: Schema.String, tenant: Schema.Int, at: Schema.DateTimeUtcFromString, email: Schema.String, version: Schema.Int };
+const visits = Table.make('visits', visit, { mergeTree: versioned });
+
+const indexedVisits = Table.make('visits', visit, {
+    mergeTree: versioned,
+    indexes: [
+        { columns: ['tenant', 'at'], include: ['email'] },
+        { columns: ['at'], method: 'brin' },
+        { columns: ['email'], method: 'gin' },
+    ],
+});
+
+const visitsWithoutIndexes = Table.make('visits', visit, {
+    mergeTree: versioned,
+    indexes: [{ columns: ['tenant', 'at'], include: ['email'] }],
+    retiredIndexes: [
+        ['at', 'brin'],
+        ['email', 'gin'],
+    ],
+});
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -102,11 +100,37 @@ const clickhouse = {
     isolated: 4,
     runs: 4,
 };
+
+// --- [QUERIES]
+
+const describeTable = (table: string) =>
+    SqlClient.SqlClient.use((sql) =>
+        Effect.all({
+            table: sql`SELECT engine, partition_key AS partition, primary_key AS key, sorting_key AS sorting FROM system.tables WHERE database = currentDatabase() AND name = ${table}`,
+            codecs: sql`SELECT name, compression_codec AS codec FROM system.columns WHERE database = currentDatabase() AND table = ${table} AND compression_codec != '' ORDER BY position`,
+            skipping: sql`SELECT type_full AS type, expr AS expression FROM system.data_skipping_indices WHERE database = currentDatabase() AND table = ${table} ORDER BY expr`,
+            projections: sql`SELECT query FROM system.projections WHERE database = currentDatabase() AND table = ${table} ORDER BY name`,
+        }),
+    );
+
+const survivingIds = Effect.fnUntraced(function* (ages: readonly number[]) {
+    const sql = yield* SqlClient.SqlClient;
+    yield* Effect.forEach(ages, (age) => clickhouse.command(sql`INSERT INTO readings SELECT ${`${age} days`} AS id, now64(3) - toIntervalDay(${sql.literal(`${age}`)}) AS at, 1 AS version, 1.5 AS value`), { discard: true });
+    yield* clickhouse.command(sql`OPTIMIZE TABLE readings FINAL`);
+    return Array.map(yield* sql`SELECT DISTINCT id FROM readings ORDER BY id`, Struct.get('id'));
+});
+
+// --- [INPUTS]
+
+const binary = Uint8Array.of(0, 0xff, 0);
+const start = DateTime.makeUnsafe('2026-01-01T00:00:00.123Z');
+
 const integers = Array.cartesianWith([8n, 16n, 32n, 64n, 128n, 256n], [false, true], (width, signed) => {
     const limit = 1n << (signed ? width - 1n : width);
     const type = `${signed ? 'Int' : 'UInt'}${width}`;
     return { name: type.toLowerCase(), type, minimum: signed ? -limit : 0n, maximum: limit - 1n };
 });
+
 const measured = {
     id: '01900000-0000-7000-8000-000000000000',
     label: 'a',
@@ -129,8 +153,12 @@ const measured = {
     extra: '[{"name":"a","k":"v"}]',
     required: '["a"]',
 };
-const start = DateTime.makeUnsafe('2026-01-01T00:00:00.123Z');
-const binary = Uint8Array.of(0, 0xff, 0);
+
+const releasedStatements = [
+    `CREATE TABLE "visits" ("id" String NOT NULL COMMENT '{"origin":"id","generation":0,"digest":"38015a354e8020ec405d43ba88a6b94ca6bc6b2d4368bab6077510d249becfbb"}',"at" DateTime64(3) NOT NULL COMMENT '{"origin":"at","generation":0,"digest":"4011be4376147f85665bf1f83e95c3389702ac60e8bb0ff7b068d81e21ebe32e"}',"revision" Int64 NOT NULL COMMENT '{"origin":"revision","generation":0,"digest":"9369e03ad52ac6fc2e3070135e5d1221b76c69dd97a2478db033d3157d810a45"}',"ratio" Float64 NOT NULL COMMENT '{"origin":"ratio","generation":0,"digest":"8ce0038d7d503ee95a6ad71c817676b300a8a761173a2e32452f5aabbdcc4de7"}',CONSTRAINT "revision_check" CHECK ifNull("revision" BETWEEN -9007199254740991 AND 9007199254740991, 1),CONSTRAINT "ratio_check" CHECK ifNull(isFinite("ratio"), 1),INDEX "at_brin" ("at") TYPE minmax,PRIMARY KEY ("id")) ENGINE = ReplacingMergeTree("revision") PARTITION BY toDate("at") TTL toDateTime("at") + INTERVAL 2592000 SECOND SETTINGS deduplicate_merge_projection_mode = 'rebuild',ttl_only_drop_parts = 1 COMMENT '{"origin":"visits","generation":0,"mergeTree":{"key":["id"],"version":"revision","partition":"at"},"expires":2592000,"codecs":{"ratio":["Gorilla","ZSTD(3)"]},"parts":[{"kind":"CONSTRAINT","name":"revision_check","columns":["revision"],"digest":"63af58f99f893489d0b7c6ccfdae9cd4ab05014aec364301165c8fc4feb15b15"},{"kind":"CONSTRAINT","name":"ratio_check","columns":["ratio"],"digest":"74e4df0fc8a7c7e39e7d18f1e841a91c272e8a29f9598dc903a21c85d18c36fe"},{"name":"at_brin","columns":["at"],"kind":"INDEX","digest":"41295c0e07591f6e70ee79ecae8f1288bd3231d85214edf5301efa8144234eb2"}]}'`,
+    'ALTER TABLE "visits" MODIFY COLUMN "ratio" CODEC(Gorilla, ZSTD(3))',
+];
+
 const second = {
     id: '01900000-0000-7000-8000-000000000002',
     groupName: 'a',
@@ -147,6 +175,7 @@ const second = {
     points: [],
     note: 'keep',
 };
+
 const metricBatch = Array.make({ id: '01900000-0000-7000-8000-000000000001', groupName: 'a', count: 1, bigCount: null, ratio: 0.5, active: true, createdAt: start, updatedAt: null, rawBytes: binary, maybeBytes: null, tags: ['x', 'y'], weights: { k: 1.5 }, points: [{ name: 'p', score: 2 }], note: null }, second, {
     id: '01900000-0000-7000-8000-000000000003',
     groupName: 'b',
@@ -163,15 +192,15 @@ const metricBatch = Array.make({ id: '01900000-0000-7000-8000-000000000001', gro
     points: [{ name: 'q', score: 3 }],
     note: 'other',
 });
-const releasedStatements = [
-    `CREATE TABLE "visits" ("id" String NOT NULL COMMENT '{"origin":"id","generation":0,"digest":"38015a354e8020ec405d43ba88a6b94ca6bc6b2d4368bab6077510d249becfbb"}',"at" DateTime64(3) NOT NULL COMMENT '{"origin":"at","generation":0,"digest":"4011be4376147f85665bf1f83e95c3389702ac60e8bb0ff7b068d81e21ebe32e"}',"revision" Int64 NOT NULL COMMENT '{"origin":"revision","generation":0,"digest":"9369e03ad52ac6fc2e3070135e5d1221b76c69dd97a2478db033d3157d810a45"}',"ratio" Float64 NOT NULL COMMENT '{"origin":"ratio","generation":0,"digest":"8ce0038d7d503ee95a6ad71c817676b300a8a761173a2e32452f5aabbdcc4de7"}',CONSTRAINT "revision_check" CHECK ifNull("revision" BETWEEN -9007199254740991 AND 9007199254740991, 1),CONSTRAINT "ratio_check" CHECK ifNull(isFinite("ratio"), 1),INDEX "at_brin" ("at") TYPE minmax,PRIMARY KEY ("id")) ENGINE = ReplacingMergeTree("revision") PARTITION BY toDate("at") TTL toDateTime("at") + INTERVAL 2592000 SECOND SETTINGS deduplicate_merge_projection_mode = 'rebuild',ttl_only_drop_parts = 1 COMMENT '{"origin":"visits","generation":0,"mergeTree":{"key":["id"],"version":"revision","partition":"at"},"expires":2592000,"codecs":{"ratio":["Gorilla","ZSTD(3)"]},"parts":[{"kind":"CONSTRAINT","name":"revision_check","columns":["revision"],"digest":"63af58f99f893489d0b7c6ccfdae9cd4ab05014aec364301165c8fc4feb15b15"},{"kind":"CONSTRAINT","name":"ratio_check","columns":["ratio"],"digest":"74e4df0fc8a7c7e39e7d18f1e841a91c272e8a29f9598dc903a21c85d18c36fe"},{"name":"at_brin","columns":["at"],"kind":"INDEX","digest":"41295c0e07591f6e70ee79ecae8f1288bd3231d85214edf5301efa8144234eb2"}]}'`,
-    'ALTER TABLE "visits" MODIFY COLUMN "ratio" CODEC(Gorilla, ZSTD(3))',
-];
+
+// --- [LAYERS]
+
 const server = Effect.gen(function* () {
     const container = yield* Container.start(() => new ClickHouseContainer(manifest.nx.metadata.docker.images.clickhouse).withTmpFs({ '/var/lib/clickhouse': 'rw' }));
     const admin = Context.get(yield* Layer.build(ClickhouseClient.layer(container.getClientOptions())), SqlClient.SqlClient);
     return { container, admin, created: yield* Ref.make(0) };
 }).pipe(Layer.effect(Server));
+
 const database = Layer.unwrap(
     Effect.gen(function* () {
         const { container, admin, created } = yield* Server;
@@ -180,12 +209,6 @@ const database = Layer.unwrap(
         return Clickhouse.layer({ ...container.getClientOptions(), database: name });
     }),
 );
-const survivingIds = Effect.fnUntraced(function* (ages: readonly number[]) {
-    const sql = yield* SqlClient.SqlClient;
-    yield* Effect.forEach(ages, (age) => clickhouse.command(sql`INSERT INTO readings SELECT ${`${age} days`} AS id, now64(3) - toIntervalDay(${sql.literal(`${age}`)}) AS at, 1 AS version, 1.5 AS value`), { discard: true });
-    yield* clickhouse.command(sql`OPTIMIZE TABLE readings FINAL`);
-    return Array.map(yield* sql`SELECT DISTINCT id FROM readings ORDER BY id`, Struct.get('id'));
-});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

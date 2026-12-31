@@ -5,10 +5,11 @@ import { Array, Context, Effect, Layer, Option } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const stream = (fields: string, content: string) => `<<${fields}/Length ${content.length}>>stream\n${content}\nendstream`;
 const file = (...objects: readonly string[]) => new Blob(['%PDF-1.7\n', ...objects.map((object, index) => `${index + 1} 0 obj\n${object}\nendobj\n`), 'trailer<</Root 1 0 R>>\n%%EOF']);
+const stream = (fields: string, content: string) => `<<${fields}/Length ${content.length}>>stream\n${content}\nendstream`;
 
 const FORMS = Array.makeBy(12, (level) => stream(`/Type/XObject/Subtype/Form/BBox[0 0 9 9]/Resources<</XObject<</X ${level + 8} 0 R>>>>`, '/X Do '.repeat(10)));
+
 const DOCUMENT = file(
     '<</Type/Catalog/Pages 2 0 R>>',
     '<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 200 100]>>',

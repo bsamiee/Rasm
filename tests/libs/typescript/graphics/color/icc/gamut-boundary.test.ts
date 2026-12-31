@@ -17,11 +17,13 @@ const leaf = (hue: number, chroma: number) => ({
         [0.9, 0],
     ] as const,
 });
+
+const DOUBLE_CONE = GamutBoundary.make({ hues: [leaf(0, 0.2), leaf(180, 0.4)] });
+
 const SRGB = IccProfile.builtin('*sRGB').pipe(
     Result.flatMap((profile) => profile.gamut()),
     Result.getOrThrow,
 );
-const DOUBLE_CONE = GamutBoundary.make({ hues: [leaf(0, 0.2), leaf(180, 0.4)] });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

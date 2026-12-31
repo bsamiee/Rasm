@@ -11,6 +11,14 @@ const REST = { '--press-progress': '1', '--press-x': '0', '--press-y': '0', '--p
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+interface Press {
+    readonly position: readonly [x: number, y: number];
+    readonly startTime: number;
+    readonly endTime: number;
+    readonly strength: number;
+    readonly pointerId: number;
+}
+
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
 const Args = Schema.Struct({
@@ -22,14 +30,6 @@ const Args = Schema.Struct({
     trail: Schema.optionalKey(Schema.Struct({ spacing: Positive, strength: Schema.optionalKey(Positive) })),
     repeat: Schema.optionalKey(Schema.Struct({ interval: Schema.Duration, position: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])), strength: Schema.optionalKey(Positive) })),
 });
-
-interface Press {
-    readonly position: readonly [x: number, y: number];
-    readonly startTime: number;
-    readonly endTime: number;
-    readonly strength: number;
-    readonly pointerId: number;
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

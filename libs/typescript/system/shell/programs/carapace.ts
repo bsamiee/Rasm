@@ -8,6 +8,7 @@ import { Usage } from '#/programs/usage';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Names = Schema.Struct(Struct.Record(['Longhand', 'Shorthand'], Schema.optionalKey(Schema.String)));
+
 class Command extends Schema.Class<Command, { readonly brand: unique symbol }>('Command')({ Name: Schema.String, LocalFlags: Schema.optionalKey(Schema.Array(Names)), Commands: Schema.optionalKey(Schema.Array(Schema.suspend((): Schema.Codec<Command, unknown> => Command))) }) {
     spellings(names: Array.NonEmptyArray<string>) {
         const [short, alias] = names;
@@ -19,6 +20,7 @@ class Command extends Schema.Class<Command, { readonly brand: unique symbol }>('
 const SpecFlags = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Null, Schema.Struct({ nargs: Schema.optionalKey(Schema.Int) })]))
     .check(Schema.makeFilter((flags) => Record.keys(flags).every((key) => /^-\S+(?:, -\S+)?$/v.test(key)) || 'a flag spelling'))
     .pipe(Schema.NullOr, Schema.optionalKey);
+
 class Spec extends Schema.Class<Spec, { readonly brand: unique symbol }>('Spec')({
     name: Schema.String,
     aliases: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
@@ -54,22 +56,7 @@ class Spec extends Schema.Class<Spec, { readonly brand: unique symbol }>('Spec')
 const Completer = Schema.Struct({ group: Schema.String, ...Struct.Record(['overlay', 'spec'], Schema.optionalKey(Schema.String)) });
 
 class Carapace extends Schema.Class<Carapace, { readonly brand: unique symbol }>('Carapace')({ version: Schema.String, completers: Schema.Record(Schema.String, Schema.Array(Completer)) }) {
-    readonly groups: readonly string[] = Array.sort(new Set(Record.values(this.completers).flatMap((variants) => variants.filter(({ spec }) => spec === undefined).map(Struct.get('group')))), Order.String);
-
-    // --- [DISCOVERY]
-
     static readonly #run = (args: readonly string[], env: Record.ReadonlyRecord<string, string> = {}) => Effect.map(runProcess(['carapace', ...args], { env: { CARAPACE_BRIDGES: '', ...env } }), Struct.get('stdout'));
-
-    static readonly installed = Effect.all({ version: Effect.map(Carapace.#run(['--version']), (version) => version.trim()), completers: Effect.flatMap(Carapace.#run(['--list']), Schema.decodeEffect(Schema.fromJsonString(Carapace.fields.completers))) }, { concurrency: 'unbounded' }).pipe(
-        Effect.map((release) => new Carapace(release)),
-        Effect.asSome,
-        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-        Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, CommandLine.display(['carapace', '--version', '--list']))),
-    );
-
-    // --- [DESCRIPTIONS]
-
-    static readonly read = (path: string) => FileSystem.FileSystem.use((fs) => Effect.flatMap(fs.readFileString(path), (text) => decodeSpec(text, fs.readFileString(`${path}.json`)))).pipe(Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, path)));
 
     static readonly #spec = (program: string) => {
         const read = (format: string) => Carapace.#run([program, format], { XDG_CONFIG_HOME: '/' });
@@ -79,16 +66,14 @@ class Carapace extends Schema.Class<Carapace, { readonly brand: unique symbol }>
         );
     };
 
-    describe(program: string, catalog: Pick<Carapace, 'version' | 'groups'>) {
-        const variants = Option.getOrElse(Record.get(this.completers, program), () => []);
-        const groups = variants.filter(({ group, spec }) => group !== 'bridge' && spec === undefined);
-        const bundled = this.version === catalog.version && Equal.equals(this.groups, catalog.groups);
-        const paths = new Set(variants.flatMap(({ overlay, spec }) => [...Array.fromNullishOr(spec), ...Array.fromNullishOr(overlay)]));
-        const specs = Effect.forEach(paths, Carapace.read);
-        const unix = groups.slice(1).some(({ group }) => group === 'unix') ? Carapace.#spec(`${program}@unix`) : Effect.succeedNone;
-        const host = bundled || groups.length === 0 ? Effect.succeedNone : Effect.all([Carapace.#spec(program), unix], { concurrency: 'unbounded' }).pipe(Effect.map(([primary, shared]) => Option.map(primary, (usage) => Carapace.supplement(usage, shared))));
-        return Effect.all({ host, specs });
-    }
+    static readonly installed = Effect.all({ version: Effect.map(Carapace.#run(['--version']), (version) => version.trim()), completers: Effect.flatMap(Carapace.#run(['--list']), Schema.decodeEffect(Schema.fromJsonString(Carapace.fields.completers))) }, { concurrency: 'unbounded' }).pipe(
+        Effect.map((release) => new Carapace(release)),
+        Effect.asSome,
+        Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
+        Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, CommandLine.display(['carapace', '--version', '--list']))),
+    );
+
+    static readonly read = (path: string) => FileSystem.FileSystem.use((fs) => Effect.flatMap(fs.readFileString(path), (text) => decodeSpec(text, fs.readFileString(`${path}.json`)))).pipe(Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, path)));
 
     static readonly supplement = (usage: Usage, unix: Option.Option<Usage>) =>
         Option.match(unix, {
@@ -101,12 +86,26 @@ class Carapace extends Schema.Class<Carapace, { readonly brand: unique symbol }>
                 return additions.length === 0 ? usage : Usage.from({ ...usage, flags: [...additions, ...usage.flags] });
             },
         });
+
+    readonly groups: readonly string[] = Array.sort(new Set(Record.values(this.completers).flatMap((variants) => variants.filter(({ spec }) => spec === undefined).map(Struct.get('group')))), Order.String);
+
+    describe(program: string, catalog: Pick<Carapace, 'version' | 'groups'>) {
+        const variants = Option.getOrElse(Record.get(this.completers, program), () => []);
+        const groups = variants.filter(({ group, spec }) => group !== 'bridge' && spec === undefined);
+        const bundled = this.version === catalog.version && Equal.equals(this.groups, catalog.groups);
+        const paths = new Set(variants.flatMap(({ overlay, spec }) => [...Array.fromNullishOr(spec), ...Array.fromNullishOr(overlay)]));
+        const specs = Effect.forEach(paths, Carapace.read);
+        const unix = groups.slice(1).some(({ group }) => group === 'unix') ? Carapace.#spec(`${program}@unix`) : Effect.succeedNone;
+        const host = bundled || groups.length === 0 ? Effect.succeedNone : Effect.all([Carapace.#spec(program), unix], { concurrency: 'unbounded' }).pipe(Effect.map(([primary, shared]) => Option.map(primary, (usage) => Carapace.supplement(usage, shared))));
+        return Effect.all({ host, specs });
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const parse = flow(Yaml.parse, Effect.fromResult, Effect.flatMap(Schema.decodeUnknownEffect(Spec)));
 const decodeCommand = Schema.decodeEffect(Schema.fromJsonString(Command));
+
 const decodeSpec = Effect.fnUntraced(function* <E, R>(text: string, names: Effect.Effect<string, E, R>) {
     const spec = yield* parse(text);
     return spec.usage(/^ +(?<short>-[^\n ,]+), \k<short>[!&*=?]*:/mv.test(text) ? yield* Effect.flatMap(names, decodeCommand) : undefined);

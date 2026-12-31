@@ -18,6 +18,8 @@ const keys: Record.ReadonlyRecord<string, { readonly axis: typeof Wheel.Axis.Typ
     Home: { axis: 'inline', sign: -1, to: 'end' },
 };
 
+const isSame = Record.makeEquivalence<string, number>(Object.is);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Channel = { value: Schema.Finite, scale: NumericScale };
@@ -34,13 +36,9 @@ const Feel = Schema.Struct({
 });
 
 const Args = Schema.Struct({ ...Channel, axis: Schema.optional(Wheel.Axis), ...Feel.fields });
-
 const PlaneArgs = Schema.Struct({ ...Struct.Record(Wheel.Axis.literals, Schema.Struct(Channel)), ...Feel.fields });
-
 const Values = Schema.Struct(Struct.Record(Wheel.Axis.literals, Schema.Finite));
-
 const Event = UiSchema.TaggedEnum({ Updated: { value: Schema.Finite }, Committed: { value: Schema.Finite, from: Schema.Finite }, Reverted: { value: Schema.Finite } });
-
 const PlaneEvent = UiSchema.TaggedEnum({ Updated: Values.fields, Committed: { ...Values.fields, from: Values }, Reverted: Values.fields });
 
 type Channels<Key extends string> = Record.ReadonlyRecord<Key, { readonly value: number; readonly scale: NumericScale; readonly axis: typeof Wheel.Axis.Type }>;
@@ -77,12 +75,8 @@ class Edit extends Data.Class<{ readonly origin: number; readonly sentValues: re
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const rateOf = ({ fine = 0.1, coarse = 10 }: typeof Feel.Type, { shift, alt }: { readonly shift: boolean; readonly alt: boolean }) => (shift === alt ? 1 : Number(shift) * coarse + Number(alt) * fine);
-
 const settleOf = ({ settle = Duration.millis(100) }: typeof Feel.Type) => settle;
-
 const limitOf = ({ highest, lowest }: NumericScale, sign: number) => (sign > 0 ? highest : lowest);
-
-const isSame = Record.makeEquivalence<string, number>(Object.is);
 
 const scrub = <Now extends typeof Feel.Type, Key extends string, Out>(node: HTMLElement, args: Now, changes: Stream.Stream<Now>, channelsOf: (now: Now) => Channels<Key>, report: Report<Key, Out>): Stream.Stream<Out> => {
     interface Session {
@@ -112,7 +106,6 @@ const scrub = <Now extends typeof Feel.Type, Key extends string, Out>(node: HTML
         const aim = findChannel(now, axis);
         return updateEdits(session, now, (edit, channel) => (Option.exists(aim, (other) => other.axis === channel.axis) ? edit.write(channel.value, next(edit.currentValue(channel.value), channel.scale)) : edit));
     };
-
     const handleKey = (event: KeyboardEvent, latest: Now) => {
         const { key, shiftKey, altKey, timeStamp } = event;
         const mirrored = node.matches(':dir(rtl)') ? -1 : 1;
@@ -133,7 +126,6 @@ const scrub = <Now extends typeof Feel.Type, Key extends string, Out>(node: HTML
             Option.getOrUndefined,
         );
     };
-
     const moveOf = (now: Now): typeof Move.Args.Type => {
         const [only, ...others] = Record.values(channelsOf(now));
         return { axis: others.length === 0 ? only?.axis : undefined, threshold: now.threshold, disabled: now.disabled };
@@ -162,7 +154,6 @@ const scrub = <Now extends typeof Feel.Type, Key extends string, Out>(node: HTML
                     ),
         ),
     );
-
     const wheelOf = (now: Now): typeof Wheel.Args.Type => {
         const axes = Wheel.Axis.literals.filter((axis) => now.disabled !== true && (now.wheel === 'both' || now.wheel === axis));
         const towards = axes.flatMap((axis) =>
@@ -188,7 +179,6 @@ const scrub = <Now extends typeof Feel.Type, Key extends string, Out>(node: HTML
                     }),
         ),
     );
-
     const presses = track<Now, undefined, Step>({ initial: undefined, listeners: [[node, { keydown: (_, event, now) => handleKey(event, now) }, { capture: true }]] }, args, changes);
     return withLatest(args, changes, SynchronousStream.merge<Step>([drags, turns, presses])).pipe(
         Stream.mapAccum(

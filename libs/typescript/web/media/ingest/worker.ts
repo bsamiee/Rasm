@@ -9,8 +9,6 @@ import { workerPlatform } from '#/ingest/worker-platform';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const isModel = Schema.is(MediaAsset.cases.model.fields.mime);
-
 class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/ingest/worker/IngestWorker', {
     make: Effect.fnUntraced(function* ({
         maxWorkers = 1,
@@ -46,6 +44,10 @@ class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/inge
 }) {
     static readonly layer = (options?: Parameters<typeof IngestWorker.make>[0]) => Layer.effect(this, this.make(options));
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isModel = Schema.is(MediaAsset.cases.model.fields.mime);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

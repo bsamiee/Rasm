@@ -9,9 +9,7 @@ import { UnsavedChangesGuardCases } from '#/input/unsaved-changes-guard.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const customer = page.getByRole('textbox', { name: 'Customer' });
-
 const members = page.getByRole('heading', { name: 'Members page' });
-
 const question = page.getByRole('alertdialog', { name: 'Leave without saving?' });
 
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));

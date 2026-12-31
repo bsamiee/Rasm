@@ -4,29 +4,36 @@ import { Target } from '@rasm/automation-tools/target';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationError } from '@rasm/macos-automation/errors';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Array, Deferred, Duration, Effect, Fiber, Layer, Option, Ref, Result, Schema, Stream, Struct } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
 import { FakeApplication } from '#/fake-application';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const { LaunchEvent } = AutomationRpcs;
+const currentTarget = Target.use(Struct.get('currentOption'));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeDictionary = Schema.decodeEffect(Schema.toCodecJson(Installation.ScriptingDictionary));
-const decodeListing = Schema.decodeUnknownEffect(Schema.Struct({ installed: Schema.optionalKey(Schema.Json), applications: Schema.Array(Schema.Struct({ name: Schema.String, opens: Schema.optionalKey(Schema.Array(Schema.String)), instances: Schema.Array(Schema.Struct({ instance: Schema.String })) })) }));
 const decodeFacts = Schema.decodeUnknownEffect(Schema.Struct({ identifier: Schema.String, url: Schema.String, scriptable: Schema.optionalKey(Schema.Boolean), quarantine: Schema.optionalKey(Schema.JsonObject) }));
 const decodeFailures = (value: unknown) => Effect.map(Schema.decodeUnknownEffect(Schema.Struct({ unreadable: Schema.optionalKey(Schema.Array(Schema.Struct({ message: Schema.String }))) }))(value), Struct.get('unreadable'));
+const decodeListing = Schema.decodeUnknownEffect(Schema.Struct({ installed: Schema.optionalKey(Schema.Json), applications: Schema.Array(Schema.Struct({ name: Schema.String, opens: Schema.optionalKey(Schema.Array(Schema.String)), instances: Schema.Array(Schema.Struct({ instance: Schema.String })) })) }));
 const decodeQuit = Schema.decodeUnknownEffect(Schema.Struct({ quit: Schema.NonEmptyArray(Schema.Struct({ instance: Schema.Struct({ state: Schema.Struct({ _tag: Schema.String }) }), outcome: Schema.JsonObject })) }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { container, installation, instance, open, withSupervisor } = FakeApplication;
-const { LaunchEvent } = AutomationRpcs;
+
+const downloaded = { agentName: 'Safari', agentBundleIdentifier: 'com.apple.Safari', dataURL: new URL('https://cdn.example.com/Gallery.dmg') };
+const gallery = Installation.make({ url: new URL('file:///Applications/Gallery.app/'), identifier: 'test.gallery', name: 'Gallery', activationPolicy: 'regular' });
+const nested = Installation.make({ url: new URL('file:///Applications/Sketchbook.app/Contents/Helpers/Updater.app/'), identifier: 'test.updater', name: 'Updater', activationPolicy: 'accessory' });
+const opening = { action: 'open', application: 'Sketchbook' } as const;
+
 const launching = ({ instance: id, identifier, state }: Instance, { until = Effect.void, ...launch }: { readonly until?: Effect.Effect<unknown>; readonly created?: boolean; readonly replacedOnDisk?: boolean } = {}) =>
     Stream.make(LaunchEvent.cases.launched.make({ instance: id, identifier, created: true, replacedOnDisk: false, ...launch })).pipe(Stream.concat(Stream.fromEffectDrain(until)), Stream.concat(Stream.make(LaunchEvent.cases.state.make({ state }))));
-const nested = Installation.make({ url: new URL('file:///Applications/Sketchbook.app/Contents/Helpers/Updater.app/'), identifier: 'test.updater', name: 'Updater', activationPolicy: 'accessory' });
-const gallery = Installation.make({ url: new URL('file:///Applications/Gallery.app/'), identifier: 'test.gallery', name: 'Gallery', activationPolicy: 'regular' });
-const opening = { action: 'open', application: 'Sketchbook' } as const;
-const currentTarget = Target.use(Struct.get('currentOption'));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -336,11 +343,26 @@ it.effect('lists the applications that open a document, and refuses a document n
 
 // --- [DESCRIBING]
 
+it.effect('describes the first unversioned window and dialog from a live map and a fresh reader', () =>
+    Effect.gen(function* () {
+        const window = FakeApplication.entry('Canvas', {});
+        const dialog = FakeApplication.entry('Export', {});
+        const map = new InterfaceMap({ application: InterfaceMap.empty.application, containers: { main: window, export: { ...dialog, container: { ...dialog.container, kind: 'dialog' } } } });
+        const client = { installation: () => Effect.succeed(installation), dictionary: () => Effect.fail(AutomationError.of({ _tag: 'absent' }, 'dictionary')) };
+        const live = yield* open({ map, client });
+        const request = { application: installation.name };
+        const expected = { en: { containers: { window: 1, dialog: 1 }, earlier: 0, unopened: 0 } };
+        assert.deepStrictEqual((yield* live.call('applications', request)).value['maps'], expected);
+        const fresh = yield* open({ folder: live.folder, client });
+        assert.deepStrictEqual((yield* fresh.call('applications', request)).value['maps'], expected);
+    }),
+);
+
 it.effect('reads App Intents only for the application described and prints its open command parameters', () =>
     Effect.gen(function* () {
         const parameters = [{ name: 'direct', code: '----', types: ['file'], list: true, enumerators: [] }];
         const dictionary = yield* decodeDictionary({ suite: [{ name: 'Standard Suite', code: 'core' }], class: [], 'record-type': [], 'value-type': [], enumeration: [], scriptCandidates: [], command: [{ name: 'open', code: 'aevtodoc', parameters }], open: { name: 'open', code: 'aevtodoc', parameters } });
-        const appIntents = [{ identifier: 'draw', title: 'Draw', parameters: [{ name: 'color', isOptional: false }] }];
+        const appIntents = [{ identifier: 'draw', title: 'Draw', openAppWhenRun: false, supportedModes: ['background', 'deferred'], parameters: [{ name: 'color', isOptional: false }] }] as const;
         const drivenBy = { prefixes: [gallery.identifier], server: 'gallery-tools', scope: gallery.name };
         const requests = yield* Ref.make<readonly string[]>([]);
         const { call } = yield* open({
@@ -362,12 +384,12 @@ it.effect('reads App Intents only for the application described and prints its o
     }),
 );
 
-const downloaded = { agentName: 'Safari', agentBundleIdentifier: 'com.apple.Safari', dataURL: new URL('https://cdn.example.com/Gallery.dmg') };
-
 it.effect.each([
-    { listed: Installation.make(gallery), fresh: Installation.make({ ...gallery, scriptable: Option.some(true), quarantine: Option.some(downloaded) }), facts: { scriptable: true, quarantine: { ...downloaded, dataURL: downloaded.dataURL.href } }, unreadable: ['dictionary absent'] },
-    { listed: Installation.make({ ...gallery, scriptable: Option.some(true), quarantine: Option.some(downloaded) }), fresh: Installation.make(gallery), facts: {}, unreadable: undefined },
-])('describes an application by its bundle as it is now, reporting an unreadable dictionary only of a scriptable one ($facts.scriptable)', ({ listed, fresh, facts, unreadable }) =>
+    { detail: 'gains scripting support', listed: gallery, fresh: Installation.make({ ...gallery, scriptable: Option.some(true), quarantine: Option.some(downloaded) }), facts: { scriptable: true, quarantine: { ...downloaded, dataURL: downloaded.dataURL.href } }, unreadable: ['dictionary absent'] },
+    { detail: 'loses scripting support and quarantine', listed: Installation.make({ ...gallery, scriptable: Option.some(true), quarantine: Option.some(downloaded) }), fresh: gallery, facts: {}, unreadable: undefined },
+    { detail: 'cannot read quarantine', listed: Installation.make({ ...gallery, quarantine: Option.some(downloaded) }), fresh: Installation.make({ ...gallery, unreadable: [AutomationError.of({ _tag: 'reported', code: 'refused' }, 'quarantine')] }), facts: {}, unreadable: ['quarantine refused'] },
+    { detail: 'reports only an origin URL', listed: gallery, fresh: Installation.make({ ...gallery, quarantine: Option.some({ originURL: new URL('https://example.com/Gallery') }) }), facts: { quarantine: { originURL: 'https://example.com/Gallery' } }, unreadable: undefined },
+])('reports current metadata when the listed bundle $detail', ({ listed, fresh, facts, unreadable }) =>
     Effect.gen(function* () {
         const { call } = yield* open({ installed: [listed], client: { installation: () => Effect.succeed(fresh), dictionary: () => AutomationError.of({ _tag: 'absent' }, 'dictionary') } });
         const { value } = yield* call('applications', { application: 'Gallery' });

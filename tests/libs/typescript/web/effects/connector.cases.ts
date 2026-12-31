@@ -33,7 +33,9 @@ const beam = [
     }),
     Paint.Solid({ color: 'separator-strong' }),
 ] as const;
+
 const light = Paint.Linear({ angle: 90, stops: [{ color: 'accent-fill', alpha: 0 }, { color: 'accent-fill' }] });
+
 const ends = { from: { anchor: '--a' }, to: { anchor: '--b' } } as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

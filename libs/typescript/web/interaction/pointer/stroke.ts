@@ -12,7 +12,6 @@ const buttons = { barrel: 2, eraser: 32 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Tool = Schema.Literals(['pen', 'eraser', 'touch', 'mouse']);
-
 const Sample = Schema.Struct({ ...Point.fields, time: Schema.Finite, pressure: Schema.Finite, altitude: Schema.Finite, azimuth: Schema.Finite, twist: Schema.Finite, tangentialPressure: Schema.Finite, barrel: Schema.Boolean });
 
 const Event = UiSchema.TaggedEnum({
@@ -47,7 +46,6 @@ const sampleOf = (event: PointerEvent, map: DOMMatrixReadOnly): typeof Sample.Ty
 const samplesOf = (event: PointerEvent, map: DOMMatrixReadOnly) => Array.match(event.getCoalescedEvents(), { onEmpty: () => Array.of(sampleOf(event, map)), onNonEmpty: Array.map((each) => sampleOf(each, map)) });
 
 const stop = ({ space, pointerId }: Drawing, reason: typeof Event.cases.Cancelled.fields.reason.Type) => UndefinedOr.map(pointerId, () => ({ state: { space }, emit: [Event.Cancelled({ reason })], consume: reason === 'escape' }));
-
 const interrupt = (drawing: Drawing, { pointerId }: PointerEvent) => (drawing.pointerId === pointerId ? stop(drawing, 'interrupted') : undefined);
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> => {

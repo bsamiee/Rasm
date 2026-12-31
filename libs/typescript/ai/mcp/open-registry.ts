@@ -22,13 +22,14 @@ const ServerFields = Schema.Struct({
     early: Schema.optionalKey(Schema.Struct({ ...HandleState.Running.fields, reason: Schema.optionalKey(Schema.Json) })),
     running: Schema.optionalKey(Schema.Array(HandleState.Running)),
 });
+
 const serverProperties = Record.map(ServerFields.fields, (field) => Schema.toJsonSchemaDocument(field, { onExcessProperty: 'error' }).schema);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const answerError = ({ message }: { readonly message: string }) => Effect.succeed(McpSchema.CallToolResult.make({ isError: true, content: [McpSchema.TextContent.make({ text: message })] }));
 const isToolJson = Schema.is(McpSchema.ToolJson);
 const rankValues = SearchMatcher.default.rank({ fields: { value: { value: Function.identity<string> } } });
-const answerError = ({ message }: { readonly message: string }) => Effect.succeed(McpSchema.CallToolResult.make({ isError: true, content: [McpSchema.TextContent.make({ text: message })] }));
 
 const rankCompletions =
     <C, R>(complete: (input: string, context: C) => Effect.Effect<McpSchema.CompleteResult, McpSchema.InternalError, R>) =>

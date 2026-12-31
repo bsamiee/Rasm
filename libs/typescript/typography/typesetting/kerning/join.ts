@@ -15,16 +15,17 @@ const LETTERS = CodePointSetData.createGeneralCategoryGroup(GeneralCategoryGroup
 const JOINING = CodePointMapData8.createJoiningType();
 const ZWJ = String.fromCodePoint(...CodePointMapData8.createGraphemeClusterBreak().iterRangesForValue(GraphemeClusterBreak.Zwj.toIntegerValue()));
 const BY_FIT = Order.mapInput(Order.Tuple([Order.Number, Order.flip(Order.Number)]), ({ gap, rise }: { readonly gap: number; readonly rise: number }) => [gap - Math.abs(rise), Math.abs(rise)] as const);
-const BEARINGS = { left: { facing: 'right', of: ({ left }: KerningProfile) => Number.ReducerMin.combineAll(left.values()) }, right: { facing: 'left', of: ({ right, advance }: KerningProfile) => advance - Number.ReducerMax.combineAll(right.values()) } } as const satisfies Record<
-    Pair['side'],
-    { readonly facing: Pair['side']; readonly of: (profile: KerningProfile) => number }
->;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Pair = { readonly text: string; readonly preceding: { readonly span: Span; readonly font: FontInstance }; readonly following: { readonly span: Span }; readonly left: KerningProfile; readonly right: KerningProfile; readonly side: 'left' | 'right'; readonly metricsKerning: number; readonly scale: number };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const BEARINGS = { left: { facing: 'right', of: ({ left }: KerningProfile) => Number.ReducerMin.combineAll(left.values()) }, right: { facing: 'left', of: ({ right, advance }: KerningProfile) => advance - Number.ReducerMax.combineAll(right.values()) } } as const satisfies Record<
+    Pair['side'],
+    { readonly facing: Pair['side']; readonly of: (profile: KerningProfile) => number }
+>;
 
 const measure = (font: FontInstance, script: string) => {
     const { dual, right, left } = Record.map({ dual: JoiningType.DualJoining, right: JoiningType.RightJoining, left: JoiningType.LeftJoining }, (type) =>
@@ -47,7 +48,9 @@ const measure = (font: FontInstance, script: string) => {
         });
     return { isJoined: dual.some((letter) => !glyphs(letter.repeat(3)).isSubsetOf(glyphs(letter))), floor };
 };
+
 const analyze = KerningProfile.analyze((font, script) => Effect.sync(() => measure(font, script)));
+
 const kern = ({ rows, fallback, rise }: Parameters<typeof analyze>[0]['joins'], { text, preceding, following, left, right, side, metricsKerning, scale }: Pair, floor: (side: Pair['side']) => Option.Option<number>) => {
     const unit = following.span.slice(text);
     const lettersOf = (part: string) => CursiveJoin.of(part).flatMap(Struct.get('letters'));

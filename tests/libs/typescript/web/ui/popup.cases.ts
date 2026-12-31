@@ -7,19 +7,19 @@ import { Html } from 'effect/ui/html';
 import { Drawer, DrawerProps, Menu, MenuProps } from 'effect/ui/kit';
 import { Case } from 'effect/ui/testing';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Message = UiSchema.TaggedEnum({ Saved: {}, ReceivedRequest: { event: Schema.String }, ChangedOpen: { open: Schema.Boolean } });
-
-const PopupOptions = Schema.Struct({ confirmBeforeClose: Schema.optionalKey(Schema.Boolean), blockedReason: Schema.optionalKey(Schema.String) });
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const DrawerPopup = popup(Drawer, DrawerProps.mapFields(Struct.assign(popup.fields)));
-
 const MenuPopup = popup(Menu, MenuProps.mapFields(Struct.assign(popup.fields)));
 
 const fullArea = { position: 'fixed', inset: '0' } as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Message = UiSchema.TaggedEnum({ Saved: {}, ReceivedRequest: { event: Schema.String }, ChangedOpen: { open: Schema.Boolean } });
+const PopupOptions = Schema.Struct({ confirmBeforeClose: Schema.optionalKey(Schema.Boolean), blockedReason: Schema.optionalKey(Schema.String) });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Plan = Html.component({ name: 'Plan', props: Schema.Struct({ ...PopupOptions.fields, language: Schema.optionalKey(Schema.String), controlled: Schema.optionalKey(Schema.Boolean) }), model: Schema.Struct({ saves: Schema.Int, requests: Schema.Array(Schema.String), isOpen: Schema.Boolean }), message: Message }).make(
     {

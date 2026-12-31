@@ -10,7 +10,6 @@ import { Bitmap } from '#/image/bitmap';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MEDIA_WHITE = 203;
-
 const LUMA = [0.2126, 0.7152, 0.0722] as const;
 
 const ACES = {
@@ -29,7 +28,6 @@ const ACES = {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Triple = typeof Channels.Type;
-
 type Operation = (coords: Triple) => Triple;
 
 const withDefault =
@@ -39,26 +37,17 @@ const withDefault =
         return schema.pipe(Schema.withDecodingDefaultTypeKey<S>(fallback), Schema.withConstructorDefault<Schema.withDecodingDefaultTypeKey<S>>(fallback));
     };
 
-const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
-
 const perChannel = <S extends Schema.Top>(channel: S) => Schema.Tuple([channel, channel, channel]);
 
+const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 const Channels = perChannel(Schema.Finite);
-
 const Knot = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
-
 const ascending = Schema.makeFilter((knots: readonly (typeof Knot.Type)[]) => Array.window(knots, 2).every(([left, right]) => left.x < right.x) || 'knots ascend in x');
-
 const Curve = Schema.Array(Knot).check(Schema.isMinLength(2), ascending);
-
 const HueCurve = Schema.NonEmptyArray(Schema.Struct({ ...Knot.fields, x: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360, exclusiveMaximum: true })) })).check(ascending);
-
 const Rgb = Color.fields.space.check(Schema.makeFilter((space) => space instanceof RGBColorSpace, { expected: 'RGB color space' }));
-
 const Rectangular = Color.fields.space.check(Schema.makeFilter((space) => !space.isPolar, { expected: 'color space without a hue' }));
-
 const amount = Color.UnitInterval.pipe(withDefault(1));
-
 const preservesHue = Color.UnitInterval.pipe(withDefault(0));
 
 const ToneCurve = Schema.TaggedUnion({
@@ -88,7 +77,6 @@ const Step = Schema.TaggedUnion({
 
 class Grade extends Schema.Class<Grade, { readonly brand: unique symbol }>('Grade')({ name: Schema.optionalKey(Schema.NonEmptyString), steps: Schema.Array(Step) }) {
     static readonly Step = Step;
-
     static readonly ToneCurve = ToneCurve;
 
     transform() {
@@ -111,9 +99,7 @@ class Grade extends Schema.Class<Grade, { readonly brand: unique symbol }>('Grad
 // --- [ARITHMETIC]
 
 const zipTriples = ([a, b, c]: Triple, [x, y, z]: Triple, join: (left: number, right: number) => number): Triple => [join(a, x), join(b, y), join(c, z)];
-
 const mapTriple = ([first, second, third]: Triple, change: (value: number, index: 0 | 1 | 2) => number): Triple => [change(first, 0), change(second, 1), change(third, 2)];
-
 const mixTriples = (from: Triple, to: Triple, ratio: number): Triple => (ratio === 1 ? to : zipTriples(from, to, (low, high) => lerp(low, high, ratio)));
 
 const makeMatrixTransform = (rows: readonly (readonly number[])[]): Operation => {

@@ -12,17 +12,20 @@ import { TestConsole } from 'effect/testing';
 import { vi } from 'vitest';
 import { TestApp } from '#/test-app';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const channels = (color: unknown) => Array.filter([color], (value) => value instanceof RGBA).map((value) => value.toInts());
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const MARKS = [
+    { selected: false, disabled: false, mark: ' ' },
+    { selected: true, disabled: false, mark: '✓' },
+    { selected: false, disabled: true, mark: '×' },
+    { selected: true, disabled: true, mark: '×' },
+];
+
 const make = (options: Parameters<typeof TuiTheme.of>[0] = {}) => Result.getOrThrow(TuiTheme.of({ ...options, colors: { defaultBackground: '#000000', defaultForeground: '#ffffff', ...options.colors } }));
-
-const GroundName = OpenTui.component({ name: 'GroundName', model: Schema.Null, message: Schema.Never, reads: TuiTheme.reads }).make({ init: () => null, update: ($) => $.model, view: (h) => h.text(TuiTheme.from(h.reads).ground) });
-
-const Nested = OpenTui.component({ name: 'Nested', model: Schema.Null, message: Schema.Never }).make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (h) => h.box.children(GroundName(h, { key: 'outside' }), TuiTheme.Surface(h, { key: 'panel', props: { ground: 'panel' }, view: () => h.box.children(h.text(' '), GroundName(h, {}), h.text(' '), TuiTheme.Surface(h, { props: { ground: 'elevated' }, view: () => GroundName(h, {}) })) })),
-});
 
 const terminalColors = (background: string, size: number) => ({
     palette: Array.replicate('#345678', size),
@@ -53,16 +56,13 @@ const opened = Effect.acquireRelease(
     }),
 );
 
-const MARKS = [
-    { selected: false, disabled: false, mark: ' ' },
-    { selected: true, disabled: false, mark: '✓' },
-    { selected: false, disabled: true, mark: '×' },
-    { selected: true, disabled: true, mark: '×' },
-];
+const GroundName = OpenTui.component({ name: 'GroundName', model: Schema.Null, message: Schema.Never, reads: TuiTheme.reads }).make({ init: () => null, update: ($) => $.model, view: (h) => h.text(TuiTheme.from(h.reads).ground) });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const channels = (color: unknown) => Array.filter([color], (value) => value instanceof RGBA).map((value) => value.toInts());
+const Nested = OpenTui.component({ name: 'Nested', model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => h.box.children(GroundName(h, { key: 'outside' }), TuiTheme.Surface(h, { key: 'panel', props: { ground: 'panel' }, view: () => h.box.children(h.text(' '), GroundName(h, {}), h.text(' '), TuiTheme.Surface(h, { props: { ground: 'elevated' }, view: () => GroundName(h, {}) })) })),
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

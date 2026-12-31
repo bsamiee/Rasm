@@ -9,6 +9,8 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Message = UiSchema.TaggedEnum({ Submitted: { text: Schema.String } });
+
 const Shipment = Schema.Struct({
     recipient: Schema.Trim.check(Schema.isNonEmpty({ message: 'Enter a name' })),
     weight: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(30)),
@@ -22,9 +24,7 @@ const Shipment = Schema.Struct({
     photo: Schema.optionalKey(Schema.File),
 });
 
-const Message = UiSchema.TaggedEnum({ Submitted: { text: Schema.String } });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const ShipmentForm = SchemaForm.of(Shipment, (h, form) => [...Record.values(form.fields).map((field) => SchemaInput(h, field)), h.button.key('submit').attr('type', 'submit').children('Send')]);
 
@@ -49,6 +49,8 @@ const Sheet = Html.component({ name: 'Shipment', props: Schema.Struct({ language
                     ),
         }),
 });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SchemaInputCases = Case.make(Sheet, { ltr: { props: { language: 'en', isFilled: false }, layer: AtomRegistry.layer }, rtl: { props: { language: 'fa', isFilled: false }, layer: AtomRegistry.layer }, stored: { props: { language: 'en', isFilled: true }, layer: AtomRegistry.layer } } as const);
 

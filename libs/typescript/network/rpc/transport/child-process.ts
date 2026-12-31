@@ -6,12 +6,14 @@ import { makeSocketProtocol } from '#/transport/make-socket-protocol';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const brokenPipe = PlatformError.systemError({ _tag: 'WriteZero', module: 'ChildProcessSpawner', method: 'stdin', syscall: 'write', description: 'broken pipe: child process stdin closed' });
+
 const decoder = new TextDecoder();
+
 const restartPolicy = Schedule.min([Schedule.exponential('100 millis', 1.5), Schedule.spaced('5 seconds')]).pipe(
     Schedule.setInputType<Socket.SocketError>(),
     Schedule.while(({ input }) => input.reason._tag !== 'SocketOpenError'),
 );
-const brokenPipe = PlatformError.systemError({ _tag: 'WriteZero', module: 'ChildProcessSpawner', method: 'stdin', syscall: 'write', description: 'broken pipe: child process stdin closed' });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

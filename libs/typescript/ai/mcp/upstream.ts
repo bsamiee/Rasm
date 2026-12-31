@@ -10,16 +10,37 @@ import { Server } from '#/server';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const PROTOCOLS = Array.filter(Server.protocols, (adapter): adapter is McpClient.Transport['protocol'] => adapter.protocolVersion !== McpProtocol.v2024_11_05.protocolVersion);
+
 const URI_TEMPLATE_MODIFIER = /\*$|:\d+$/v;
 const URI_TEMPLATE_OPERATORS: Record.ReadonlyRecord<string, string> = { '+': '*', '#': '*', '?': '', '&': '' };
 const URI_TEMPLATE_SEGMENT = /\{(?<operator>[#&+.\/;?])?(?<names>[^\{\}]+)\}|[^\{]+/gv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type CallArguments = Record.ReadonlyRecord<string, unknown>;
+type Forward<P> = <B, E, R>(id: string, args: CallArguments, use: (source: Upstream<P>) => Effect.Effect<B, E, R>) => Effect.Effect<B, E | Refused, R>;
+type HttpOptions<E, R> = SourceOptions<R> & ({ readonly endpoint: URL; readonly key?: string | undefined } | { readonly endpoint: Effect.Effect<{ readonly url: URL; readonly headers?: Readonly<Record<string, string>> | undefined }, E, R>; readonly key: string });
+type OfferedBy<Sources> = Sources extends readonly (infer Source)[] ? Source : Sources;
+type Offers<P, R> = Stream.Stream<readonly Upstream<P>[], never, R>;
+type Refused = McpSchema.InternalError | McpSchema.InvalidParams;
+type Route<P> = (offers: Array.NonEmptyReadonlyArray<Upstream<P>>, args: CallArguments) => Effect.Effect<Upstream<P>, Refused>;
+type StdioOptions<R> = SourceOptions<R> & { readonly command: ChildProcess.Command; readonly key?: string | undefined };
+type ToolRoutes<P> = Record.ReadonlyRecord<string, { readonly tool: McpSchema.Tool; readonly sources: Array.NonEmptyReadonlyArray<Upstream<P>> }>;
+
 interface Filter {
     readonly allow?: readonly (string | RegExp)[] | undefined;
     readonly deny?: readonly (string | RegExp)[] | undefined;
 }
+
+interface Session {
+    readonly key: string;
+    readonly identity: unknown;
+    readonly serves: <Sub extends Rpc.Any>(group: RpcGroup.RpcGroup<Sub>) => boolean;
+    readonly client: {
+        readonly [Request in RpcGroup.Rpcs<typeof PeerTools> as Request['_tag']]: (input: undefined extends Rpc.Payload<Request> ? undefined : Rpc.Payload<Request>) => Effect.Effect<Rpc.Success<Request>, { readonly message: string }>;
+    };
+}
+
 interface SourceOptions<R> {
     readonly label?: string | undefined;
     readonly prefix?: string | undefined;
@@ -29,23 +50,6 @@ interface SourceOptions<R> {
     readonly onCall?: Effect.Effect<void, never, McpSchema.McpRequestContext> | undefined;
     readonly refreshInterval?: Duration.Input | undefined;
 }
-interface Session {
-    readonly key: string;
-    readonly identity: unknown;
-    readonly serves: <Sub extends Rpc.Any>(group: RpcGroup.RpcGroup<Sub>) => boolean;
-    readonly client: {
-        readonly [Request in RpcGroup.Rpcs<typeof PeerTools> as Request['_tag']]: (input: undefined extends Rpc.Payload<Request> ? undefined : Rpc.Payload<Request>) => Effect.Effect<Rpc.Success<Request>, { readonly message: string }>;
-    };
-}
-type HttpOptions<E, R> = SourceOptions<R> & ({ readonly endpoint: URL; readonly key?: string | undefined } | { readonly endpoint: Effect.Effect<{ readonly url: URL; readonly headers?: Readonly<Record<string, string>> | undefined }, E, R>; readonly key: string });
-type StdioOptions<R> = SourceOptions<R> & { readonly command: ChildProcess.Command; readonly key?: string | undefined };
-type Offers<P, R> = Stream.Stream<readonly Upstream<P>[], never, R>;
-type OfferedBy<Sources> = Sources extends readonly (infer Source)[] ? Source : Sources;
-type CallArguments = Record.ReadonlyRecord<string, unknown>;
-type Refused = McpSchema.InternalError | McpSchema.InvalidParams;
-type Route<P> = (offers: Array.NonEmptyReadonlyArray<Upstream<P>>, args: CallArguments) => Effect.Effect<Upstream<P>, Refused>;
-type ToolRoutes<P> = Record.ReadonlyRecord<string, { readonly tool: McpSchema.Tool; readonly sources: Array.NonEmptyReadonlyArray<Upstream<P>> }>;
-type Forward<P> = <B, E, R>(id: string, args: CallArguments, use: (source: Upstream<P>) => Effect.Effect<B, E, R>) => Effect.Effect<B, E | Refused, R>;
 
 const Event = Schema.Struct({ name: Schema.String, target: Schema.OptionFromOptionalKey(Schema.String), detail: Schema.OptionFromOptionalKey(Schema.Json) });
 const Listing = Schema.Struct({ tools: Schema.Array(McpSchema.Tool), resources: Schema.Array(McpSchema.Resource), resourceTemplates: Schema.Array(McpSchema.ResourceTemplate), prompts: Schema.Array(McpSchema.Prompt) });
@@ -113,13 +117,6 @@ class Upstream<P = unknown> extends Data.Class<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const equivalentResultListings = Result.makeEquivalence(Schema.toEquivalence(Listing), Function.constTrue);
-const equivalentTools = Schema.toEquivalence(Schema.Record(Schema.String, McpSchema.Tool));
-const isInvalidParams = Schema.is(McpSchema.InvalidParams);
-const isMcpError = Schema.is(McpSchema.McpError);
-const isRpcError = Schema.is(RpcClientError.RpcClientError);
-const orInternalError = Effect.mapError(({ message }: Error) => McpSchema.InternalError.make({ message }));
-
 // --- [FILTERS]
 
 const allows = (key: string, { allow, deny = [] }: Filter = {}) => {
@@ -135,16 +132,21 @@ const exposeNamed = <A extends { readonly name: string }>(prefix: string, items:
 
 // --- [SESSIONS]
 
+const isInvalidParams = Schema.is(McpSchema.InvalidParams);
+const isMcpError = Schema.is(McpSchema.McpError);
+
 const isSessionExpired = Match.type<McpClientError.McpClientErrorReason>().pipe(
     Match.tag('ClosedError', ({ sessionExpired }) => sessionExpired === true),
     Match.tag('HttpError', ({ status }) => status === HttpStatus.fromLiteral('Unauthorized') || status === HttpStatus.fromLiteral('Forbidden')),
     Match.orElse(Function.constFalse),
 );
+
 const isDisconnected = Match.type<McpClientError.McpClientErrorReason>().pipe(
     Match.tag('ClosedError', 'TransportError', 'TimeoutError', Function.constTrue),
     Match.tag('HttpError', (reason) => isSessionExpired(reason) || reason.status === HttpStatus.fromLiteral('NotFound') || reason.status >= HttpStatus.fromLiteral('InternalServerError')),
     Match.orElse(Function.constFalse),
 );
+
 const toProtocolError = (fallback: string) =>
     Match.type<{ readonly message: string }>().pipe(
         Match.when(isInvalidParams, Function.identity<McpSchema.InvalidParams>),
@@ -188,29 +190,8 @@ const openSession = Effect.fnUntraced(function* (implementation: McpSchema.Imple
 
 // --- [SOURCES]
 
-const offerOf = <S extends Session>(session: S, label: string, events: Stream.Stream<typeof Event.Type, RpcClientError.RpcClientError | Error>) =>
-    Effect.map(session.serves(PeerTools) ? session.client['tools/list'](undefined) : Effect.succeed({ tools: [] }), ({ tools }) => {
-        const { key, identity, client } = session;
-        const unsupported = () => McpSchema.InternalError.make({ message: `${label}: serves only tools` });
-        return new Upstream<S['identity']>({
-            peer: identity,
-            key,
-            label,
-            tools,
-            resources: [],
-            resourceTemplates: [],
-            prompts: [],
-            annotations: Context.empty(),
-            events: Stream.catchIf(events, isRpcError, (error) => Stream.fromEffectDrain(Effect.logInfo(`${key}: events ended`, error))),
-            callTool: (name, args) =>
-                Effect.flatMap(McpSchema.McpRequestContext, (context) => client['tools/call']({ name, arguments: args, context: Struct.pick(context, ['clientId', 'protocolVersion', 'clientCapabilities']), _meta: context.requestMetadata })).pipe(
-                    Effect.mapError(toProtocolError(`${label}: disconnected, call again after it reconnects`)),
-                ),
-            readResource: unsupported,
-            getPrompt: unsupported,
-            complete: unsupported,
-        });
-    });
+const equivalentResultListings = Result.makeEquivalence(Schema.toEquivalence(Listing), Function.constTrue);
+const isRpcError = Schema.is(RpcClientError.RpcClientError);
 
 const displayCommand = (command: ChildProcess.Command): string => (ChildProcess.isStandardCommand(command) ? CommandLine.display([command.command, ...command.args]) : [command.left, command.right].map(displayCommand).join(' | '));
 
@@ -282,9 +263,42 @@ const connect = <Target, E extends Error, R, RT>(
     );
 };
 
+const offerOf = <S extends Session>(session: S, label: string, events: Stream.Stream<typeof Event.Type, RpcClientError.RpcClientError | Error>) =>
+    Effect.map(session.serves(PeerTools) ? session.client['tools/list'](undefined) : Effect.succeed({ tools: [] }), ({ tools }) => {
+        const { key, identity, client } = session;
+        const unsupported = () => McpSchema.InternalError.make({ message: `${label}: serves only tools` });
+        return new Upstream<S['identity']>({
+            peer: identity,
+            key,
+            label,
+            tools,
+            resources: [],
+            resourceTemplates: [],
+            prompts: [],
+            annotations: Context.empty(),
+            events: Stream.catchIf(events, isRpcError, (error) => Stream.fromEffectDrain(Effect.logInfo(`${key}: events ended`, error))),
+            callTool: (name, args) =>
+                Effect.flatMap(McpSchema.McpRequestContext, (context) => client['tools/call']({ name, arguments: args, context: Struct.pick(context, ['clientId', 'protocolVersion', 'clientCapabilities']), _meta: context.requestMetadata })).pipe(
+                    Effect.mapError(toProtocolError(`${label}: disconnected, call again after it reconnects`)),
+                ),
+            readResource: unsupported,
+            getPrompt: unsupported,
+            complete: unsupported,
+        });
+    });
+
 // --- [ROUTING]
 
+const equivalentTools = Schema.toEquivalence(Schema.Record(Schema.String, McpSchema.Tool));
+const orInternalError = Effect.mapError(({ message }: Error) => McpSchema.InternalError.make({ message }));
+
 const select = <P>(route: Route<P>, offers: Array.NonEmptyReadonlyArray<Upstream<P>>, args: CallArguments) => (offers.length > 1 ? route(offers, args) : Effect.succeed(Array.headNonEmpty(offers)));
+
+const completions = <P>(forward: Forward<P>, ref: (typeof McpSchema.Complete.payloadSchema.Type)['ref'], names: Iterable<string>) => {
+    const id = 'uri' in ref ? ref.uri : ref.name;
+    const args = Struct.omit(ref, ['type']);
+    return Record.fromIterableWith(names, (name) => Tuple.make(name, (value: string, context: (typeof McpSchema.Complete.payloadSchema.Type)['context']) => orInternalError(forward(id, args, (source) => source.complete({ ref, argument: { name, value }, context })))));
+};
 
 const partitionUpstream = <A, P>(sources: readonly Upstream<P>[], items: (source: Upstream<P>) => readonly A[], key: (item: A) => string, { localKeys, reported }: { readonly localKeys: ReadonlySet<string>; readonly reported: Ref.Ref<readonly string[]> }) => {
     const [byKey, conflicts] = pipe(
@@ -300,11 +314,6 @@ const partitionUpstream = <A, P>(sources: readonly Upstream<P>[], items: (source
     );
 };
 
-const completions = <P>(forward: Forward<P>, ref: (typeof McpSchema.Complete.payloadSchema.Type)['ref'], names: Iterable<string>) => {
-    const id = 'uri' in ref ? ref.uri : ref.name;
-    const args = Struct.omit(ref, ['type']);
-    return Record.fromIterableWith(names, (name) => Tuple.make(name, (value: string, context: (typeof McpSchema.Complete.payloadSchema.Type)['context']) => orInternalError(forward(id, args, (source) => source.complete({ ref, argument: { name, value }, context })))));
-};
 const register = Effect.fnUntraced(function* <A, P>(
     route: Route<P>,
     { items, key, current, add }: { readonly items: (source: Upstream<P>) => readonly A[]; readonly key: (item: A) => string; readonly current: () => readonly (readonly [string, Context.Context<never>])[]; readonly add: (forward: Forward<P>, item: A, annotations: Context.Context<never>) => Effect.Effect<void> },
@@ -327,6 +336,7 @@ const register = Effect.fnUntraced(function* <A, P>(
         yield* Effect.forEach(Record.values(fresh), ({ item, annotations }) => add(forward, item, annotations), { discard: true });
     });
 });
+
 const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: readonly Stream.Stream<readonly Upstream<Target>[], never, R>[], route: Route<Target>) {
     const [server, { notifyListChanged, deliver }] = yield* Effect.all([McpServer.McpServer, Server]);
     const toolRoutes = yield* Ref.make<ToolRoutes<Target>>({});

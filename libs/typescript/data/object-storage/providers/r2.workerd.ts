@@ -12,11 +12,14 @@ const MAX_KEYS = 1000;
 const classify = ObjectStorageError.classify({ '10007': 'NotFound', '10020': 'InvalidKey', '10024': 'NotFound', '10031': 'PreconditionFailed', '10039': 'RangeNotSatisfiable', '10058': 'Throttled' }, (cause) => ({
     code: Predicate.isError(cause) ? /\((?<code>\d+)\)$/v.exec(cause.message)?.groups?.['code'] : undefined,
 }));
+
 const describe = ({ key, size, httpMetadata, httpEtag, uploaded, checksums, customMetadata }: R2Object) => ({ ...httpMetadata, key, size, etag: httpEtag, digest: UndefinedOr.map(checksums.sha256, (sha256) => new Uint8Array(sha256).toBase64()), lastModified: uploaded, metadata: customMetadata });
+
 const requireObject =
     (reason: 'NotFound' | 'PreconditionFailed') =>
     <A>(value: A | null) =>
         Effect.fromOption(Option.fromNullOr(value), () => ({ _tag: reason }));
+
 const onlyIf = (conditions: Record.ReadonlyRecord<string, string | undefined>) => new Headers(Record.filter(conditions, Predicate.isNotUndefined));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -25,6 +28,7 @@ const R2 = ObjectStorage.driver(({ bucket, signature }: { readonly bucket: R2Buc
     Effect.succeed({
         isKey: Function.constTrue,
         head: (key) => classify.request(() => bucket.head(key)).pipe(Effect.flatMap(requireObject('NotFound')), Effect.map(describe)),
+
         get: (key, { range, ifMatch }) =>
             classify
                 .request(() => bucket.get(key, { onlyIf: onlyIf({ 'if-match': ifMatch }), ...(range !== undefined && { range: { offset: range.start, ...(range.end !== undefined && { length: range.end - range.start + 1 }) } }) }))
@@ -36,6 +40,7 @@ const R2 = ObjectStorage.driver(({ bucket, signature }: { readonly bucket: R2Buc
                     ),
                     Effect.map((object) => ({ info: describe(object), range: UndefinedOr.map(range, ({ start, end = object.size - 1 }) => ({ start, end: Math.min(end, object.size - 1) })), stream: Stream.fromReadableStream<Uint8Array, ReturnType<typeof classify>>({ evaluate: () => object.body, onError: classify }) })),
                 ),
+
         list: {
             limit: MAX_KEYS,
             entries: (scope, pageSize) =>
@@ -46,6 +51,7 @@ const R2 = ObjectStorage.driver(({ bucket, signature }: { readonly bucket: R2Buc
                     ),
                 ),
         },
+
         put: Effect.fnUntraced(function* (key, stream, { attributes: { metadata, ...httpMetadata }, size, partSize, concurrency, condition }) {
             const objectMetadata = { httpMetadata, customMetadata: { ...metadata } };
             const context = yield* Effect.context<never>();
@@ -61,10 +67,12 @@ const R2 = ObjectStorage.driver(({ bucket, signature }: { readonly bucket: R2Buc
                                   classify.request(() => bucket.createMultipartUpload(key, objectMetadata)),
                                   (opened, exit) => (Exit.isFailure(exit) ? Effect.ignore(classify.request(() => opened.abort())) : Effect.void),
                               );
+
                               const reader = yield* Effect.acquireRelease(
                                   Effect.sync(() => Stream.toReadableStreamWith(stream, context).pipeThrough(new IdentityTransformStream()).getReader({ mode: 'byob' })),
                                   (acquired) => Effect.ignore(classify.request(() => acquired.cancel())),
                               );
+
                               const parts = yield* Stream.paginate(1, (partNumber) =>
                                   Effect.map(
                                       classify.request(() => reader.readAtLeast(partSize, new Uint8Array(partSize))),
@@ -74,11 +82,13 @@ const R2 = ObjectStorage.driver(({ bucket, signature }: { readonly bucket: R2Buc
                                   Stream.mapEffect(({ partNumber, value }) => classify.request(() => upload.uploadPart(partNumber, value)), { concurrency }),
                                   Stream.runCollect,
                               );
+
                               return describe(yield* classify.request(() => upload.complete([...parts])));
                           }).pipe(Effect.scoped)
                         : Effect.fail({ _tag: 'Unsupported' as const }),
             });
         }),
+
         delete: { limit: MAX_KEYS, run: (keys) => classify.request(() => bucket.delete([...keys])) },
         abortUpload: (key, uploadId) => classify.request(() => bucket.resumeMultipartUpload(key, uploadId).abort()),
         endpoint: signature?.bucketUrl,

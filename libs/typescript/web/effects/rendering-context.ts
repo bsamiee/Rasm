@@ -6,21 +6,18 @@ import { Pass } from '#/shaders/pass.gpu';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CLOSING = Pass.make({ fragment: ToneMap.fragment });
-
 const WHOLE = [0, 0, 1, 1] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Params = Record.ReadonlyRecord<string, number | readonly number[]>;
 type RenderPass = typeof Pass.Type & { readonly cells?: readonly [width: number, height: number] };
+type Values = Record.ReadonlyRecord<string, unknown>;
 
 interface Image {
     readonly texture: WebGLTexture;
     readonly version: number;
 }
-
-type Values = Record.ReadonlyRecord<string, unknown>;
-
-type Params = Record.ReadonlyRecord<string, number | readonly number[]>;
 
 interface Look {
     readonly params: Params;
@@ -35,24 +32,21 @@ interface Drawing extends Look {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const offsets = (steps: RenderPass['steps'], [width, height]: readonly [number, number]): readonly number[] => {
-    const halvings = Math.ceil(Math.log2(Math.max(width, height)));
-    return steps === 'halving' ? [0, ...globalThis.Array.from({ length: halvings }, (_, index) => 2 ** (halvings - 1 - index))] : Array.makeBy(steps, Function.identity);
-};
-
 const interpolateParams = (from: Params, to: Params, share: number): Params =>
     Record.map(to, (end, name) => {
         const mixed = Array.zipWith(Array.ensure(from[name] ?? end), Array.ensure(end), (start, stop) => start + (stop - start) * share);
         return Predicate.isNumber(end) ? (mixed[0] ?? end) : mixed;
     });
 
-const prefixNames = (group: string, values: Values): Values => Record.mapKeys(values, (name) => `${group}Values.${name}`);
+const offsets = (steps: RenderPass['steps'], [width, height]: readonly [number, number]): readonly number[] => {
+    const halvings = Math.ceil(Math.log2(Math.max(width, height)));
+    return steps === 'halving' ? [0, ...globalThis.Array.from({ length: halvings }, (_, index) => 2 ** (halvings - 1 - index))] : Array.makeBy(steps, Function.identity);
+};
 
 const isImage = (value: unknown): value is Image => Predicate.hasProperty(value, 'texture');
-
-const versions = (values: Values): Values => Record.map(values, (value) => (isImage(value) ? value.version : value));
-
+const prefixNames = (group: string, values: Values): Values => Record.mapKeys(values, (name) => `${group}Values.${name}`);
 const selectUniforms = ({ uniformSetters }: ProgramInfo, uniforms: Values): Values => Record.filter(uniforms, (_, name) => name in uniformSetters);
+const versions = (values: Values): Values => Record.map(values, (value) => (isImage(value) ? value.version : value));
 
 const open = Effect.gen(function* () {
     const canvas = new OffscreenCanvas(1, 1);
@@ -61,7 +55,6 @@ const open = Effect.gen(function* () {
     const supportsP3 = 'drawingBufferColorSpace' in gl && 'unpackColorSpace' in gl && matchMedia('(color-gamut: p3)').matches;
     const colorSpace: PredefinedColorSpace = supportsP3 ? 'display-p3' : 'srgb';
     Object.assign(gl, supportsP3 && { drawingBufferColorSpace: colorSpace, unpackColorSpace: colorSpace });
-
     const parallel = gl.getExtension('KHR_parallel_shader_compile');
 
     const linkProgram = Effect.fnUntraced(function* (fragment: string) {
@@ -285,6 +278,8 @@ const open = Effect.gen(function* () {
         }),
     };
 });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 class RenderingContext extends Context.Service<RenderingContext>()('@rasm/web-effects/rendering-context/RenderingContext', {
     make: Effect.gen(function* () {

@@ -6,8 +6,6 @@ import { Array, Effect, Schema } from 'effect';
 import { BrowserHost, Html } from 'effect/ui/html';
 import '@rasm/web-ui/styles/ui.css';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const Row = Html.component({ name: 'Row', props: Schema.Struct({ options: Overflow.Options }), model: Schema.Null, message: Overflow.Message }).make({

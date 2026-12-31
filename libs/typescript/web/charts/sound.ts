@@ -5,7 +5,6 @@ import { Command } from 'effect/ui';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Line = Schema.Array(Schema.Struct({ position: Schema.Finite, height: Schema.NullOr(Schema.Finite) }));
-
 const Voice = Schema.Struct({ duration: Schema.optionalKey(Schema.Duration), pitch: Schema.optionalKey(Schema.Struct({ low: Schema.Finite, high: Schema.Finite })), volume: Schema.optionalKey(Schema.Finite) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -46,6 +45,8 @@ const play = (context: AudioContext, line: typeof Line.Type, { duration = Durati
         oscillator.start(start);
         oscillator.stop(end);
     });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ChartSound = Command.make('ChartSound', { mode: 'switch', args: { lines: Schema.Array(Line), ...Voice.fields } }, ({ lines, ...voice }) =>
     Effect.gen(function* () {

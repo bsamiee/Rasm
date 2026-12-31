@@ -21,37 +21,23 @@ import { ChartSound } from '#/sound';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const EMPTY_FRAME: ReturnType<LiveWindow<never>['frame']> = { x: [DateTime.toDateUtc(DateTime.makeUnsafe(0)), DateTime.toDateUtc(DateTime.makeUnsafe(0))], y: [0, 0], rows: [], latest: {}, extensions: new Set() };
-
+const GRIP = { fine: 8, finger: 22 } as const;
 const MOVING = 4;
+const STEP = 1.25;
+const WHOLE: typeof ChartInspection.Interval.Type = {};
 
 const ZOOM = [
     { keys: ['+', '='], steps: 1, sign: '+', action: 'closer', part: 'zoomIn' },
     { keys: ['-', '_'], steps: -1, sign: '−', action: 'farther', part: 'zoomOut' },
 ] as const;
 
-const STEP = 1.25;
-
-const GRIP = { fine: 8, finger: 22 } as const;
-
-const WHOLE: typeof ChartInspection.Interval.Type = {};
-
 const Marks = Renderer.ref<HTMLDivElement>('ChartMarks');
-
-const localize = translate(
-    'en',
-    { missing: 'No data', loading: 'Loading', listen: 'Listen', pause: 'Pause updates', resume: 'Resume updates', table: 'Data table', series: 'Series', rising: 'rising', falling: 'falling', zoom: 'Zoom', closer: 'Zoom in', farther: 'Zoom out', value: 'Value' },
-    {
-        ar: { missing: 'لا توجد بيانات', listen: 'استماع', loading: 'جارٍ التحميل', pause: 'إيقاف التحديث', resume: 'متابعة التحديث', table: 'جدول البيانات', series: 'السلاسل', rising: 'في ارتفاع', falling: 'في انخفاض', zoom: 'التكبير', closer: 'تكبير', farther: 'تصغير', value: 'القيمة' },
-        fa: { missing: 'بدون داده', listen: 'شنیدن', loading: 'در حال بارگذاری', pause: 'توقف به‌روزرسانی', resume: 'ادامه به‌روزرسانی', table: 'جدول داده‌ها', series: 'سری‌ها', rising: 'رو به افزایش', falling: 'رو به کاهش', zoom: 'بزرگ‌نمایی', closer: 'نزدیک‌تر', farther: 'دورتر', value: 'مقدار' },
-    },
-);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Environment = (typeof ChartProvider.Environment)['Type'];
 
 const Size = Schema.Struct(Struct.pick(ChartControl.messages.Measured, ['width', 'height']));
-
 const Layout = Schema.Struct({ ...Size.fields, font: Schema.optionalKey(ChartControl.messages.Measured.font) });
 
 const Options = {
@@ -109,6 +95,26 @@ const messages = {
 
 const asPart = (part: string, ...kinds: readonly string[]): Readonly<Record<string, string>> => ({ class: [...kinds, part, `Chart-${part}`].map((name) => `part-${name}`).join(' ') });
 
+const linesOf = <D, X extends ChartValue, Y extends ChartValue>({ scene: { chart, points }, series, inspection: { axis, stops } }: { readonly scene: ChartScene<D, X, Y>; readonly series: Pick<SceneSeries, 'nameOf'>; readonly inspection: Pick<ChartInspection<D, X, Y>, 'axis' | 'stops'> }) => {
+    const sides = { x: (x: number) => (x - chart.x) / chart.width, y: (y: number) => 1 - (y - chart.y) / chart.height };
+    const crossAxis = axis === 'x' ? 'y' : 'x';
+    return Array.dedupe(points.map((point) => series.nameOf(point))).map((name) =>
+        stops.map((stop) => {
+            const matched = stop.points.find((point) => series.nameOf(point) === name);
+            return { position: sides[axis](stop[axis]), height: matched === undefined ? null : sides[crossAxis](matched[crossAxis]) };
+        }),
+    );
+};
+
+const localize = translate(
+    'en',
+    { missing: 'No data', loading: 'Loading', listen: 'Listen', pause: 'Pause updates', resume: 'Resume updates', table: 'Data table', series: 'Series', rising: 'rising', falling: 'falling', zoom: 'Zoom', closer: 'Zoom in', farther: 'Zoom out', value: 'Value' },
+    {
+        ar: { missing: 'لا توجد بيانات', listen: 'استماع', loading: 'جارٍ التحميل', pause: 'إيقاف التحديث', resume: 'متابعة التحديث', table: 'جدول البيانات', series: 'السلاسل', rising: 'في ارتفاع', falling: 'في انخفاض', zoom: 'التكبير', closer: 'تكبير', farther: 'تصغير', value: 'القيمة' },
+        fa: { missing: 'بدون داده', listen: 'شنیدن', loading: 'در حال بارگذاری', pause: 'توقف به‌روزرسانی', resume: 'ادامه به‌روزرسانی', table: 'جدول داده‌ها', series: 'سری‌ها', rising: 'رو به افزایش', falling: 'رو به کاهش', zoom: 'بزرگ‌نمایی', closer: 'نزدیک‌تر', farther: 'دورتر', value: 'مقدار' },
+    },
+);
+
 const openingOf = ({ scales, chart, width, height }: Pick<ChartScene, 'scales' | 'chart' | 'width' | 'height'>, measure: 'x' | 'y') => {
     const edges = { x: { low: chart.x, high: chart.x + chart.width, whole: width }, y: { low: chart.y, high: chart.y + chart.height, whole: height } };
     const share = (axis: 'x' | 'y', value: ChartValue | undefined, otherwise: 'low' | 'high') => {
@@ -120,17 +126,6 @@ const openingOf = ({ scales, chart, width, height }: Pick<ChartScene, 'scales' |
     const crossAxis = measure === 'x' ? 'y' : 'x';
     const baseline = share(measure, domain.some(Predicate.isNumber) ? 0 : domain[0], measure === 'x' ? 'low' : 'high');
     return type === 'none' ? { 'data-enter-axis': 'radius' } : { 'data-enter-axis': measure, style: `--chart-from:${baseline};--chart-start:${Math.round(share(crossAxis, scales[crossAxis]?.domain[0], 'low'))}` };
-};
-
-const linesOf = <D, X extends ChartValue, Y extends ChartValue>({ scene: { chart, points }, series, inspection: { axis, stops } }: { readonly scene: ChartScene<D, X, Y>; readonly series: Pick<SceneSeries, 'nameOf'>; readonly inspection: Pick<ChartInspection<D, X, Y>, 'axis' | 'stops'> }) => {
-    const sides = { x: (x: number) => (x - chart.x) / chart.width, y: (y: number) => 1 - (y - chart.y) / chart.height };
-    const crossAxis = axis === 'x' ? 'y' : 'x';
-    return Array.dedupe(points.map((point) => series.nameOf(point))).map((name) =>
-        stops.map((stop) => {
-            const matched = stop.points.find((point) => series.nameOf(point) === name);
-            return { position: sides[axis](stop[axis]), height: matched === undefined ? null : sides[crossAxis](matched[crossAxis]) };
-        }),
-    );
 };
 
 const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValue, Row = never>({
@@ -165,9 +160,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
     const Drawn = Schema.Struct({ rows: data, hidden: Options.hidden });
     const Model = Schema.Struct({ ...State.fields, leaving: Schema.Option(Drawn), pausedData: Schema.Option(data) });
     const Message = UiSchema.TaggedEnum({ ...messages, Changed: { previous: Drawn }, FadedOut: { change: Schema.Int } });
-
     const liveOf = Function.memoize((rows: Data) => Option.map(Option.fromUndefinedOr(feed), (rowsOf) => new LiveWindow(rowsOf(rows))));
-
     const compile = Function.memoize((environment: Environment) =>
         Function.memoize((rows: Data) =>
             Function.memoize((layout: typeof Layout.Type) =>
@@ -203,7 +196,6 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
         const { inspected: target = model.inspected } = props;
         return { ...compiled, leaving, whole, range, window, drawWindow, target, reading: Option.flatMap(Option.fromNullOr(target), (inspected) => compiled.inspection.locate(inspected)) };
     };
-
     return Html.component({ name, props: Props, model: Model, message: Message, events: Events, reads: { environment: { provider: ChartProvider } } }).make({
         onPropsChange: ({ data: rows, hidden }, { data: previous, hidden: before }) => (rows === previous && Equal.equals(hidden, before) ? undefined : Message.Changed({ previous: { rows: previous, ...(before !== undefined && { hidden: before }) } })),
         init: ({ props }) =>
@@ -392,7 +384,6 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             );
             const names = Array.dedupe(scene.points.map((point) => series.nameOf(point)));
             const position = Option.match(reading, { onNone: () => stops.length - 1, onSome: (current) => stops.findIndex((stop) => Equal.equals(stop.value, current.value) && (stop.points.length === 0 || stop.points.some(({ key }) => key === current.points[0]?.key))) });
-
             const reads = model.drag !== null || (model.inspected !== null && Option.isSome(reading));
             const shortcuts = [
                 ...ChartInspection.Key.literals.flatMap((key) => [true, false].map((shift) => ({ key, shift, repeat: true, message: Message.PressedKey({ key, shift }) }))),
@@ -465,7 +456,6 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             const pause = p.part('button', (b) => b.attrs({ type: 'button', ...asPart('pause', 'button') }).on('click', Message.Paused({ paused: !paused })));
             const disclosure = p.part('details', (b) => b.attrs(asPart('disclosure')).on('toggle', ({ open }) => Message.ToggledTable({ open })));
             const latest = Record.collect(heads, (heading, last) => ({ ...last, key: heading, series: captionOf(heading), text: text(last.value), color: scene.colors.map(heading), x: (scene.chart.x + scene.chart.width) / scene.width, y: (scene.scales['y']?.map(last.value) ?? 0) / scene.height }));
-
             const plot = <M>(h: Html.H<M>) => {
                 const cursor = Option.map(reading, ({ value: inspectedValue }) => ({ axes: axis, state: { anchor: 'value' as const, value: axis === 'x' ? { x: inspectedValue } : { y: inspectedValue }, source: model.source, pinned: model.pinned } }));
                 const { under, over } = resolveFocusPresentation(scene, focus, null, focus === null ? Option.getOrNull(cursor) : null);

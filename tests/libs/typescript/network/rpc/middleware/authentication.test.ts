@@ -8,12 +8,11 @@ import { Rpc, RpcGroup, RpcTest } from 'effect/rpc';
 
 class CurrentUser extends Context.Service<CurrentUser, { readonly id: string }>()('@rasm/test-rpc/middleware/authentication.test/CurrentUser') {}
 class Sessions extends Context.Service<Sessions, Record.ReadonlyRecord<string, { readonly id: string }>>()('@rasm/test-rpc/middleware/authentication.test/Sessions') {}
+class UserAuth extends Authentication<UserAuth>()('@rasm/test-rpc/middleware/authentication.test/UserAuth', { provides: CurrentUser }) {}
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-class UserAuth extends Authentication<UserAuth>()('@rasm/test-rpc/middleware/authentication.test/UserAuth', { provides: CurrentUser }) {}
 const Accounts = RpcGroup.make(Rpc.make('whoami', { success: Schema.String })).middleware(UserAuth);
-
 const handlers = Accounts.toLayer({ whoami: () => CurrentUser.useSync(Struct.get('id')) });
 
 // --- [TESTS] ---------------------------------------------------------------------------

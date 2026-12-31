@@ -19,6 +19,7 @@ import { Telemetry } from '#/telemetry';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type SharedOptions = NonNullable<Parameters<typeof Telemetry.layer>[0]>;
+
 type NodeOptions = Omit<SharedOptions, 'resource' | 'loggers'> & {
     readonly resource: NonNullable<SharedOptions['resource']> & { readonly serviceName: string };
     readonly metrics?: Layer.Layer<never, never, SystemStatistics> | undefined;

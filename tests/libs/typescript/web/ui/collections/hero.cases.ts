@@ -8,15 +8,13 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Message = UiSchema.TaggedEnum({ Opened: { title: Schema.String }, ChangedCurrent: { id: Schema.String } });
+const Props = Schema.Struct({ count: Schema.Int, current: Schema.optional(Schema.String), align: Schema.optional(Schema.Literals(['nearest', 'center'])), axis: Schema.optional(Schema.Literals(['inline', 'block'])) });
 const Tab = Schema.Struct({ id: Schema.String, title: Schema.String, split: Schema.optionalKey(Schema.Int) });
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const Tabs = Collection.of(Tab, { key: 'id', title: 'title' });
-
-const Message = UiSchema.TaggedEnum({ Opened: { title: Schema.String }, ChangedCurrent: { id: Schema.String } });
-
-const Props = Schema.Struct({ count: Schema.Int, current: Schema.optional(Schema.String), align: Schema.optional(Schema.Literals(['nearest', 'center'])), axis: Schema.optional(Schema.Literals(['inline', 'block'])) });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const TabStrip = Html.component({ name: 'TabStrip', props: Props, model: Schema.Struct({ opened: Schema.String, current: Schema.UndefinedOr(Schema.String) }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { current } }) => ({ opened: '', current }),
@@ -57,6 +55,8 @@ const TabsPage = Html.component({ name: 'TabsPage', props: Schema.Struct({ ...Pr
         });
     },
 });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const HeroCases = Case.make(TabsPage, {
     first: { props: { count: 20, current: '0' } },

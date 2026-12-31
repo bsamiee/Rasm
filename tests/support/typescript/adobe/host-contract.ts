@@ -14,11 +14,11 @@ class HostContract<Module, State extends Schema.Json> extends Data.Class<{
 }> {
     readonly #call = (step: (module: Module, state: State) => unknown, ...states: readonly State[]) => `return (${String(step)})(${[this.module === undefined ? 'app' : `require('${this.module}')`, ...states.map((state) => Formatter.formatJson(state))].slice(0, step.length).join(', ')});`;
 
-    #run<R, E, X>(state: Effect.Effect<State, E, R>, execute: (code: string, label: string) => Effect.Effect<unknown, X, R>) {
-        const call = this.#call;
-        return Effect.fnUntraced(function* ({ name, run, expected }: HostContract<Module, State>['cases'][number]) {
-            const opened = yield* state;
-            assert.deepStrictEqual(yield* execute(call(run, opened), name), expected(opened));
+    inApplication(): void {
+        const opened = AtelierSession.use((session) => Effect.acquireRelease(session.run(this.#call(this.open), this.state), (state) => Effect.orDie(session.run(this.#call(this.close, state), Schema.Unknown))));
+        const run = this.#run(opened, (code) => AtelierSession.use((session) => session.run(code, Schema.Unknown)));
+        layer(AtelierSession.layer(this.application), { timeout: '5 minutes', excludeTestServices: true })(this.application, (it) => {
+            it.effect.each(this.cases)('$name', run);
         });
     }
 
@@ -29,11 +29,11 @@ class HostContract<Module, State extends Schema.Json> extends Data.Class<{
         });
     }
 
-    inApplication(): void {
-        const opened = AtelierSession.use((session) => Effect.acquireRelease(session.run(this.#call(this.open), this.state), (state) => Effect.orDie(session.run(this.#call(this.close, state), Schema.Unknown))));
-        const run = this.#run(opened, (code) => AtelierSession.use((session) => session.run(code, Schema.Unknown)));
-        layer(AtelierSession.layer(this.application), { timeout: '5 minutes', excludeTestServices: true })(this.application, (it) => {
-            it.effect.each(this.cases)('$name', run);
+    #run<R, E, X>(state: Effect.Effect<State, E, R>, execute: (code: string, label: string) => Effect.Effect<unknown, X, R>) {
+        const call = this.#call;
+        return Effect.fnUntraced(function* ({ name, run, expected }: HostContract<Module, State>['cases'][number]) {
+            const opened = yield* state;
+            assert.deepStrictEqual(yield* execute(call(run, opened), name), expected(opened));
         });
     }
 }

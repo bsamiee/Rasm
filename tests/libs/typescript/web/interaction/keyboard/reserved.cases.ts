@@ -5,13 +5,15 @@ import { Command, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const Deck = Html.ref('Deck', 'main');
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Asked: {}, Answered: { answer: Schema.String }, Ran: { command: Schema.String } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const Deck = Html.ref('Deck', 'main');
 
 const PlanDeck = Html.component({ name: 'PlanDeck', model: Schema.String, message: Message }).make({
     init: () => '',

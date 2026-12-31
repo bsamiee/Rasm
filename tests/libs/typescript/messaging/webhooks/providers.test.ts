@@ -26,13 +26,42 @@ import { TestClock } from 'effect/testing';
 import { outcome } from '#/outcome';
 import { serve } from '#/serve';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const parseJson = Schema.decodeOption(Schema.fromJsonString(Schema.Json));
 const wireOf = (text: string) => Option.getOrElse(parseJson(text), () => text);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const fixture = '{"fixture": "café", "count": 17}\n';
+const forged = { 'webhook-signature': 'v1,AAAA' };
+const gitLabToken = Redacted.make('gitlab-secret-token');
+const node = { nodeID: 'nFJw3SRKTM59', deviceName: 'alice-workstation1.yak-bebop.ts.net', managedBy: 'alice@example.com', actor: 'alice@example.com', url: 'https://console.tailscale.com/admin/machines/100.12.345.67' };
+const services = Layer.merge(layer, FetchHttpClient.layer);
+const signedAt = DateTime.makeUnsafe('2023-11-14T22:13:20.000Z');
+const signingKey = Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
+
+const linear = [
+    Linear,
+    Redacted.make('linear-secret'),
+    { 'linear-signature': '66a183c2cf74856fe538b13ccdf2010114cc050ea59c6079c2f148ef4c8c506d' },
+    '{"type":"Issue","action":"create","data":{"id":"iss-1"},"actor":null,"updatedFrom":null,"url":null,"organizationId":"org-1","webhookId":"wh-1","createdAt":"2023-11-14T22:13:20.000Z","webhookTimestamp":1700000000000}',
+] as const;
+
+const paddle = [
+    Paddle,
+    Redacted.make('paddle-secret'),
+    { 'paddle-signature': 'ts=1700000000;h1=0c32ccc2dd0489634ad16dedfa2997cf09d70ac56d1e5cb194579a1133687676' },
+    '{"event_id":"evt_paddle_1","event_type":"transaction.completed","notification_id":"ntf_1","occurred_at":"2023-11-14T22:13:20.000Z","data":{"id":"txn_1"}}',
+] as const;
+
+const vercel = [Vercel, Redacted.make('vercel-secret'), { 'x-vercel-signature': '9c3b099dfa5c6bf2141978e1c2f48429f2c2c30f' }, '{"id":"uev_1","type":"deployment.created","createdAt":1700000000000,"payload":{"deploymentId":"dpl_1"}}'] as const;
 
 const rewrite = Effect.fnUntraced(function* <S extends Schema.Top, K, R>(endpoint: Endpoint<S, K, R>, wire: string) {
     const event = yield* Schema.decodeEffect(endpoint.codec)(encoder.encode(wire));
@@ -62,28 +91,6 @@ const staleness = Effect.fnUntraced(function* <S extends Schema.Top, K, R>(endpo
     const request = HttpServerRequest.fromClientRequest(HttpClientRequest.post('https://hooks.test/in', { headers: signatureHeaders }).pipe(HttpClientRequest.bodyText(wire, endpoint.contentType)));
     return yield* Effect.forEach([-tolerance - 1, -tolerance, tolerance, tolerance + 1], (seconds) => Effect.andThen(TestClock.setTime(DateTime.toEpochMillis(signedAt) + seconds * 1000), outcome(receiver.verify(request))));
 });
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const signingKey = Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
-const gitLabToken = Redacted.make('gitlab-secret-token');
-const forged = { 'webhook-signature': 'v1,AAAA' };
-const signedAt = DateTime.makeUnsafe('2023-11-14T22:13:20.000Z');
-const services = Layer.merge(layer, FetchHttpClient.layer);
-const paddle = [
-    Paddle,
-    Redacted.make('paddle-secret'),
-    { 'paddle-signature': 'ts=1700000000;h1=0c32ccc2dd0489634ad16dedfa2997cf09d70ac56d1e5cb194579a1133687676' },
-    '{"event_id":"evt_paddle_1","event_type":"transaction.completed","notification_id":"ntf_1","occurred_at":"2023-11-14T22:13:20.000Z","data":{"id":"txn_1"}}',
-] as const;
-const linear = [
-    Linear,
-    Redacted.make('linear-secret'),
-    { 'linear-signature': '66a183c2cf74856fe538b13ccdf2010114cc050ea59c6079c2f148ef4c8c506d' },
-    '{"type":"Issue","action":"create","data":{"id":"iss-1"},"actor":null,"updatedFrom":null,"url":null,"organizationId":"org-1","webhookId":"wh-1","createdAt":"2023-11-14T22:13:20.000Z","webhookTimestamp":1700000000000}',
-] as const;
-const vercel = [Vercel, Redacted.make('vercel-secret'), { 'x-vercel-signature': '9c3b099dfa5c6bf2141978e1c2f48429f2c2c30f' }, '{"id":"uev_1","type":"deployment.created","createdAt":1700000000000,"payload":{"deploymentId":"dpl_1"}}'] as const;
-const fixture = '{"fixture": "café", "count": 17}\n';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -172,6 +179,46 @@ it.effect.each([
     }, Effect.provide(services)),
 );
 
+it.effect(
+    'reads a GitLab delivery under its signing token and names it by its header',
+    Effect.fnUntraced(function* () {
+        const [receiver, { sign }] = yield* Effect.all([GitLab.receiver({ secrets: [signingKey] }), GitLab.scheme.loadSigner([signingKey])]);
+        const request = HttpClientRequest.post('https://hooks.test/in', { headers: { 'x-gitlab-event': 'Push Hook' } }).pipe(HttpClientRequest.bodyText('{"object_kind":"push"}', 'application/json'));
+        const { id, type } = yield* receiver.verify(HttpServerRequest.fromClientRequest(yield* sign(request, { nonce: 'gl-1' })));
+        assert.deepStrictEqual([id, type], ['gl-1', Option.some('Push Hook')]);
+    }, Effect.provide(services)),
+);
+
+it.effect.each([
+    { credentials: 'its secret token alone', headers: {}, secrets: [signingKey, gitLabToken], answer: 'accepted' },
+    { credentials: 'another secret token', headers: { 'x-gitlab-token': 'another-token' }, secrets: [signingKey, gitLabToken], answer: 'Mismatch' },
+    { credentials: 'its secret token beside a forged signature', headers: forged, secrets: [signingKey, gitLabToken], answer: 'Mismatch' },
+    { credentials: 'a secret token to a receiver that holds a signing token alone', headers: {}, secrets: [signingKey], answer: 'Unsigned' },
+    { credentials: 'both to a receiver that holds the secret token alone', headers: forged, secrets: [gitLabToken], answer: 'accepted' },
+] as const)(
+    'answers $answer to a GitLab delivery with $credentials',
+    Effect.fnUntraced(function* ({ headers, secrets, answer }) {
+        const receiver = yield* GitLab.receiver({ secrets });
+        yield* TestClock.setTime(DateTime.toEpochMillis(signedAt));
+        const request = HttpClientRequest.post('https://hooks.test/in', { headers: { 'x-gitlab-event': 'Push Hook', 'x-gitlab-token': Redacted.value(gitLabToken), 'webhook-id': 'gl-1', 'webhook-timestamp': '1700000000', ...headers } });
+        assert.strictEqual(yield* outcome(receiver.verify(HttpServerRequest.fromClientRequest(HttpClientRequest.bodyText(request, '{"object_kind":"push"}', 'application/json')))), answer);
+    }, Effect.provide(services)),
+);
+
+it.effect.each([
+    { provider: 'GitHub', endpoint: GitHub },
+    { provider: 'GitLab', endpoint: GitLab },
+])(
+    'hands on a delivery of 25 MB, the most $provider sends',
+    Effect.fnUntraced(function* ({ endpoint }) {
+        const commits = 'a'.repeat(25_000_000 - '{"commits":""}'.length);
+        const url = yield* serve(endpoint.layerReceiver({ path: '/', secrets: [signingKey], handle: ({ event }) => Effect.succeed(HttpServerResponse.empty({ status: event['commits'] === commits ? 202 : 400 })) }));
+        const { sign } = yield* endpoint.scheme.loadSigner([signingKey]);
+        const request = HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJsonUnsafe({ commits }));
+        assert.strictEqual((yield* HttpClient.execute(yield* sign(request, { nonce: 'largest' }))).status, 202);
+    }, Effect.provide(services)),
+);
+
 // --- [HANDSHAKES]
 
 it.effect(
@@ -252,48 +299,6 @@ it.effect.each([
         assert.deepInclude<object>(outgoing ?? {}, expectedDelivery);
     }, Effect.provide(services)),
 );
-
-it.effect(
-    'reads a GitLab delivery under its signing token and names it by its header',
-    Effect.fnUntraced(function* () {
-        const [receiver, { sign }] = yield* Effect.all([GitLab.receiver({ secrets: [signingKey] }), GitLab.scheme.loadSigner([signingKey])]);
-        const request = HttpClientRequest.post('https://hooks.test/in', { headers: { 'x-gitlab-event': 'Push Hook' } }).pipe(HttpClientRequest.bodyText('{"object_kind":"push"}', 'application/json'));
-        const { id, type } = yield* receiver.verify(HttpServerRequest.fromClientRequest(yield* sign(request, { nonce: 'gl-1' })));
-        assert.deepStrictEqual([id, type], ['gl-1', Option.some('Push Hook')]);
-    }, Effect.provide(services)),
-);
-
-it.effect.each([
-    { credentials: 'its secret token alone', headers: {}, secrets: [signingKey, gitLabToken], answer: 'accepted' },
-    { credentials: 'another secret token', headers: { 'x-gitlab-token': 'another-token' }, secrets: [signingKey, gitLabToken], answer: 'Mismatch' },
-    { credentials: 'its secret token beside a forged signature', headers: forged, secrets: [signingKey, gitLabToken], answer: 'Mismatch' },
-    { credentials: 'a secret token to a receiver that holds a signing token alone', headers: {}, secrets: [signingKey], answer: 'Unsigned' },
-    { credentials: 'both to a receiver that holds the secret token alone', headers: forged, secrets: [gitLabToken], answer: 'accepted' },
-] as const)(
-    'answers $answer to a GitLab delivery with $credentials',
-    Effect.fnUntraced(function* ({ headers, secrets, answer }) {
-        const receiver = yield* GitLab.receiver({ secrets });
-        yield* TestClock.setTime(DateTime.toEpochMillis(signedAt));
-        const request = HttpClientRequest.post('https://hooks.test/in', { headers: { 'x-gitlab-event': 'Push Hook', 'x-gitlab-token': Redacted.value(gitLabToken), 'webhook-id': 'gl-1', 'webhook-timestamp': '1700000000', ...headers } });
-        assert.strictEqual(yield* outcome(receiver.verify(HttpServerRequest.fromClientRequest(HttpClientRequest.bodyText(request, '{"object_kind":"push"}', 'application/json')))), answer);
-    }, Effect.provide(services)),
-);
-
-it.effect.each([
-    { provider: 'GitHub', endpoint: GitHub },
-    { provider: 'GitLab', endpoint: GitLab },
-])(
-    'hands on a delivery of 25 MB, the most $provider sends',
-    Effect.fnUntraced(function* ({ endpoint }) {
-        const commits = 'a'.repeat(25_000_000 - '{"commits":""}'.length);
-        const url = yield* serve(endpoint.layerReceiver({ path: '/', secrets: [signingKey], handle: ({ event }) => Effect.succeed(HttpServerResponse.empty({ status: event['commits'] === commits ? 202 : 400 })) }));
-        const { sign } = yield* endpoint.scheme.loadSigner([signingKey]);
-        const request = HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJsonUnsafe({ commits }));
-        assert.strictEqual((yield* HttpClient.execute(yield* sign(request, { nonce: 'largest' }))).status, 202);
-    }, Effect.provide(services)),
-);
-
-const node = { nodeID: 'nFJw3SRKTM59', deviceName: 'alice-workstation1.yak-bebop.ts.net', managedBy: 'alice@example.com', actor: 'alice@example.com', url: 'https://console.tailscale.com/admin/machines/100.12.345.67' };
 
 it.effect.each([
     { events: [['nodeCreated', node]], tags: ['Node'], type: 'nodeCreated' },

@@ -14,18 +14,6 @@ interface BreakerOptions extends Pick<Parameters<CircuitBreaker.CircuitBreaker['
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isCircuitBreakerError = Schema.is(CircuitBreaker.CircuitBreakerError);
-
-const classifyFailure = Match.fn((_: boolean, cause: Cause.Cause<unknown>) => Cause.squash(cause)).pipe(
-    Match.when(Schema.is(RpcClientError.RpcClientError), () => CircuitBreaker.failure()),
-    Match.when(Schema.is(RpcError), ({ reason }, probe: boolean) =>
-        RpcError.fields.reason.matchOrElse(reason, { Unavailable: ({ retryAfter }) => CircuitBreaker.failure({ retryAfter }), DeadlineExceeded: () => CircuitBreaker.failure(), RateLimited: ({ retryAfter }) => (probe ? CircuitBreaker.failure({ retryAfter }) : CircuitBreaker.ignored) }, () => CircuitBreaker.ignored),
-    ),
-    Match.orElse(() => CircuitBreaker.ignored),
-);
-
-const classifyExit: CircuitBreaker.Classifier<unknown, unknown> = (exit, { probe }) => Exit.match(exit, { onSuccess: () => CircuitBreaker.success, onFailure: (cause) => (Cause.hasDies(cause) ? CircuitBreaker.failure() : classifyFailure(probe, cause)) });
-
 function withCircuitBreaker<Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>, client: NoInfer<RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>>, options: BreakerOptions): RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError | RpcError>;
 function withCircuitBreaker<Failure, Services>({ requests }: RpcGroup.RpcGroup<Rpc.Any>, client: Parameters<typeof mapCalls<Failure, Services>>[0], { breaker, key = Function.identity, classify = classifyExit, onRejection }: BreakerOptions): object {
     return mapCalls(
@@ -44,6 +32,18 @@ function withCircuitBreaker<Failure, Services>({ requests }: RpcGroup.RpcGroup<R
         },
     );
 }
+
+const classifyExit: CircuitBreaker.Classifier<unknown, unknown> = (exit, { probe }) => Exit.match(exit, { onSuccess: () => CircuitBreaker.success, onFailure: (cause) => (Cause.hasDies(cause) ? CircuitBreaker.failure() : classifyFailure(probe, cause)) });
+
+const classifyFailure = Match.fn((_: boolean, cause: Cause.Cause<unknown>) => Cause.squash(cause)).pipe(
+    Match.when(Schema.is(RpcClientError.RpcClientError), () => CircuitBreaker.failure()),
+    Match.when(Schema.is(RpcError), ({ reason }, probe: boolean) =>
+        RpcError.fields.reason.matchOrElse(reason, { Unavailable: ({ retryAfter }) => CircuitBreaker.failure({ retryAfter }), DeadlineExceeded: () => CircuitBreaker.failure(), RateLimited: ({ retryAfter }) => (probe ? CircuitBreaker.failure({ retryAfter }) : CircuitBreaker.ignored) }, () => CircuitBreaker.ignored),
+    ),
+    Match.orElse(() => CircuitBreaker.ignored),
+);
+
+const isCircuitBreakerError = Schema.is(CircuitBreaker.CircuitBreakerError);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

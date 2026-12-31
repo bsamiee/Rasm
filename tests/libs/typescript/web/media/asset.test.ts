@@ -5,6 +5,7 @@ import { expect, it } from 'vitest';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const jpeg = { mime: 'image/jpeg', width: 640, height: 360, size: ByteSize.bytes(12_000) } as const;
+
 const read = (...renditions: readonly unknown[]) => Schema.decodeUnknownSync(MediaAsset)({ kind: 'image', mime: 'image/jpeg', width: 1280, height: 720, renditions });
 
 // --- [TESTS] ---------------------------------------------------------------------------

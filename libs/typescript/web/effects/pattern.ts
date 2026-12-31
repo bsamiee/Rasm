@@ -4,15 +4,14 @@ import { SvgNode } from '#/svg-node';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Length = Schema.Finite.check(Schema.isGreaterThan(0));
-
-const Count = Schema.Int.check(Schema.isGreaterThan(0));
-
 interface Paint {
     readonly ink?: string;
     readonly ground?: string;
     readonly transform?: string;
 }
+
+const Count = Schema.Int.check(Schema.isGreaterThan(0));
+const Length = Schema.Finite.check(Schema.isGreaterThan(0));
 
 const Mark = Schema.TaggedUnion({
     Dot: { radius: Length },

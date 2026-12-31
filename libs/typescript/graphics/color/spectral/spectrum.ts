@@ -10,12 +10,8 @@ import { Color } from '#/color';
 class Spectrum extends Schema.Class<Spectrum, { readonly brand: unique symbol }>('Spectrum')({ start: Schema.Finite.check(Schema.isGreaterThan(0)), step: Schema.Finite.check(Schema.isGreaterThan(0)), values: Schema.NonEmptyArray(Schema.Finite) }) {
     static readonly #engine = new jsColorEngine.Spectral();
 
-    static readonly #interpolator = Function.memoize(({ values }: Spectrum) => interpolatorLinear([...values, Array.lastNonEmpty(values)]));
-
     static readonly Illuminant = Schema.Literals(Spectrum.#engine.getIlluminants().map(({ name }) => name));
-
     static readonly Observer = Schema.Literals(Spectrum.#engine.getObservers().map(({ name }) => name));
-
     static readonly Viewing = Schema.Struct({ illuminant: Schema.optionalKey(Spectrum.Illuminant), observer: Schema.optionalKey(Spectrum.Observer), adaptationTransform: Schema.optionalKey(Color.AdaptationTransform) });
 
     static readonly fromColor = (color: Color): Spectrum =>
@@ -29,6 +25,8 @@ class Spectrum extends Schema.Class<Spectrum, { readonly brand: unique symbol }>
                     .map((channel) => channel * 255),
             ).R,
         });
+
+    static readonly #interpolator = Function.memoize(({ values }: Spectrum) => interpolatorLinear([...values, Array.lastNonEmpty(values)]));
 
     resample({ start, step, count }: Pick<Spectrum, 'start' | 'step'> & { readonly count: number }): Spectrum {
         return start === this.start && step === this.step && count === this.values.length ? this : Spectrum.make({ start, step, values: Array.makeBy(count, (index) => Spectrum.#interpolator(this)(Color.clampUnit((start + index * step - this.start) / (this.step * this.values.length)))) });

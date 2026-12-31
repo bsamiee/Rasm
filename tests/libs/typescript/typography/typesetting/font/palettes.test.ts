@@ -4,19 +4,24 @@ import { sampleFont } from '@rasm/testing/sample-font';
 import { Effect, Option } from 'effect';
 import { fonts } from '#/fonts';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SRGB = Color.gamuts.sRGB.space;
-const RED = Color.of(SRGB, [1, 0, 0]);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const BLUE = Color.of(SRGB, [0, 0, 1]);
 const GREEN = Color.of(SRGB, [0, 1, 0]);
-const YELLOW = Color.of(SRGB, [1, 1, 0]);
+const RED = Color.of(SRGB, [1, 0, 0]);
 const WHITE = Color.of(SRGB, [1, 1, 1]);
+const YELLOW = Color.of(SRGB, [1, 1, 0]);
+
+const GRAYS = sampleFont({ palettes: [['#000000'], ['#ffffff']] });
+
 const LABELLED = sampleFont({
     names: { 1: 'Palettes', 2: 'Regular', 6: 'Palettes-Regular', 256: 'Daylight', 257: 'Ink', 258: 'Accent' },
     tables: { CPAL: [1, 2, 2, 4, 0, 28, 0, 2, 0, 44, 0, 52, 0, 56, Uint8Array.of(0, 0, 0xff, 0xff, 0xff, 0, 0, 0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0xff, 0xff), 0, 1, 0, 2, 256, 0xff_ff, 257, 258] },
 });
-const GRAYS = sampleFont({ palettes: [['#000000'], ['#ffffff']] });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -76,7 +81,6 @@ fonts.suite('Palettes', (methods) => {
         Effect.fnUntraced(function* ({ mix, gray, alpha }, context) {
             const mixed = (yield* fonts.open(GRAYS)).palettes.select({ mix });
             const nearGray: unknown = context.expect.closeTo(gray, 6);
-
             context.expect(mixed.map((color) => ({ coords: color.to(SRGB).coords, alpha: color.alpha }))).toStrictEqual([{ coords: [nearGray, nearGray, nearGray], alpha }]);
         }),
     );

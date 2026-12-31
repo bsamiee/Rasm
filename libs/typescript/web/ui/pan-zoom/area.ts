@@ -21,11 +21,12 @@ import { PanZoomTransform } from '#/pan-zoom/transform';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const LARGEST_OVERSCAN = 4;
 const LONGEST_FRAME = 100;
 
-const LARGEST_OVERSCAN = 4;
-
 const interactive = 'a[href], button, input, select, textarea, summary, [contenteditable], [data-pan-zoom-handle]';
+
+const receives = ['Centered', 'AutoPanned', 'Pinned'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,17 +34,13 @@ const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
 const ScaleRange = { minimum: Positive, maximum: Positive };
 
-const Limits = Schema.TaggedUnion({ Content: {}, Region: { region: Box }, Unlimited: {} });
-
-const Range = Schema.TaggedUnion({ Plane: ScaleRange, Fitted: ScaleRange });
-
-const Zoom = Schema.TaggedUnion({ In: {}, Out: {}, Fit: {}, Upright: {}, To: { scale: Positive } });
-
 const Gesture = Schema.Literals(['pan', 'scale', 'rotate', 'wheel', 'keyboard']);
 
-const Placement = Schema.TaggedUnion({ Bounds: { box: Box, content: Schema.Literals(['magnified', 'reflowed']).pipe(Schema.withConstructorDefault(Effect.succeed('magnified' as const))) }, Point: { position: Point, anchor: Point.pipe(Schema.withConstructorDefault(Effect.succeed(Point.zero))) } });
-
+const Limits = Schema.TaggedUnion({ Content: {}, Region: { region: Box }, Unlimited: {} });
 const Motion = Schema.TaggedUnion({ Resting: {}, Dragging: { origin: PanZoomTransform, start: PanZoomTransform }, Animating: { from: PanZoomTransform, to: PanZoomTransform, progress: MotionValue, elapsed: Schema.Finite } });
+const Placement = Schema.TaggedUnion({ Bounds: { box: Box, content: Schema.Literals(['magnified', 'reflowed']).pipe(Schema.withConstructorDefault(Effect.succeed('magnified' as const))) }, Point: { position: Point, anchor: Point.pipe(Schema.withConstructorDefault(Effect.succeed(Point.zero))) } });
+const Range = Schema.TaggedUnion({ Plane: ScaleRange, Fitted: ScaleRange });
+const Zoom = Schema.TaggedUnion({ In: {}, Out: {}, Fit: {}, Upright: {}, To: { scale: Positive } });
 
 const Options = Schema.Struct({
     label: Schema.NonEmptyString,
@@ -70,6 +67,8 @@ const Options = Schema.Struct({
     disabled: Schema.optionalKey(Schema.Boolean),
 });
 
+type Props = typeof Options.Type;
+
 const Message = UiSchema.TaggedEnum({
     Gestured: { event: PanZoom.Event },
     Ticked: { delta: Schema.Finite },
@@ -91,10 +90,9 @@ const Message = UiSchema.TaggedEnum({
 const Events = UiSchema.TaggedEnum({ Changed: { transform: PanZoomTransform } });
 
 const Model = Schema.Struct({ transform: PanZoomTransform, reportedTransform: PanZoomTransform, motion: Motion, viewport: Box.Size, autoPanVelocity: Point, isMotionReduced: Schema.Boolean, renderedBounds: Schema.Option(Box), pinnedIds: Schema.Array(Schema.String) });
-
 type State = typeof Model.Type;
 
-type Props = typeof Options.Type;
+const Shared = Schema.Struct(Struct.pick(Model.fields, ['transform', 'viewport']));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -106,9 +104,8 @@ const restingMotion = Motion.cases.Resting.make({});
 
 // --- [LIMITS]
 
-const naturalScale = ({ bounds, natural }: Props): number => (bounds === undefined || natural === undefined ? 1 : natural.width / bounds.width);
-
 const isMeasured = ({ width, height }: State['viewport']): boolean => width > 0 && height > 0;
+const naturalScale = ({ bounds, natural }: Props): number => (bounds === undefined || natural === undefined ? 1 : natural.width / bounds.width);
 
 const fitContent = (props: Props, viewport: State['viewport'], angle = 0): Option.Option<PanZoomTransform> =>
     Option.map(isMeasured(viewport) ? Option.fromUndefinedOr(props.bounds) : Option.none<Box>(), (bounds) => PanZoomTransform.fit(bounds, viewport, { angle, margin: props.fit.margin, maximum: props.fit.maximum ?? naturalScale(props) }));
@@ -246,7 +243,6 @@ const overscanBounds = ({ transform, viewport, renderedBounds }: State, overscan
 // --- [GESTURES]
 
 const canPan = (delta: number, { minimum = -Infinity, maximum = Infinity }: typeof RubberBand.Limits.Type) => delta === 0 || (delta > 0 ? maximum > 0 : minimum < 0);
-
 const canPanToward = ({ x, y }: Point, range: typeof RubberBand.Bounds.Type) => canPan(x, range.x) && canPan(y, range.y);
 
 const Viewport = Mount.makeStream('PanZoomArea', { args: { gesture: PanZoom.Args, panRange: Schema.optionalKey(RubberBand.Bounds), ...Struct.pick(Options.fields, ['panStep', 'largePanStep']) } }, (node: HTMLElement, initial, changes) => {
@@ -287,10 +283,6 @@ const Viewport = Mount.makeStream('PanZoomArea', { args: { gesture: PanZoom.Args
 });
 
 // --- [COMPONENT]
-
-const Shared = Schema.Struct(Struct.pick(Model.fields, ['transform', 'viewport']));
-
-const receives = ['Centered', 'AutoPanned', 'Pinned'] as const;
 
 const Key = Component.sharedKey({ name: 'PanZoomArea', schema: Shared, message: Message, receives });
 

@@ -8,9 +8,11 @@ import { Case } from 'effect/ui/testing';
 
 const Message = UiSchema.TaggedEnum({ Turned: { event: Wheel.Event } });
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const describe = Wheel.Event.match({ Moved: ({ axis, travel, by }) => `${axis} ${travel} (${by})`, Ended: ({ axis, travel }) => `${axis} ended ${travel}` });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SheetPager = Html.component({ name: 'SheetPager', props: Schema.Struct({ ...Wheel.Args.fields, dir: Schema.optional(Schema.Literals(['ltr', 'rtl'])) }), model: Schema.Array(Schema.String), message: Message }).make({
     init: () => [],

@@ -13,87 +13,18 @@ import type { ChartTheme } from '#/theme';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type FlowPart<Row> = { readonly kind: 'node'; readonly key: string; readonly value: number } | { readonly kind: 'link'; readonly key: string; readonly source: string; readonly target: string; readonly value: number; readonly row: Row };
-
 type Place = readonly [x: number, y: number];
+
+interface Band<Row> {
+    readonly part: Extract<FlowPart<Row>, { readonly kind: 'link' }>;
+}
 
 interface Stop {
     readonly key: string;
     readonly fixedValue: number;
 }
 
-interface Band<Row> {
-    readonly part: Extract<FlowPart<Row>, { readonly kind: 'link' }>;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [NETWORK]
-
-const withoutCycles = <N, E extends { readonly value: number }>(whole: Graph.DirectedGraph<N, E>) => {
-    const weight = (graph: typeof whole, edge: number) => Option.match(Graph.getEdge(graph, edge), { onNone: () => 0, onSome: ({ data }) => data.value });
-    const opened = Iterable.unfold(Option.some(whole), (current) =>
-        Option.map(current, (graph) => {
-            const next = Option.map(Graph.findCycle(graph), ({ edges }) => {
-                const [smallest = 0] = Array.sortWith(edges, (edge) => [weight(graph, edge), -edge] as const, Order.Tuple([Number.Order, Number.Order]));
-                return Graph.mutate(graph, (mutable) => {
-                    Graph.removeEdge(mutable, smallest);
-                });
-            });
-            return [graph, next] as const;
-        }),
-    );
-    return Iterable.reduce(opened, whole, (_previous, graph) => graph);
-};
-
-const relatedTo = <Row>(network: Graph.DirectedGraph<string, Band<Row>['part']>, indexes: ReadonlyMap<string, number>) =>
-    Function.memoize((part: FlowPart<Row>): ((other: FlowPart<Row>) => boolean) => {
-        const [from, to] = part.kind === 'node' ? [part.key, part.key] : [part.source, part.target];
-        const walk = (key: string, direction: 'incoming' | 'outgoing') => new Set(Graph.values(Graph.dfs(network, { start: Array.fromNullishOr(indexes.get(key)), direction })));
-        const above = walk(from, 'incoming');
-        const below = walk(to, 'outgoing');
-        return (other) => other.key === part.key || (other.kind === 'node' ? above.has(other.key) || below.has(other.key) : [above, below].some((side) => side.has(other.source) && side.has(other.target)));
-    });
-
-// --- [GEOMETRY]
-
-const middleOf = (places: readonly Place[]) => {
-    const [x1, y1] = places[0] ?? [0, 0];
-    const [x2, y2] = places.at(-1) ?? [0, 0];
-    return { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
-};
-
-const bandOf = (stops: readonly Place[], width: number) => {
-    const between = ([x1, y1]: Place, [x2, y2]: Place): readonly Place[] => {
-        const steps = Math.ceil(Math.abs(y2 - y1) / 2) + 1;
-        const cubicBezier = (from: number, near: number, far: number, to: number, share: number) => (1 - share) ** 3 * from + 3 * (1 - share) ** 2 * share * near + 3 * (1 - share) * share ** 2 * far + share ** 3 * to;
-        return Array.makeBy(steps, (index) => (index + 1) / steps).map((share) => [cubicBezier(x1, (x1 + x2) / 2, (x1 + x2) / 2, x2, share), cubicBezier(y1, y1, y2, y2, share)] as const);
-    };
-    const middle = [...stops.slice(0, 1), ...pairs(stops).flatMap(([from, to]) => between(from, to))];
-    const outline = area<Place>()
-        .x(([x]) => x)
-        .y0(([, y]) => y + width / 2)
-        .y1(([, y]) => y - width / 2)
-        .curve(curveBumpX);
-    return { path: outline([...stops]) ?? '', points: [...middle.map(([x, y]) => [x, y - width / 2] as const), ...middle.toReversed().map(([x, y]) => [x, y + width / 2] as const)] };
-};
-
-const loopOf = ([x1, y1]: Place, [x2, y2]: Place, bottom: number, [after, before]: readonly [number, number], forward: number) => {
-    const corners = [
-        [x1 + forward * after, y1],
-        [x1 + forward * after, bottom],
-        [x2 - forward * before, bottom],
-        [x2 - forward * before, y2],
-    ] as const;
-    const pen = path();
-    pen.moveTo(x1, y1);
-    Array.zip(corners, [...corners.slice(1), [x2, y2] as const]).forEach(([[x, y], [nextX, nextY]], index) => {
-        pen.arcTo(x, y, nextX, nextY, Number.min(index < 2 ? after : before, (bottom - (index < 2 ? y1 : y2)) / 2));
-    });
-    pen.lineTo(x2, y2);
-    return { path: pen.toString(), points: [[x1, y1] as const, ...corners, [x2, y2] as const] };
-};
-
-// --- [DIAGRAM]
 
 const flowDiagram = <Row extends object>(
     rows: readonly Row[],
@@ -151,7 +82,6 @@ const flowDiagram = <Row extends object>(
     const arrived = connections('target');
     const nodes = keys.map((key) => ({ kind: 'node' as const, key, value: Number.max(sent.get(key)?.total ?? 0, arrived.get(key)?.total ?? 0) }));
     const related = relatedTo(network, indexes);
-
     return diagram<FlowPart<Row>>({
         name: 'flow',
         className: 'ts-chart__link ts-chart__rect ts-chart__text',
@@ -237,7 +167,6 @@ const flowDiagram = <Row extends object>(
             const stops = own.flatMap(({ key, fixedValue }) => Array.fromNullishOr(boxes.get(key)).map((box) => ({ key, fixedValue, ...box })));
             const floor = chart.y + chart.height - reach;
             const forwards = mirrored ? -1 : 1;
-
             const attached = (side: 'source' | 'target'): readonly Place[] =>
                 Array.mapAccum(loops, Record.empty<string, number>(), (used, { part, width }) => {
                     const key = part[side];
@@ -245,7 +174,6 @@ const flowDiagram = <Row extends object>(
                     const inner = used[key] ?? 0;
                     return [{ ...used, [key]: inner + width }, [mirrorX(side === 'source' ? x1 : x0), y1 - inner - width / 2] as const] as const;
                 })[1];
-
             const origins = attached('source');
             const destinations = attached('target');
             const bands = [
@@ -269,7 +197,6 @@ const flowDiagram = <Row extends object>(
                     return { part, x: middleOf([from, to]).x, y: floor + out, draw: (paint: string) => ({ kind: 'polyline' as const, ...loop, style: { fill: 'none', stroke: paint, strokeOpacity: fillOpacity, strokeWidth: width, lineCap: 'butt' as const } }) };
                 }),
             ];
-
             const vertical = (positions: readonly { readonly key: string; readonly y: number; readonly column: string | number }[]) =>
                 new Map([...Map.groupBy(positions, ({ column }) => column).values()].flatMap((column) => Array.sortWith(column, ({ y }) => y, Number.Order).map(({ key }, index, sorted) => [key, { ArrowUp: sorted[index - 1]?.key, ArrowDown: sorted[index + 1]?.key }] as const)));
             const neighbors = vertical([...stops.map(({ key, layer, y0, y1 }) => ({ key, column: layer, y: (y0 + y1) / 2 })), ...bands.map(({ part, y }) => ({ key: part.key, column: part.source, y }))]);
@@ -278,7 +205,6 @@ const flowDiagram = <Row extends object>(
                 const adjacent = neighbors.get(part.key);
                 return { ArrowLeft: mirrored ? on : back, ArrowRight: mirrored ? back : on, ArrowUp: adjacent?.ArrowUp, ArrowDown: adjacent?.ArrowDown };
             };
-
             const names = Object.values(Array.groupBy(stops, ({ layer }) => String(layer))).flatMap((column) => {
                 const [{ layer, x0, x1 }] = column;
                 const next = [...boxes.values()].find((box) => box.layer === (layer === last ? layer - 1 : layer + 1));
@@ -292,7 +218,6 @@ const flowDiagram = <Row extends object>(
                     label: { kind: 'label' as const, x, y: position, text, anchor: leading ? ('end' as const) : ('start' as const), baseline: 'middle' as const, fontSize, style: { fill: theme.foreground, stroke: theme.background, strokeWidth: fontSize / 4, lineJoin: 'round' as const } },
                 }));
             });
-
             return (pointOf) => {
                 const links = bands.map(({ part, x, y, draw }, index) => {
                     const point = pointOf({ datum: part, datumIndex: index, key: part.key, group: part.source, steps: stepsOf(part), xValue: [part.source, part.target].map(name).join(mirrored ? ' ← ' : ' → '), yValue: part.value, x, y });
@@ -310,6 +235,72 @@ const flowDiagram = <Row extends object>(
             };
         },
     });
+};
+
+// --- [NETWORK]
+
+const withoutCycles = <N, E extends { readonly value: number }>(whole: Graph.DirectedGraph<N, E>) => {
+    const weight = (graph: typeof whole, edge: number) => Option.match(Graph.getEdge(graph, edge), { onNone: () => 0, onSome: ({ data }) => data.value });
+    const opened = Iterable.unfold(Option.some(whole), (current) =>
+        Option.map(current, (graph) => {
+            const next = Option.map(Graph.findCycle(graph), ({ edges }) => {
+                const [smallest = 0] = Array.sortWith(edges, (edge) => [weight(graph, edge), -edge] as const, Order.Tuple([Number.Order, Number.Order]));
+                return Graph.mutate(graph, (mutable) => {
+                    Graph.removeEdge(mutable, smallest);
+                });
+            });
+            return [graph, next] as const;
+        }),
+    );
+    return Iterable.reduce(opened, whole, (_previous, graph) => graph);
+};
+
+const relatedTo = <Row>(network: Graph.DirectedGraph<string, Band<Row>['part']>, indexes: ReadonlyMap<string, number>) =>
+    Function.memoize((part: FlowPart<Row>): ((other: FlowPart<Row>) => boolean) => {
+        const [from, to] = part.kind === 'node' ? [part.key, part.key] : [part.source, part.target];
+        const walk = (key: string, direction: 'incoming' | 'outgoing') => new Set(Graph.values(Graph.dfs(network, { start: Array.fromNullishOr(indexes.get(key)), direction })));
+        const above = walk(from, 'incoming');
+        const below = walk(to, 'outgoing');
+        return (other) => other.key === part.key || (other.kind === 'node' ? above.has(other.key) || below.has(other.key) : [above, below].some((side) => side.has(other.source) && side.has(other.target)));
+    });
+
+// --- [GEOMETRY]
+
+const bandOf = (stops: readonly Place[], width: number) => {
+    const between = ([x1, y1]: Place, [x2, y2]: Place): readonly Place[] => {
+        const steps = Math.ceil(Math.abs(y2 - y1) / 2) + 1;
+        const cubicBezier = (from: number, near: number, far: number, to: number, share: number) => (1 - share) ** 3 * from + 3 * (1 - share) ** 2 * share * near + 3 * (1 - share) * share ** 2 * far + share ** 3 * to;
+        return Array.makeBy(steps, (index) => (index + 1) / steps).map((share) => [cubicBezier(x1, (x1 + x2) / 2, (x1 + x2) / 2, x2, share), cubicBezier(y1, y1, y2, y2, share)] as const);
+    };
+    const middle = [...stops.slice(0, 1), ...pairs(stops).flatMap(([from, to]) => between(from, to))];
+    const outline = area<Place>()
+        .x(([x]) => x)
+        .y0(([, y]) => y + width / 2)
+        .y1(([, y]) => y - width / 2)
+        .curve(curveBumpX);
+    return { path: outline([...stops]) ?? '', points: [...middle.map(([x, y]) => [x, y - width / 2] as const), ...middle.toReversed().map(([x, y]) => [x, y + width / 2] as const)] };
+};
+
+const loopOf = ([x1, y1]: Place, [x2, y2]: Place, bottom: number, [after, before]: readonly [number, number], forward: number) => {
+    const corners = [
+        [x1 + forward * after, y1],
+        [x1 + forward * after, bottom],
+        [x2 - forward * before, bottom],
+        [x2 - forward * before, y2],
+    ] as const;
+    const pen = path();
+    pen.moveTo(x1, y1);
+    Array.zip(corners, [...corners.slice(1), [x2, y2] as const]).forEach(([[x, y], [nextX, nextY]], index) => {
+        pen.arcTo(x, y, nextX, nextY, Number.min(index < 2 ? after : before, (bottom - (index < 2 ? y1 : y2)) / 2));
+    });
+    pen.lineTo(x2, y2);
+    return { path: pen.toString(), points: [[x1, y1] as const, ...corners, [x2, y2] as const] };
+};
+
+const middleOf = (places: readonly Place[]) => {
+    const [x1, y1] = places[0] ?? [0, 0];
+    const [x2, y2] = places.at(-1) ?? [0, 0];
+    return { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

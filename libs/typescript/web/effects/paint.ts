@@ -10,7 +10,6 @@ const LEVELS = 2 ** 8 - 1;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Point = Schema.Struct({ x: Quantity, y: Quantity });
-
 const Tile = Schema.Struct({ width: Schema.Finite, height: Schema.Finite, unit: Schema.Literals(['px', 'em']), x: Schema.optionalKey(Quantity), y: Schema.optionalKey(Quantity) });
 
 const Stops = {
@@ -28,26 +27,6 @@ const Kinds = UiSchema.TaggedEnum({
     Conic: { center: Point, angle: Quantity, ...Stops },
     Image: { href: Schema.NonEmptyString, center: Point, size: Schema.Union([Schema.Literals(['cover', 'contain']), Point]), repeat: Schema.optionalKey(Schema.Boolean) },
 });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const place = ({ x, y }: typeof Point.Type): string => `${Quantity.toPercentage(x)} ${Quantity.toPercentage(y)}`;
-
-const easeStops = (from: Stop, to: Stop, interpolation: string): readonly string[] => {
-    const steps = Math.ceil((Math.PI * Math.sqrt(LEVELS)) / 4);
-    const blend = `color-mix(in ${interpolation}, ${Stop.toCss(from)}, ${Stop.toCss(to)}`;
-    return Array.makeBy(steps - 1, (step) => `${blend} ${100 * Quantity.curves.smooth.evaluate((step + 1) / steps)}%)`);
-};
-
-const gradient = (kind: 'linear' | 'radial' | 'conic', geometry: string, { stops, tile, repeat = false, eased = false, interpolation = 'oklab' }: Schema.Struct.Type<typeof Stops>): string => {
-    const [space = interpolation] = interpolation.split(' ');
-    const stopList = stops.flatMap((stop, index) => {
-        const previous = eased ? stops[index - 1] : undefined;
-        return [...(previous === undefined ? [] : easeStops(previous, stop, interpolation)), stop.position === undefined ? Stop.toCss(stop) : `${Stop.toCss(stop)} ${Quantity.toPercentage(stop.position)}`];
-    });
-    const image = `${repeat ? 'repeating-' : ''}${kind}-gradient(${geometry} in ${eased ? space : interpolation}, ${stopList.join(', ')})`;
-    return tile === undefined ? image : `${image} calc(${Quantity.toCss(tile.x ?? 0)} * ${tile.width}${tile.unit}) calc(${Quantity.toCss(tile.y ?? 0)} * ${tile.height}${tile.unit}) / ${tile.width}${tile.unit} ${tile.height}${tile.unit}`;
-};
 
 const Paint = Object.assign(Kinds, {
     Stop,
@@ -82,6 +61,26 @@ const Paint = Object.assign(Kinds, {
         Image: ({ href, center, size, repeat = false }) => `url("${href.replaceAll(/[\n\f\r"\\]/gv, (character) => `\\${character.charCodeAt(0).toString(16)} `)}") ${place(center)} / ${Predicate.isString(size) ? size : place(size)} ${repeat ? 'repeat' : 'no-repeat'}`,
     }),
 });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const easeStops = (from: Stop, to: Stop, interpolation: string): readonly string[] => {
+    const steps = Math.ceil((Math.PI * Math.sqrt(LEVELS)) / 4);
+    const blend = `color-mix(in ${interpolation}, ${Stop.toCss(from)}, ${Stop.toCss(to)}`;
+    return Array.makeBy(steps - 1, (step) => `${blend} ${100 * Quantity.curves.smooth.evaluate((step + 1) / steps)}%)`);
+};
+
+const gradient = (kind: 'linear' | 'radial' | 'conic', geometry: string, { stops, tile, repeat = false, eased = false, interpolation = 'oklab' }: Schema.Struct.Type<typeof Stops>): string => {
+    const [space = interpolation] = interpolation.split(' ');
+    const stopList = stops.flatMap((stop, index) => {
+        const previous = eased ? stops[index - 1] : undefined;
+        return [...(previous === undefined ? [] : easeStops(previous, stop, interpolation)), stop.position === undefined ? Stop.toCss(stop) : `${Stop.toCss(stop)} ${Quantity.toPercentage(stop.position)}`];
+    });
+    const image = `${repeat ? 'repeating-' : ''}${kind}-gradient(${geometry} in ${eased ? space : interpolation}, ${stopList.join(', ')})`;
+    return tile === undefined ? image : `${image} calc(${Quantity.toCss(tile.x ?? 0)} * ${tile.width}${tile.unit}) calc(${Quantity.toCss(tile.y ?? 0)} * ${tile.height}${tile.unit}) / ${tile.width}${tile.unit} ${tile.height}${tile.unit}`;
+};
+
+const place = ({ x, y }: typeof Point.Type): string => `${Quantity.toPercentage(x)} ${Quantity.toPercentage(y)}`;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

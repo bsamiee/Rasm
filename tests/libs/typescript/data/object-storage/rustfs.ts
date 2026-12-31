@@ -12,6 +12,7 @@ import { inject } from 'vitest';
 
 class Rustfs extends Context.Service<Rustfs, { readonly client: S3Client; readonly bucket: string }>()('@rasm/test-object-storage/rustfs') {
     static readonly settings = Config.all({ bucket: Config.NonEmptyString('BUCKET'), ...SignatureV4.environment });
+
     static readonly layer = Layer.unwrap(
         Effect.gen(function* () {
             const { endpoint, region, credentials } = inject('rustfs');

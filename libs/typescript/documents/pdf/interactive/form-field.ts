@@ -11,7 +11,6 @@ import { PdfObject } from '#/object';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type ListAppearance = { readonly font?: string; readonly size?: number; readonly leading?: number; readonly selection?: Readonly<Color> };
-
 type WithWidgets<Options, Placement = typeof Widget.Type> = Options & { readonly name: string; readonly widgets: Array.NonEmptyReadonlyArray<Placement> };
 
 type Definition = Data.TaggedEnum<{
@@ -22,13 +21,10 @@ type Definition = Data.TaggedEnum<{
     ListBox: WithWidgets<ListboxOptions>;
     Signature: SignatureFieldOptions & { readonly name: string };
 }>;
-
 const Definition = Data.taggedEnum<Definition>();
 
 const Widget = Schema.Struct({ page: Schema.Natural, bounds: Box });
-
 const Choices = Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String }));
-
 const Common = { name: Schema.String, label: Schema.String, widgets: Schema.NonEmptyArray(Widget), readOnly: Schema.Boolean, required: Schema.Boolean };
 
 const Fields = Schema.TaggedUnion({

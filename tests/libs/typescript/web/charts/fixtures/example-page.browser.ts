@@ -19,8 +19,6 @@ const british = new Intl.Locale('en-GB');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const formatOf = Function.memoize((locales: Intl.Locale) => Record.map({ utc: 'UTC', newYork: 'America/New_York', tehran: 'Asia/Tehran' }, (timeZone) => new Format({ locales, dateTimeFormat: { timeZone } })));
-
 const examplePage = <Data extends object, D, X extends ChartValue, Y extends ChartValue>(name: string, data: Schema.Codec<Data, unknown>, Drawn: ReturnType<typeof chart<Data, D, X, Y>>) => {
     const Message = UiSchema.TaggedEnum({
         Supplied: { data, reported: Schema.optionalKey(Schema.String) },
@@ -103,6 +101,8 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
         },
     });
 };
+
+const formatOf = Function.memoize((locales: Intl.Locale) => Record.map({ utc: 'UTC', newYork: 'America/New_York', tehran: 'Asia/Tehran' }, (timeZone) => new Format({ locales, dateTimeFormat: { timeZone } })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

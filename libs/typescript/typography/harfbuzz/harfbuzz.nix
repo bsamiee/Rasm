@@ -4,6 +4,9 @@
   nodejs-slim,
   stdenvNoCC,
 }:
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 stdenvNoCC.mkDerivation {
   pname = "harfbuzzjs";
   version = "1.6.4";

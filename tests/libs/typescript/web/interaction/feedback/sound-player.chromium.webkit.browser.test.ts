@@ -4,9 +4,13 @@ import { Array, Effect, Fiber, Layer } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { userEvent } from 'vitest/browser';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const rate = 8000;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const allowed = Effect.promise(() => userEvent.click(document.body));
 
 const tone = (seconds: number) => {
     const samples = Array.makeBy(seconds * rate, (at) => 128 + Math.round(64 * Math.sin((at * 440 * 2 * Math.PI) / rate)));
@@ -16,8 +20,6 @@ const tone = (seconds: number) => {
     const body = [...text('WAVE'), ...format, ...text('data'), ...number(samples.length, 4), ...samples];
     return `data:audio/wav;base64,${Uint8Array.from([...text('RIFF'), ...number(body.length, 4), ...body]).toBase64()}`;
 };
-
-const allowed = Effect.promise(() => userEvent.click(document.body));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -16,11 +16,16 @@ import { BrowserHost, Html } from 'effect/ui/html';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const sheet = Box.make({ x: 0, y: 0, width: 640, height: 480 });
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Changed: { transform: PanZoomTransform }, Moved: { delta: Point } });
+const Opened = UiSchema.TaggedEnum({ Opened: {} });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const centered = PanZoomTransform.make({ center: { x: 320, y: 240 }, scale: 1 });
+const cornered = PanZoomTransform.make({ center: { x: 160, y: 120 }, scale: 1 });
+const sheet = Box.make({ x: 0, y: 0, width: 640, height: 480 });
 
 const Board = Html.component({ name: 'Board', props: Schema.Struct({ start: Schema.optionalKey(PanZoomTransform) }), model: Schema.Struct({ transform: Schema.optionalKey(PanZoomTransform), note: Box, changes: Schema.Int }), message: Message }).make({
     init: ({ props: { start } }) => ({ ...(start !== undefined && { transform: start }), note: Box.make({ x: 40, y: 40, width: 80, height: 40 }), changes: 0 }),
@@ -62,21 +67,32 @@ const Board = Html.component({ name: 'Board', props: Schema.Struct({ start: Sche
         }),
 });
 
-const Opened = UiSchema.TaggedEnum({ Opened: {} });
-
 const ClosedBoard = Html.component({ name: 'ClosedBoard', props: Board.props, model: Schema.Struct({ isOpen: Schema.Boolean }), message: Opened }).make({
     init: () => ({ isOpen: false }),
     update: { Opened: ($) => $.set({ isOpen: true }) },
     view: (h, { isOpen }) => h.div.children(h.button.attr('type', 'button').on('click', Opened.Opened()).children('Open'), isOpen ? Board(h, { key: 'board', props: h.props }) : undefined),
 });
 
-const measure = (name: string) => () => {
-    const { left, top, width, height } = page.getByTestId(name).element().getBoundingClientRect();
-    const corner = page.getByTestId('frame').element().getBoundingClientRect();
-    return [left - corner.left, top - corner.top, width, height].map(Number.round(1));
-};
-
 const releaseMouse = Effect.promise(() => userEvent.pointer([{ keys: '[/MouseLeft]' }]));
+
+const open = Effect.fnUntraced(function* (start?: PanZoomTransform, attributes: Partial<HTMLElement> = {}) {
+    yield* releaseMouse;
+    const container = yield* attachElement('main', attributes);
+    yield* BrowserHost.mountEffect(Board, start === undefined ? {} : { start }, container, { head: false });
+    const pointTo = (name: string, x: number, y: number) => {
+        const { left, top } = page.getByTestId(name).element().getBoundingClientRect();
+        return { coords: { x: left + x, y: top + y } };
+    };
+    yield* Effect.promise(() =>
+        vi.waitUntil(() =>
+            page
+                .getByTestId('frame')
+                .element()
+                .matches(start === undefined ? '[style*="touch-action"]' : '[data-pannable]'),
+        ),
+    );
+    return { container, pointTo };
+});
 
 const openAndAct = Effect.fnUntraced(function* (start: PanZoomTransform, act: (pointerId: number) => void) {
     yield* releaseMouse;
@@ -99,10 +115,6 @@ const openAndAct = Effect.fnUntraced(function* (start: PanZoomTransform, act: (p
     yield* Deferred.await(acted);
 });
 
-const pressKey = (element: Element, key: string) => {
-    element.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: true, bubbles: true, cancelable: true }));
-};
-
 const dragBy = (element: Element, { x, y }: Point, pointerId: number) => {
     const { left, top, width, height } = element.getBoundingClientRect();
     const start = { clientX: left + width / 2, clientY: top + height / 2 };
@@ -112,32 +124,19 @@ const dragBy = (element: Element, { x, y }: Point, pointerId: number) => {
     });
 };
 
-const open = Effect.fnUntraced(function* (start?: PanZoomTransform, attributes: Partial<HTMLElement> = {}) {
-    yield* releaseMouse;
-    const container = yield* attachElement('main', attributes);
-    yield* BrowserHost.mountEffect(Board, start === undefined ? {} : { start }, container, { head: false });
-    const pointTo = (name: string, x: number, y: number) => {
-        const { left, top } = page.getByTestId(name).element().getBoundingClientRect();
-        return { coords: { x: left + x, y: top + y } };
-    };
-    yield* Effect.promise(() =>
-        vi.waitUntil(() =>
-            page
-                .getByTestId('frame')
-                .element()
-                .matches(start === undefined ? '[style*="touch-action"]' : '[data-pannable]'),
-        ),
-    );
-    return { container, pointTo };
-});
-
 const expectSettled = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read, { timeout: 2000 }).toStrictEqual(value));
 
+const measure = (name: string) => () => {
+    const { left, top, width, height } = page.getByTestId(name).element().getBoundingClientRect();
+    const corner = page.getByTestId('frame').element().getBoundingClientRect();
+    return [left - corner.left, top - corner.top, width, height].map(Number.round(1));
+};
+
+const pressKey = (element: Element, key: string) => {
+    element.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: true, bubbles: true, cancelable: true }));
+};
+
 const status = () => page.getByRole('status').element().textContent;
-
-const centered = PanZoomTransform.make({ center: { x: 320, y: 240 }, scale: 1 });
-
-const cornered = PanZoomTransform.make({ center: { x: 160, y: 120 }, scale: 1 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

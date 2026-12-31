@@ -8,9 +8,11 @@ import { OverlayDialog } from '#/overlays/dialog';
 import { Part } from '#/part';
 import { popup } from '#/popup';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Props = DrawerProps.mapFields(Struct.assign(popup.fields));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const ConfirmedDrawer = popup(Drawer, Props);
 
@@ -22,8 +24,6 @@ const DrawerPopup = Part(
             p.child(ConfirmedDrawer, { props: { ...p.props, snapPoint: snapPoint ?? p.props.snapPoints?.[0] }, onEmit: (event) => event, parts: (parts) => ({ ...parts, popup: View.wrapPart(parts.popup, <B extends View.PartTarget<'div'>>(element: B): ReturnType<B['attr']> => parts.content(parts.popup(element))) }) }),
     }),
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const OverlayDrawer = <Msg, R = never>(
     h: Localized<Msg>,

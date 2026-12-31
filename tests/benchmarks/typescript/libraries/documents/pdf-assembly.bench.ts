@@ -9,17 +9,17 @@ import { samplePdf } from '#/sample-pdf';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SECTION = /\bS(?<page>\d+)\.\d+/gv;
 const LATIN1 = new TextDecoder('latin1');
+const SECTION = /\bS(?<page>\d+)\.\d+/gv;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const named = ({ compliant, findings }: ConformanceReport) => ({ compliant, clauses: Array.dedupe(Array.getSomes(findings.map(Struct.get('clause')))) });
 
 const sourcePages = (bytes: Uint8Array) => {
     const document = new PDFDocument(bytes);
     return Array.makeBy(document.countPages(), (index) => Array.dedupe([...document.loadPage(index).toStructuredText('preserve-whitespace').asText().matchAll(SECTION)].map(({ groups }) => Number(groups?.['page']))).toSorted(Order.Number));
 };
-
-const named = ({ compliant, findings }: ConformanceReport) => ({ compliant, clauses: Array.dedupe(Array.getSomes(findings.map(Struct.get('clause')))) });
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

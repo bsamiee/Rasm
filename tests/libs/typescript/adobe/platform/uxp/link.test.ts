@@ -22,15 +22,13 @@ import sharp from 'sharp';
 import { vi } from 'vitest';
 import { fakeUxpRuntime } from '#/fake-uxp-runtime';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 class HostSocket extends WebSocket {
     constructor(url: string) {
         super(url, { headers: { origin: 'file://' } });
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const serveListener = Effect.fnUntraced(function* (options?: Omit<Parameters<typeof UxpPeer.listen<readonly [typeof InterfaceRpcs], string>>[0], 'protocols'>) {
     const ready = yield* Deferred.make<Effect.Success<ReturnType<typeof UxpPeer.listen<readonly [typeof InterfaceRpcs]>>>>();
@@ -42,6 +40,7 @@ const serveListener = Effect.fnUntraced(function* (options?: Omit<Parameters<typ
     assertTrue(NetAddress.isInetAddress(address), 'UXP peer listener must bind to IP address');
     return { ...(yield* Deferred.await(ready)), url: `ws://127.0.0.1:${address.port}` };
 });
+
 const buildLink = (domains: Array.NonEmptyReadonlyArray<string>, contract: Layer.Layer<UxpApplication, never, Layer.Success<typeof UxpHost.layer>>, { id = 'app.rasm.suite', ...options }: Parameters<typeof UxpLink.layer<never>>[0] & { readonly id?: string } = {}) =>
     UxpLink.layer(options).pipe(Layer.provide([contract, Layer.succeed(UxpPlugin, { id, host: { app: 'ID' }, requiredPermissions: { network: { domains } } }), Layer.succeed(Socket.WebSocketConstructor, (url) => new HostSocket(url))]), Layer.provide(UxpHost.layer), Layer.build, Effect.map(Context.get(UxpLink)));
 

@@ -17,25 +17,23 @@ import { Picture } from '#/view/picture';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const Frame = Html.ref('LightboxFrame', 'div');
+const Step = Html.ref('LightboxStep', 'button');
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Events = UiSchema.TaggedEnum({ Closed: {}, Moved: { index: Schema.Int } });
+const Message = UiSchema.TaggedEnum({ Closed: {}, Moved: { index: Schema.Int, delta: Schema.optional(Schema.Literals([-1, 1])) }, Retried: {} });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const Filmstrip = Collection.of(Schema.Struct({ id: Schema.String, title: Schema.String, index: Schema.Int, still: Picture.Still }), { key: 'id', title: 'title' });
+
 const localization = translate(
     'en',
     { zoom: 'Zoom', previous: 'Previous image', next: 'Next image', original: 'Open original', filmstrip: 'Filmstrip' },
     { fa: { zoom: 'بزرگ‌نمایی', previous: 'تصویر قبلی', next: 'تصویر بعدی', original: 'باز کردن نسخهٔ اصلی', filmstrip: 'نوار تصاویر' }, ar: { zoom: 'التكبير والتصغير', previous: 'الصورة السابقة', next: 'الصورة التالية', original: 'فتح الأصل', filmstrip: 'شريط الصور' } },
 );
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Events = UiSchema.TaggedEnum({ Closed: {}, Moved: { index: Schema.Int } });
-
-const Message = UiSchema.TaggedEnum({ Closed: {}, Moved: { index: Schema.Int, delta: Schema.optional(Schema.Literals([-1, 1])) }, Retried: {} });
-
-const Filmstrip = Collection.of(Schema.Struct({ id: Schema.String, title: Schema.String, index: Schema.Int, still: Picture.Still }), { key: 'id', title: 'title' });
-
-const Frame = Html.ref('LightboxFrame', 'div');
-
-const Step = Html.ref('LightboxStep', 'button');
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Lightbox = Html.component({
     name: 'Lightbox',

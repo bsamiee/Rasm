@@ -5,8 +5,6 @@ import { Array, Formatter, Number, Order, Predicate, Record, Schema, SchemaTrans
 const Classes = Schema.Array(Schema.String);
 const Field = Schema.Struct({ setter: Schema.OptionFromOptionalKey(Classes), collection: Schema.OptionFromOptionalKey(Schema.String), array: Schema.OptionFromOptionalKey(Schema.NonEmptyArray(Schema.String)) });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const byClass = <A, I>(member: Schema.Codec<A, I>) =>
     Schema.Struct({ members: Schema.Array(Schema.Tuple([Schema.String, member])), classes: Schema.Record(Schema.String, Schema.Array(Schema.Int)) }).pipe(
         Schema.decodeTo(

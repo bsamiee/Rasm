@@ -17,6 +17,7 @@ class Supervision extends Schema.Class<Supervision, { readonly brand: unique sym
     static readonly Exit = Schema.Struct({ code: Schema.Int, end: Schema.DateTimeUtcFromMillis });
     static readonly Idle = Schema.Struct({ count: Schema.Int.check(Schema.isGreaterThan(0)), cpu: Schema.toCodecJson(Schema.Duration), write: Schema.optionalKey(Schema.Struct({ path: Schema.String, modified: Schema.DateTimeUtcFromMillis })) });
     static readonly Reservation = Schema.Struct({ folder: this.fields.folder });
+
     static readonly Request = Schema.TaggedUnion({
         Start: { command: Schema.String, args: Schema.Array(Schema.String), destination: Schema.Union([Schema.String, this.Reservation]), cwd: Schema.optional(Schema.String), env: Schema.optional(Schema.Record(Schema.String, Schema.NullOr(Schema.String))), extendEnv: Schema.Boolean },
         Wait: { process: this.Worker, quiet: Schema.optional(Schema.toCodecJson(Schema.Duration)) },

@@ -24,7 +24,6 @@ it.effect.each([
     'renders valid markup without a browser for $name',
     Effect.fnUntraced(function* ({ rendered, marks }) {
         const { html, failures } = yield* rendered;
-
         assert.deepStrictEqual(failures, []);
         assert.strictEqual(html.split('data-series=').length - 1, marks);
         yield* validateHtml(`<!DOCTYPE html><html lang="en"><head><title>Chart</title></head><body>${html}</body></html>`);
@@ -36,7 +35,6 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { html } = yield* serveChart(StackedBarCases.patterned).rendered;
         const angles = Array.fromIterable(html.matchAll(/patternTransform="rotate\((?<angle>[^\)]*)\)"/gv)).map(({ groups }) => groups?.['angle']);
-
         assert.deepStrictEqual(angles, ['45', '0', '135']);
     }),
 );
@@ -46,7 +44,6 @@ it.effect(
     Effect.fnUntraced(function* () {
         const few = yield* serveChart(ScatterCases.few).rendered;
         const many = yield* serveChart(ScatterCases.canvas).rendered;
-
         assert.deepStrictEqual(many.state, few.state);
     }),
 );

@@ -8,9 +8,9 @@ import { compose, rotate, scale, translate } from 'transformation-matrix';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Coordinate = Schema.Finite.check(Schema.isBetween({ minimum: -100, maximum: 100 }));
+const Factor = Schema.Finite.check(Schema.isBetween({ minimum: 0.25, maximum: 4 }));
 const Side = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }));
 const Tenths = Schema.Int.check(Schema.isBetween({ minimum: -30, maximum: 30 }));
-const Factor = Schema.Finite.check(Schema.isBetween({ minimum: 0.25, maximum: 4 }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -17,13 +17,14 @@ const Message = UiSchema.TaggedEnum({ Ran: { action: Schema.String }, Toggled: {
 
 const toLogMessage = (action: string) => Message.Ran({ action });
 
+const DraftNameForm = CommandRegistry.makeForm(Schema.Struct({ name: Schema.NonEmptyString }), ({ name }) => toLogMessage(`publish ${name}`));
 const RoomAreaForm = CommandRegistry.makeForm(Schema.Struct({ name: Schema.NonEmptyString, area: Schema.Finite.check(Schema.isGreaterThan(0, { message: 'Enter an area above zero' })) }), ({ name, area }) => toLogMessage(`add ${name} of ${area}`));
-
 const RoomNameForm = CommandRegistry.makeForm(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^\D/v, { message: 'Start with a letter' })) }), ({ name }) => toLogMessage(`create ${name}`));
 
-const DraftNameForm = CommandRegistry.makeForm(Schema.Struct({ name: Schema.NonEmptyString }), ({ name }) => toLogMessage(`publish ${name}`));
-
+const clearDrawing = { id: 'clear', label: 'Clear drawing', hold: { for: '1 second', instead: toLogMessage('ask before clearing') }, message: toLogMessage('clear') } as const;
+const exportDrawing = { id: 'export', label: 'Export drawing', group: { label: 'Files', choice: 'one' }, shortcut: { default: 'Mod+Shift+E', mac: 'Mod+Shift+X' }, effect: Effect.succeed('Exported as a PDF') } as const;
 const joineryStandard = { id: 'din', label: 'DIN 919 joinery', message: toLogMessage('standard din') };
+const shareMenu = { id: 'share', label: 'Share drawing', message: toLogMessage('share'), actions: [{ id: 'link', label: 'Copy a link', message: toLogMessage('copy') }, null, { id: 'send', label: 'Send to…', actions: [{ id: 'joiner', label: 'Joiner', message: toLogMessage('send to the joiner') }] }] };
 
 const buildRoom = (id: string, label: string) => ({
     id,
@@ -38,15 +39,8 @@ const buildRoom = (id: string, label: string) => ({
     ],
 });
 
-const rooms = ['Entrance hall', 'Reading room', 'Courtyard', 'Archive', 'Workshop', 'Plant room'].map((title, index) => ({ ...buildRoom(title.toLowerCase().replace(' ', '-'), title), ...(index === 0 && { shortcut: 'Mod+Shift+H' as const }) }));
-
 const manyRooms = Array.makeBy(10_000, (index) => buildRoom(`${index}`, `Room ${index}`));
-
-const exportDrawing = { id: 'export', label: 'Export drawing', group: { label: 'Files', choice: 'one' }, shortcut: { default: 'Mod+Shift+E', mac: 'Mod+Shift+X' }, effect: Effect.succeed('Exported as a PDF') } as const;
-
-const clearDrawing = { id: 'clear', label: 'Clear drawing', hold: { for: '1 second', instead: toLogMessage('ask before clearing') }, message: toLogMessage('clear') } as const;
-
-const shareMenu = { id: 'share', label: 'Share drawing', message: toLogMessage('share'), actions: [{ id: 'link', label: 'Copy a link', message: toLogMessage('copy') }, null, { id: 'send', label: 'Send to…', actions: [{ id: 'joiner', label: 'Joiner', message: toLogMessage('send to the joiner') }] }] };
+const rooms = ['Entrance hall', 'Reading room', 'Courtyard', 'Archive', 'Workshop', 'Plant room'].map((title, index) => ({ ...buildRoom(title.toLowerCase().replace(' ', '-'), title), ...(index === 0 && { shortcut: 'Mod+Shift+H' as const }) }));
 
 const Drawing = Html.component({
     name: 'Drawing',

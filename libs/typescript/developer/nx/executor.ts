@@ -10,16 +10,18 @@ import { NxWorkspace } from '#/workspace';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type ExecutorOptions = Schema.Decoder<object> & { readonly fields: Record.ReadonlyRecord<string, Schema.Top> };
+type TaskReference = { readonly id: string; readonly name: string; readonly target: string; readonly configuration: string | undefined; readonly raw: unknown };
 
 const Positive = Schema.Int.check(Schema.isGreaterThan(0));
+
 const Shard = Schema.Struct({
     shard: Schema.TemplateLiteralParser([Positive, '/', Positive])
         .check(Schema.makeFilter(([index, , count]) => index <= count, { expected: 'a shard among those it counts' }))
         .pipe(Schema.withDecodingDefaultKey(Effect.succeed('1/1'))),
 });
+
 type Launched = { readonly spawner: ChildProcessSpawner.ChildProcessSpawner['Service']; readonly seed: number | undefined; readonly channels: readonly string[] | undefined } & typeof Shard.Type;
 type TaskContext = ExecutorContext & { readonly launch?: Launched };
-type TaskReference = { readonly id: string; readonly name: string; readonly target: string; readonly configuration: string | undefined; readonly raw: unknown };
 
 const withDefault = <S extends Schema.Top>(schema: S, fallback: S['Type'] & S['Rebuild']['Encoded'], description?: string) => schema.annotate({ ...(description !== undefined && { description }), default: fallback }).pipe(Schema.withDecodingDefaultKey<S['Rebuild']>(Effect.succeed(fallback)));
 
@@ -28,9 +30,9 @@ type RunState = typeof Run.Type;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decodePolicy = Schema.decodeUnknownOption(Schema.Struct({ module: Schema.NonEmptyString, randomSeed: Schema.optionalKey(Schema.Unknown) }));
 const decodeRun = Schema.decodeUnknownEffect(Run);
 const decodeShard = Schema.decodeUnknownResult(Shard);
-const decodePolicy = Schema.decodeUnknownOption(Schema.Struct({ module: Schema.NonEmptyString, randomSeed: Schema.optionalKey(Schema.Unknown) }));
 
 const isBooleanAst = (ast: SchemaAST.AST): boolean =>
     SchemaAST.isBoolean(ast) ||

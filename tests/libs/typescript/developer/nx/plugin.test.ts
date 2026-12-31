@@ -18,16 +18,10 @@ import { describe, expect, vi } from 'vitest';
 
 const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const inferred = async <O>({ createNodes }: Pick<NxPlugin<O>, 'createNodes'>, workspaceRoot: string, file: string, options?: O) => {
-    const results = await createNodes?.[1]([file], options, { workspaceRoot, nxJsonConfiguration: {} });
-    return Object.values(results?.[0]?.[1].projects ?? {})[0];
-};
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { it } = Workspace;
+
 const provider = {
     'package.json': '{ "name": "repo", "private": true, "workspaces": ["app", "tools/*"] }',
     'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }',
@@ -45,27 +39,11 @@ const provider = {
     'tools/deep/package.json': '{ "name": "@acme/deep", "exports": { ".": "./index.ts" } }',
     'tools/deep/index.ts': 'export const deep = 1;\n',
 };
-const inferring = (app: Plugin['ProjectDefinition'], spec: { readonly versionActions?: string } = {}) => Plugin({ name: 'inferring', module: import.meta.url, glob: 'app/package.json', options: Schema.Struct({}), nodes: () => () => ({ projects: { app } }), ...spec });
 
-const executing = (executor: string) => inferring({ targets: { check: { executor, inputs: ['default'] }, shell: { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } } });
-
-const reading = (sources: readonly string[], module = import.meta.url, environment: Plugin['NodeResult']['environment'] = []) =>
-    Plugin({
-        name: 'reading',
-        module,
-        glob: 'tool.lock',
-        options: Schema.Struct({}),
-        nodes:
-            (_missed, { workspaceRoot }) =>
-            () => ({ sources, installed: [join(workspaceRoot, 'installed.json')], environment, projects: { lib: { name: 'lib', metadata: { description: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') } } } }),
-    });
-const refusing = Plugin({
-    name: 'refuser',
-    module: import.meta.url,
-    glob: '**/project.json',
-    options: Schema.Struct({}),
-    nodes: (_missed, context) => (file) => (file.startsWith('refused/') ? Effect.fail(new Cause.NoSuchElementError(file)) : { projects: { [dirname(file)]: { metadata: { description: context.namedInput(dirname(file)) } } } }),
-});
+const inferred = async <O>({ createNodes }: Pick<NxPlugin<O>, 'createNodes'>, workspaceRoot: string, file: string, options?: O) => {
+    const results = await createNodes?.[1]([file], options, { workspaceRoot, nxJsonConfiguration: {} });
+    return Object.values(results?.[0]?.[1].projects ?? {})[0];
+};
 
 const contributing = (tool: string, inputs: NonNullable<TargetConfiguration['inputs']>, upgrade: object) =>
     `import { Plugin } from ${Formatter.formatJson(import.meta.resolve('@rasm/nx/plugin'))};
@@ -84,6 +62,28 @@ export const { name, createNodes } = Plugin({
         },
     }),
 });\n`;
+
+const inferring = (app: Plugin['ProjectDefinition'], spec: { readonly versionActions?: string } = {}) => Plugin({ name: 'inferring', module: import.meta.url, glob: 'app/package.json', options: Schema.Struct({}), nodes: () => () => ({ projects: { app } }), ...spec });
+const executing = (executor: string) => inferring({ targets: { check: { executor, inputs: ['default'] }, shell: { executor: 'nx:run-commands', options: { command: 'true' }, inputs: ['default'] }, 'nx-release-publish': { executor, inputs: ['default'] } } });
+
+const reading = (sources: readonly string[], module = import.meta.url, environment: Plugin['NodeResult']['environment'] = []) =>
+    Plugin({
+        name: 'reading',
+        module,
+        glob: 'tool.lock',
+        options: Schema.Struct({}),
+        nodes:
+            (_missed, { workspaceRoot }) =>
+            () => ({ sources, installed: [join(workspaceRoot, 'installed.json')], environment, projects: { lib: { name: 'lib', metadata: { description: readFileSync(join(workspaceRoot, 'read.txt'), 'utf-8') } } } }),
+    });
+
+const refusing = Plugin({
+    name: 'refuser',
+    module: import.meta.url,
+    glob: '**/project.json',
+    options: Schema.Struct({}),
+    nodes: (_missed, context) => (file) => (file.startsWith('refused/') ? Effect.fail(new Cause.NoSuchElementError(file)) : { projects: { [dirname(file)]: { metadata: { description: context.namedInput(dirname(file)) } } } }),
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -111,6 +111,7 @@ describe('declarations', () => {
                 .filter((line) => !lines.has(line));
             return [path, publishedLines.join('\n')] as const;
         });
+
         using api = new API({ cwd: checkout });
         const { options } = api.parseConfigFile(join(checkout, '.config/typescript/node.json'));
         const sources = globSync('**/*.ts', { cwd: library, exclude: ['dist/**', 'node_modules/**'] }).map((source) => join(library, source));
@@ -126,7 +127,6 @@ describe('declarations', () => {
 describe('executor inputs', () => {
     it('hashes the executor import closure for the runner but excludes it for the shell target', async ({ workspace }) => {
         const graph = await workspace.write(provider).install({ root: 'tools/runner' }, { root: 'tools/shared' }, { root: 'tools/deep' }).graph(executing('@acme/runner:run'));
-
         const targets = ['check', 'nx-release-publish', 'shell'];
         const paths = await Array.fromAsync(targets, async (target) => {
             const { files } = await workspace.planned({ graph, project: 'app', target });
@@ -147,7 +147,6 @@ describe('executor inputs', () => {
             .write({ ...provider, ...base })
             .install(...installed)
             .graph(executing(executor));
-
         const inputs = ['default', { externalDependencies }];
 
         expect(graph.nodes['app']?.data.targets).toMatchObject({ check: { inputs }, 'nx-release-publish': { inputs } });
@@ -330,7 +329,9 @@ describe('cached entries', () => {
 
 describe('answers of a program', () => {
     const Unit = Schema.Struct({ text: Schema.String });
+
     const refuse = (file: string, text: string) => (text === 'refused' ? Result.fail(new Cause.UnknownError(undefined, `${file} is refused`)) : Result.succeed({ text }));
+
     const asking = (
         runs: MutableRef.MutableRef<readonly (readonly string[])[]>,
         { name = 'asking', key = 'first', glob = 'units/*.txt', also = [], siblings = [], schema = Unit }: { readonly name?: string; readonly key?: string; readonly glob?: string; readonly siblings?: readonly string[]; readonly also?: readonly string[]; readonly schema?: Schema.Codec<typeof Unit.Type, unknown> } = {},
@@ -354,6 +355,7 @@ describe('answers of a program', () => {
                             return Record.fromIterableWith([...stale, ...siblings], (file) => [file, refuse(file, read(file))]);
                         }),
                 });
+
                 return (file: string) =>
                     Effect.fromNullishOr(answersByFile.get(file)).pipe(
                         Effect.flatMap(Effect.fromResult),
@@ -361,6 +363,7 @@ describe('answers of a program', () => {
                     );
             }),
         });
+
     const units = { 'nx.json': '{}', 'code.txt': 'one', 'extra.txt': 'one', 'units/a.txt': 'a', 'units/b.txt': 'b' };
     const both = ['units/a.txt', 'units/b.txt'];
     const described = ({ nodes }: Awaited<ReturnType<Workspace['graph']>>) => both.map((file) => nodes[file]?.data.metadata?.description);
@@ -517,7 +520,6 @@ describe('inferred projects', () => {
 
     it('share with other plugins what only a later upgrade row of theirs states', async ({ workspace }) => {
         const row = (tool: string, target: object): Plugin['TargetRow'] => ({ verb: 'upgrade', target: { executor: `${manifest.name}:upgrade`, options: { commands: [{ apply: [tool] }] }, ...target } });
-
         const project = await inferred(inferring({ targets: [row('first', {}), row('second', { dependsOn: ['stop'] })] }), workspace.write(provider).root, 'app/package.json');
 
         expect(project?.targets?.['upgrade']).toMatchObject({ dependsOn: ['...', 'stop'], options: { commands: ['...', { apply: ['first'] }, { apply: ['second'] }] } });
@@ -538,7 +540,6 @@ describe('inferred projects', () => {
             });
 
         const { targets } = parseJson<{ readonly targets?: Readonly<Record<string, TargetConfiguration>> }>(execFileSync(...workspace.spawned(execPath, [NX, 'show', 'project', 'app', '--json'], { encoding: 'utf-8', env: { NX_ISOLATE_PLUGINS: 'false' } })));
-
         const none = { externalDependencies: [] };
 
         expect(targets).toMatchObject({
@@ -703,6 +704,7 @@ describe('codegen target', () => {
                 return { sources: [file, posix.join(root, 'codegen.ts'), ...generated.flatMap(({ sources }) => sources)], projects: { [root]: { targets: [read, ...generated.map(({ row }) => row)] } } };
             }),
     });
+
     const flake = {
         'package.json': '{ "name": "repo", "private": true, "type": "module", "workspaces": ["libs/*"] }',
         'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }',
@@ -717,6 +719,7 @@ describe('codegen target', () => {
         'libs/lib/format.ts': 'export const format = String;\n',
         'libs/lib/unread.ts': 'export const unread = 1;\n',
     };
+
     const writing = (output: string) => `import { Effect } from 'effect';\nexport default { '${output}': { make: () => Effect.succeed('a') } };\n`;
 
     it.for([
@@ -787,7 +790,6 @@ describe('codegen target', () => {
                 'libs/far/codegen.ts': writing('b.txt'),
             })
             .graph(generating);
-
         const generator = graph.nodes['lib']?.data.targets?.['codegen'];
 
         expect([Object.keys(workspace.context({ graph, project: 'near', target: 'read' }).taskGraph?.tasks ?? {}).toSorted(), generator?.cache === false && generator.inputs?.length === 0]).toStrictEqual([['far:codegen', 'lib:codegen', 'near:read'], isKept]);

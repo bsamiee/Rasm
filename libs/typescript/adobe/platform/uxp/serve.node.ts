@@ -8,6 +8,7 @@ import { UxpPackage } from '#/package.node';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SERVICE = { server: NetAddress.ipv4Loopback, port: 14_001, path: '/socket/cli', prefs: ['Adobe UXP Developer Tool', 'app_prefs.json'] } as const;
+
 const LEVELS = new Map<string, LogLevel.Severity>([
     ['error', 'Error'],
     ['warn', 'Warn'],
@@ -19,6 +20,7 @@ const LEVELS = new Map<string, LogLevel.Severity>([
 const App = Schema.Struct({ appId: Schema.String, appName: Schema.String, appVersion: Schema.String });
 const ReplyError = Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.decode({ decode: SchemaGetter.transform(Option.filter(String.isNonEmpty)), encode: SchemaGetter.passthrough() }));
 const Reply = Schema.StructWithRest(Schema.Struct({ command: Schema.Literal('reply'), requestId: Schema.Int, error: ReplyError }), [Schema.Record(Schema.String, Schema.Json)]);
+
 const Frame = Schema.fromJsonString(
     Schema.Union([
         Schema.Struct({ command: Schema.Literal('didAddRuntimeClient'), id: Schema.Int, app: App }),

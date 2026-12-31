@@ -11,19 +11,9 @@ import { popup } from '#/popup';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const texts = translate('en', { back: 'Back', next: 'Next', done: 'Done' }, { ar: { back: 'السابق', next: 'التالي', done: 'تم' }, fa: { back: 'قبلی', next: 'بعدی', done: 'پایان' } });
+const TitleRef = Html.ref('TourTitle', 'h2');
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const Outcome = Schema.Literals(['finished', 'dismissed']);
-
-const Direction = Schema.Literals([1, -1]);
-
-const Message = UiSchema.TaggedEnum({ RequestedStep: { start: Schema.Int, direction: Direction }, FoundStep: { step: Schema.NullOr(Schema.Int), direction: Direction }, Dismissed: {} });
-
-const Events = UiSchema.TaggedEnum({ Stepped: { step: Schema.NullOr(Schema.Int), outcome: Schema.optionalKey(Outcome) } });
-
-const Anchor = Schema.Struct({ target: Schema.String, ...Struct.pick(PopoverProps.fields, ['side', 'align']) });
 
 interface Options<Msg, R> extends Part<'popup'> {
     readonly key?: string | undefined;
@@ -33,9 +23,16 @@ interface Options<Msg, R> extends Part<'popup'> {
     readonly onStep?: ((step: number | null, outcome?: (typeof Outcome)['Type']) => Msg) | undefined;
 }
 
+const Anchor = Schema.Struct({ target: Schema.String, ...Struct.pick(PopoverProps.fields, ['side', 'align']) });
+const Direction = Schema.Literals([1, -1]);
+const Outcome = Schema.Literals(['finished', 'dismissed']);
+
+const Message = UiSchema.TaggedEnum({ RequestedStep: { start: Schema.Int, direction: Direction }, FoundStep: { step: Schema.NullOr(Schema.Int), direction: Direction }, Dismissed: {} });
+const Events = UiSchema.TaggedEnum({ Stepped: { step: Schema.NullOr(Schema.Int), outcome: Schema.optionalKey(Outcome) } });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const TitleRef = Html.ref('TourTitle', 'h2');
+const texts = translate('en', { back: 'Back', next: 'Next', done: 'Done' }, { ar: { back: 'السابق', next: 'التالي', done: 'تم' }, fa: { back: 'قبلی', next: 'بعدی', done: 'پایان' } });
 
 const StatefulPopover = Part(popup(Popover, PopoverProps.mapFields(Struct.assign(popup.fields))));
 

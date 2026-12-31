@@ -5,12 +5,12 @@ import { Persistable, Persistence } from 'effect/persistence';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class MigrationKey extends Persistable.Class<{ payload: { readonly thread: ChatThread.ChatThread } }>()('MigrationKey', { primaryKey: ({ thread }) => ChatThread.toString(thread), success: ChatThread.ChatThread }) {}
-
 interface MigrationsOptions<R> {
     readonly storeId?: string | undefined;
     readonly onMigrated?: ((from: ChatThread.ChatThread, to: ChatThread.ChatThread) => Effect.Effect<void, never, R>) | undefined;
 }
+
+class MigrationKey extends Persistable.Class<{ payload: { readonly thread: ChatThread.ChatThread } }>()('MigrationKey', { primaryKey: ({ thread }) => ChatThread.toString(thread), success: ChatThread.ChatThread }) {}
 
 class TelegramMigrations extends Context.Service<TelegramMigrations>()('@rasm/chat/platforms/telegram-migrations/TelegramMigrations', {
     make: Effect.fnUntraced(function* <R = never>({ storeId = 'chat/telegram-migrations', onMigrated = () => Effect.void }: MigrationsOptions<R> = {}) {

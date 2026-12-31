@@ -12,15 +12,18 @@ import { Page } from '#/page';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MALFORMED = { _tag: 'Malformed' } as const satisfies PdfError['reason'];
-const WRITING = { streams: { compressed: { compress: true }, decompressed: { decompress: true } }, garbage: { collect: { garbage: 'yes' }, compact: { garbage: 'compact' }, deduplicate: { garbage: 'deduplicate' } }, appearance: { missing: { appearance: 'yes' }, all: { appearance: 'all' } } } as const;
-const APPEND_ONLY = 2;
 const USER_ACCESS = 2;
-const STYLES = { Decimal: 'D', RomanUpper: 'R', RomanLower: 'r', LetterUpper: 'A', LetterLower: 'a' } as const;
+const APPEND_ONLY = 2;
+const WRITING = { streams: { compressed: { compress: true }, decompressed: { decompress: true } }, garbage: { collect: { garbage: 'yes' }, compact: { garbage: 'compact' }, deduplicate: { garbage: 'deduplicate' } }, appearance: { missing: { appearance: 'yes' }, all: { appearance: 'all' } } } as const;
+const ALGORITHMS = { 'AES-256': ['256bit', {}], 'AES-128': ['128bit', { useAes: 'y' }], 'RC4-128': ['128bit', { useAes: 'n' }] } as const;
+
 const DENIALS = { print: { print: 'none' }, 'print-hq': { print: 'low' }, copy: { extract: 'n' }, edit: { modifyOther: 'n' }, annotate: { annotate: 'n' }, form: { form: 'n' }, accessibility: { accessibility: 'n' }, assemble: { assemble: 'n' } } as const satisfies Record<
     DocumentPermission,
     Record.ReadonlyRecord<string, string>
 >;
-const ALGORITHMS = { 'AES-256': ['256bit', {}], 'AES-128': ['128bit', { useAes: 'y' }], 'RC4-128': ['128bit', { useAes: 'n' }] } as const;
+
+const STYLES = { Decimal: 'D', RomanUpper: 'R', RomanLower: 'r', LetterUpper: 'A', LetterLower: 'a' } as const;
+const labelStyles = new Map<string, keyof typeof STYLES>(Record.toEntries(STYLES).map(([style, code]) => [code, style]));
 const CARRIED = ['AcroForm', 'AF', 'Dests', 'Lang', 'Names', 'OCProperties', 'Outlines'] as const;
 const INHERITED = ['DA', 'Q'] as const;
 const LAST_EXTENSION = /(?=\.[^.]*$)|$/v;
@@ -34,7 +37,6 @@ interface RandomAccess {
 }
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
-
 const Extent = Schema.Struct({ width: Positive, height: Positive });
 
 const OpenOptions = Schema.Struct({
@@ -46,7 +48,6 @@ const OpenOptions = Schema.Struct({
 });
 
 const Permission = Schema.Literals(Struct.keys(DENIALS));
-
 const Protection = Schema.Struct({ ownerPassword: Schema.NonEmptyString, userPassword: Schema.optionalKey(Schema.String), algorithm: Schema.optionalKey(Schema.Literals(Struct.keys(ALGORITHMS))), permissions: Permission.pipe(Schema.ReadonlySet, Schema.optionalKey), encryptMetadata: Schema.optionalKey(Schema.Boolean) });
 
 const SaveOptions = Schema.Struct({
@@ -58,7 +59,6 @@ const SaveOptions = Schema.Struct({
 });
 
 const Label = Schema.Struct({ startPage: Schema.Natural, style: Schema.optionalKey(Schema.Literals(Struct.keys(STYLES))), prefix: Schema.optionalKey(Schema.String), startValue: Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.optionalKey) });
-
 const Labels = Schema.Array(Label).check(Schema.makeFilter((ranges) => new Set(ranges.map(Struct.get('startPage'))).size === ranges.length || 'page label ranges starting on distinct pages'));
 
 class PdfDocument {
@@ -67,7 +67,19 @@ class PdfDocument {
     static readonly Permission = Permission;
     static readonly Label = Label;
 
-    // --- [ACQUISITION]
+    readonly password: string | undefined;
+    readonly #engine: Mupdf;
+    #pdf: PDFDocument;
+    readonly #loaded = new Map<{ readonly object: number }, PDFPage>();
+    #transactions = 0;
+    #source: Uint8Array | RandomAccess | undefined;
+
+    private constructor(engine: Mupdf, pdf: PDFDocument, source?: Uint8Array | RandomAccess, password?: string) {
+        this.#engine = engine;
+        this.#pdf = pdf;
+        this.#source = source;
+        this.password = password;
+    }
 
     static readonly open: (source: Uint8Array | RandomAccess, options?: typeof OpenOptions.Type) => Effect.Effect<PdfDocument, PdfError, Scope.Scope> = Effect.fn('PdfDocument.open')(function* (source: Uint8Array | RandomAccess, options: typeof OpenOptions.Type = {}) {
         const { password, mime, ...conversion } = yield* decodeOpenOptions(options).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'open options')));
@@ -151,19 +163,15 @@ class PdfDocument {
         });
     }, Effect.scoped);
 
-    readonly #engine: Mupdf;
-    #pdf: PDFDocument;
-    readonly #loaded = new Map<{ readonly object: number }, PDFPage>();
-    #transactions = 0;
-    #source: Uint8Array | RandomAccess | undefined;
-    readonly password: string | undefined;
-
-    private constructor(engine: Mupdf, pdf: PDFDocument, source?: Uint8Array | RandomAccess, password?: string) {
-        this.#engine = engine;
-        this.#pdf = pdf;
-        this.#source = source;
-        this.password = password;
+    get pageCount() {
+        return this.#pdf.countPages();
     }
+
+    get indices(): readonly number[] {
+        return Array.allocate(this.pageCount).keys().toArray();
+    }
+
+    // --- [ACCESS]
 
     use<A>(subject: string, run: (pdf: PDFDocument, library: Mupdf['library'], own: Parameters<Parameters<Mupdf['attempt']>[1]>[1]) => A, reason?: PdfError['reason']): Effect.Effect<A, PdfError> {
         return this.#engine.attempt(subject, (library, own) => run(this.#pdf, library, own), reason);
@@ -171,12 +179,6 @@ class PdfDocument {
 
     adopt(bytes: Uint8Array): Effect.Effect<void, PdfError> {
         return Effect.asVoid(this.#reopen(() => bytes));
-    }
-
-    #release(): void {
-        this.#loaded.forEach((page) => page.destroy());
-        this.#loaded.clear();
-        this.#pdf.destroy();
     }
 
     #reopen(write: (pdf: PDFDocument, own: Parameters<Parameters<Mupdf['attempt']>[1]>[1]) => Uint8Array): Effect.Effect<Uint8Array, PdfError> {
@@ -196,14 +198,6 @@ class PdfDocument {
     }
 
     // --- [PAGES]
-
-    get pageCount() {
-        return this.#pdf.countPages();
-    }
-
-    get indices(): readonly number[] {
-        return Array.allocate(this.pageCount).keys().toArray();
-    }
 
     requirePages(indices: readonly number[]): Effect.Effect<void, PdfError> {
         return Effect.suspend(() => {
@@ -272,17 +266,6 @@ class PdfDocument {
         );
     }
 
-    get #tags(): Effect.Effect<readonly StructureElement[], PdfError> {
-        return StructureElement.read(this).pipe(
-            Effect.map(Option.getOrElse((): readonly StructureElement[] => [])),
-            Effect.catchReason('PdfError', 'Malformed', (_, error) => Effect.as(Effect.logWarning(error), [])),
-        );
-    }
-
-    #writeTags(roots: readonly StructureElement[]): Effect.Effect<void, PdfError> {
-        return Array.match(roots, { onEmpty: () => Effect.void, onNonEmpty: (elements) => StructureElement.write(this, elements) });
-    }
-
     arrange(order: Array.NonEmptyReadonlyArray<number>): Effect.Effect<void, PdfError> {
         return Effect.gen({ self: this }, function* () {
             yield* this.requirePages(order);
@@ -293,6 +276,38 @@ class PdfDocument {
             yield* this.#writeTags(StructureElement.relocate(tags, { page: pagePositions(order), object: Function.identity }));
             yield* ranges.length === 0 ? Effect.void : this.setPageLabels(rangesOf(order.map((page) => labelOf(ranges, page))));
         });
+    }
+
+    get labels(): Effect.Effect<readonly (typeof Label.Type)[], PdfError> {
+        return this.use('page labels', (pdf) =>
+            PdfObject.numberTree(pdf.getTrailer().get('Root', 'PageLabels')).map(([startPage, range]) =>
+                Label.make({ startPage, ...Record.getSomes({ style: Option.flatMap(PdfObject.name(range.get('S')), (code) => Option.fromUndefinedOr(labelStyles.get(code))), prefix: PdfObject.text(range.get('P')) }), ...(range.get('St').isNumber() && { startValue: range.get('St').asNumber() }) }),
+            ),
+        );
+    }
+
+    setPageLabels(ranges: readonly (typeof Label.Type)[]): Effect.Effect<void, PdfError> {
+        return decodeLabels(ranges).pipe(
+            Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'page labels')),
+            Effect.tap((labels) => this.requirePages(labels.map(Struct.get('startPage')))),
+            Effect.flatMap((labels) =>
+                this.use('page labels', (pdf, library) => {
+                    pdf.getTrailer().get('Root').delete('PageLabels');
+                    labels.forEach(({ startPage, style, prefix, startValue }) => pdf.setPageLabels(startPage, style === undefined ? library.PDFDocument.PAGE_LABEL_NONE : STYLES[style], prefix, startValue));
+                }),
+            ),
+        );
+    }
+
+    get #tags(): Effect.Effect<readonly StructureElement[], PdfError> {
+        return StructureElement.read(this).pipe(
+            Effect.map(Option.getOrElse((): readonly StructureElement[] => [])),
+            Effect.catchReason('PdfError', 'Malformed', (_, error) => Effect.as(Effect.logWarning(error), [])),
+        );
+    }
+
+    #writeTags(roots: readonly StructureElement[]): Effect.Effect<void, PdfError> {
+        return Array.match(roots, { onEmpty: () => Effect.void, onNonEmpty: (elements) => StructureElement.write(this, elements) });
     }
 
     #reorder(order: readonly number[], left = Array.difference(this.indices, order)) {
@@ -329,27 +344,6 @@ class PdfDocument {
                 clearEntries(page);
             });
         });
-    }
-
-    get labels(): Effect.Effect<readonly (typeof Label.Type)[], PdfError> {
-        return this.use('page labels', (pdf) =>
-            PdfObject.numberTree(pdf.getTrailer().get('Root', 'PageLabels')).map(([startPage, range]) =>
-                Label.make({ startPage, ...Record.getSomes({ style: Option.flatMap(PdfObject.name(range.get('S')), (code) => Option.fromUndefinedOr(labelStyles.get(code))), prefix: PdfObject.text(range.get('P')) }), ...(range.get('St').isNumber() && { startValue: range.get('St').asNumber() }) }),
-            ),
-        );
-    }
-
-    setPageLabels(ranges: readonly (typeof Label.Type)[]): Effect.Effect<void, PdfError> {
-        return decodeLabels(ranges).pipe(
-            Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'page labels')),
-            Effect.tap((labels) => this.requirePages(labels.map(Struct.get('startPage')))),
-            Effect.flatMap((labels) =>
-                this.use('page labels', (pdf, library) => {
-                    pdf.getTrailer().get('Root').delete('PageLabels');
-                    labels.forEach(({ startPage, style, prefix, startValue }) => pdf.setPageLabels(startPage, style === undefined ? library.PDFDocument.PAGE_LABEL_NONE : STYLES[style], prefix, startValue));
-                }),
-            ),
-        );
     }
 
     // --- [HISTORY]
@@ -433,16 +427,22 @@ class PdfDocument {
         },
         Effect.scoped,
     );
+
+    // --- [CLEANUP]
+
+    #release(): void {
+        this.#loaded.forEach((page) => page.destroy());
+        this.#loaded.clear();
+        this.#pdf.destroy();
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [IO]
+
 const decodeOpenOptions = Schema.decodeEffect(Schema.toType(OpenOptions));
 const decodeSaveOptions = Schema.decodeEffect(Schema.toType(SaveOptions));
-const isTexts = Schema.is(Schema.Array(Schema.String));
-const labelStyles = new Map<string, keyof typeof STYLES>(Record.toEntries(STYLES).map(([style, code]) => [code, style]));
-const decodeLabels = Schema.decodeEffect(Labels);
-const decodeBaseState = Schema.decodeUnknownOption(Schema.Literals(Struct.keys(BASE_STATES)));
 const isRefusal = Schema.is(Schema.Struct({ message: Schema.String.check(Schema.isStartingWith('cannot find document handler')) }));
 
 const readContents = ({ size, read }: RandomAccess): Uint8Array => {
@@ -461,6 +461,8 @@ const encryption = ({ ownerPassword, userPassword = '', algorithm = 'AES-256', p
 };
 
 // --- [PAGE_LABELS]
+
+const decodeLabels = Schema.decodeEffect(Labels);
 
 const labelOf = (ranges: readonly (typeof Label.Type)[], page: number): Omit<typeof Label.Type, 'startPage' | 'startValue'> & { readonly startValue: number } => {
     const {
@@ -482,6 +484,9 @@ const rangesOf = (labels: readonly ReturnType<typeof labelOf>[]): readonly (type
 
 // --- [ASSEMBLY]
 
+const decodeBaseState = Schema.decodeUnknownOption(Schema.Literals(Struct.keys(BASE_STATES)));
+const isTexts = Schema.is(Schema.Array(Schema.String));
+
 const pagePositions = (order: readonly number[], output?: readonly number[]) => {
     const positions = new Map(order.map((page, index) => [page, output?.[index] ?? index] as const).toReversed());
     return (page: number) => Option.fromUndefinedOr(positions.get(page));
@@ -495,10 +500,7 @@ const keepFields = (field: PDFObject, removedAnnotations: ReadonlySet<number>, v
     return removedAnnotations.has(id) || (kids.length > 0 && remaining.length === 0) ? [] : [field];
 };
 
-const siblings = (first: PDFObject): readonly PDFObject[] =>
-    Array.unfold({ item: first, visited: HashSet.empty<number>() }, ({ item, visited }) => (item.isDictionary() && !HashSet.has(visited, item.asIndirect()) ? Option.some([item, { item: item.get('Next'), visited: HashSet.add(visited, item.asIndirect()) }]) : Option.none()));
-
-const listBookmarks = (first: PDFObject): readonly PDFObject[] => siblings(first).flatMap((item) => [item, ...listBookmarks(item.get('First'))]);
+const restore = (target: PDFObject, previous: PDFObject): void => PdfObject.put(target, Record.fromEntries(PdfObject.entries(previous).filter(([key]) => target.get(key).isNull())));
 
 const clearEntries = (object: PDFObject): readonly (readonly [string, PDFObject])[] => {
     const entries = PdfObject.entries(object);
@@ -507,6 +509,11 @@ const clearEntries = (object: PDFObject): readonly (readonly [string, PDFObject]
     });
     return entries;
 };
+
+const siblings = (first: PDFObject): readonly PDFObject[] =>
+    Array.unfold({ item: first, visited: HashSet.empty<number>() }, ({ item, visited }) => (item.isDictionary() && !HashSet.has(visited, item.asIndirect()) ? Option.some([item, { item: item.get('Next'), visited: HashSet.add(visited, item.asIndirect()) }]) : Option.none()));
+
+const listBookmarks = (first: PDFObject): readonly PDFObject[] => siblings(first).flatMap((item) => [item, ...listBookmarks(item.get('First'))]);
 
 const graftSource = (graft: PDFGraftMap, source: PDFDocument) => {
     const catalog = source.getTrailer().get('Root');
@@ -666,6 +673,14 @@ const joinLayers = (dictionaries: Array.NonEmptyReadonlyArray<PDFObject>): Recor
     };
 };
 
+const visibility = (dictionary: PDFObject) => {
+    const readGroups = (key: 'ON' | 'OFF'): ReadonlySet<number> => new Set(PdfObject.elements(dictionary.get(key)).map((group) => group.asIndirect()));
+    const visible = readGroups('ON');
+    const hidden = readGroups('OFF');
+    const base = Option.match(decodeBaseState(dictionary.get('BaseState').asName()), { onNone: () => BASE_STATES.ON, onSome: (state) => BASE_STATES[state] });
+    return { base, isHidden: (group: PDFObject): boolean => hidden.has(group.asIndirect()) || (!visible.has(group.asIndirect()) && Option.getOrElse(base, Function.constFalse)) };
+};
+
 const joinTags = (forests: readonly (readonly StructureElement[])[]): readonly StructureElement[] => {
     const elements = forests.map(StructureElement.elementsOf);
     const scoped = ({ name, namespace }: Pick<StructureElement, 'name' | 'namespace'>) => `${Option.getOrElse(namespace, () => '')} ${name}`;
@@ -696,16 +711,6 @@ const joinTags = (forests: readonly (readonly StructureElement[])[]): readonly S
         });
     });
 };
-
-const visibility = (dictionary: PDFObject) => {
-    const readGroups = (key: 'ON' | 'OFF'): ReadonlySet<number> => new Set(PdfObject.elements(dictionary.get(key)).map((group) => group.asIndirect()));
-    const visible = readGroups('ON');
-    const hidden = readGroups('OFF');
-    const base = Option.match(decodeBaseState(dictionary.get('BaseState').asName()), { onNone: () => BASE_STATES.ON, onSome: (state) => BASE_STATES[state] });
-    return { base, isHidden: (group: PDFObject): boolean => hidden.has(group.asIndirect()) || (!visible.has(group.asIndirect()) && Option.getOrElse(base, Function.constFalse)) };
-};
-
-const restore = (target: PDFObject, previous: PDFObject): void => PdfObject.put(target, Record.fromEntries(PdfObject.entries(previous).filter(([key]) => target.get(key).isNull())));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -21,7 +21,9 @@ const heard = ({ notices }: { readonly notices: readonly Schema.Json[] }) => Eff
 
 const { container, installation, instance, open, withSupervisor } = FakeApplication;
 const UNREAD: InterfaceTree = { sequence: 1, elements: [] };
+
 const notice = (change: (typeof Notice.Type)['change'], unresponsiveSince?: DateTime.Utc): typeof Notice.Type => ({ application: installation.name, instance: instance.instance, change, ...(unresponsiveSince !== undefined && { unresponsiveSince }) });
+
 const targeted = Effect.fnUntraced(function* (settle: Effect.Effect<void>, { tree = UNREAD, ...options }: { readonly tree?: InterfaceTree } & NonNullable<Parameters<typeof open>[0]> = {}) {
     const application = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'application' ? tree : { ...tree, elements: [] }), ...options });
     const happen = (sequence: number, change: InstanceEvent['change']) => application.publish(InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change })).pipe(Effect.andThen(settle));
@@ -113,9 +115,14 @@ it.effect('clears a crashed target immediately and keeps its identity for the fi
     }),
 );
 
-it.effect('reports both exits of an application whose first watch was never answered, and no close from before it', () =>
+it.effect.each([
+    { outcome: 'is interrupted by the inventory', fails: false },
+    { outcome: 'fails after the pending exit', fails: true },
+])('reports both exits without an obsolete close when the first watch $outcome', ({ fails }) =>
     withSupervisor(function* (settle) {
-        const { call, run, list, publish } = yield* open({ client: { watch: () => Effect.never } });
+        const replacement = Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make('123@789'), referenceScope: '00000000-0000-4000-8000-000000000043' }));
+        const reply = yield* Deferred.make<typeof instance, AutomationError>();
+        const { call, run, list, publish } = yield* open({ client: { watch: (request) => (request.instance === instance.instance ? Deferred.await(reply) : Effect.succeed(replacement)) } });
         const happen = (sequence: number, change: InstanceEvent['change']) => Effect.andThen(publish(InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change })), settle);
         const pending = { _tag: 'exited', termination: { _tag: 'signal', signal: 11, reportPending: true } } as const;
         const final = { _tag: 'exited', termination: { _tag: 'signal', signal: 11 } } as const;
@@ -123,9 +130,12 @@ it.effect('reports both exits of an application whose first watch was never answ
         yield* settle;
         yield* happen(1, { _tag: 'closed', container: 9, kind: 'dialog' });
         yield* happen(2, pending);
-        yield* list([Instance.make(Struct.assign(Struct.omit(instance, ['language', 'referenceScope']), { state: Instance.State.cases.exited.make({ termination: final.termination }) }))]);
+        yield* list([Instance.make(Struct.assign(Struct.omit(instance, ['language', 'referenceScope']), { state: Instance.State.cases.exited.make({ termination: final.termination }) })), replacement]);
+        yield* fails ? Deferred.fail(reply, AutomationError.of({ _tag: 'absent' }, 'watch')) : Effect.void;
+        const selected = yield* run(Target.use(({ set }) => set(installation, replacement.instance)));
         yield* happen(3, final);
-        assert.deepStrictEqual(yield* Effect.flatMap(call('applications'), heard), [notice(pending), notice(final)]);
+        assert.deepStrictEqual([...(yield* heard(selected)), ...(yield* Effect.flatMap(call('applications'), heard))], [notice(pending), notice(final)]);
+        assert.isTrue((yield* run(selected.value.isAttached)).value);
     }),
 );
 

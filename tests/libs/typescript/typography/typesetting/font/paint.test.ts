@@ -13,12 +13,14 @@ import { fonts } from '#/fonts';
 
 const SRGB = Color.gamuts.sRGB.space;
 const FOREGROUND = Color.of(SRGB, [0, 0.5, 0]);
+
 const GLYPHS = [
     { name: 'A', unicode: 0x41, advance: 625, right: 500, top: 750 },
     { name: 'B', unicode: 0x42, advance: 375, left: 125, right: 250, top: 500 },
     { name: 'C', unicode: 0x43, advance: 625, right: 500, top: 750 },
     { name: 'D', unicode: 0x44, advance: 625, right: 500, top: 750 },
 ];
+
 const LAYERED = sampleFont({
     glyphs: GLYPHS,
     palettes: [
@@ -36,6 +38,7 @@ const LAYERED = sampleFont({
         [4, [{ glyph: 1, paletteIndex: 0xff_ff }]],
     ]),
 });
+
 const A_OUTLINE = Path.fromPolygons([[Point.of(0, 0), Point.of(0.5, 0), Point.of(0.5, 0.75), Point.of(0, 0.75), Point.of(0, 0)]]);
 const B_OUTLINE = Path.fromPolygons([[Point.of(0.125, 0), Point.of(0.25, 0), Point.of(0.25, 0.5), Point.of(0.125, 0.5), Point.of(0.125, 0)]]);
 
@@ -44,6 +47,10 @@ const documented = (stored: Uint8Array) => sampleFont({ glyphs: GLYPHS, tables: 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 fonts.suite('Paint', (methods) => {
+    const document = '<svg xmlns="http://www.w3.org/2000/svg"><rect id="glyph1" width="500" height="750"/></svg>';
+    const plain = new TextEncoder().encode(document);
+    const gzip = gzipSync(plain);
+
     methods.effect.each([
         {
             glyph: 3,
@@ -64,9 +71,6 @@ fonts.suite('Paint', (methods) => {
         }),
     );
 
-    const document = '<svg xmlns="http://www.w3.org/2000/svg"><rect id="glyph1" width="500" height="750"/></svg>';
-    const plain = new TextEncoder().encode(document);
-    const gzip = gzipSync(plain);
     methods.effect.each([
         { encoding: 'gzip', bytes: gzip },
         { encoding: 'plain', bytes: plain },

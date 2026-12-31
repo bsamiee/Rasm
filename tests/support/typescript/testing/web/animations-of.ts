@@ -3,8 +3,6 @@ import { nextFrame } from '#/web/next-frame';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const animationsWithin = (root: Element): readonly Animation[] => [...root.getAnimations({ subtree: true }), ...[root, ...root.querySelectorAll('*')].flatMap(({ shadowRoot }) => [...(shadowRoot?.children ?? [])].flatMap(animationsWithin))];
-
 const animationsOf = (root: Element) => {
     const running = Effect.sync(() => animationsWithin(root).filter(({ timeline }) => timeline === root.ownerDocument.timeline));
     const ending = Effect.map(running, (animations) => animations.filter(({ effect, playbackRate }) => playbackRate !== 0 && Number.isFinite(effect?.getComputedTiming().endTime)));
@@ -28,6 +26,8 @@ const animationsOf = (root: Element) => {
         ),
     };
 };
+
+const animationsWithin = (root: Element): readonly Animation[] => [...root.getAnimations({ subtree: true }), ...[root, ...root.querySelectorAll('*')].flatMap(({ shadowRoot }) => [...(shadowRoot?.children ?? [])].flatMap(animationsWithin))];
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

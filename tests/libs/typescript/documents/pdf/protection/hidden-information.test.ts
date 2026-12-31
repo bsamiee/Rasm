@@ -6,7 +6,7 @@ import { Array, Effect, Record } from 'effect';
 import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TRACES: Record<typeof HiddenInformation.Category.Type, readonly (readonly string[])[]> = {
     Metadata: [['hidden-title'], ['hidden-packet']],
@@ -19,6 +19,15 @@ const TRACES: Record<typeof HiddenInformation.Category.Type, readonly (readonly 
     Thumbnails: [['thumbnail-image']],
     PrivateData: [['studio-data']],
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const traced = (bytes: Uint8Array) => {
+    const text = new TextDecoder('latin1').decode(bytes);
+    return Record.map(TRACES, (items) => items.map((traces) => traces.filter((trace) => text.includes(trace))).filter(Array.isReadonlyArrayNonEmpty));
+};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const sampleWithEverything = Effect.gen(function* () {
     const document = yield* samplePdf({ lines: ['Shown'] });
@@ -57,11 +66,6 @@ const sampleWithEverything = Effect.gen(function* () {
     });
     return yield* Effect.flatMap(document.bytes, (bytes) => PdfDocument.open(bytes));
 });
-
-const traced = (bytes: Uint8Array) => {
-    const text = new TextDecoder('latin1').decode(bytes);
-    return Record.map(TRACES, (items) => items.map((traces) => traces.filter((trace) => text.includes(trace))).filter(Array.isReadonlyArrayNonEmpty));
-};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

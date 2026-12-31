@@ -11,9 +11,9 @@ import { Locator, Story, TestHost } from 'effect/ui/testing';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { buffer } = Uint8Array.of(3, 8, 2);
-const props = { source: new Blob(['preview']), subject: 'thumb', alt: Alt.cases.Described.make({ text: 'Preview' }) };
-const decorative = Alt.cases.Decorative.make({});
 const canvas = Locator.tag('canvas');
+const decorative = Alt.cases.Decorative.make({});
+const props = { source: new Blob(['preview']), subject: 'thumb', alt: Alt.cases.Described.make({ text: 'Preview' }) };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

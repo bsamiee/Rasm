@@ -14,12 +14,7 @@ import { page } from 'vitest/browser';
 const alt = Alt.cases.Described.make({ text: 'Tab preview' });
 const canvas = page.getByRole('img', { name: 'Tab preview' });
 
-const solidImage = Effect.fnUntraced(function* (width: number, height: number, fill: string) {
-    const context = yield* Effect.fromNullishOr(new OffscreenCanvas(width, height).getContext('2d'));
-    context.fillStyle = fill;
-    context.fillRect(0, 0, width, height);
-    return yield* Effect.promise(() => context.canvas.convertToBlob());
-});
+const hasStatus = (status: string) => Effect.promise(() => expect.element(canvas).toHaveAttribute('data-status', status));
 
 const shownImage = Effect.gen(function* () {
     const shown = canvas.element();
@@ -29,7 +24,12 @@ const shownImage = Effect.gen(function* () {
     return { width: shown.width, height: shown.height, rgba: [...context.getImageData(1, 1, 1, 1).data] };
 });
 
-const hasStatus = (status: string) => Effect.promise(() => expect.element(canvas).toHaveAttribute('data-status', status));
+const solidImage = Effect.fnUntraced(function* (width: number, height: number, fill: string) {
+    const context = yield* Effect.fromNullishOr(new OffscreenCanvas(width, height).getContext('2d'));
+    context.fillStyle = fill;
+    context.fillRect(0, 0, width, height);
+    return yield* Effect.promise(() => context.canvas.convertToBlob());
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

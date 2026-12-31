@@ -6,8 +6,8 @@ import { SearchMatcher } from '#/matcher';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const LIMITS = { nearest: 8, candidates: 100 } as const;
+
 const english = new Format({ locales: 'en' });
-const nearestTo = SearchMatcher.default.rank({ fields: { candidate: { value: Function.identity<string> } } });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -19,6 +19,8 @@ class SearchError extends ReasonError.tagged<SearchError>()(
         fields: { query: Schema.optional(Schema.String), candidates: Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed([]))), limits: Schema.optional(Schema.Struct({ nearest: Schema.optional(Schema.Natural), candidates: Schema.optional(Schema.Natural) })) },
     },
 ) {
+    static readonly Json = Schema.Struct(Struct.omit(SearchError.fields, ['message'])).pipe(Schema.decodeTo(Schema.toType(SearchError), { decode: SchemaGetter.transform(({ reason, subject, cause, ...fields }) => SearchError.of(reason, subject, cause, fields)), encode: SchemaGetter.passthroughSubtype() }));
+
     static override readonly format = ({ _tag }: SearchError['reason'], subject: string, { query = '', candidates = [], limits }: Partial<Pick<SearchError, 'query' | 'candidates' | 'limits'>> = {}) => {
         const trimmedQuery = query.trim();
         const headline = `${{ Missing: 'No', Ambiguous: 'Multiple' }[_tag]} ${subject}${trimmedQuery && ` matching ${trimmedQuery}`}`;
@@ -30,9 +32,11 @@ class SearchError extends ReasonError.tagged<SearchError>()(
         const listing = isFar ? `none of ${english.count(candidates.length, { other: 'candidates' })} is near` : `${kind}: ${english.list([...names.slice(0, limit), ...remainder])}`;
         return candidates.length === 0 ? headline : `${headline}, ${listing}`;
     };
-
-    static readonly Json = Schema.Struct(Struct.omit(SearchError.fields, ['message'])).pipe(Schema.decodeTo(Schema.toType(SearchError), { decode: SchemaGetter.transform(({ reason, subject, cause, ...fields }) => SearchError.of(reason, subject, cause, fields)), encode: SchemaGetter.passthroughSubtype() }));
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const nearestTo = SearchMatcher.default.rank({ fields: { candidate: { value: Function.identity<string> } } });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

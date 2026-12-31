@@ -12,7 +12,6 @@ import { samplePdf } from '#/sample-pdf';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const element = StructureElement.of;
-
 const markedContent = (mcid: number, page = 0) => StructureElement.Content.make({ page, mcid, stream: Option.none() });
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { CharacterStyle } from '@rasm/typesetting/style/character';
 import { Effect, Option, Schema, SchemaIssue } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const standardSchemaFailure = SchemaIssue.makeFormatterStandardSchemaV1();
 

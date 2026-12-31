@@ -12,7 +12,6 @@ import { HeroCases } from '#/collections/hero.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const findTab = (number: number) => page.getByRole('option', { name: `Tab ${number}`, exact: true });
-
 const measureTab = (number: number) => findTab(number).element().getBoundingClientRect();
 
 const waitForLayout = Effect.andThen(
@@ -37,7 +36,6 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { expectFocus } = yield* openCase(HeroCases.first);
         const next = page.getByRole('button', { name: '16 next items' });
-
         yield* Effect.promise(() => expect.element(next).toBeVisible());
 
         expect(page.getByRole('button', { name: 'previous item', exact: false }).query()).toBeNull();
@@ -58,7 +56,6 @@ it.effect.each([
     { name: 'persian', key: 'ArrowLeft', edge: 'right' },
 ] as const)(
     'orders $name from its $edge edge, and follows $key past the last item in sight',
-
     Effect.fnUntraced(function* ({ name, key, edge }) {
         const { expectFocus, keyboard } = yield* openCase(HeroCases[name]);
         yield* waitForLayout;
@@ -117,7 +114,6 @@ it.effect(
     'stacks its items along the block axis',
     Effect.fnUntraced(function* () {
         yield* openCase(HeroCases.vertical, { height: 700 });
-
         yield* waitForLayout;
         const boxes = page
             .getByRole('option')

@@ -4,14 +4,18 @@ import { layer } from '@effect/vitest';
 import { FontLoader } from '@rasm/typesetting/font/loader';
 import type { Effect } from 'effect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const files = new Map<string, Buffer<ArrayBuffer>>();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type OpenFace = ReturnType<FontLoader['Service']['open']>;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const files = new Map<string, Buffer<ArrayBuffer>>();
 const read = (url: string) => files.getOrInsertComputed(url, (address) => readFileSync(new URL(address)));
+
 const fonts = {
     get suite() {
         return layer(FontLoader.layer, { excludeTestServices: true });

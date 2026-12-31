@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { Effect } from 'effect';
 import { validateHtml } from '#/web/validate-html';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const documentOf = (body: string) => `<!DOCTYPE html><html lang="en"><head><title>Sheets</title></head><body>${body}</body></html>`;
 
@@ -12,7 +12,6 @@ it.effect.each(['', 'plain text', '<!-- a comment -->', '<!DOCTYPE html>', docum
     'refuses %j, which draws no element',
     Effect.fnUntraced(function* (html) {
         const { message } = yield* Effect.flip(validateHtml(html));
-
         assert.include(message, 'Document draws no element');
     }),
 );

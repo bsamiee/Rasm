@@ -10,27 +10,19 @@ import { MenusCases } from '#/kit/menus.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const edit = page.getByRole('button', { name: 'Edit' });
-
+const filter = page.getByRole('searchbox', { name: 'Filter' });
 const nameField = page.getByRole('textbox', { name: 'Name' });
 
-const filter = page.getByRole('searchbox', { name: 'Filter' });
+const outsidePoint = { coords: { x: 800, y: 600 } } as const;
 
 const item = (name: string) => page.getByRole('menuitem', { name, exact: true });
-
 const link = (name: string) => page.getByRole('link', { name });
 
-const shows = (locator: Locator) => Effect.promise(() => expect.element(locator).toBeVisible());
-
-const isUnderPointer = (locator: Locator) => {
-    const { left, top, width, height } = locator.element().getBoundingClientRect();
-    return locator.element().contains(document.elementFromPoint(left + width / 2, top + height / 2));
-};
-
-const takesPointer = (locator: Locator) => Effect.promise(() => expect.poll(() => isUnderPointer(locator)).toBe(true));
-
-const hides = (locator: Locator) => Effect.promise(() => expect.element(locator).not.toBeInTheDocument());
+const advanceClock = (time: Duration.Input) => Effect.all([nextFrame, TestClock.adjust(time), nextFrame], { discard: true });
 
 const expands = (locator: Locator) => Effect.promise(() => expect.element(locator).toHaveAttribute('aria-expanded', 'true'));
+const hides = (locator: Locator) => Effect.promise(() => expect.element(locator).not.toBeInTheDocument());
+const shows = (locator: Locator) => Effect.promise(() => expect.element(locator).toBeVisible());
 
 const highlights = (...names: readonly string[]) =>
     Effect.promise(() =>
@@ -45,9 +37,12 @@ const highlights = (...names: readonly string[]) =>
             .toStrictEqual(names),
     );
 
-const outsidePoint = { coords: { x: 800, y: 600 } } as const;
+const isUnderPointer = (locator: Locator) => {
+    const { left, top, width, height } = locator.element().getBoundingClientRect();
+    return locator.element().contains(document.elementFromPoint(left + width / 2, top + height / 2));
+};
 
-const advanceClock = (time: Duration.Input) => Effect.all([nextFrame, TestClock.adjust(time), nextFrame], { discard: true });
+const takesPointer = (locator: Locator) => Effect.promise(() => expect.poll(() => isUnderPointer(locator)).toBe(true));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

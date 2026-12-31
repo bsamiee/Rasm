@@ -49,6 +49,7 @@ const makeFileSystem = Effect.fnUntraced(function* (module: unknown) {
                 };
             },
         );
+
     const open = Effect.fnUntraced(function* (path: string, { flag = 'r', mode, noFollow = false }: NonNullable<Parameters<FileSystem.FileSystem['open']>[1]> = {}): Effect.fn.Return<FileSystem.File, PlatformError.PlatformError, Scope.Scope> {
         yield* noFollow ? unsupported('open without following a link')() : Effect.void;
         const appends = flag.startsWith('a');
@@ -105,35 +106,44 @@ const makeFileSystem = Effect.fnUntraced(function* (module: unknown) {
     const writeFile: FileSystem.FileSystem['writeFile'] = (path, data, options) => Effect.asVoid(call('writeFile', path, () => host.writeFile(path, data, { ...options })));
     const copyFile = (from: string, to: string) => Effect.asVoid(call('copyFile', from, () => host.copyFile(from, to)));
 
-    // --- [FOLDERS]
+    // --- [DIRECTORIES]
 
     const typeOf = (path: string): Effect.Effect<Option.Option<FileSystem.File.Type>, PlatformError.PlatformError> =>
         stat(path).pipe(
             Effect.map(({ type }) => Option.some(type)),
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
         );
+
     const list = (path: string) => call('readDirectory', path, () => host.readdir(path));
+
     const readDirectoryEntries = (path: string) =>
         Effect.flatMap(list(path), (names) => Effect.filterMapEffect(names, (name) => Effect.map(typeOf(join(path, name)), (type) => Option.match(type, { onNone: () => Result.failVoid, onSome: (value) => Result.succeed({ name, type: value }) })), { concurrency: 'unbounded' }));
+
     const visitChildren = <A, Discard extends boolean>(path: string, visit: (child: string, type: FileSystem.File.Type, name: string) => Effect.Effect<A, PlatformError.PlatformError>, options: { readonly discard: Discard; readonly concurrency?: 'unbounded' }) =>
         Effect.flatMap(readDirectoryEntries(path), (entries) => Effect.forEach(entries, ({ name, type }) => visit(join(path, name), type, name), options));
+
     const readDirectory = (path: string, { recursive = false }: { readonly recursive?: boolean | undefined } = {}): Effect.Effect<string[], PlatformError.PlatformError> =>
         recursive ? visitChildren(path, (child, type, name) => (isDirectory(type) ? Effect.map(readDirectory(child, { recursive }), (nested) => [name, ...nested.map((entry) => join(name, entry))]) : Effect.succeed([name])), { discard: false, concurrency: 'unbounded' }).pipe(Effect.map(Array.flatten)) : list(path);
+
     const makeDirectory: FileSystem.FileSystem['makeDirectory'] = (path, options) => {
         const created = Effect.asVoid(call('makeDirectory', path, () => host.mkdir(path, { ...options })));
         const unlessFolder = Effect.catchReason(created, 'PlatformError', 'AlreadyExists', (_, error) => Effect.flatMap(typeOf(path), (type) => (Option.contains(type, 'Directory') ? Effect.void : Effect.fail(error))));
         return options?.recursive === true ? unlessFolder : created;
     };
+
     const ignoreNotFound = (removal: Effect.Effect<void, PlatformError.PlatformError>) => Effect.catchReason(removal, 'PlatformError', 'NotFound', () => Effect.void);
+
     const removeEntry = (path: string, type: FileSystem.File.Type, recursive: boolean): Effect.Effect<void, PlatformError.PlatformError> => {
         const removeEntries = visitChildren(path, (child, childType) => ignoreNotFound(removeEntry(child, childType, true)), { discard: true, concurrency: 'unbounded' });
         const removeOwn = Effect.asVoid(call('remove', path, () => (isDirectory(type) ? host.rmdir(path) : host.unlink(path))));
         return recursive && isDirectory(type) ? Effect.andThen(removeEntries, removeOwn) : removeOwn;
     };
+
     const remove: FileSystem.FileSystem['remove'] = (path, { recursive = false, force = false } = {}) => {
         const removal = Effect.flatMap(stat(path), ({ type }) => removeEntry(path, type, recursive));
         return force ? ignoreNotFound(removal) : removal;
     };
+
     const copyEntry = (from: string, to: string, type: FileSystem.File.Type, overwrite: boolean): Effect.Effect<void, PlatformError.PlatformError> =>
         Effect.gen(function* () {
             const targetType = yield* typeOf(to);
@@ -142,6 +152,7 @@ const makeFileSystem = Effect.fnUntraced(function* (module: unknown) {
             yield* Option.exists(targetType, (existingType) => isDirectory(existingType) !== isDirectory(type)) ? PlatformError.systemError({ _tag: 'AlreadyExists', module: 'FileSystem', method: 'copy', pathOrDescriptor: to }) : Effect.void;
             yield* isDirectory(type) ? Effect.andThen(makeDirectory(to, { recursive: true }), copyEntries) : copyContent;
         });
+
     const copy: FileSystem.FileSystem['copy'] = Effect.fnUntraced(function* (from, to, { overwrite = false, preserveTimestamps = false } = {}) {
         yield* preserveTimestamps ? unsupported('copy with timestamps')() : Effect.void;
         const { type } = yield* stat(from);
@@ -150,13 +161,16 @@ const makeFileSystem = Effect.fnUntraced(function* (module: unknown) {
         yield* copyEntry(from, to, type, overwrite);
     });
 
-    // --- [TEMPORARY]
+    // --- [TEMPORARY_ENTRIES]
 
     const makeTempPath = ({ directory = 'plugin-temp:/', prefix = '', suffix = '' }: { readonly directory?: string | undefined; readonly prefix?: string | undefined; readonly suffix?: string | undefined } = {}) =>
         Effect.zipWith(Clock.currentTimeMillis, Random.nextIntBetween(0, Number.MAX_SAFE_INTEGER), (now, salt) => join(directory, `${prefix}${now}-${salt}${suffix}`));
+
     const makeTempDirectory: FileSystem.FileSystem['makeTempDirectory'] = (options) => Effect.tap(makeTempPath(options), (path) => makeDirectory(path));
     const makeTempFile: FileSystem.FileSystem['makeTempFile'] = (options) => Effect.tap(makeTempPath(options), (path) => writeFile(path, new Uint8Array(), { flag: 'wx' }));
     const removeOnClose = (create: Effect.Effect<string, PlatformError.PlatformError>) => Effect.acquireRelease(create, (path) => Effect.orDie(remove(path, { recursive: true, force: true })));
+
+    // --- [SERVICE]
 
     return FileSystem.make({
         access: (path, { readable = false, writable = false } = {}) => (readable || writable ? unsupported('access of a mode')() : Effect.asVoid(stat(path))),

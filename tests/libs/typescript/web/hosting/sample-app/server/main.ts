@@ -13,23 +13,23 @@ import { Html } from 'effect/ui/html';
 import { Workflow } from 'effect/workflow';
 import { hosting } from '#/sample-app/hosting';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const responses = ResponsePolicy.make({ contentSecurityPolicy: { 'default-src': ["'none'"], 'script-src': ["'self'"] } });
 
-const DrawingsPage = Html.component({ name: 'DrawingsPage', model: Schema.Struct({}), message: Schema.Never }).make({ init: () => ({}), update: ($) => $.model, view: (h) => h.h1('Drawings') });
+// --- [TYPES] ---------------------------------------------------------------------------
 
+const Export = Workflow.make('Export', { payload: { sheet: Schema.String }, success: Schema.String, idempotencyKey: ({ sheet }) => sheet });
 const PrintSearch = Schema.Struct({ template: Schema.String });
-
 const SheetRoute = Route.union({ Sheet: Route.make('/sheets/:sheet', { params: { sheet: Schema.String } }), NotFound: Route.make('/*') });
+
+const DrawingsPage = Html.component({ name: 'DrawingsPage', model: Schema.Struct({}), message: Schema.Never }).make({ init: () => ({}), update: ($) => $.model, view: (h) => h.h1('Drawings') });
 
 const SheetPage = Html.component({ name: 'SheetPage', props: Schema.Struct({ route: SheetRoute }), model: Schema.Struct({}), message: Schema.Never }).make({
     init: () => ({}),
     update: ($) => $.model,
     view: (h) => h.h1(SheetRoute.match(h.props.route, { Sheet: ({ params: { sheet } }) => `Sheet ${sheet}`, NotFound: () => 'Sheet not found' })),
 });
-
-const Export = Workflow.make('Export', { payload: { sheet: Schema.String }, success: Schema.String, idempotencyKey: ({ sheet }) => sheet });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

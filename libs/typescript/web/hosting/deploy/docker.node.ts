@@ -9,7 +9,7 @@ import { createR2BucketRules } from '#/deploy/create-r2-bucket-rules.node';
 import { createR2Credentials } from '#/deploy/create-r2-credentials.node';
 import { HostingError } from '#/errors';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const deployDocker = Effect.fn('deployDocker')(function* ({
     build,

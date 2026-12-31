@@ -14,6 +14,7 @@ const BRUSH = new PhotoshopTool({ id: 'paintbrushTool', label: 'Brush', classId:
 const OPTIONS = { _obj: 'brushOptions', smoothing: true, opacity: 54, name: 'Architectural', size: { _unit: 'pixelsUnit', _value: 19 }, mode: { _enum: 'blendMode', _value: 'normal' }, advanced: { _obj: 'dynamics', scatter: { _unit: 'percentUnit', _value: 37 }, jitter: 4 }, unknown: { note: 'not an ActionObject' } };
 
 const draw = (stroke: Parameters<PhotoshopTool['draw']>[0]) => Effect.flatMap(PhotoshopTool.active, (tool) => tool.draw(stroke));
+
 const fakePathItems = ({ document }: FakePhotoshop['Service']) => {
     const strokePath = vi.fn<(tool: string, pressure: boolean) => Promise<void>>(() => Promise.resolve());
     const original = { name: 'paintbrushTool 0' };
@@ -29,6 +30,8 @@ const fakePathItems = ({ document }: FakePhotoshop['Service']) => {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 FakePhotoshop.suite('PhotoshopTool', (it) => {
+    // --- [OPTIONS]
+
     it.effect(
         'lists each option of the active tool it can write, nested ones under their path, and leaves out what it cannot write',
         Effect.fnUntraced(function* () {
@@ -111,6 +114,8 @@ FakePhotoshop.suite('PhotoshopTool', (it) => {
         }),
     );
 
+    // --- [VIEWPORT]
+
     it.effect(
         'reads the viewport as its origin, its size from the far corner, and its affine transform',
         Effect.fnUntraced(function* () {
@@ -138,6 +143,8 @@ FakePhotoshop.suite('PhotoshopTool', (it) => {
             assert.isEmpty(action.batchPlay.mock.calls);
         }),
     );
+
+    // --- [DRAWING]
 
     it.effect.each([
         { modifiers: [], mode: 'set' },

@@ -10,8 +10,9 @@ import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const PART = ByteSize.toNumberUnsafe(ByteSize.mebibytes(5));
+
 const ABSENT = '"absent"';
+const PART = ByteSize.toNumberUnsafe(ByteSize.mebibytes(5));
 const original = { contentType: 'video/mp4', contentEncoding: 'gzip', contentLanguage: 'de', contentDisposition: 'inline', cacheControl: 'max-age=60', metadata: { title: 'first' } };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,35 +24,39 @@ const Step = Schema.TaggedUnion({
     Upload: { key: Schema.Natural, resumed: Schema.Boolean, completion: Schema.Literals(['Answered', 'Repeated', 'Refused']) },
 });
 
+interface Provided<R> {
+    readonly apart?: readonly string[];
+    readonly attributes?: readonly (keyof typeof ObjectInfo.Attributes.fields)[];
+    readonly conditionalCopy?: boolean;
+    readonly deleteLimit?: number;
+    readonly invalidKeys: readonly string[];
+    readonly runs?: number;
+
+    readonly observe: (prefix: string) => Effect.Effect<readonly { readonly key: string; readonly body: Uint8Array; readonly etag?: string | undefined }[], never, ObjectStorage | R>;
+    readonly upload?: (key: string, file: Blob, options: Omit<typeof Step.cases.Upload.Type, '_tag' | 'key'>) => Effect.Effect<boolean, never, ObjectStorage | R>;
+}
+
 interface StoredObject {
     readonly digest: string;
     readonly etag?: string | undefined;
     readonly superseded?: string | undefined;
 }
 
-interface Provided<R> {
-    readonly attributes?: readonly (keyof typeof ObjectInfo.Attributes.fields)[];
-    readonly conditionalCopy?: boolean;
-    readonly deleteLimit?: number;
-    readonly invalidKeys: readonly string[];
-    readonly apart?: readonly string[];
-    readonly runs?: number;
-    readonly observe: (prefix: string) => Effect.Effect<readonly { readonly key: string; readonly body: Uint8Array; readonly etag?: string | undefined }[], never, ObjectStorage | R>;
-    readonly upload?: (key: string, file: Blob, options: Omit<typeof Step.cases.Upload.Type, '_tag' | 'key'>) => Effect.Effect<boolean, never, ObjectStorage | R>;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const digestOf = (body: Uint8Array) => Digest.Digest.use((digester) => digester.digestHex(Digest.sha256, body));
+
+const list = (options: Parameters<ObjectStorage['Service']['list']>[0]) => ObjectStorage.use((storage) => storage.list(options).pipe(Stream.map(Struct.get('key')), Stream.runCollect));
+
+const listFolder = (options: Parameters<ObjectStorage['Service']['listFolder']>[0]) =>
+    ObjectStorage.use((storage) => Stream.runCollect(storage.listFolder(options))).pipe(Effect.map((entries) => entries.map(ObjectStorage.Entry.match({ Folder: ({ prefix }) => ({ prefix }), Object: ({ info }) => ({ key: info.key }) }))));
 
 const read = Effect.fnUntraced(function* (...args: Parameters<ObjectStorage['Service']['get']>) {
     const storage = yield* ObjectStorage;
     const { bytes } = yield* storage.get(...args);
     return decoder.decode(yield* bytes);
 });
-const list = (options: Parameters<ObjectStorage['Service']['list']>[0]) => ObjectStorage.use((storage) => storage.list(options).pipe(Stream.map(Struct.get('key')), Stream.runCollect));
-const listFolder = (options: Parameters<ObjectStorage['Service']['listFolder']>[0]) =>
-    ObjectStorage.use((storage) => Stream.runCollect(storage.listFolder(options))).pipe(Effect.map((entries) => entries.map(ObjectStorage.Entry.match({ Folder: ({ prefix }) => ({ prefix }), Object: ({ info }) => ({ key: info.key }) }))));
+
 const serve = Effect.fnUntraced(function* (key: string, init: RequestInit = {}) {
     const storage = yield* ObjectStorage;
     const request = HttpServerRequest.fromWeb(new Request(`https://storage.test/${key}`, init));

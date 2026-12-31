@@ -6,8 +6,9 @@ import { Option, Result, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const HALF = Option.some(Length.Percentage.make({ value: 50 }));
 const FRAME = Option.some(Box.make({ x: 0, y: 0, width: 200, height: 100 }));
+const HALF = Option.some(Length.Percentage.make({ value: 50 }));
+
 const pixels = (value: number) => Option.some(Length.of(value, 'px'));
 
 // --- [TESTS] ---------------------------------------------------------------------------

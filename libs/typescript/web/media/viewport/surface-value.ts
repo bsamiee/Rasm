@@ -8,12 +8,9 @@ const TURN = 2 * Math.PI;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Vector = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
-
-const axis = Vector.pipe(Schema.withConstructorDefault(Effect.succeed([0, 1, 0] as const)));
-
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
-
+const Vector = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
+const axis = Vector.pipe(Schema.withConstructorDefault(Effect.succeed([0, 1, 0] as const)));
 const Kinds = Schema.TaggedUnion({ Height: { axis }, Distance: { from: Vector }, Attribute: { name: Schema.NonEmptyString }, Slope: { axis }, Aspect: { axis, north: Vector }, Draft: { axis } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -7,12 +7,14 @@ import { encode } from 'fast-png';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const chunk = (type: string, ...payload: readonly number[]) => Uint8Array.from([...new TextEncoder().encode(type), ...[24, 16, 8, 0].map((shift) => ((payload.length + 8) >>> shift) & 0xff), ...payload]);
+
+const INFO = Uint8Array.from({ length: 264 }, (_, index) => index);
 const SMALL = encode({ width: 16, height: 16, channels: 4, data: new Uint8Array(4 * 16 ** 2).fill(0xff) });
 const IMAGE = chunk('icp4', ...SMALL);
-const INFO = Uint8Array.from({ length: 264 }, (_, index) => index);
-const CONTENTS = chunk('TOC ', ...IMAGE.subarray(0, 8), ...chunk('info', ...INFO).subarray(0, 8));
 const BARE = chunk('icns', ...IMAGE, ...chunk('info', ...INFO));
+const CONTENTS = chunk('TOC ', ...IMAGE.subarray(0, 8), ...chunk('info', ...INFO).subarray(0, 8));
 const FILE = chunk('icns', ...CONTENTS, ...IMAGE, ...chunk('info', ...INFO));
+
 const ICON = Icns.make({
     chunks: [
         { type: 'icp4', bytes: SMALL },

@@ -6,9 +6,11 @@ import { Effect } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import type { Case } from 'effect/ui/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const slow = Transition.bezier('10 minutes', [0.4, 0, 0.6, 1]);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const mount = (scheme: MotionScheme, styles = '') => {
     const textContent = scheme.toCss() + styles;
@@ -20,6 +22,8 @@ const mount = (scheme: MotionScheme, styles = '') => {
         return container;
     });
 };
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const motion = { mount, slow, standard: mount(MotionScheme.default), measured: mount(MotionScheme.of({ transition: slow })) };
 

@@ -8,15 +8,13 @@ import { PdfObject } from '#/object';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const VIEWS = { Details: 'D', Tile: 'T', Hidden: 'H' } as const;
+const UNDATED = DateTime.subtract(DateTime.makeUnsafe(0), { seconds: 1 });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Relationship = Schema.Literals(['Source', 'Data', 'Alternative', 'Supplement', 'EncryptedPayload', 'FormData', 'Schema', 'Unspecified']);
-
 const Described = { name: Schema.String, mime: Schema.instanceOf(MIMEType), created: Schema.optionalKey(Schema.DateTimeUtc), modified: Schema.optionalKey(Schema.DateTimeUtc), description: Schema.optionalKey(Schema.String), relationship: Schema.optionalKey(Relationship) };
-
 const Source = Schema.Struct({ ...Described, bytes: Schema.Uint8Array, checksum: Schema.optionalKey(Schema.Boolean) });
-
 const Portfolio = Schema.Struct({ view: Schema.Literals(Struct.keys(VIEWS)), initial: Schema.optionalKey(Schema.String) });
 
 class Attachment extends Schema.Class<Attachment, { readonly brand: unique symbol }>('Attachment')({ ...Described, mime: Schema.Option(Described.mime), size: Schema.ByteSize }) {
@@ -96,8 +94,6 @@ class Attachment extends Schema.Class<Attachment, { readonly brand: unique symbo
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const UNDATED = DateTime.subtract(DateTime.makeUnsafe(0), { seconds: 1 });
 
 const decodeRelationship = Schema.decodeUnknownOption(Relationship);
 

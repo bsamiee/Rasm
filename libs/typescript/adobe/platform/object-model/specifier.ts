@@ -17,6 +17,8 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
 ) {
     static readonly Selector = Selector;
     static readonly Reference = Schema.Struct({ type: Schema.String, specifier: Schema.String, name: Schema.OptionFromOptionalKey(Schema.String), valid: Schema.Boolean });
+    static readonly root: Specifier = Specifier.make({ steps: [] });
+
     static readonly FromString: Schema.Codec<Specifier, string> = Schema.String.annotate({ description: 'Object specifier, / for application' }).pipe(
         Schema.decodeTo(Specifier, {
             decode: SchemaGetter.transformEffect((text: string, options) =>
@@ -38,39 +40,47 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
             encode: SchemaGetter.transform((specifier) => format(specifier)),
         }),
     );
+
     static readonly parse = Schema.decodeEffect(Specifier.FromString);
-    static readonly root: Specifier = Specifier.make({ steps: [] });
     static readonly encodeReference = Schema.encodeOption(Specifier.Reference);
+
+    get path(): string {
+        return format(this);
+    }
+
+    get last(): Option.Option<typeof Step.Type> {
+        return Array.last(this.steps);
+    }
+
+    get leaf(): string {
+        return Array.map([this.steps, ...Array.fromNullishOr(this.end)], (steps) => Option.match(Array.last(steps), { onNone: () => '/', onSome: formatStep })).join(RANGE);
+    }
+
+    get isRoot(): boolean {
+        return Option.isNone(this.last);
+    }
+
+    get isProperty(): boolean {
+        return Option.exists(this.last, ({ kind }) => kind.startsWith('@'));
+    }
+
+    get isCollection(): boolean {
+        return this.end === undefined && !this.isProperty && Option.exists(this.last, ({ selector }) => selector === undefined);
+    }
 
     child(kind: string, selector?: number | Record.ReadonlyRecord<string, number | string>): Specifier {
         const choice: Option.Option<typeof Selector.Type> = Predicate.isNumber(selector) ? Option.some(Selector.cases.Index.make({ index: selector })) : Option.map(Array.head(Record.toEntries(selector ?? {})), ([key, value]) => Selector.cases.Key.make({ key, value }));
         return Specifier.make({ steps: [...this.steps, { separator: '/', kind, ...Record.getSomes({ selector: choice }) }] });
     }
+
     parent(): Specifier {
         return Specifier.make({ steps: Array.dropRight(this.steps, 1) });
     }
+
     collection(): Specifier {
         return Option.match(this.last, { onNone: () => this, onSome: (last) => Specifier.make({ steps: [...this.parent().steps, Struct.omit(last, ['selector'])] }) });
     }
 
-    get path(): string {
-        return format(this);
-    }
-    get last(): Option.Option<typeof Step.Type> {
-        return Array.last(this.steps);
-    }
-    get leaf(): string {
-        return Array.map([this.steps, ...Array.fromNullishOr(this.end)], (steps) => Option.match(Array.last(steps), { onNone: () => '/', onSome: formatStep })).join(RANGE);
-    }
-    get isRoot(): boolean {
-        return Option.isNone(this.last);
-    }
-    get isProperty(): boolean {
-        return Option.exists(this.last, ({ kind }) => kind.startsWith('@'));
-    }
-    get isCollection(): boolean {
-        return this.end === undefined && !this.isProperty && Option.exists(this.last, ({ selector }) => selector === undefined);
-    }
     key(name: string): Option.Option<string> {
         return Option.flatMap(this.last, ({ selector }) => (this.end === undefined && Selector.guards.Key(selector) && selector.key === name ? Option.some(`${selector.value}`) : Option.none()));
     }
@@ -82,6 +92,7 @@ const formatSelector = Selector.match({ Index: ({ index }) => `[${index}]`, Key:
 const formatStep = ({ kind, selector }: typeof Step.Type): string => (selector === undefined ? kind : `${kind}${formatSelector(selector)}`);
 const formatSteps = (steps: readonly (typeof Step.Type)[]): string => (Array.isReadonlyArrayEmpty(steps) ? '/' : Array.map(steps, (step) => `${step.separator}${formatStep(step)}`).join(''));
 const format = ({ steps, end }: typeof Specifier.Encoded): string => (end === undefined ? formatSteps(steps) : `(${formatSteps(steps)}${RANGE}${formatSteps(end)})`);
+
 const parseSteps = (text: string) => {
     const matches = Array.fromIterable(text.matchAll(STEP));
     return Option.map(Array.last(matches), (last) => {

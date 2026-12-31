@@ -14,15 +14,11 @@ import { popup } from '#/popup';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const texts = translate(
-    'en',
-    { create: (text: string) => `Create “${text}”`, remove: (label: string) => `Remove ${label}`, removed: 'removed' },
-    { ar: { create: (text) => `إنشاء «${text}»`, remove: (label) => `إزالة ${label}`, removed: 'أُزيل' }, fa: { create: (text) => `ساختن «${text}»`, remove: (label) => `برداشتن ${label}`, removed: 'برداشته شد' } },
-);
-
 const NEW_OPTION = '';
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+type AutocompleteInput<Msg, R> = OptionSelection<string, Msg, R> & { readonly allowsCustomValue: true; readonly multiple?: false | undefined; readonly placeholder?: string | undefined; readonly autocomplete?: 'list' | 'both' | undefined; readonly onSearch?: ((text: string) => Msg) | undefined };
 
 type ComboboxInput<Value, Msg, R> = OptionSelection<Value, Msg, R> & {
     readonly allowsCustomValue?: false | undefined;
@@ -32,22 +28,22 @@ type ComboboxInput<Value, Msg, R> = OptionSelection<Value, Msg, R> & {
     readonly onHighlight?: ((value: Value | null) => Msg) | undefined;
 };
 
-type AutocompleteInput<Msg, R> = OptionSelection<string, Msg, R> & { readonly allowsCustomValue: true; readonly multiple?: false | undefined; readonly placeholder?: string | undefined; readonly autocomplete?: 'list' | 'both' | undefined; readonly onSearch?: ((text: string) => Msg) | undefined };
-
 const Item = Schema.Struct({ ...ComboboxItem.fields, keywords: Schema.String.pipe(Schema.Array, Schema.optional) });
-
 const Created = UiSchema.TaggedEnum({ Created: { text: Schema.String } });
-
 const SearchedEvents = Schema.Union([Combobox.events, Created]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rank = SearchMatcher.default.rank({ fields: { label: { value: ({ label }: typeof Item.Type) => label }, keywords: { value: ({ keywords = [] }: typeof Item.Type) => keywords, weight: 0.5 } } });
+const texts = translate(
+    'en',
+    { create: (text: string) => `Create “${text}”`, remove: (label: string) => `Remove ${label}`, removed: 'removed' },
+    { ar: { create: (text) => `إنشاء «${text}»`, remove: (label) => `إزالة ${label}`, removed: 'أُزيل' }, fa: { create: (text) => `ساختن «${text}»`, remove: (label) => `برداشتن ${label}`, removed: 'برداشته شد' } },
+);
 
+const rank = SearchMatcher.default.rank({ fields: { label: { value: ({ label }: typeof Item.Type) => label }, keywords: { value: ({ keywords = [] }: typeof Item.Type) => keywords, weight: 0.5 } } });
 const search = (items: readonly (typeof Item.Type)[], query: string) => (query === '' ? items : rank(items, query).map(Struct.get('item')));
 
 const ComboboxPopup = popup(Combobox, Schema.Struct({ ...Struct.omit(ComboboxProps.fields, ['open']), ...popup.fields }));
-
 const Suggested = Part(popup(Autocomplete, Schema.Struct({ ...Struct.omit(AutocompleteProps.fields, ['open']), ...popup.fields })));
 
 const Searched = Part(

@@ -7,8 +7,21 @@ import { BoxGeometry, DoubleSide, Float32BufferAttribute, Mesh, MeshBasicNodeMat
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const front = SceneViewport.View.make({ polar: Math.PI / 2 });
+const poster = { image: { mime: 'image/svg+xml', width: 4, height: 4 }, src: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4' fill='lime'/></svg>", sources: [], alt: { _tag: 'Decorative' } } as const;
+const toward = [0, 0, 1] as const;
 
-const wall = (lean: number) => new Scene().add(new Mesh(new PlaneGeometry(2, 2 / Math.cos(lean)).rotateX(-lean), new MeshBasicNodeMaterial({ color: 0xff_ff_ff, side: DoubleSide })));
+const triangle = `data:model/gltf+json,${encodeURIComponent(
+    Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({
+        asset: { version: '2.0' },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ mesh: 0 }],
+        meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+        buffers: [{ byteLength: 36, uri: `data:application/octet-stream;base64,${new Uint8Array(Float32Array.of(-1, -1, 0, 1, -1, 0, 0, 1, 0).buffer).toBase64()}` }],
+        bufferViews: [{ buffer: 0, byteLength: 36 }],
+        accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [-1, -1, 0], max: [1, 1, 0] }],
+    }),
+)}`;
 
 const box = () => {
     const faces = [0xff_00_00, 0x00_ff_00, 0xff_ff_ff, 0x00_00_00, 0x00_00_ff, 0xff_ff_00];
@@ -27,26 +40,10 @@ const globe = () => {
     return new Scene().add(new Mesh(geometry.setAttribute('stress', new Float32BufferAttribute(stress, 1)), new MeshBasicNodeMaterial({ color: 0xff_ff_ff })));
 };
 
-const triangle = `data:model/gltf+json,${encodeURIComponent(
-    Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))({
-        asset: { version: '2.0' },
-        scene: 0,
-        scenes: [{ nodes: [0] }],
-        nodes: [{ mesh: 0 }],
-        meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
-        buffers: [{ byteLength: 36, uri: `data:application/octet-stream;base64,${new Uint8Array(Float32Array.of(-1, -1, 0, 1, -1, 0, 0, 1, 0).buffer).toBase64()}` }],
-        bufferViews: [{ buffer: 0, byteLength: 36 }],
-        accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [-1, -1, 0], max: [1, 1, 0] }],
-    }),
-)}`;
-
-const poster = { image: { mime: 'image/svg+xml', width: 4, height: 4 }, src: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='4' height='4' fill='lime'/></svg>", sources: [], alt: { _tag: 'Decorative' } } as const;
+const wall = (lean: number) => new Scene().add(new Mesh(new PlaneGeometry(2, 2 / Math.cos(lean)).rotateX(-lean), new MeshBasicNodeMaterial({ color: 0xff_ff_ff, side: DoubleSide })));
 
 const shown = (scene: Scene) => ({ source: SceneViewport.Source.cases.Scene.make({ scene }), backend: 'webgl' as const, view: front });
-
 const measured = (value: typeof SurfaceValue.Type, interval: number, origin = 0) => ({ ...shown(globe()), alt: 'Globe', view: SceneViewport.View.make({ polar: Math.PI / 2, scale: 1.6 }), styles: [SurfaceValue.lines({ value, interval, origin, every: 100, width: 8, ink: 'black' })] });
-
-const toward = [0, 0, 1] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

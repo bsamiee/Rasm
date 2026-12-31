@@ -7,10 +7,6 @@ import { mapCalls } from '#/map-calls';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const isRpcError = Schema.is(RpcError);
-const callDuration = (name: string, { boundaries = { min: '100 micros', max: '1 minute' } }: Pick<OperationMetrics, 'boundaries'> = {}) =>
-    new OperationMetrics({ name, boundaries, attributes: { [ATTR_RPC_SYSTEM_NAME]: 'effect_rpc' }, onFailure: flow(Cause.squash, (error) => (isRpcError(error) ? { [ATTR_RPC_STATUS_CODE]: String(error.code) } : undefined)) });
-
 class RpcMetrics extends RpcMiddleware.Service<RpcMetrics>()('@rasm/rpc/middleware/metrics/RpcMetrics') {
     static readonly layer = (options?: Pick<OperationMetrics, 'boundaries'>): Layer.Layer<RpcMetrics> => {
         const calls = callDuration(METRIC_RPC_SERVER_CALL_DURATION, options);
@@ -23,6 +19,13 @@ class RpcMetrics extends RpcMiddleware.Service<RpcMetrics>()('@rasm/rpc/middlewa
         return mapCalls(client, (call, method) => calls.measure(call, { [ATTR_RPC_METHOD]: method }));
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const callDuration = (name: string, { boundaries = { min: '100 micros', max: '1 minute' } }: Pick<OperationMetrics, 'boundaries'> = {}) =>
+    new OperationMetrics({ name, boundaries, attributes: { [ATTR_RPC_SYSTEM_NAME]: 'effect_rpc' }, onFailure: flow(Cause.squash, (error) => (isRpcError(error) ? { [ATTR_RPC_STATUS_CODE]: String(error.code) } : undefined)) });
+
+const isRpcError = Schema.is(RpcError);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

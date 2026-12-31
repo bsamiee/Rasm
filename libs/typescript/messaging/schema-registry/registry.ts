@@ -12,8 +12,9 @@ import { ConfluentWireFormat } from '#/wire-formats/confluent';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const retries = Schedule.max([Schedule.min([Schedule.exponential('1 second'), Schedule.spaced('20 seconds')]).pipe(Schedule.jittered), Schedule.recurs(3)]);
 const requestContext = new AsyncLocalStorage<{ readonly context: Context.Context<never>; readonly signal: AbortSignal }>();
+
+const retries = Schedule.max([Schedule.min([Schedule.exponential('1 second'), Schedule.spaced('20 seconds')]).pipe(Schedule.jittered), Schedule.recurs(3)]);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,6 +30,7 @@ interface RegistryOptions {
     readonly forward?: boolean | undefined;
     readonly retrySchedule?: Schedule.Schedule<unknown, HttpClientResponse.HttpClientResponse | HttpClientError.HttpClientError | SchemaRegistryError> | undefined;
 }
+
 interface CodecOptions extends Omit<SerializerConfig, 'cacheLatestTtlSecs' | 'ruleConfig' | 'schemaIdSerializer'> {
     readonly serdeType?: keyof typeof SerdeType | undefined;
     readonly wireFormat?: WireFormat | undefined;
@@ -73,7 +75,6 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
     }),
 }) {
     static readonly layer = (options: RegistryOptions) => Layer.effect(this, this.make(options));
-
     static readonly layerConfig = (options: Config.Config<RegistryOptions>) => options.pipe(Effect.flatMap(this.make), Layer.effect(this));
 
     static readonly layerMemory = ({ rules }: Pick<RegistryOptions, 'rules'> = {}) =>
@@ -85,19 +86,6 @@ class SchemaRegistry extends Context.Service<SchemaRegistry>()('@rasm/schema-reg
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const exposeSecrets = Record.map((value: string | Redacted.Redacted) => (Redacted.isRedacted(value) ? Redacted.value(value) : value));
-
-const resolveRuleAction = (rules: RuleRegistry, name: string, action: RuleAction | undefined): RuleAction =>
-    action === undefined || action instanceof ErrorAction
-        ? Object.assign(new ErrorAction(), {
-              run: ({ rule, topic }, _message, cause) => {
-                  const missing = (rules.getExecutor(rule.type) === undefined ? rule.type : undefined) ?? (action === undefined ? name : undefined);
-                  const failure = missing === undefined ? SchemaRegistryError.of({ _tag: cause instanceof RuleConditionError ? 'ConditionFailed' : 'RuleFailed', rule: rule.name }, topic, cause) : SchemaRegistryError.of({ _tag: 'Configuration' }, missing, cause);
-                  return Promise.reject(new SerializationError(rule.name, { cause: failure }));
-              },
-          } satisfies Pick<RuleAction, 'run'>)
-        : action;
-
 const openRegistry = Effect.fnUntraced(function* (connect: () => Client, address: string, { config, ...ruleOptions }: NonNullable<RegistryOptions['rules']> = {}) {
     const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
     const rules = yield* openRules(ruleOptions);
@@ -105,7 +93,6 @@ const openRegistry = Effect.fnUntraced(function* (connect: () => Client, address
     const exchange = <A>(subject: string, otherwise: Parameters<typeof SchemaRegistryError.classify>[2], run: () => Promise<A>) =>
         Effect.flatMap(Effect.context<never>(), (context) => Effect.tryPromise({ try: (signal) => requestContext.run({ context, signal }, run), catch: (cause) => SchemaRegistryError.classify(cause, subject, otherwise) }));
     const call = <A>(operation: string, subject: string, run: () => Promise<A>) => exchange(subject, 'Configuration', run).pipe(Effect.withSpan(`SchemaRegistry.${operation}`, { attributes: { subject } }));
-
     return {
         // --- [MESSAGES]
 
@@ -163,6 +150,19 @@ const openRegistry = Effect.fnUntraced(function* (connect: () => Client, address
         call: <A>(subject: string, run: (client: Client, subject: string) => Promise<A>) => call('call', subject, () => run(client, subject)),
     };
 });
+
+const exposeSecrets = Record.map((value: string | Redacted.Redacted) => (Redacted.isRedacted(value) ? Redacted.value(value) : value));
+
+const resolveRuleAction = (rules: RuleRegistry, name: string, action: RuleAction | undefined): RuleAction =>
+    action === undefined || action instanceof ErrorAction
+        ? Object.assign(new ErrorAction(), {
+              run: ({ rule, topic }, _message, cause) => {
+                  const missing = (rules.getExecutor(rule.type) === undefined ? rule.type : undefined) ?? (action === undefined ? name : undefined);
+                  const failure = missing === undefined ? SchemaRegistryError.of({ _tag: cause instanceof RuleConditionError ? 'ConditionFailed' : 'RuleFailed', rule: rule.name }, topic, cause) : SchemaRegistryError.of({ _tag: 'Configuration' }, missing, cause);
+                  return Promise.reject(new SerializationError(rule.name, { cause: failure }));
+              },
+          } satisfies Pick<RuleAction, 'run'>)
+        : action;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

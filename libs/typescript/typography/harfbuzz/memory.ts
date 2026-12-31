@@ -14,6 +14,10 @@ class Memory<const Name extends string> {
         this.#memory = decodeExports(exports).memory;
     }
 
+    get buffer(): ArrayBuffer {
+        return this.#memory.buffer;
+    }
+
     static adopt(scope: DisposableStack, pointer: number, destroy: typeof Call.Type) {
         return scope.adopt(pointer, (address) => {
             destroy(address);
@@ -24,10 +28,6 @@ class Memory<const Name extends string> {
         const [characters = ''] = text.slice(0, 4).split('\0', 1);
         return characters === '' ? 0 : new DataView(Uint8Array.from(characters.padEnd(4), (character) => character.charCodeAt(0)).buffer).getUint32(0);
     };
-
-    get buffer(): ArrayBuffer {
-        return this.#memory.buffer;
-    }
 
     write(data: Uint8Array): number {
         const pointer = this.calls.malloc(data.byteLength);

@@ -30,10 +30,12 @@ const classify = ObjectStorageError.classify(
     },
     (cause) => (isRestError(cause) ? { status: cause.statusCode, code: cause.code ?? cause.response?.headers.get('x-ms-error-code'), headers: cause.response?.headers } : { code: Predicate.isError(cause) ? cause.name : undefined }),
 );
+
 const toObjectInfo = (key: string, blob: Pick<BlobGetPropertiesResponse, keyof typeof ObjectInfo.Attributes.fields | 'contentLength' | 'etag' | 'lastModified'>, size = blob.contentLength ?? 0) => {
     const { etag, lastModified, metadata } = blob;
     return { ...Record.map(uploadNames, (_, name) => blob[name]), key, size, etag, lastModified, metadata };
 };
+
 const toUploadOptions = ({ metadata, ...attributes }: typeof ObjectInfo.Attributes.Type) => ({ ...UndefinedOr.map(metadata, (properties) => ({ metadata: { ...properties } })), blobHTTPHeaders: Struct.renameKeys(attributes, uploadNames) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -44,12 +46,14 @@ const Azure = ObjectStorage.driver(
             'containerClient' in config ? config.containerClient : yield* Effect.try({ try: () => BlobServiceClient.fromConnectionString(Redacted.value(config.connectionString), config.options).getContainerClient(config.container), catch: ObjectStorageError.from({ _tag: 'Unavailable' }, 'endpoint') });
         const blobClient = (key: string) => containerClient.getBlobClient(key);
         const signedUrl = (client: BlobClient, permissions: string, expiresAt: DateTime.Utc, response: BlobGenerateSasUrlOptions = {}) => classify.request(() => client.generateSasUrl({ ...response, permissions: BlobSASPermissions.parse(permissions), expiresOn: DateTime.toDateUtc(expiresAt) }));
+
         return {
             head: (key) =>
                 Effect.map(
                     classify.request((options) => blobClient(key).getProperties(options)),
                     (properties) => toObjectInfo(key, properties),
                 ),
+
             get: (key, { range, ifMatch }) =>
                 Effect.flatMap(
                     classify.request((options) =>
@@ -70,6 +74,7 @@ const Azure = ObjectStorage.driver(
                               });
                     },
                 ),
+
             list: {
                 limit: 5000,
                 entries: ({ prefix, delimiter }, maxPageSize) => {
@@ -81,6 +86,7 @@ const Azure = ObjectStorage.driver(
                     return Stream.map(Stream.flattenIterable(pages), (item) => (Predicate.isString(item) ? item : toObjectInfo(item.name, { ...item.properties, etag: `"${item.properties.etag}"`, ...(item.metadata !== undefined && { metadata: item.metadata }) })));
                 },
             },
+
             put: Effect.fnUntraced(function* (key, stream, { attributes, size, partSize, concurrency, condition }) {
                 const context = yield* Effect.context<never>();
                 const client = containerClient.getBlockBlobClient(key);
@@ -90,6 +96,7 @@ const Azure = ObjectStorage.driver(
                     : classify.request((options) => client.uploadStream(Readable.fromWeb(Stream.toReadableStreamWith(stream, context, { signal: options.abortSignal })), partSize, concurrency, { ...options, ...uploadOptions }));
                 return { ...attributes, etag, lastModified };
             }),
+
             copy: Effect.fnUntraced(function* (source, key, { attributes, replaces, condition }) {
                 const client = blobClient(source.key);
                 const { credential, url } = client;
@@ -107,8 +114,10 @@ const Azure = ObjectStorage.driver(
                 );
                 return { ...attributes, etag, lastModified };
             }),
+
             delete: { limit: 1, run: ([key]) => classify.request((options) => blobClient(key).deleteIfExists(options)) },
             endpoint: Effect.sync(() => new URL(containerClient.url)),
+
             sign: PresignedUrl.signObjects(Duration.infinity, (key, { attributes, size, overwrite, expiresAt }) => {
                 const issue = (permissions: string, headers: Record.ReadonlyRecord<string, string> = {}, response?: BlobGenerateSasUrlOptions) => Effect.map(signedUrl(blobClient(key), permissions, expiresAt, response), (url) => ({ url, headers }));
                 return {

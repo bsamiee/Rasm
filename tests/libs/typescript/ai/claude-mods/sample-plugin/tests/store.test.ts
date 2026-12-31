@@ -8,7 +8,15 @@ import { Recorder } from '#/sample-plugin/tests/recorder';
 const FAR = 9_000_000_000_000;
 const NONE = { value: { _id: 'Option', _tag: 'None' } };
 const VERSION = { value: { version: '1.0.0' } };
+
 const some = (value: unknown) => ({ value: { _id: 'Option', _tag: 'Some', value } });
+
+const LEASES = [
+    { holder: 'by a live owner', lease: { owner: 'first', expiresAtMs: FAR }, isAlive: true, isTaken: false },
+    { holder: 'by an owner that is gone', lease: { owner: 'first', expiresAtMs: FAR }, isAlive: false, isTaken: true },
+    { holder: 'past its time by a live owner', lease: { owner: 'first', expiresAtMs: 1 }, isAlive: true, isTaken: true },
+    { holder: 'as a value that is no lease', lease: { damaged: true }, isAlive: true, isTaken: true },
+];
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -53,13 +61,6 @@ it('writes nothing where the change keeps the value or the value breaks the sche
     expect(await operate($, 'Total.keep')).toStrictEqual(NONE);
     expect(writes.entries).toStrictEqual([7]);
 });
-
-const LEASES = [
-    { holder: 'by a live owner', lease: { owner: 'first', expiresAtMs: FAR }, isAlive: true, isTaken: false },
-    { holder: 'by an owner that is gone', lease: { owner: 'first', expiresAtMs: FAR }, isAlive: false, isTaken: true },
-    { holder: 'past its time by a live owner', lease: { owner: 'first', expiresAtMs: 1 }, isAlive: true, isTaken: true },
-    { holder: 'as a value that is no lease', lease: { damaged: true }, isAlive: true, isTaken: true },
-];
 
 it('takes a lock from an owner gone or past its time, holds it, and clears it on release', async ($, on) => {
     const during = new Recorder<unknown>();

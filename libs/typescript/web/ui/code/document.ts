@@ -5,30 +5,15 @@ import { type Command, EditorView, keymap } from '@codemirror/view';
 import { Array, Effect, Hash, Iterable, Option, type Scope, TextDiff } from 'effect';
 import { changedRange } from '#/code/changed-range';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Span = { readonly from: number; readonly to: number };
-
-type Pane = { readonly view: EditorView; readonly onChange: (value: string) => unknown };
-
-const isForwarded = Annotation.define<true>();
+// --- [VALUES] --------------------------------------------------------------------------
 
 const editingPane = StateEffect.define<string>();
+const isForwarded = Annotation.define<true>();
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const diffChanges = (before: string, after: string): readonly ChangeSpec[] => {
-    const runs = Iterable.groupWith(TextDiff.lines(before, after), (one, other) => (one._tag === 'Equal') === (other._tag === 'Equal'));
-    return Array.mapAccum(runs, 0, (from, run): readonly [number, ChangeSpec] => {
-        const joinWithout = (omittedTag: TextDiff.Edit<string>['_tag']) => run.flatMap(({ _tag, items }) => (_tag === omittedTag ? [] : items)).join('');
-        const deletedText = joinWithout('Insert');
-        const insertedText = run[0]._tag === 'Equal' ? deletedText : joinWithout('Delete');
-        const { prefixLength, suffixLength } = changedRange(deletedText, insertedText);
-        return [from + deletedText.length, deletedText === insertedText ? [] : { from: from + prefixLength, to: from + deletedText.length - suffixLength, insert: insertedText.slice(prefixLength, insertedText.length - suffixLength) }];
-    })[1];
-};
-
-const fingerprint = (text: string): string => `${text.length} ${Hash.string(text)}`;
+type Pane = { readonly view: EditorView; readonly onChange: (value: string) => unknown };
+type Span = { readonly from: number; readonly to: number };
 
 class CodeDocument {
     readonly #panes = new Map<string, Pane>();
@@ -43,6 +28,10 @@ class CodeDocument {
         this.#state = EditorState.create({ doc: value, extensions: [EditorState.allowMultipleSelections.of(true), history(config), invertedEffects.of(({ effects }) => effects.filter((effect) => effect.is(editingPane)))] });
     }
 
+    get text(): string {
+        return this.#state.doc.sliceString(0, undefined, this.#lineBreak);
+    }
+
     static toRanges<T extends RangeValue>(set: RangeSet<T>, from = 0, to: number = Number.POSITIVE_INFINITY): readonly (Span & { readonly value: T })[] {
         return Array.unfold(set.iter(from), (cursor) => {
             const { value } = cursor;
@@ -50,10 +39,6 @@ class CodeDocument {
             cursor.next();
             return Option.map(range, (entry) => [entry, cursor]);
         });
-    }
-
-    get text(): string {
-        return this.#state.doc.sliceString(0, undefined, this.#lineBreak);
     }
 
     offset(doc: Text, position: number): number {
@@ -146,6 +131,21 @@ class CodeDocument {
         });
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const diffChanges = (before: string, after: string): readonly ChangeSpec[] => {
+    const runs = Iterable.groupWith(TextDiff.lines(before, after), (one, other) => (one._tag === 'Equal') === (other._tag === 'Equal'));
+    return Array.mapAccum(runs, 0, (from, run): readonly [number, ChangeSpec] => {
+        const joinWithout = (omittedTag: TextDiff.Edit<string>['_tag']) => run.flatMap(({ _tag, items }) => (_tag === omittedTag ? [] : items)).join('');
+        const deletedText = joinWithout('Insert');
+        const insertedText = run[0]._tag === 'Equal' ? deletedText : joinWithout('Delete');
+        const { prefixLength, suffixLength } = changedRange(deletedText, insertedText);
+        return [from + deletedText.length, deletedText === insertedText ? [] : { from: from + prefixLength, to: from + deletedText.length - suffixLength, insert: insertedText.slice(prefixLength, insertedText.length - suffixLength) }];
+    })[1];
+};
+
+const fingerprint = (text: string): string => `${text.length} ${Hash.string(text)}`;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

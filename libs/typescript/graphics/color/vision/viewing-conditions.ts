@@ -8,14 +8,14 @@ import { Color } from '#/color';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const { cat16, cat16Inv, m1 } = Schema.decodeUnknownSync(Schema.Struct(Struct.Record(['cat16', 'cat16Inv', 'm1'], Schema.Finite.pipe(Schema.Array, Schema.mutable, Schema.Array, Schema.mutable))))(spaces.CAM16_JMh.M);
-
 const ECCENTRICITY = [
     [-0.0582, -0.1475],
     [-0.0258, -0.0308],
     [-0.1347, 0.0385],
     [0.0289, 0.0096],
 ] as const;
+
+const { cat16, cat16Inv, m1 } = Schema.decodeUnknownSync(Schema.Struct(Struct.Record(['cat16', 'cat16Inv', 'm1'], Schema.Finite.pipe(Schema.Array, Schema.mutable, Schema.Array, Schema.mutable))))(spaces.CAM16_JMh.M);
 
 const MODELS = {
     Cam16: { forward: toCam16, inverse: fromCam16 },
@@ -55,7 +55,6 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
     discounted: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
 }) {
     static readonly Model = Schema.Literals(Struct.keys(MODELS));
-
     static readonly Correlates = Schema.Struct(Struct.Record(['J', 'C', 'h', 's', 'Q', 'M', 'H'], Schema.Finite));
 
     static readonly of = ({ white, luminance, surround, glare }: { readonly white: Color; readonly luminance: number; readonly surround: number; readonly glare: number }, background: Color): ViewingConditions => {
@@ -147,22 +146,18 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const optics = Function.memoize(({ white, glare }: ViewingConditions) => {
-    const light = white.components(spaces.XYZ_D65);
-    const veil = (share: number) => (xyz: readonly (number | null)[]) => triple(Array.zipWith(xyz, light, (component, glareComponent) => (component ?? 0) * (1 - share) + glareComponent * share));
-    const applyVeil = (addVeil: ReturnType<typeof veil>) => (color: Color) => Color.fromPlain({ space: spaces.XYZ_D65, coords: addVeil(color.components(spaces.XYZ_D65)), alpha: color.alpha });
-    const addVeil = veil(glare / (1 + glare));
-    const add = applyVeil(addVeil);
-    const { srgb } = ViewingConditions;
-    return { addVeil, add, remove: applyVeil(veil(-glare)), view: glare === srgb.glare && white.equals(srgb.white) ? Function.identity<Color> : Function.memoize((color: Color) => srgb.removeGlare(add(color))) };
-});
+const triple = ([first = 0, second = 0, third = 0]: readonly number[]): [number, number, number] => [first, second, third];
 
 const viewingEnvironment = Function.memoize((conditions: ViewingConditions): Cam16Environment => {
     const white = conditions.white.components(spaces.XYZ_D65);
     return environment(white, conditions.adaptingLuminance, conditions.background * white[1] * 100, category(conditions.surround), conditions.discounted);
 });
 
-const triple = ([first = 0, second = 0, third = 0]: readonly number[]): [number, number, number] => [first, second, third];
+const category = Match.type<number>().pipe(
+    Match.when(0, () => 'dark' as const),
+    Match.when(Number.isLessThan(0.2), () => 'dim' as const),
+    Match.orElse(() => 'average' as const),
+);
 
 const coneResponse = (xyz: readonly number[], { dRgb, fl }: Cam16Environment) =>
     adapt(
@@ -180,14 +175,17 @@ const coneResponse = (xyz: readonly number[], { dRgb, fl }: Cam16Environment) =>
     );
 
 const achromatic = ([r, g, b]: readonly [number, number, number]) => 2 * r + g + 0.05 * b;
-
 const colorfulnessScale = (angle: number, { nc }: Cam16Environment) => 43 * nc * (1 + Number.sumAll(ECCENTRICITY.map(([cosine, sine], index) => cosine * Math.cos((index + 1) * angle) + sine * Math.sin((index + 1) * angle))));
 
-const category = Match.type<number>().pipe(
-    Match.when(0, () => 'dark' as const),
-    Match.when(Number.isLessThan(0.2), () => 'dim' as const),
-    Match.orElse(() => 'average' as const),
-);
+const optics = Function.memoize(({ white, glare }: ViewingConditions) => {
+    const light = white.components(spaces.XYZ_D65);
+    const veil = (share: number) => (xyz: readonly (number | null)[]) => triple(Array.zipWith(xyz, light, (component, glareComponent) => (component ?? 0) * (1 - share) + glareComponent * share));
+    const applyVeil = (addVeil: ReturnType<typeof veil>) => (color: Color) => Color.fromPlain({ space: spaces.XYZ_D65, coords: addVeil(color.components(spaces.XYZ_D65)), alpha: color.alpha });
+    const addVeil = veil(glare / (1 + glare));
+    const add = applyVeil(addVeil);
+    const { srgb } = ViewingConditions;
+    return { addVeil, add, remove: applyVeil(veil(-glare)), view: glare === srgb.glare && white.equals(srgb.white) ? Function.identity<Color> : Function.memoize((color: Color) => srgb.removeGlare(add(color))) };
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

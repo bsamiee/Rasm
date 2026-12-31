@@ -13,6 +13,7 @@ import { FontTables } from '#/font/tables';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const Capacity = Context.Reference<number>('@rasm/typesetting/font/loader/Capacity', { defaultValue: () => 64 });
 const CONTAINERS: Record.ReadonlyRecord<string, (data: Uint8Array) => Promise<Uint8Array>> = { wOFF: woffDecode, wOF2: woff2Decode };
 const UNMOVED: Record.ReadonlyRecord<string, number> = {};
 
@@ -21,10 +22,37 @@ const UNMOVED: Record.ReadonlyRecord<string, number> = {};
 type Coordinates = Record.ReadonlyRecord<string, number>;
 type Selection = { readonly postscriptName?: string; readonly variations?: Coordinates; readonly coordinates?: readonly number[]; readonly size?: number };
 
+class FontLoader extends Context.Service<FontLoader>()('@rasm/typesetting/font/loader/FontLoader', {
+    make: Effect.gen(function* () {
+        const digest = yield* Digest.Digest;
+        const scope = yield* Scope.Scope;
+        const faces = yield* Cache.makeWith((request: Request) => read(request).pipe(Effect.provideService(Digest.Digest, digest)), { capacity: yield* Capacity, timeToLive: lifetime });
+        const subsetter = yield* Effect.promise(() => import('#/font/subset')).pipe(
+            Effect.flatMap(({ FontSubset }) => FontSubset),
+            Scope.provide(scope),
+            Effect.cachedWithTTL(lifetime),
+        );
+        return {
+            open: Effect.fn('FontLoader.open')(function* (data: Uint8Array, selection: Selection = {}) {
+                return yield* Cache.get(faces, new Request({ digest: yield* digest.digestHex(Digest.sha256, data), selection, bytes: data }));
+            }),
+            subset: Effect.fn('FontLoader.subset')(function* (face: FontFace, plan: (typeof FontFace.SubsetPlan)['Encoded'] = {}) {
+                const file = yield* subsetter;
+                return yield* file(face, plan);
+            }),
+        };
+    }),
+}) {
+    static readonly Capacity = Capacity;
+    static readonly layerNoDeps = Layer.effect(this, this.make);
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide(Digest.layerWebCrypto));
+}
+
 class Request extends Data.Class<{ readonly digest: string; readonly selection: Selection; readonly bytes: Uint8Array }> {
     [Equal.symbol](that: Equal.Equal) {
         return that instanceof Request && this.digest === that.digest && Equal.equals(this.selection, that.selection);
     }
+
     [Hash.symbol]() {
         return Hash.structureKeys(this, ['digest', 'selection']);
     }
@@ -32,9 +60,9 @@ class Request extends Data.Class<{ readonly digest: string; readonly selection: 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Capacity = Context.Reference<number>('@rasm/typesetting/font/loader/Capacity', { defaultValue: () => 64 });
 const decodeGenerated = Schema.decodeUnknownOption(FontNames.Generated);
 const lifetime = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
+
 const read = Effect.fnUntraced(function* ({ bytes, selection: { postscriptName, size, variations = {}, coordinates = [] } }: Request) {
     const subject = postscriptName ?? 'default face';
     const decode = CONTAINERS[String.fromCodePoint(...bytes.subarray(0, 4))];
@@ -98,32 +126,6 @@ const read = Effect.fnUntraced(function* ({ bytes, selection: { postscriptName, 
         new FontFace({ ...identityNames, family: names.find('family'), version: names.find('version'), handle, names, sfnt: { data, index }, tables, styles, axes, namedInstances: member.instances.map((row) => ({ style: row.names.style, postscriptName: row.names.postscriptName, variations: row.variations })) }),
     );
 });
-
-class FontLoader extends Context.Service<FontLoader>()('@rasm/typesetting/font/loader/FontLoader', {
-    make: Effect.gen(function* () {
-        const digest = yield* Digest.Digest;
-        const scope = yield* Scope.Scope;
-        const faces = yield* Cache.makeWith((request: Request) => read(request).pipe(Effect.provideService(Digest.Digest, digest)), { capacity: yield* Capacity, timeToLive: lifetime });
-        const subsetter = yield* Effect.promise(() => import('#/font/subset')).pipe(
-            Effect.flatMap(({ FontSubset }) => FontSubset),
-            Scope.provide(scope),
-            Effect.cachedWithTTL(lifetime),
-        );
-        return {
-            open: Effect.fn('FontLoader.open')(function* (data: Uint8Array, selection: Selection = {}) {
-                return yield* Cache.get(faces, new Request({ digest: yield* digest.digestHex(Digest.sha256, data), selection, bytes: data }));
-            }),
-            subset: Effect.fn('FontLoader.subset')(function* (face: FontFace, plan: (typeof FontFace.SubsetPlan)['Encoded'] = {}) {
-                const file = yield* subsetter;
-                return yield* file(face, plan);
-            }),
-        };
-    }),
-}) {
-    static readonly Capacity = Capacity;
-    static readonly layerNoDeps = Layer.effect(this, this.make);
-    static readonly layer = this.layerNoDeps.pipe(Layer.provide(Digest.layerWebCrypto));
-}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

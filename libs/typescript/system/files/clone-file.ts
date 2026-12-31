@@ -72,16 +72,17 @@ const cloneFile = Effect.fn('cloneFile')(
     Effect.uninterruptible,
 );
 
-const reject = (cause: unknown) => Promise.reject(Error.isError(cause) ? cause : new Error(undefined, { cause }));
+const failure = (errno: number, path: string, dest: string, syscall = 'cp') => Object.assign(new Error(getSystemErrorMessage(-errno)), { code: getSystemErrorName(-errno), errno: -errno, syscall, path, dest });
 const missing = (error: unknown) => Predicate.hasProperty(error, 'code') && error.code === 'ENOENT';
+const reject = (cause: unknown) => Promise.reject(Error.isError(cause) ? cause : new Error(undefined, { cause }));
+const sameFile = (a: BigIntStats, b: BigIntStats) => a.ino === b.ino && a.dev === b.dev;
+const entry = (path: string) => lstat(path, { bigint: true }).catch((error: unknown) => (missing(error) ? undefined : reject(error)));
+
 const physical = (path: string, allowMissing = false): Promise<string> => {
     const parent = dirname(path);
     const directory = realpath(parent).catch((error: unknown) => (allowMissing && parent !== path && missing(error) ? physical(parent, true) : reject(error)));
     return directory.then((dir) => (path === '' ? path : join(dir, basename(path))));
 };
-const entry = (path: string) => lstat(path, { bigint: true }).catch((error: unknown) => (missing(error) ? undefined : reject(error)));
-const sameFile = (a: BigIntStats, b: BigIntStats) => a.ino === b.ino && a.dev === b.dev;
-const failure = (errno: number, path: string, dest: string, syscall = 'cp') => Object.assign(new Error(getSystemErrorMessage(-errno)), { code: getSystemErrorName(-errno), errno: -errno, syscall, path, dest });
 
 const replace = (path: string, dest: string, target: BigIntStats, flags: CopyOptions) => {
     const invalid = () => Promise.reject(failure(EINVAL, path, dest));

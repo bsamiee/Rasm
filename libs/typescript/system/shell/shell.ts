@@ -15,7 +15,6 @@ import { Tree } from '#/syntax/tree';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const timeToLive = (exit: Exit.Exit<unknown, ShellError>) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
 const continued = /(?<!\\)(?:\\\\)*\\\r?\n$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,11 +42,13 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                         Match.orElse(() => ShellError.of({ _tag: 'Unavailable' }, binary, cause)),
                     ),
             });
+
         const split = (node: Word | DblQuoted): Option.Option<Word> => {
             const isBraced = node.parts.some((part) => part.type === 'Lit' && part.value.includes('{'));
             const { changed = false, word } = isBraced ? processor.splitBraces({ type: 'Word', start: node.start, end: node.end, parts: node.parts }) : {};
             return changed ? Option.fromUndefinedOr(word) : Option.none();
         };
+
         const parseSyntax = (source: string, dialect: Dialect, options?: SyntaxOptions) => attempt(dialect, source, () => processor(source, { ...options, variant: dialect.variant }));
         const detect = flow(Dialect.probe(parseSyntax), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
         const dialects = yield* Cache.makeWith(detect, { capacity: Infinity, timeToLive });
@@ -109,7 +110,9 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             );
             return { script, after: Effect.map(analysis, Struct.get('after')) };
         });
+
         const assemble = (text: Pick<Script, 'source' | 'redacted'>, state: Input['state'], options?: SyntaxOptions): Effect.Effect<Script, ShellError> => Effect.map(prepare(text, state, options), Struct.get('script'));
+
         const start = Effect.fnUntraced(function* ({ dialect, cwd, operands = [] }: Request) {
             const resolve = (path: string | undefined) => Effect.option(Effect.flatMap(Effect.fromNullishOr(path), fs.realPath));
             const logical = dialect.environment['PWD'];
@@ -161,6 +164,8 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                 }),
             );
 
+        // --- [SERVICE]
+
         return {
             probeDialect,
             usage: Effect.fn('Shell.usage')(findUsage),
@@ -180,6 +185,8 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const timeToLive = (exit: Exit.Exit<unknown, ShellError>) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
 
 const prefix = (source: string, tree: Tree, word: string): string => {
     const end = tree.nodes().reduce((last, node) => {

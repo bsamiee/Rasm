@@ -7,33 +7,33 @@ import { SqlDialect } from '@rasm/database/sql-dialect';
 import { Array, DateTime, Effect, Equal, Function, Order, Record, Schema, Struct } from 'effect';
 import { SqlClient, type SqlError } from 'effect/sql';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const left = 'leftxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+const retiredName = 'spentxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+const right = 'rightxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+const spare = 'sparexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
+
+const names = ['one', 'two', 'three', 'four'];
+const rotation = { previousNames: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] } as const;
+const widened: Partial<Record.ReadonlyRecord<keyof typeof released, keyof typeof released>> = { whole: 'real', state: 'text' };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const person = { id: Schema.String, label: Schema.String, rank: Schema.Int };
-const people = Table.make('people', person);
-const pets = Table.make('pets', { id: Schema.String, ownerId: Schema.String });
-const persons = Table.make('persons', { id: Schema.String, title: Schema.String, rank: Schema.Int }, { renamedFrom: 'people', previousNames: { title: 'label' } });
-const peopleWithoutRank = Table.make('people', Struct.omit(person, ['rank']));
-const peopleRankRetired = Table.make('people', peopleWithoutRank.schema.fields, { retired: ['rank'] });
-const peopleWithState = Table.make('people', { ...person, note: Schema.NullOr(Schema.String), state: Schema.String }, { defaults: { state: 'open' } });
-const peopleWithOwner = Table.make('people', { ...person, owner: Schema.String });
-const peopleRankRetyped = Table.make('people', { ...person, rank: Schema.Finite }, { retype: ['rank'] });
-const peopleWithNote = Table.make('people', { ...person, note: Schema.NullOr(Schema.String) });
-const peopleNoteReplaced = Table.make('people', { ...person, note: Schema.NullOr(Schema.Int) }, { retired: ['note'] });
-const peopleNoteRetired = Table.make('people', person, { retired: ['note'] });
-const peopleLabelRetyped = Table.make('people', { ...person, label: Schema.Int });
-const sides = Schema.Literals(['left', 'middle', 'right']);
-const ringed = Table.make('rings', { id: Schema.String, one: Schema.String, two: sides, three: sides });
-const rotation = { previousNames: { two: 'one', three: 'two', one: 'three' }, retype: ['one', 'two', 'three'] } as const;
-const rotatedRings = Table.make('rings', { ...ringed.schema.fields, one: sides, two: Schema.String }, rotation);
-const uniform = Table.make('rings', { ...rotatedRings.schema.fields, two: sides }, rotation);
-const left = 'leftxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
-const right = 'rightxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
-const retiredName = 'spentxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
-const spare = 'sparexxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx';
-const longNamed = Table.make('lengths', { id: Schema.String, [left]: Schema.String, [right]: Schema.String, [retiredName]: Schema.String, [spare]: Schema.String }, { indexes: [{ columns: [left] }, { columns: [right] }] });
-const longTraded = Table.make('lengths', { id: Schema.String, [left]: Schema.String, [right]: Schema.String, [retiredName]: Schema.String }, { previousNames: { [left]: right, [right]: left, [retiredName]: spare }, retired: [retiredName], indexes: [{ columns: [left] }, { columns: [right] }] });
-const unions = Table.make('unions', { id: Schema.String, real: Schema.Union([Schema.Literal(1), Schema.Finite]), whole: Schema.Union([Schema.Literal(1), Schema.Int]), text: Schema.Union([Schema.FiniteFromString, Schema.String]) });
+type Command = <A, E, R>(statement: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+
+interface Released {
+    readonly table: string;
+    readonly columns: readonly (Omit<(typeof Release.Type)['columns'][number], 'name' | 'fate'> & { readonly key: number; readonly name: string })[];
+    readonly extras: readonly ('computed' | 'owner')[];
+    readonly handmade: readonly { readonly name: string; readonly key: number }[];
+    readonly retired: readonly string[];
+    readonly renames: readonly Record.ReadonlyRecord<string, string>[];
+    readonly rows: readonly ReadonlyMap<number, string | number>[];
+}
+
+// --- [SCHEMAS]
+
 const kinds = {
     text: Schema.String,
     count: Schema.Int,
@@ -48,10 +48,11 @@ const kinds = {
     state: Schema.Literals(['open', 'closed']),
     code: Schema.String.check(Schema.isBetweenCodePoints(1, 2)),
 } as const;
+
 const TableShapes = Schema.NonEmptyArray(Schema.Struct({ columns: Schema.Array(Schema.Struct({ kind: Schema.Literals(Record.keys(kinds)), nullable: Schema.Boolean, indexed: Schema.Boolean })).check(Schema.isMaxLength(5)) })).check(Schema.isMaxLength(3));
-const names = ['one', 'two', 'three', 'four'];
+
 const released = { text: Schema.String, state: Schema.Literals(['odd', 'even']), whole: Schema.Int, real: Schema.Finite, link: Schema.Int } as const;
-const widened: Partial<Record.ReadonlyRecord<keyof typeof released, keyof typeof released>> = { whole: 'real', state: 'text' };
+
 const Release = Schema.Struct({
     table: Schema.Literals(['first', 'second']),
     columns: Schema.Array(Schema.Struct({ kind: Schema.Literals(Struct.keys(released)), fate: Schema.Literals(['keep', 'rename', 'widen', 'retire']), name: Schema.Natural, index: Schema.Literals(['none', 'plain', 'partial']), required: Schema.Boolean })).check(Schema.isMinLength(2), Schema.isMaxLength(3)),
@@ -60,16 +61,33 @@ const Release = Schema.Struct({
     searched: Schema.Boolean,
     handmade: Schema.Boolean,
 });
-type Command = <A, E, R>(statement: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
-interface Released {
-    readonly table: string;
-    readonly columns: readonly (Omit<(typeof Release.Type)['columns'][number], 'name' | 'fate'> & { readonly key: number; readonly name: string })[];
-    readonly extras: readonly ('computed' | 'owner')[];
-    readonly handmade: readonly { readonly name: string; readonly key: number }[];
-    readonly retired: readonly string[];
-    readonly renames: readonly Record.ReadonlyRecord<string, string>[];
-    readonly rows: readonly ReadonlyMap<number, string | number>[];
-}
+
+// --- [TABLES]
+
+const person = { id: Schema.String, label: Schema.String, rank: Schema.Int };
+const people = Table.make('people', person);
+const peopleLabelRetyped = Table.make('people', { ...person, label: Schema.Int });
+const peopleNoteReplaced = Table.make('people', { ...person, note: Schema.NullOr(Schema.Int) }, { retired: ['note'] });
+const peopleNoteRetired = Table.make('people', person, { retired: ['note'] });
+const peopleRankRetyped = Table.make('people', { ...person, rank: Schema.Finite }, { retype: ['rank'] });
+const peopleWithNote = Table.make('people', { ...person, note: Schema.NullOr(Schema.String) });
+const peopleWithOwner = Table.make('people', { ...person, owner: Schema.String });
+const peopleWithState = Table.make('people', { ...person, note: Schema.NullOr(Schema.String), state: Schema.String }, { defaults: { state: 'open' } });
+const peopleWithoutRank = Table.make('people', Struct.omit(person, ['rank']));
+const peopleRankRetired = Table.make('people', peopleWithoutRank.schema.fields, { retired: ['rank'] });
+const persons = Table.make('persons', { id: Schema.String, title: Schema.String, rank: Schema.Int }, { renamedFrom: 'people', previousNames: { title: 'label' } });
+const pets = Table.make('pets', { id: Schema.String, ownerId: Schema.String });
+
+const sides = Schema.Literals(['left', 'middle', 'right']);
+const ringed = Table.make('rings', { id: Schema.String, one: Schema.String, two: sides, three: sides });
+const rotatedRings = Table.make('rings', { ...ringed.schema.fields, one: sides, two: Schema.String }, rotation);
+const uniform = Table.make('rings', { ...rotatedRings.schema.fields, two: sides }, rotation);
+
+const longNamed = Table.make('lengths', { id: Schema.String, [left]: Schema.String, [right]: Schema.String, [retiredName]: Schema.String, [spare]: Schema.String }, { indexes: [{ columns: [left] }, { columns: [right] }] });
+const longTraded = Table.make('lengths', { id: Schema.String, [left]: Schema.String, [right]: Schema.String, [retiredName]: Schema.String }, { previousNames: { [left]: right, [right]: left, [retiredName]: spare }, retired: [retiredName], indexes: [{ columns: [left] }, { columns: [right] }] });
+
+const unions = Table.make('unions', { id: Schema.String, real: Schema.Union([Schema.Literal(1), Schema.Finite]), whole: Schema.Union([Schema.Literal(1), Schema.Int]), text: Schema.Union([Schema.FiniteFromString, Schema.String]) });
+
 const bounded = Table.make('bounded', {
     id: Schema.String,
     ratio: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
@@ -89,8 +107,8 @@ const bounded = Table.make('bounded', {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const selectAll = (table: string) => SqlClient.SqlClient.use((sql) => sql`SELECT * FROM ${sql(table)} ORDER BY 1`);
 const planOf = (database: Database) => Effect.map(database.plan(), Struct.pick(['statements', 'concurrent']));
+const selectAll = (table: string) => SqlClient.SqlClient.use((sql) => sql`SELECT * FROM ${sql(table)} ORDER BY 1`);
 
 const release = (previous: Released, { table, columns, ...flags }: typeof Release.Type): Released & { readonly renamed: Record.ReadonlyRecord<string, string> } => {
     const survivors = previous.columns.flatMap((column, position) => {
@@ -137,7 +155,9 @@ const firstDeclaration = {
         pets: [{ id: 'a', ownerId: 'p' }],
     },
 } as const;
+
 const nothingUndeclared = { tables: [], columns: [], indexes: [], policies: [], references: [] };
+
 const transitions = [
     { label: 'creates each declared table', steps: [firstDeclaration], stored: firstDeclaration.rows },
     { label: 'renames a table and a column keeping rows', steps: [firstDeclaration, { declared: [persons, pets] }], stored: { pets: firstDeclaration.rows.pets, persons: firstDeclaration.rows.people.map(({ label, ...row }) => ({ ...row, title: label })) } },
@@ -179,11 +199,14 @@ const transitions = [
         undeclared: { ...nothingUndeclared, columns: [{ table: 'people', column: 'note' }] },
     },
 ] as const;
+
 const refusals = [
     { label: 'a required column without default on a table holding rows', declared: [peopleWithOwner, pets], findings: [{ table: 'people', columns: ['owner'], option: 'defaults' }] },
     { label: 'a changed column definition not declared for retype', declared: [peopleLabelRetyped, pets], findings: [{ table: 'people', columns: ['label'], option: 'retype' }] },
 ] as const;
+
 const valid = { ratio: 0.5, positive: 1, code: 'ab', nonEmpty: 'a', asciiTag: 'abc', state: 'open', level: 1, step: 5, slug: 'abc', shout: 'ABC', count: 1, since: '2026-06-01T00:00:00.000Z', wide: 0 };
+
 const bounds = [
     { field: 'ratio', accepted: 1, invalidValue: 1.5 },
     { field: 'ratio', accepted: 0, invalidValue: -0.5 },
@@ -270,6 +293,7 @@ const reconciliationCases = {
             );
         }),
     },
+
     register(
         it: Vitest.MethodsNonLive<SqlDialect | SqlClient.SqlClient>,
         { command = Function.identity, runs = 12, isolated, ...dialect }: { readonly tables: Effect.Effect<readonly unknown[], SqlError.SqlError, SqlClient.SqlClient>; readonly fault: (error: unknown) => unknown; readonly check: unknown; readonly command?: Command; readonly isolated: number; readonly runs?: number },
@@ -281,6 +305,7 @@ const reconciliationCases = {
                     Effect.forEach(Record.toEntries<string, Array.NonEmptyReadonlyArray<Record<string, unknown>>>('rows' in step ? step.rows : {}), ([table, rows]) => command(sql`INSERT INTO ${sql(table)} ${sql.insert(rows)}`), { discard: true }),
                 ),
             );
+
         it.effect.each(transitions)(
             '$label',
             Effect.fnUntraced(function* (transition) {
@@ -291,6 +316,7 @@ const reconciliationCases = {
                 assert.deepStrictEqual({ tables: yield* dialect.tables, stored: observed, undeclared: Array.lastNonEmpty(reports) }, { tables, stored, undeclared: 'undeclared' in transition ? transition.undeclared : nothingUndeclared });
             }),
         );
+
         it.effect.each(refusals)(
             'refuses $label and changes nothing',
             Effect.fnUntraced(function* ({ declared, findings }) {
@@ -300,6 +326,7 @@ const reconciliationCases = {
                 assert.deepStrictEqual({ findings: failure.reason.findings.map(Struct.omit(['detail'])), tables: yield* dialect.tables, people: yield* selectAll('people'), pets: yield* selectAll('pets') }, { findings, tables: ['people', 'pets'], ...firstDeclaration.rows });
             }),
         );
+
         it.effect(
             'stores each value on the accepted side of a declared column bound and refuses the value past it',
             Effect.fnUntraced(function* () {
@@ -315,6 +342,7 @@ const reconciliationCases = {
                 assert.sameDeepMembers([...(yield* sql`SELECT id FROM bounded`)], validRows.map(Struct.pick(['id'])));
             }),
         );
+
         it.effect(
             'stores numeric and text unions in columns that refuse a member of neither',
             Effect.fnUntraced(function* () {
@@ -327,6 +355,7 @@ const reconciliationCases = {
                 assert.deepStrictEqual({ textInReal: textInReal._tag, unsafeWhole: dialect.fault(unsafeWhole), stored: yield* selectAll('unions') }, { textInReal: 'SqlError', unsafeWhole: dialect.check, stored: [row] });
             }),
         );
+
         it.effect(
             'plans statements for an empty store without executing them',
             Effect.fnUntraced(function* () {
@@ -335,6 +364,7 @@ const reconciliationCases = {
                 assert.deepStrictEqual(yield* dialect.tables, []);
             }),
         );
+
         it.effect(
             'finishes concurrent reconciles of one database with nothing left to plan',
             Effect.fnUntraced(function* () {
@@ -343,6 +373,7 @@ const reconciliationCases = {
                 assert.deepStrictEqual({ tables: yield* dialect.tables, pending: yield* planOf(database) }, { tables: ['people', 'pets'], pending: { statements: [], concurrent: [] } });
             }),
         );
+
         it.effect.prop(
             'plans nothing after reconciling any generated declaration',
             { shape: TableShapes },
@@ -359,6 +390,7 @@ const reconciliationCases = {
             }),
             { arbitrary },
         );
+
         const { name, arbitraries, run } = reconciliationCases.releases;
         it.effect.prop(name, arbitraries, (input) => run({ ...input, command }), { arbitrary });
     },

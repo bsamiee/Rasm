@@ -8,8 +8,6 @@ import { Color } from '#/color';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ARCS = { shorter: fixupHueShorter, longer: fixupHueLonger, increasing: fixupHueIncreasing, decreasing: fixupHueDecreasing, raw: Function.identity<number[]> };
-
 const natural =
     (solved: typeof interpolatorSplineNatural, basis: typeof interpolatorSplineBasis) =>
     (values: number[]): ReturnType<typeof basis> =>
@@ -25,15 +23,17 @@ const SPLINES = {
     monotoneClosed: interpolatorSplineMonotoneClosed,
 };
 
+const ARCS = { shorter: fixupHueShorter, longer: fixupHueLonger, increasing: fixupHueIncreasing, decreasing: fixupHueDecreasing, raw: Function.identity<number[]> };
 const STRETCH_ENDS = bisector(({ start, length }: { readonly start: number; readonly length: number }) => start + length);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Stops = Array.NonEmptyReadonlyArray<Color>;
-
 type Spacing = { readonly gamut?: typeof Color.Gamut.Type | undefined; readonly method?: Methods | undefined };
 
 class Gradient extends Data.Class<{ readonly colorAt: (position: number) => Color; readonly pieces: number }> {
+    static readonly Interpolation = Schema.Struct({ ...Color.Interpolation.fields, curve: Schema.optionalKey(Schema.Literals(['linear', ...Struct.keys(SPLINES)])) });
+
     static readonly piecewise = (stops: Stops, interpolate: (from: Color, into: Color) => (ratio: number) => Color, positionOf?: (color: Color, index: number) => number): Gradient => {
         const positions = positionOf === undefined ? undefined : stops.map(positionOf);
         const parts = Array.window(stops, 2).map(([from, into]) => interpolate(from, into));
@@ -57,8 +57,6 @@ class Gradient extends Data.Class<{ readonly colorAt: (position: number) => Colo
     };
 
     static readonly linear = (stops: Stops, interpolation?: typeof Color.Interpolation.Type): Gradient => Gradient.piecewise(stops, (from, into) => Color.interpolate(from, into, interpolation));
-
-    static readonly Interpolation = Schema.Struct({ ...Color.Interpolation.fields, curve: Schema.optionalKey(Schema.Literals(['linear', ...Struct.keys(SPLINES)])) });
 
     static readonly of = (stops: Stops, { curve = 'linear', ...interpolation }: typeof Gradient.Interpolation.Type = {}): Gradient => {
         const straight = Gradient.linear(stops, interpolation);

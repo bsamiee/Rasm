@@ -8,14 +8,24 @@ import { DragImageCases } from '#/drag/image.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const hosts = () => [...document.querySelectorAll<HTMLElement>(`[${DragImage.image}]`)];
-
-const cardOf = (id: string) => document.querySelector<HTMLElement>(`[data-drag-card="${id}"]`);
-
 const boxes = (root: Element | null | undefined) => (root instanceof Element ? [root, ...root.querySelectorAll('*')] : []).map((element) => element.getBoundingClientRect()).map(({ x, y, width, height }) => ({ x, y, width, height }));
+const cardOf = (id: string) => document.querySelector<HTMLElement>(`[data-drag-card="${id}"]`);
+const hosts = () => [...document.querySelectorAll<HTMLElement>(`[${DragImage.image}]`)];
 
 const maxDistance = (one: ReturnType<typeof boxes>, other: ReturnType<typeof boxes>, x = 0, y = 0) =>
     one.length === other.length ? Number.ReducerMax.combineAll(Array.zip(one, other).flatMap(([from, to]) => [from.x + x - to.x, from.y + y - to.y, from.width - to.width, from.height - to.height].map(Math.abs))) : Infinity;
+
+const waitUntil = (holds: () => boolean) => Effect.promise(() => expect.poll(holds).toBe(true));
+const waitUntilNear = (distance: () => number) => Effect.promise(() => expect.poll(distance).toBeLessThan(0.6));
+
+const grab = Effect.fnUntraced(function* (id: string, { pointer }: { readonly pointer: (...actions: readonly { readonly coords?: { readonly x: number; readonly y: number }; readonly keys?: string }[]) => Effect.Effect<void> }) {
+    yield* waitUntil(() => document.querySelector<HTMLElement>('[style*="touch-action"]') !== null);
+    const [start] = boxes(cardOf(id));
+    const origin = { x: (start?.x ?? 0) + (start?.width ?? 0) / 4, y: (start?.y ?? 0) + (start?.height ?? 0) / 3 };
+    const to = (x: number, y: number) => ({ coords: { x: origin.x + x, y: origin.y + y } });
+    yield* Effect.acquireRelease(pointer({ ...to(0, 0), keys: '[MouseLeft>]' }), () => pointer({ keys: '[/MouseLeft]' }));
+    return { origin, to, pointer };
+});
 
 const slowTransitions = Effect.acquireRelease(
     Effect.sync(() => {
@@ -29,19 +39,6 @@ const slowTransitions = Effect.acquireRelease(
             document.adoptedStyleSheets = document.adoptedStyleSheets.filter((adopted) => adopted !== sheet);
         }),
 );
-
-const waitUntil = (holds: () => boolean) => Effect.promise(() => expect.poll(holds).toBe(true));
-
-const waitUntilNear = (distance: () => number) => Effect.promise(() => expect.poll(distance).toBeLessThan(0.6));
-
-const grab = Effect.fnUntraced(function* (id: string, { pointer }: { readonly pointer: (...actions: readonly { readonly coords?: { readonly x: number; readonly y: number }; readonly keys?: string }[]) => Effect.Effect<void> }) {
-    yield* waitUntil(() => document.querySelector<HTMLElement>('[style*="touch-action"]') !== null);
-    const [start] = boxes(cardOf(id));
-    const origin = { x: (start?.x ?? 0) + (start?.width ?? 0) / 4, y: (start?.y ?? 0) + (start?.height ?? 0) / 3 };
-    const to = (x: number, y: number) => ({ coords: { x: origin.x + x, y: origin.y + y } });
-    yield* Effect.acquireRelease(pointer({ ...to(0, 0), keys: '[MouseLeft>]' }), () => pointer({ keys: '[/MouseLeft]' }));
-    return { origin, to, pointer };
-});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

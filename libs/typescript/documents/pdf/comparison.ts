@@ -12,11 +12,8 @@ import { PdfError } from '#/errors';
 type Located = { readonly page: number; readonly word: typeof TextLayout.Word.Type; readonly key: string };
 
 const Passages = Schema.NonEmptyArray(Schema.Struct({ page: Schema.Natural, words: Schema.NonEmptyArray(TextLayout.Word) }));
-
 const Change = Schema.TaggedUnion({ Inserted: { after: Passages }, Deleted: { before: Passages }, Replaced: { before: Passages, after: Passages } });
-
 const Pages = { before: Schema.Natural, after: Schema.Natural };
-
 const PageDifference = Schema.TaggedUnion({ Compared: { ...Pages, mismatchedPixels: Schema.Natural, difference: Raster, regions: Schema.Array(Box) }, Resized: { ...Pages, sizes: Schema.Struct({ before: Box, after: Box }) } });
 
 const PixelOptions = Schema.Struct({
@@ -31,6 +28,16 @@ class Comparison extends Data.Class<{ readonly before: PdfDocument; readonly aft
     static readonly Change = Change;
     static readonly PageDifference = PageDifference;
     static readonly PixelOptions = PixelOptions;
+
+    get inventories(): Effect.Effect<{ readonly pageCounts: { readonly before: number; readonly after: number }; readonly differences: readonly { readonly page: number; readonly patch: JsonPatch.JsonPatch }[] }, PdfError> {
+        const inventories = (document: PdfDocument) => Stream.runCollect(document.pages(PageInventory.of));
+        return Effect.map(Effect.all([inventories(this.before), inventories(this.after)]), ([before, after]) => ({
+            pageCounts: { before: before.length, after: after.length },
+            differences: Array.zipWith(before, after, inventoryDiffer.diff)
+                .map((patch, page) => ({ page, patch }))
+                .filter(({ patch }) => patch.length > 0),
+        }));
+    }
 
     text({ maxEdits, ...options }: typeof TextLayout.SearchOptions.Type & { readonly maxEdits?: number } = {}): Effect.Effect<readonly (typeof Change.Type)[], PdfError> {
         const fold = TextLayout.fold(options);
@@ -78,16 +85,6 @@ class Comparison extends Data.Class<{ readonly before: PdfDocument; readonly aft
                 );
             }),
         );
-    }
-
-    get inventories(): Effect.Effect<{ readonly pageCounts: { readonly before: number; readonly after: number }; readonly differences: readonly { readonly page: number; readonly patch: JsonPatch.JsonPatch }[] }, PdfError> {
-        const inventories = (document: PdfDocument) => Stream.runCollect(document.pages(PageInventory.of));
-        return Effect.map(Effect.all([inventories(this.before), inventories(this.after)]), ([before, after]) => ({
-            pageCounts: { before: before.length, after: after.length },
-            differences: Array.zipWith(before, after, inventoryDiffer.diff)
-                .map((patch, page) => ({ page, patch }))
-                .filter(({ patch }) => patch.length > 0),
-        }));
     }
 }
 

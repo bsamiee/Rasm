@@ -3,9 +3,8 @@ import type { BrowserCommand } from 'vitest/node';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const lastTurns = new WeakMap<Browser, Promise<void>>();
-
 const heldTurns = new WeakMap<Page, { readonly ready: Promise<void>; readonly release: () => void }>();
+const lastTurns = new WeakMap<Browser, Promise<void>>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

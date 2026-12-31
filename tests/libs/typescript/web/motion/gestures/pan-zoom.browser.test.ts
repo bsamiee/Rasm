@@ -37,12 +37,10 @@ const open = Effect.fnUntraced(function* (state: (typeof PanZoomCases)[keyof typ
 const touch = (sheet: Element, type: string, finger: number, at: { readonly clientX: number; readonly clientY: number }) => sheet.dispatchEvent(new PointerEvent(type, { ...at, pointerId: finger + 10, pointerType: 'touch', isPrimary: finger === 1, bubbles: true, cancelable: true }));
 
 const expectEventually = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read).toStrictEqual(value));
-
 const nears = (read: () => readonly number[], place: readonly number[]) => Effect.promise(() => expect.poll(() => Number.ReducerMax.combineAll(Array.zipWith(read(), place, (shown, expected) => Math.abs(shown - expected)))).toBeLessThan(2));
 
-const tapped = () => page.getByRole('note').element().textContent;
-
 const committed = () => page.getByRole('status').element().textContent;
+const tapped = () => page.getByRole('note').element().textContent;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

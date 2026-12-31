@@ -7,7 +7,6 @@ import { EditCases } from '#/keyboard/edit.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const note = page.getByRole('textbox', { name: 'Note' });
-
 const number = page.getByRole('textbox', { name: 'Number' });
 
 const edit = (sheet: string) => page.getByRole('button', { name: `Edit ${sheet}` });

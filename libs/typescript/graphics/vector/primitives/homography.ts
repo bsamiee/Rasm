@@ -9,7 +9,6 @@ import { Transform } from '#/primitives/transform';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Homogeneous = { readonly x: number; readonly y: number; readonly w: number };
-
 type Matrix = Record.ReadonlyRecord<keyof Homogeneous, Homogeneous>;
 
 class Homography extends Schema.Class<Homography, { readonly brand: unique symbol }>('Homography')({ ...Transform.fields, ...Struct.Record(['g', 'h', 'i'], Schema.Finite) }) {
@@ -18,6 +17,7 @@ class Homography extends Schema.Class<Homography, { readonly brand: unique symbo
             Option.flatMap((unit) => unit.inverse()),
             Option.zipWith(square(to), (back, forth) => back.compose(forth)),
         );
+
     static readonly fromTransform = (transform: Transform): Homography => Homography.make({ ...Struct.pick(transform, Struct.keys(Transform.fields)), g: 0, h: 0, i: 1 });
 
     inverse(): Option.Option<Homography> {
@@ -27,12 +27,15 @@ class Homography extends Schema.Class<Homography, { readonly brand: unique symbo
         const determinant = Number.sumAll(Record.values(Record.map(x, (value, axis) => value * adjugate.x[axis])));
         return decodeHomography(fromColumns(Record.map(adjugate, (column) => Record.map(column, (value) => value / determinant))));
     }
+
     compose(next: Homography): Homography {
         return Homography.make(fromColumns(Record.map(columns(this), (column) => lift(next, column))));
     }
+
     apply(point: Point): Option.Option<Point> {
         return project(lift(this, { ...point, w: 1 }));
     }
+
     applyQuad(quad: Quad): Option.Option<Quad> {
         return pipe(
             Record.map(Struct.pick(quad, Struct.keys(Quad.fields)), (corner) => lift(this, { ...corner, w: 1 })),
@@ -41,6 +44,7 @@ class Homography extends Schema.Class<Homography, { readonly brand: unique symbo
             Option.map((corners) => Quad.make(corners)),
         );
     }
+
     applyPath(path: Path, tolerance: typeof Path.Tolerance.Type): Option.Option<Path> {
         return pipe(
             Array.zipWith(path.contours, path.toBeziers(), ({ start, segments, closed }, curves) => {
@@ -55,6 +59,7 @@ class Homography extends Schema.Class<Homography, { readonly brand: unique symbo
             Option.map((contours) => Path.make({ contours })),
         );
     }
+
     toCss(): string {
         const { a, b, c, d, e, f, g, h, i } = this;
         return `matrix3d(${[a, b, 0, g, c, d, 0, h, 0, 0, 1, 0, e, f, 0, i].join(', ')})`;
@@ -64,19 +69,14 @@ class Homography extends Schema.Class<Homography, { readonly brand: unique symbo
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const lift = ({ a, b, c, d, e, f, g, h, i }: Homography, { x, y, w }: Homogeneous): Homogeneous => ({ x: a * x + c * y + e * w, y: b * x + d * y + f * w, w: g * x + h * y + i * w });
-
 const columns = ({ a, b, c, d, e, f, g, h, i }: Homography): Matrix => ({ x: { x: a, y: b, w: g }, y: { x: c, y: d, w: h }, w: { x: e, y: f, w: i } });
-
 const fromColumns = ({ x, y, w }: Matrix) => ({ a: x.x, b: x.y, c: y.x, d: y.y, e: w.x, f: w.y, g: x.w, h: y.w, i: w.w });
-
 const cross = (p: Homogeneous, q: Homogeneous): Homogeneous => ({ x: p.y * q.w - p.w * q.y, y: p.w * q.x - p.x * q.w, w: p.x * q.y - p.y * q.x });
 
 const decodePoint = Schema.decodeOption(Point);
-
 const decodeHomography = Schema.decodeOption(Homography);
 
 const project = ({ x, y, w }: Homogeneous): Option.Option<Point> => decodePoint({ x: x / w, y: y / w });
-
 const hasOneSign = (values: readonly number[]): boolean => Math.abs(Number.sumAll(values.map(Math.sign))) === values.length;
 
 const isClearOfHorizon = (weights: number[][]): boolean => {

@@ -5,8 +5,10 @@ import { Predicate, Record } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LATER_THAN_ES5: ReadonlySet<string> = new Set(['Promise', 'Proxy', 'Reflect', 'Symbol', 'Map', 'Set', 'WeakMap', 'WeakSet', 'BigInt', 'Atomics', 'SharedArrayBuffer']);
 const DECLARED = [import.meta.resolve('types-for-adobe/shared/JavaScript.d.ts'), import.meta.resolve('types-for-adobe/shared/global.d.ts')].map((url) => readFileSync(new URL(url), 'utf-8').replaceAll('\r', '')).join('\n');
+const GLOBALS: ReadonlySet<string> = new Set([...DECLARED.matchAll(/^declare (?:const|function|var) (?<name>\w+)/gmv).map(({ groups }) => groups?.['name'] ?? ''), 'undefined', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError']);
+const LATER_THAN_ES5: ReadonlySet<string> = new Set(['Promise', 'Proxy', 'Reflect', 'Symbol', 'Map', 'Set', 'WeakMap', 'WeakSet', 'BigInt', 'Atomics', 'SharedArrayBuffer']);
+
 const MEMBERS = Record.fromEntries(
     DECLARED.matchAll(/^interface (?<name>\w+)(?:<\w+>)? \{\n(?<body>.*?)^\}/gmsv).map(
         ({ groups: { name = '', body = '' } = {} }) =>
@@ -19,19 +21,9 @@ const MEMBERS = Record.fromEntries(
             ] as const,
     ),
 );
-const GLOBALS: ReadonlySet<string> = new Set([...DECLARED.matchAll(/^declare (?:const|function|var) (?<name>\w+)/gmv).map(({ groups }) => groups?.['name'] ?? ''), 'undefined', 'EvalError', 'RangeError', 'ReferenceError', 'SyntaxError', 'TypeError', 'URIError']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const removeOwn = (target: unknown, isRemoved: (name: string) => boolean) => {
-    if (Predicate.isObjectKeyword(target)) {
-        Object.getOwnPropertyNames(target)
-            .filter(isRemoved)
-            .forEach((name) => {
-                Reflect.deleteProperty(target, name);
-            });
-    }
-};
 const runEcmaScript = (source: string, ecmaVersion: 3 | 5, host: object = {}): unknown => {
     parse(source, { ecmaVersion, allowReserved: ecmaVersion === 3 && 'never' });
     const context = createContext({ ...host });
@@ -46,6 +38,16 @@ const runEcmaScript = (source: string, ecmaVersion: 3 | 5, host: object = {}): u
             removeOwn(typeof builtIn === 'function' && name !== 'RegExp' ? builtIn.prototype : undefined, (member) => !inherited.has(member));
         });
     return runInContext(source, context);
+};
+
+const removeOwn = (target: unknown, isRemoved: (name: string) => boolean) => {
+    if (Predicate.isObjectKeyword(target)) {
+        Object.getOwnPropertyNames(target)
+            .filter(isRemoved)
+            .forEach((name) => {
+                Reflect.deleteProperty(target, name);
+            });
+    }
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

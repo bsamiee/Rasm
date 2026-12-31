@@ -10,11 +10,9 @@ import { TestHost } from 'effect/ui/testing';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const TICK = Duration.millis(100);
-
 const LIFETIME_TICKS = 3;
-
 const LIMIT = 1;
+const TICK = Duration.millis(100);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,9 +29,14 @@ const Page = Html.component({ name: 'Page', props: Schema.Struct({ limit: Schema
     view: (h) => Localized(h, { props: { locale: new Intl.Locale(h.props.language ?? 'en') }, view: () => h.main.children(Toasts(h, Struct.pick(h.props, ['limit']))) }),
 });
 
-const runtime = Layer.provideMerge(TestHost.layer(), AtomRegistry.layer);
+const mountWithButton = Effect.fnUntraced(function* (name: string) {
+    const play = yield* HtmlPlay.make(Page, {});
+    return { play, clickButton: play.click(HtmlLocator.role('button', { name })) };
+});
 
 const readStatuses = AtomRegistry.AtomRegistry.useSync((registry) => registry.get(Toasts.entries.atom).map(({ label, dismissal }) => `${label} ${dismissal?.reason ?? 'open'}`));
+
+const runtime = Layer.provideMerge(TestHost.layer(), AtomRegistry.layer);
 
 const createPost = (id: string) => ({
     run: () => Effect.asVoid(Toasts.add({ id, label: id, duration: Duration.times(TICK, LIFETIME_TICKS) })),
@@ -58,11 +61,6 @@ const tick = {
         return { isVisible, toasts: toasts.map((toast) => (visibleToasts.has(toast) ? { ...toast, remainingTicks: toast.remainingTicks - 1, status: toast.remainingTicks === 1 ? 'timeout' : 'open' } : toast)) };
     },
 };
-
-const mountWithButton = Effect.fnUntraced(function* (name: string) {
-    const play = yield* HtmlPlay.make(Page, {});
-    return { play, clickButton: play.click(HtmlLocator.role('button', { name })) };
-});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

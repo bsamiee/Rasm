@@ -4,6 +4,7 @@ import { Option } from 'effect';
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const { dataset } = document.documentElement;
+
 Option.match(ExtensionOverlay.open({ tag: 'drawing-overlay', popover: 'output', mode: 'open', css: '', zoom: 1 }), {
     onNone: () => Object.assign(dataset, { overlay: 'none' }),
     onSome: (overlay) => {

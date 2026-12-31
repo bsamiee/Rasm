@@ -21,32 +21,36 @@ import { ReservedNames } from '#/reserved-names';
 const CLOUDFLARE = { header: 'cf-access-jwt-assertion', cookie: 'CF_Authorization', algorithm: 'RS256', certs: '/cdn-cgi/access/certs', logout: '/cdn-cgi/access/logout', maxTokenLength: 16_384, clockTolerance: Duration.seconds(30) } as const;
 const DEVELOPMENT_COOKIE = 'development-user';
 const LOCAL_ORIGIN = 'https://local.invalid';
+
 const SCHEME_PREFIX = /^[a-z][\d+\-.a-z]*:/iv;
 const UNSAFE_PATH_CHAR = /[\p{Cc}\\]/v;
+
 const origins = OriginPolicy.make({});
 const signOutOrigins = OriginPolicy.make({ safeMethods: [] });
-const withNoStore = HttpServerResponse.setHeader('cache-control', CacheControl.noStore.header);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type State = typeof Session.State.Type;
 
+const CloudflareClaims = Schema.Struct(Struct.Record(['sub', 'common_name', 'email', 'name'], Schema.optionalKey(Schema.String)));
+const Emails = Schema.NonEmptyString.pipe(Schema.Array, Schema.fromJsonString);
 const Header = Schema.NonEmptyString.pipe(Schema.decode(SchemaTransformation.toLowerCase()));
+const Logout = Schema.NonEmptyString.check(Schema.makeFilter((value) => !UNSAFE_PATH_CHAR.test(value) && (value.startsWith('/') ? !value.startsWith('//') && URL.parse(value, LOCAL_ORIGIN)?.origin === LOCAL_ORIGIN : URL.parse(value)?.protocol === 'https:'), { expected: 'relative path or HTTPS URL' }));
+
 const Origin = Schema.NonEmptyString.pipe(
     Schema.decodeTo(Schema.URLFromString.check(Schema.makeFilter(({ href, origin, protocol }) => protocol === 'https:' && href === `${origin}/`, { expected: 'HTTPS origin or its host' })), {
         decode: SchemaGetter.transform((value: string) => (SCHEME_PREFIX.test(value) ? value : `https://${value}`)),
         encode: SchemaGetter.passthrough(),
     }),
 );
-const Logout = Schema.NonEmptyString.check(Schema.makeFilter((value) => !UNSAFE_PATH_CHAR.test(value) && (value.startsWith('/') ? !value.startsWith('//') && URL.parse(value, LOCAL_ORIGIN)?.origin === LOCAL_ORIGIN : URL.parse(value)?.protocol === 'https:'), { expected: 'relative path or HTTPS URL' }));
-const Emails = Schema.NonEmptyString.pipe(Schema.Array, Schema.fromJsonString);
-const CloudflareClaims = Schema.Struct(Struct.Record(['sub', 'common_name', 'email', 'name'], Schema.optionalKey(Schema.String)));
-const UserJson = Schema.fromJsonString(CurrentUser.User);
-const SignInForm = Schema.Struct({ email: Schema.Trim.check(Schema.isNonEmpty()) });
+
 const Provider = Schema.TaggedUnion({ CloudflareAccess: { teamDomain: Origin, audience: Schema.NonEmptyString }, ForwardAuth: { id: Header, email: Header, logout: Logout, name: Schema.optionalKey(Header) } }).check(
     Schema.makeFilter((value) => value._tag !== 'ForwardAuth' || (value.id !== value.email && value.name !== value.id && value.name !== value.email), { expected: 'distinct ForwardAuth header names' }),
 );
+
 const ProviderJson = Schema.fromJsonString(Provider);
+const SignInForm = Schema.Struct({ email: Schema.Trim.check(Schema.isNonEmpty()) });
+const UserJson = Schema.fromJsonString(CurrentUser.User);
 
 class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/identity', {
     make: Effect.fnUntraced(function* ({ allowedEmails }: { readonly allowedEmails: readonly string[] }, options?: { readonly development?: boolean }) {
@@ -111,10 +115,13 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         );
 
     static readonly user = Identity.use(Struct.get('user'));
+
     static readonly session: Effect.Effect<State, HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ user, allowlist }) =>
         Effect.map(user, Option.match({ onNone: (): State => 'signedOut', onSome: (currentUser): State => (isAllowed(allowlist, currentUser) ? 'allowed' : 'signedIn') })),
     ).pipe(Effect.withSpan('Identity.session'));
+
     static readonly requireSignedIn: Effect.Effect<typeof CurrentUser.Service, HttpApiError.Unauthorized | HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.user.pipe(Effect.flatMap((currentUser) => Effect.fromOption(currentUser, () => HttpApiError.Unauthorized.make())));
+
     static readonly requireAllowed: Effect.Effect<typeof CurrentUser.Service, HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable, Identity | HttpServerRequest.HttpServerRequest> = Identity.use(({ allowlist }) =>
         Identity.requireSignedIn.pipe(
             Effect.filterOrFail(
@@ -123,6 +130,10 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             ),
         ),
     );
+
+    static readonly encodeEnv = Effect.fnUntraced(function* (provider: typeof Provider.Encoded, allowedEmails?: readonly string[]) {
+        return { [ReservedNames.variables.identityProvider]: yield* decodeProvider(provider).pipe(Effect.flatMap(encodeProvider)), ...(allowedEmails !== undefined && { [ReservedNames.variables.allowedEmails]: yield* encodeEmails(allowedEmails) }) };
+    });
 
     static readonly #middleware = <E extends HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable>(requirement: Effect.Effect<typeof CurrentUser.Service, E, Identity | HttpServerRequest.HttpServerRequest>) =>
         Identity.useSync((identity) => {
@@ -137,24 +148,20 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                     HttpEffect.withPreResponseHandler((_, response) => response.pipe(withNoStore, Effect.succeed)),
                 );
         });
-
-    static readonly encodeEnv = Effect.fnUntraced(function* (provider: typeof Provider.Encoded, allowedEmails?: readonly string[]) {
-        return { [ReservedNames.variables.identityProvider]: yield* decodeProvider(provider).pipe(Effect.flatMap(encodeProvider)), ...(allowedEmails !== undefined && { [ReservedNames.variables.allowedEmails]: yield* encodeEmails(allowedEmails) }) };
-    });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeProvider = Schema.encodeEffect(ProviderJson);
 const decodeProvider = Schema.decodeEffect(Provider);
-const encodeUser = Schema.encodeEffect(UserJson);
 const decodeUser = Schema.decodeEffect(UserJson);
 const encodeEmails = Schema.encodeEffect(Emails);
+const encodeProvider = Schema.encodeEffect(ProviderJson);
+const encodeUser = Schema.encodeEffect(UserJson);
 const isNonEmpty = Schema.is(Schema.NonEmptyString);
 
+const withNoStore = HttpServerResponse.setHeader('cache-control', CacheControl.noStore.header);
 const signOut = <E, R>(response: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) => Array.map(['GET', 'POST'] as const, (method) => HttpRouter.route(method, Session.paths.signOut, signOutOrigins.checkCrossOrigin().pipe(Effect.andThen(response), Effect.map(ResponsePolicy.clearSiteData()))));
-const isAllowed = (allowlist: ReadonlySet<string>, user: typeof CurrentUser.Service): boolean => Option.exists(user.email, (value) => allowlist.has(String.toLowerCase(value)));
-const nonEmpty = (value: string | undefined): Option.Option<string> => Option.filter(Option.fromUndefinedOr(value), String.isNonEmpty);
+
 const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe(
     Effect.option,
     Effect.map(
@@ -168,7 +175,7 @@ const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe
         ),
     ),
 );
-const normalizeUser = (ids: readonly (string | undefined)[], email?: string, name?: string): Option.Option<typeof CurrentUser.Service> => Array.findFirst(ids, isNonEmpty).pipe(Option.map((id) => ({ id, email: nonEmpty(email), name: nonEmpty(name) })));
+
 const SignInPage = Html.component({ name: 'SignInPage', props: Schema.Struct({ emails: Schema.Array(Schema.String) }), model: Schema.Struct({}), message: Schema.Never }).make({
     init: () => ({}),
     update: ($) => $.model,
@@ -183,7 +190,12 @@ const SignInPage = Html.component({ name: 'SignInPage', props: Schema.Struct({ e
                 h.button.attr('type', 'submit').children('Sign in'),
             ),
 });
+
+const isAllowed = (allowlist: ReadonlySet<string>, user: typeof CurrentUser.Service): boolean => Option.exists(user.email, (value) => allowlist.has(String.toLowerCase(value)));
+const nonEmpty = (value: string | undefined): Option.Option<string> => Option.filter(Option.fromUndefinedOr(value), String.isNonEmpty);
+const normalizeUser = (ids: readonly (string | undefined)[], email?: string, name?: string): Option.Option<typeof CurrentUser.Service> => Array.findFirst(ids, isNonEmpty).pipe(Option.map((id) => ({ id, email: nonEmpty(email), name: nonEmpty(name) })));
 const noUser = Function.constant<Effect.Effect<Option.Option<typeof CurrentUser.Service>>>(Effect.succeedNone);
+
 const resolveUser = (user: Effect.Effect<Option.Option<typeof CurrentUser.Service>, Cause.NoSuchElementError | Schema.SchemaError | JoseError.JoseError, HttpServerRequest.HttpServerRequest>) =>
     user.pipe(
         Effect.catchTag(['NoSuchElementError', 'SchemaError'], noUser),

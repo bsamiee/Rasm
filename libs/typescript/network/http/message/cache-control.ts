@@ -5,9 +5,9 @@ import { DeltaSeconds } from '#/message/delta-seconds';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Argument = Schema.Union([Schema.Finite, Schema.String, Schema.Boolean]);
-const isArgument = Schema.is(Argument);
 const Flag = Schema.optionalKey(Schema.Literal(true));
 const Seconds = Schema.optionalKey(DeltaSeconds);
+
 const Qualified = Schema.Union([Schema.Literal(true), Schema.String.pipe(Schema.decodeTo(Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+\-.^`\|~]+$/v))), SchemaTransformation.transform({ decode: flow(String.split(','), Array.map(String.trim)), encode: (names) => names.join(', ') })))]).pipe(
     Schema.optionalKey,
 );
@@ -51,6 +51,10 @@ class CacheControl extends Schema.Class<CacheControl, { readonly brand: unique s
         return this['no-store'] !== true && this.private !== true;
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isArgument = Schema.is(Argument);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

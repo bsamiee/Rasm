@@ -8,23 +8,25 @@ import { page, userEvent } from 'vitest/browser';
 import { motion } from '#/mount.browser';
 import { PresenceCases } from '#/presence.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { slow } = motion;
 
-const along = (progress: number) => slow.between(0, 1)(slow.timing().duration * progress).value;
-
-const shown = (node: Element) => {
-    const { opacity, translate } = getComputedStyle(node);
-    return { opacity: Number.parseFloat(opacity), across: Number.parseFloat(translate) || 0 };
-};
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const staggered = (transition: Transition) => motion.mount(MotionScheme.of({ transition, stagger: Duration.millis(70) }));
 const open = staggered(slow);
 
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
 
+const along = (progress: number) => slow.between(0, 1)(slow.timing().duration * progress).value;
 const room = (title: string) => page.getByRole('listitem', { includeHidden: true }).filter({ hasText: title });
+const waits = (container: Element) => [...container.querySelectorAll('li')].map((item) => item.getAnimations()[0]?.effect?.getComputedTiming().delay ?? 0);
+
+const shown = (node: Element) => {
+    const { opacity, translate } = getComputedStyle(node);
+    return { opacity: Number.parseFloat(opacity), across: Number.parseFloat(translate) || 0 };
+};
 
 const settled = (count: string) => Effect.promise(() => expect.element(page.getByRole('status')).toHaveTextContent(count));
 
@@ -105,10 +107,6 @@ it.effect(
         assert.strictEqual(shown(closing).across, 0);
     }),
 );
-
-// --- [STAGGER]
-
-const waits = (container: Element) => [...container.querySelectorAll('li')].map((item) => item.getAnimations()[0]?.effect?.getComputedTiming().delay ?? 0);
 
 it.effect.each([
     { origin: 'the last', state: PresenceCases.fromLast, delays: [280, 210, 140, 70, 0] },

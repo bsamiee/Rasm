@@ -8,9 +8,11 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ RequestedOpen: { open: Schema.Boolean }, PressedZoom: {} });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Sheet = Html.component({ name: 'Sheet', props: Schema.Struct({ language: Schema.optionalKey(Schema.String), isControlled: Schema.optionalKey(Schema.Boolean) }), model: Schema.Struct({ requests: Schema.Array(Schema.Boolean), isZoomed: Schema.Boolean }), message: Message }).make({
     init: () => ({ requests: [], isZoomed: false }),

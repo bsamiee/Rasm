@@ -8,9 +8,11 @@ import { DisclosureCases } from '#/disclosure.cases';
 import { LayoutTransitionCases } from '#/layout-transition.cases';
 import { motion } from '#/mount.browser';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const QUARTER = { time: 0.26875, value: 0.15625 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const clipped = (element: Element) => {
     const { clipPath } = getComputedStyle(element);
@@ -35,9 +37,28 @@ const open = Effect.fnUntraced(function* (state: (typeof LayoutTransitionCases)[
     return { list, box, tile: (name: string) => page.getByRole('listitem', { includeHidden: true }).filter({ hasText: name }).element(), moves: animationsOf(list) };
 });
 
+const disclose = Effect.fnUntraced(function* (policy: string) {
+    const container = yield* motion.measured(DisclosureCases.collapse, policy);
+    const panel = () => container.querySelector('[role="region"]');
+    const edges = () => {
+        const element = panel() ?? container;
+        const { top, bottom } = element.getBoundingClientRect();
+        return { shown: bottom - clipped(element).bottom - top, below: page.getByRole('note').element().getBoundingClientRect().top - top };
+    };
+    const follows = (share: number) => {
+        const { shown, below } = edges();
+        assert.approximately(shown, below, 0.5);
+        assert.approximately(shown, share, 0.5);
+    };
+    const running = Effect.promise(() => vi.waitUntil(() => (panel()?.getAnimations().length ?? 0) > 0));
+    return { container, panel, follows, running, moves: animationsOf(container) };
+});
+
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [TILES]
 
 it.effect(
     'draws moved tiles where they stood, and lets them travel to their new places',
@@ -238,23 +259,6 @@ it.effect(
 );
 
 // --- [COLLAPSE]
-
-const disclose = Effect.fnUntraced(function* (policy: string) {
-    const container = yield* motion.measured(DisclosureCases.collapse, policy);
-    const panel = () => container.querySelector('[role="region"]');
-    const edges = () => {
-        const element = panel() ?? container;
-        const { top, bottom } = element.getBoundingClientRect();
-        return { shown: bottom - clipped(element).bottom - top, below: page.getByRole('note').element().getBoundingClientRect().top - top };
-    };
-    const follows = (share: number) => {
-        const { shown, below } = edges();
-        assert.approximately(shown, below, 0.5);
-        assert.approximately(shown, share, 0.5);
-    };
-    const running = Effect.promise(() => vi.waitUntil(() => (panel()?.getAnimations().length ?? 0) > 0));
-    return { container, panel, follows, running, moves: animationsOf(container) };
-});
 
 it.effect(
     'closes a panel by its clip as the text below glides over it, then drops it',

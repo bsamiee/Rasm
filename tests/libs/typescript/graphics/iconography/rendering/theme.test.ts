@@ -5,7 +5,14 @@ import { IconTheme } from '@rasm/iconography/rendering/theme';
 import { Effect, Match, Option, Record, Schema, SchemaIssue } from 'effect';
 import { type ChildNode, parse } from 'postcss';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const BLACK = AdaptiveColor.of(Color.black);
+const INVERTED = AdaptiveColor.of(Color.black, Color.white);
+const THEME = Schema.decodeSync(IconTheme)({ color: '#888888', parts: { accent: { fill: '#2266cc', stroke: '#003388', opacity: 0.5, fillOpacity: 0.5, strokeOpacity: 0.8 }, shared: { color: '#334455', opacity: 0.5 } } });
+const WHITE = AdaptiveColor.of(Color.white);
+
+const Channel = Schema.Literals(['none', '20%', '100%']);
 
 const declarations = (nodes: readonly ChildNode[], scope = ''): readonly string[] =>
     nodes.flatMap(
@@ -16,14 +23,6 @@ const declarations = (nodes: readonly ChildNode[], scope = ''): readonly string[
             Match.orElse(() => []),
         ),
     );
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const WHITE = AdaptiveColor.of(Color.white);
-const BLACK = AdaptiveColor.of(Color.black);
-const INVERTED = AdaptiveColor.of(Color.black, Color.white);
-const Channel = Schema.Literals(['none', '20%', '100%']);
-const THEME = Schema.decodeSync(IconTheme)({ color: '#888888', parts: { accent: { fill: '#2266cc', stroke: '#003388', opacity: 0.5, fillOpacity: 0.5, strokeOpacity: 0.8 }, shared: { color: '#334455', opacity: 0.5 } } });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -61,6 +60,15 @@ describe(IconTheme, () => {
         );
     });
 
+    it('finds a paint too faint in the one mode where it is', () => {
+        assert.deepStrictEqual(
+            IconTheme.of(INVERTED)
+                .verify([WHITE], { WCAG21: 4.5 })
+                .map(({ mode, contrast }) => ({ mode, contrast })),
+            [{ mode: 'dark', contrast: 1 }],
+        );
+    });
+
     it('declares the paints and opacities of one theme under its part classes', () => {
         assert.deepStrictEqual(declarations(parse(THEME.toCss()).nodes), [
             'svg color: rgba(136, 136, 136)',
@@ -81,13 +89,11 @@ describe(IconTheme, () => {
         assert.deepStrictEqual(declarations(parse(IconTheme.of(INVERTED, { steady: { fill: WHITE } }).toCss(mode)).nodes), expected);
     });
 
-    it('finds a paint too faint in the one mode where it is', () => {
-        assert.deepStrictEqual(
-            IconTheme.of(INVERTED)
-                .verify([WHITE], { WCAG21: 4.5 })
-                .map(({ mode, contrast }) => ({ mode, contrast })),
-            [{ mode: 'dark', contrast: 1 }],
-        );
+    it('restates paints beyond sRGB for P3 displays after an sRGB fallback', () => {
+        const theme = IconTheme.of(INVERTED, { accent: { fill: AdaptiveColor.of(Color.of(Color.gamuts.P3.space, [1, 0, 0]), Color.of(Color.gamuts.P3.space, [0, 1, 0])) } });
+        const [fallback, ...wide] = declarations(parse(theme.toCss()).nodes).slice(2);
+        assert.match(String(fallback), /^\.accent fill: light-dark\(rgba\([^\)]+\), rgba\([^\)]+\)\)$/v);
+        assert.deepStrictEqual(wide, ['@media (color-gamut:p3) .accent fill: light-dark(color(display-p3 1 0 0), color(display-p3 0 1 0))']);
     });
 
     it.each([
@@ -96,13 +102,6 @@ describe(IconTheme, () => {
         { input: 'a whole theme', value: { color: '#0af', parts: {} }, color: { light: '#0af', dark: '#0af' } },
     ])('reads a theme from $input', ({ value, color }) => {
         assert.deepStrictEqual(Schema.decodeSync(IconTheme.Input)(value), Schema.decodeSync(IconTheme)({ color }));
-    });
-
-    it('restates paints beyond sRGB for P3 displays after an sRGB fallback', () => {
-        const theme = IconTheme.of(INVERTED, { accent: { fill: AdaptiveColor.of(Color.of(Color.gamuts.P3.space, [1, 0, 0]), Color.of(Color.gamuts.P3.space, [0, 1, 0])) } });
-        const [fallback, ...wide] = declarations(parse(theme.toCss()).nodes).slice(2);
-        assert.match(String(fallback), /^\.accent fill: light-dark\(rgba\([^\)]+\), rgba\([^\)]+\)\)$/v);
-        assert.deepStrictEqual(wide, ['@media (color-gamut:p3) .accent fill: light-dark(color(display-p3 1 0 0), color(display-p3 0 1 0))']);
     });
 
     it.prop('draws each missing component of a color as zero', { red: Channel, green: Channel, blue: Channel, alpha: Channel }, (components) => {

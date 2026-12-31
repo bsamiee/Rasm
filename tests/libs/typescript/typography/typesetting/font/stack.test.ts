@@ -15,6 +15,7 @@ const CAPITALS = sampleFont({
         { name: 'B', unicode: 0x42, advance: 600, right: 500, top: 700 },
     ],
 });
+
 const MINUSCULES = sampleFont({
     family: 'Minuscules',
     glyphs: [
@@ -24,11 +25,12 @@ const MINUSCULES = sampleFont({
         { name: 'z', unicode: 0x7a, advance: 500, right: 400, top: 500 },
     ],
 });
+
 const PICTOGRAPHS = [
     { name: 'heart', unicode: 0x27_64, advance: 800, right: 700, top: 700 },
     { name: 'grinning', unicode: 0x1_f6_00, advance: 900, right: 800, top: 800 },
 ];
-const OUTLINED = sampleFont({ family: 'Outlined', glyphs: PICTOGRAPHS });
+
 const COLORED = sampleFont({
     family: 'Colored',
     glyphs: PICTOGRAPHS,
@@ -39,8 +41,12 @@ const COLORED = sampleFont({
     ]),
 });
 
+const OUTLINED = sampleFont({ family: 'Outlined', glyphs: PICTOGRAPHS });
+
 const TEXT_STACK = Effect.map(Effect.all([fonts.open(CAPITALS), fonts.open(MINUSCULES)]), ([capitals, minuscules]) => new FontStack({ families: [[capitals], [minuscules]] }));
+
 const styled = ({ weight = 400, width = 5, italic = 0 }: { readonly weight?: number; readonly width?: number; readonly italic?: number }) => sampleFont({ tables: { 'OS/2': Array.makeBy(39, (word) => ({ 2: weight, 3: width, 31: italic })[word] ?? 0) } });
+
 const matched = Effect.fnUntraced(function* (faces: Array.NonEmptyReadonlyArray<Parameters<typeof styled>[0]>, request: Parameters<typeof CharacterStyle.make>[0]) {
     const [{ face, synthesis }] = new FontStack({ families: [yield* Effect.forEach(faces, (style) => fonts.open(styled(style)))] }).match(CharacterStyle.make(request));
     return { face: { weight: face.weight, width: face.width, italic: face.italic }, synthesis };

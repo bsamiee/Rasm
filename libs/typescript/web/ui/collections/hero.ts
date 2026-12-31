@@ -9,6 +9,14 @@ import { Part } from '#/part';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+interface Viewport {
+    readonly count: number;
+    readonly activeIndex: number;
+    readonly availableSize?: number | null | undefined;
+    readonly startIndex?: number | undefined;
+    readonly isPair?: ((previous: number, next: number) => boolean) | undefined;
+}
+
 const Length = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 const Geometry = Schema.Struct({
@@ -21,9 +29,9 @@ const Geometry = Schema.Struct({
     axis: Schema.optional(Schema.Literals(['inline', 'block'])),
 });
 
-const Message = UiSchema.TaggedEnum({ Resized: { width: Schema.Finite, height: Schema.Finite }, ChangedProps: {}, StartedPress: {}, EndedPress: {} });
-
 type CollectionHero<Item> = typeof Geometry.Type & { readonly isPair?: ((previous: Item, next: Item) => boolean) | undefined };
+
+const Message = UiSchema.TaggedEnum({ Resized: { width: Schema.Finite, height: Schema.Finite }, ChangedProps: {}, StartedPress: {}, EndedPress: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,14 +40,6 @@ const texts = translate(
     { previousItems: (count: number, format: Format) => format.count(count, { one: 'previous item', other: 'previous items' }), nextItems: (count: number, format: Format) => format.count(count, { one: 'next item', other: 'next items' }) },
     { ar: { previousItems: (count, format) => `${format.number(count)} من العناصر السابقة`, nextItems: (count, format) => `${format.number(count)} من العناصر التالية` }, fa: { previousItems: (count, format) => `${format.number(count)} مورد قبلی`, nextItems: (count, format) => `${format.number(count)} مورد بعدی` } },
 );
-
-interface Viewport {
-    readonly count: number;
-    readonly activeIndex: number;
-    readonly availableSize?: number | null | undefined;
-    readonly startIndex?: number | undefined;
-    readonly isPair?: ((previous: number, next: number) => boolean) | undefined;
-}
 
 const fit = ({ width, neighborScale, gap, initialCapacity = 7, align = 'nearest', margin = 1 }: typeof Geometry.Type, { count, activeIndex, availableSize = null, startIndex: previousStart = 0 }: Viewport) => {
     const gaps = Predicate.isNumber(gap) ? { hero: gap, neighbors: gap } : gap;
@@ -81,8 +81,6 @@ const computeLayout = (geometry: typeof Geometry.Type, viewport: Viewport) => {
             .map(([previous, next]) => ({ index: previous.index, position: (previous.start + next.end) / 2 - origin, size: next.end - previous.start })),
     };
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const HeroViewport = Html.component({ name: 'CollectionHero', props: Schema.Struct({ geometry: Geometry, count: Schema.Int, activeIndex: Schema.Int }), model: Schema.Struct({ availableSize: Schema.NullOr(Schema.Finite), startIndex: Schema.Int, pressedIndex: Schema.NullOr(Schema.Int) }), message: Message }).make({
     init: ($) => ({ availableSize: null, startIndex: fit($.props.geometry, $.props).startIndex, pressedIndex: null }),

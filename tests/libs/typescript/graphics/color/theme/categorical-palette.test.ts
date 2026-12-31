@@ -5,13 +5,14 @@ import { Deficiency } from '@rasm/color/vision/deficiency';
 import { spaces } from 'colorjs.io/fn';
 import { Array, Number, Record, Schema } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const SURFACES = Record.map({ light: 0.95, dark: 0.06 }, (gray) => ({ backdrops: Array.of(Color.of(spaces.sRGB, [gray, gray, gray])) }));
-
-const DICHROMACIES = Array.map(['L', 'M'] as const, (cone) => Deficiency.cases.Anomaly.make({ cone, severity: 1 }));
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const nearest = (colors: readonly Color[], span: number) => Number.ReducerMin.combineAll(colors.flatMap((color, index) => colors.slice(Number.max(index - span, 0), index).map((other) => color.deltaE(other, 'OK'))));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const DICHROMACIES = Array.map(['L', 'M'] as const, (cone) => Deficiency.cases.Anomaly.make({ cone, severity: 1 }));
+const SURFACES = Record.map({ light: 0.95, dark: 0.06 }, (gray) => ({ backdrops: Array.of(Color.of(spaces.sRGB, [gray, gray, gray])) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

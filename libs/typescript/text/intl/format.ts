@@ -4,6 +4,15 @@ import { Array, BigDecimal, type ByteSize, Data, DateTime, Duration, Function, I
 
 const BYTE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'] as const;
 const DIGIT_LIMITS = ['minimumFractionDigits', 'maximumFractionDigits', 'minimumSignificantDigits', 'maximumSignificantDigits', 'roundingIncrement', 'roundingPriority'] as const;
+
+const DURATION_PRECISION: readonly { readonly below: Duration.Duration; readonly options: Intl.DurationFormatOptions }[] = [
+    { below: Duration.nanos(1n), options: { secondsDisplay: 'always' } },
+    { below: Duration.millis(1), options: {} },
+    { below: Duration.seconds(1), options: { microseconds: 'numeric', fractionalDigits: 0 } },
+    { below: Duration.minutes(1), options: { milliseconds: 'numeric', fractionalDigits: 1 } },
+    { below: Duration.infinity, options: { milliseconds: 'numeric', fractionalDigits: 0 } },
+];
+
 const RELATIVE_UNITS: Array.NonEmptyReadonlyArray<{ readonly unit: Intl.RelativeTimeFormatUnit; readonly size: number }> = [
     { unit: 'year', size: Duration.toMillis(Duration.days(365)) },
     { unit: 'month', size: Duration.toMillis(Duration.days(365)) / 12 },
@@ -12,13 +21,6 @@ const RELATIVE_UNITS: Array.NonEmptyReadonlyArray<{ readonly unit: Intl.Relative
     { unit: 'hour', size: Duration.toMillis(Duration.hours(1)) },
     { unit: 'minute', size: Duration.toMillis(Duration.minutes(1)) },
     { unit: 'second', size: Duration.toMillis(Duration.seconds(1)) },
-];
-const DURATION_PRECISION: readonly { readonly below: Duration.Duration; readonly options: Intl.DurationFormatOptions }[] = [
-    { below: Duration.nanos(1n), options: { secondsDisplay: 'always' } },
-    { below: Duration.millis(1), options: {} },
-    { below: Duration.seconds(1), options: { microseconds: 'numeric', fractionalDigits: 0 } },
-    { below: Duration.minutes(1), options: { milliseconds: 'numeric', fractionalDigits: 1 } },
-    { below: Duration.infinity, options: { milliseconds: 'numeric', fractionalDigits: 0 } },
 ];
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,12 +37,12 @@ class Format extends Data.Class<{
     readonly relativeTimeFormat?: Intl.RelativeTimeFormatOptions;
     readonly dateTimeFormat?: Intl.DateTimeFormatOptions;
 }> {
-    static readonly of = Function.memoize((locale: Intl.Locale) => new Format({ locales: locale }));
     readonly #numbers = memoize((options?: Intl.NumberFormatOptions) => {
         const requested = { ...this.numberFormat, ...options };
         const limits = requested.style === 'currency' || DIGIT_LIMITS.some((limit) => requested[limit] !== undefined) ? {} : ({ maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision' } as const);
         return new Intl.NumberFormat(this.locales, { signDisplay: 'negative', ...limits, ...requested });
     });
+
     readonly #padded = memoize((minimumIntegerDigits: number | undefined) => new Intl.NumberFormat(this.locales, { useGrouping: false, minimumIntegerDigits }));
     readonly #plurals = memoize((type: Intl.PluralRuleType) => new Intl.PluralRules(this.locales, { ...this.#numbers(undefined).resolvedOptions(), type }));
     readonly #lists = memoize((options?: Intl.ListFormatOptions) => new Intl.ListFormat(this.locales, { ...this.listFormat, ...options }));
@@ -48,6 +50,8 @@ class Format extends Data.Class<{
     readonly #offsets = memoize((options?: Intl.RelativeTimeFormatOptions) => new Intl.RelativeTimeFormat(this.locales, { ...this.relativeTimeFormat, ...options }));
     readonly #dates = memoize((options?: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(this.locales, { ...this.dateTimeFormat, ...options }));
     readonly #names = memoize((type: Intl.DisplayNamesType) => new Intl.DisplayNames(this.locales, { type, fallback: 'none' }));
+
+    static readonly of = Function.memoize((locale: Intl.Locale) => new Format({ locales: locale }));
 
     // --- [NUMBERS]
 
@@ -115,12 +119,12 @@ class Format extends Data.Class<{
         return this.#datesIn(instant, options).format(toFormattable(instant));
     }
 
-    dateRange(start: Instant, end: Instant, options?: Intl.DateTimeFormatOptions) {
-        return this.#datesIn(start, options).formatRange(toFormattable(start), toFormattable(end));
-    }
-
     dateParts(instant: Instant, options?: Intl.DateTimeFormatOptions) {
         return this.#datesIn(instant, options).formatToParts(toFormattable(instant));
+    }
+
+    dateRange(start: Instant, end: Instant, options?: Intl.DateTimeFormatOptions) {
+        return this.#datesIn(start, options).formatRange(toFormattable(start), toFormattable(end));
     }
 
     dateOptions(options?: Intl.DateTimeFormatOptions) {
@@ -133,12 +137,12 @@ class Format extends Data.Class<{
 
     // --- [WORDS]
 
-    list(items: Iterable<string>, options?: Intl.ListFormatOptions) {
-        return this.#lists(options).format(items);
-    }
-
     displayName(code: string, type: Intl.DisplayNamesType) {
         return Option.liftThrowable(() => this.#names(type).of(code))().pipe(Option.flatMap(Option.fromUndefinedOr));
+    }
+
+    list(items: Iterable<string>, options?: Intl.ListFormatOptions) {
+        return this.#lists(options).format(items);
     }
 }
 
@@ -155,7 +159,9 @@ const memoize = <Options, Formatter>(make: (options: Options) => Formatter) => {
             }),
         );
 };
+
 const decodeNumericLiteral = Schema.decodeUnknownOption(Schema.TemplateLiteral([Schema.Finite]));
+
 const toNumeric = (amount: Amount) =>
     BigDecimal.isBigDecimal(amount)
         ? amount.pipe(
@@ -164,11 +170,13 @@ const toNumeric = (amount: Amount) =>
               Option.getOrElse(() => BigDecimal.toNumberUnsafe(amount)),
           )
         : amount;
+
 const roundToUnit = (millis: number) =>
     Array.findFirst(RELATIVE_UNITS, ({ size }) => Math.abs(millis) >= size).pipe(
         Option.getOrElse(() => Array.lastNonEmpty(RELATIVE_UNITS)),
         ({ unit, size }) => ({ unit, count: Math.sign(millis) * Math.round(Math.abs(millis) / size), size }),
     );
+
 const toFormattable = (value: Instant) => (DateTime.isDateTime(value) ? DateTime.toEpochMillis(value) : value);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

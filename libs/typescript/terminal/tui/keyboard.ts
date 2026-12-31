@@ -27,27 +27,22 @@ const ACTIONS = {
 };
 
 const EDITOR_KEYS = new Set(['backspace', 'delete', 'end', 'home', 'left', 'right', 'space']);
-
+const PRIORITIES = ['fallback', 'default', 'override'] as const;
 const RANKS = new Map(Struct.keys(ACTIONS).map((action, index) => [action, index + 1]));
 
-const PRIORITIES = ['fallback', 'default', 'override'] as const;
+const Scope = Context.Reference<number>('@rasm/tui/keyboard/Scope', { defaultValue: () => 0 });
 
-// --- [TYPES] ---------------------------------------------------------------------------
+const isTyping = Atom.make(false).pipe(Atom.keepAlive);
+const keymapState = Atom.make<{ readonly hints: () => (typeof Hints)['Type']; readonly commands: () => readonly (typeof Command.Type)[] }>({ hints: () => ({ active: [], pending: [] }), commands: Array.empty }).pipe(Atom.keepAlive);
+const minimumScope = Atom.make(0).pipe(Atom.keepAlive);
+const recent = Atom.make<readonly string[]>([]).pipe(Atom.keepAlive);
 
-const Command = Schema.Struct({
-    id: Schema.String,
-    title: Schema.String,
-    ...Struct.Record(['description', 'group'], Schema.optional(Schema.String)),
-    keys: Schema.Array(Schema.String),
-    keywords: Schema.optional(Schema.Array(Schema.String)),
-    ...Struct.Record(['enabled', 'checked', 'recorded', 'searchable', 'reachable'], Schema.Boolean),
+const commands = Atom.make((get) => {
+    const order = new Map(get(recent).map((id, index) => [id, index]));
+    return Array.sortWith(get(keymapState).commands(), ({ id }) => order.get(id) ?? order.size, Order.Number);
 });
 
-const Hints = Schema.Struct({ active: Schema.Array(Schema.Struct({ keys: Schema.Array(Schema.String), title: Schema.String, continues: Schema.Boolean })), pending: Schema.Array(Schema.String) });
-
-const DrawnPredicate = Schema.declare((value): value is () => boolean => Predicate.isFunction(value));
-
-const Title = Schema.Struct({ text: Schema.String, rank: Schema.Int, isDrawn: DrawnPredicate });
+// --- [TYPES] ---------------------------------------------------------------------------
 
 type Shortcut = { readonly on: keyof typeof ACTIONS | { readonly key: string } } & Partial<{ readonly title: string | undefined; readonly enabled: boolean | undefined }>;
 
@@ -59,9 +54,24 @@ type Registration = Partial<{
     readonly commands: readonly (Omit<typeof Command.Type, 'keys' | 'reachable'> & { readonly shortcuts: readonly (string | { readonly action: keyof typeof ACTIONS })[]; readonly run: () => boolean })[] | undefined;
 }>;
 
-const keymapState = Atom.make<{ readonly hints: () => (typeof Hints)['Type']; readonly commands: () => readonly (typeof Command.Type)[] }>({ hints: () => ({ active: [], pending: [] }), commands: Array.empty }).pipe(Atom.keepAlive);
+const Command = Schema.Struct({
+    id: Schema.String,
+    title: Schema.String,
+    ...Struct.Record(['description', 'group'], Schema.optional(Schema.String)),
+    keys: Schema.Array(Schema.String),
+    keywords: Schema.optional(Schema.Array(Schema.String)),
+    ...Struct.Record(['enabled', 'checked', 'recorded', 'searchable', 'reachable'], Schema.Boolean),
+});
 
-const recent = Atom.make<readonly string[]>([]).pipe(Atom.keepAlive);
+const DrawnPredicate = Schema.declare((value): value is () => boolean => Predicate.isFunction(value));
+const Hints = Schema.Struct({ active: Schema.Array(Schema.Struct({ keys: Schema.Array(Schema.String), title: Schema.String, continues: Schema.Boolean })), pending: Schema.Array(Schema.String) });
+const Title = Schema.Struct({ text: Schema.String, rank: Schema.Int, isDrawn: DrawnPredicate });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeCommand = Schema.decodeUnknownResult(Command);
+const decodeTitle = Schema.decodeUnknownOption(Title);
+const isDrawnPredicate = Schema.is(DrawnPredicate);
 
 const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEvent>({
     keymap,
@@ -189,25 +199,6 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
         run: (id: (typeof Command.Type)['id']): boolean => readCommands().some((command) => command.id === id && command.enabled && command.reachable) && keymap.dispatchCommand(id).ok,
     };
 });
-
-const minimumScope = Atom.make(0).pipe(Atom.keepAlive);
-
-const isTyping = Atom.make(false).pipe(Atom.keepAlive);
-
-const Scope = Context.Reference<number>('@rasm/tui/keyboard/Scope', { defaultValue: () => 0 });
-
-const commands = Atom.make((get) => {
-    const order = new Map(get(recent).map((id, index) => [id, index]));
-    return Array.sortWith(get(keymapState).commands(), ({ id }) => order.get(id) ?? order.size, Order.Number);
-});
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeCommand = Schema.decodeUnknownResult(Command);
-
-const decodeTitle = Schema.decodeUnknownOption(Title);
-
-const isDrawnPredicate = Schema.is(DrawnPredicate);
 
 const Keyboard = {
     make,

@@ -14,12 +14,9 @@ import { SceneSeries } from '#/scene/series';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const AXES = ['x', 'y'] as const;
-
 const PLOT = { x: 0, y: 0, width: 1, height: 1 } as const;
-
-const UNPAINTED = { type: 'none', domain: [], range: [], map: () => '' };
-
 const SIDES = { x: 'top', y: 'right' } as const;
+const UNPAINTED = { type: 'none', domain: [], range: [], map: () => '' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,11 +35,50 @@ interface CartesianOptions<Marks extends readonly Mark[]> extends Omit<ChartDefi
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const cartesian = <const Marks extends readonly Mark[]>(
+    marks: Marks,
+    { scales: scaleOptions = {}, bands = {}, cursor, ...options }: CartesianOptions<Marks> = {},
+): StaticChartDefinition<ChartMarkDatum<Marks[number]>, ChartMarkPointX<Marks[number]>, ChartMarkPointY<Marks[number]>> & { readonly scales: Record.ReadonlyRecord<'x' | 'y', ChartPositionScaleOptions | null> } => {
+    const ready = marks.map((mark, markIndex) => mark.initialize({ markIndex }));
+    const looks = ready.map(lookAt);
+    const leaves = looks.flatMap((look) => look.leaves);
+    const affinities = new Set(leaves.map((leaf) => readingOf(leaf)?.affinity));
+    const focusAxis = AXES.find((axis) => affinities.has(axis));
+    const { scales, zeros, banded } = deriveScales(ready, scaleOptions, bands, { focusAxis, bandScaleIds: new Set(looks.flatMap((look) => [...look.bandScaleIds])) });
+    const hasSeveralSeries = new Set(leaves.flatMap(SceneSeries.ownersOf).map(({ group }) => group)).size > 1;
+    const hasCursor = cursor !== false && focusAxis !== undefined && !ready.some(({ focusGuideOnly }) => focusGuideOnly);
+    const guide = banded ? { band: true } : true;
+    const pathMarks = focusAxis === undefined || options.focusRing !== undefined ? [] : Array.zip(ready, looks).filter(([, look]) => look.leaves.some(isPath));
+    return {
+        ...(focusAxis !== undefined && { focusRing: false, focus: `${hasSeveralSeries ? 'group' : 'nearest'}-${focusAxis}` as const }),
+        ...options,
+        marks: [
+            ...(hasCursor ? [crosshair({ id: 'cursor', x: focusAxis === 'x' && guide, y: focusAxis === 'y' && guide })] : []),
+            ...zeros.map(({ id, channel }) => (channel === 'x' ? ruleX([0], { id: `zero:${id}` }) : ruleY([0], { id: `zero:${id}` }))),
+            ...Array.zip(marks, ready).map(([mark, own]) => ({ ...mark, initialize: () => own })),
+            ...pathMarks.map(([own]) => dotRead(own)),
+        ],
+        scales,
+    };
+};
+
 // --- [MARKS]
 
+const isPath = (node: SceneNode) => (node.kind === 'area' || node.kind === 'polyline') && SceneSeries.ownersOf(node).length > 0;
 const readingOf = (node: SceneNode) => ('interaction' in node ? node.interaction : undefined);
 
-const isPath = (node: SceneNode) => (node.kind === 'area' || node.kind === 'polyline') && SceneSeries.ownersOf(node).length > 0;
+const dotRead = ({ channels, id, render }: InitializedMark): ChartMark<never, never, never> => ({
+    initialize: () => ({
+        id: `${id}:read`,
+        channels,
+        focus: { match: 'group' },
+        render: (surface) => {
+            const points = SceneSeries.leavesOf(render(surface).nodes).filter(isPath).flatMap(SceneSeries.ownersOf);
+            const inkOf = ({ color, group }: ChartPoint) => (color.startsWith('url(') ? surface.color(group) : color);
+            return { nodes: points.map((point) => ({ kind: 'dot', key: point.key, x: point.x, y: point.y, radius: 5, style: { fill: 'var(--ts-chart-focus-fill, Canvas)', stroke: inkOf(point), strokeWidth: 2.5 } })), focusAnchors: points };
+        },
+    }),
+});
 
 const lookAt = ({ channels, focus, postDomain = Function.identity, render, resolveLayout }: InitializedMark) => {
     const bandScaleIds = new Set<string>();
@@ -63,19 +99,6 @@ const lookAt = ({ channels, focus, postDomain = Function.identity, render, resol
     const { nodes } = draws ? postDomain(render({ markIndex: 0, surface: PLOT, chart: PLOT, scales, theme: defaultChartTheme, color: UNPAINTED.map, colors: UNPAINTED, layout: {} })) : { nodes: [] };
     return { bandScaleIds, leaves: SceneSeries.leavesOf(nodes) };
 };
-
-const dotRead = ({ channels, id, render }: InitializedMark): ChartMark<never, never, never> => ({
-    initialize: () => ({
-        id: `${id}:read`,
-        channels,
-        focus: { match: 'group' },
-        render: (surface) => {
-            const points = SceneSeries.leavesOf(render(surface).nodes).filter(isPath).flatMap(SceneSeries.ownersOf);
-            const inkOf = ({ color, group }: ChartPoint) => (color.startsWith('url(') ? surface.color(group) : color);
-            return { nodes: points.map((point) => ({ kind: 'dot', key: point.key, x: point.x, y: point.y, radius: 5, style: { fill: 'var(--ts-chart-focus-fill, Canvas)', stroke: inkOf(point), strokeWidth: 2.5 } })), focusAnchors: points };
-        },
-    }),
-});
 
 // --- [SCALES]
 
@@ -124,36 +147,6 @@ const deriveScales = (ready: readonly InitializedMark[], scaleOptions: Record.Re
         return [id, ownOptions === null || (!(id in byScale) && ownOptions.scale === undefined) ? null : overlay(derived, ownOptions)] as const;
     });
     return { scales: { x: null, y: null, ...Record.fromEntries(options) }, zeros, banded: scales.some(({ id, isBand }) => id === focusAxis && isBand && bandScaleIds.has(id)) };
-};
-
-// --- [CHART]
-
-const cartesian = <const Marks extends readonly Mark[]>(
-    marks: Marks,
-    { scales: scaleOptions = {}, bands = {}, cursor, ...options }: CartesianOptions<Marks> = {},
-): StaticChartDefinition<ChartMarkDatum<Marks[number]>, ChartMarkPointX<Marks[number]>, ChartMarkPointY<Marks[number]>> & { readonly scales: Record.ReadonlyRecord<'x' | 'y', ChartPositionScaleOptions | null> } => {
-    const ready = marks.map((mark, markIndex) => mark.initialize({ markIndex }));
-    const looks = ready.map(lookAt);
-    const leaves = looks.flatMap((look) => look.leaves);
-    const affinities = new Set(leaves.map((leaf) => readingOf(leaf)?.affinity));
-    const focusAxis = AXES.find((axis) => affinities.has(axis));
-    const { scales, zeros, banded } = deriveScales(ready, scaleOptions, bands, { focusAxis, bandScaleIds: new Set(looks.flatMap((look) => [...look.bandScaleIds])) });
-
-    const hasSeveralSeries = new Set(leaves.flatMap(SceneSeries.ownersOf).map(({ group }) => group)).size > 1;
-    const hasCursor = cursor !== false && focusAxis !== undefined && !ready.some(({ focusGuideOnly }) => focusGuideOnly);
-    const guide = banded ? { band: true } : true;
-    const pathMarks = focusAxis === undefined || options.focusRing !== undefined ? [] : Array.zip(ready, looks).filter(([, look]) => look.leaves.some(isPath));
-    return {
-        ...(focusAxis !== undefined && { focusRing: false, focus: `${hasSeveralSeries ? 'group' : 'nearest'}-${focusAxis}` as const }),
-        ...options,
-        marks: [
-            ...(hasCursor ? [crosshair({ id: 'cursor', x: focusAxis === 'x' && guide, y: focusAxis === 'y' && guide })] : []),
-            ...zeros.map(({ id, channel }) => (channel === 'x' ? ruleX([0], { id: `zero:${id}` }) : ruleY([0], { id: `zero:${id}` }))),
-            ...Array.zip(marks, ready).map(([mark, own]) => ({ ...mark, initialize: () => own })),
-            ...pathMarks.map(([own]) => dotRead(own)),
-        ],
-        scales,
-    };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

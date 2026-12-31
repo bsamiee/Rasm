@@ -1,4 +1,4 @@
-/* --- [COMPONENTS] ------------------------------------------------------------------- */
+/* --- [PROPERTIES] ------------------------------------------------------------------- */
 
 @property --sidebar-expanded { inherits: true; initial-value: 0; syntax: '<number>'; }
 
@@ -7,6 +7,8 @@
 @property --sidebar-narrow { inherits: true; initial-value: 0; syntax: '<number>'; }
 
 @property --sidebar-rail { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
     .part-AppShell-root {
@@ -290,5 +292,7 @@
         100% { --fade-start: 2rem; --fade-end: 0px; }
     }
 }
+
+/* --- [KEYFRAMES] -------------------------------------------------------------------- */
 
 @keyframes app-shell-loading { 0% { translate: -100%; } 100% { translate: 200%; } }

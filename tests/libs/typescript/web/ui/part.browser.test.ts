@@ -9,13 +9,11 @@ import { Calendar, Dialog, Slider } from 'effect/ui/kit';
 
 const page = { name: 'Page', model: Schema.Null, message: Schema.Never } as const;
 
-const Question = Part(Dialog);
+const today = DateTime.makeUnsafe('2026-12-25T00:00:00Z');
 
 const Level = Part(Slider);
-
 const Month = Part(Calendar);
-
-const today = DateTime.makeUnsafe('2026-12-25T00:00:00Z');
+const Question = Part(Dialog);
 
 const Deletion = Html.component(page).make({
     init: () => null,
@@ -51,7 +49,6 @@ it.effect(
         const container = yield* attachElement('main');
         yield* BrowserHost.mountEffect(Deletion, {}, container, { head: false });
         const findPart = makePartFinder(container);
-
         assert.strictEqual(findPart('Dialog-trigger').classes, 'part-button part-trigger part-Dialog-trigger');
         assert.include(findPart('Dialog-trigger').dataset, { tone: 'danger' });
         assert.strictEqual(findPart('Dialog-popup').classes, 'part-card part-popup part-Dialog-popup');
@@ -66,7 +63,6 @@ it.effect(
         const container = yield* attachElement('main');
         yield* BrowserHost.mountEffect(Pickers, {}, container, { head: false });
         const findPart = makePartFinder(container);
-
         assert.deepStrictEqual(
             ['Slider-thumb', 'Slider-input', 'Calendar-grid'].map((part) => findPart(part).tag),
             ['div', 'input', 'table'],

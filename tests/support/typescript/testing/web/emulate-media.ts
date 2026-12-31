@@ -3,19 +3,9 @@ import { Array, Cause, Effect, MutableRef, type Record, Struct } from 'effect';
 import { commands, server } from 'vitest/browser';
 import { nextFrame } from '#/web/next-frame';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const queries = { colorScheme: (value) => `(prefers-color-scheme: ${value})`, contrast: (value) => `(prefers-contrast: ${value})`, forcedColors: (value) => `(forced-colors: ${value})`, media: (value) => value, reducedMotion: (value) => `(prefers-reduced-motion: ${value})` } satisfies Record.ReadonlyRecord<
-    keyof MediaFeatures,
-    (value: string) => string
->;
-
-const emulated = MutableRef.make<PageMedia>({});
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type PageMedia = NonNullable<Parameters<Page['emulateMedia']>[0]>;
-
 type MediaFeatures = { readonly [Feature in keyof PageMedia]: NonNullable<PageMedia[Feature]> };
 
 declare module 'vitest/browser' {
@@ -24,22 +14,16 @@ declare module 'vitest/browser' {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const emulate = (features: PageMedia, lists: readonly MediaQueryList[], matches: boolean) =>
-    Effect.promise(() => commands.emulateMedia(features)).pipe(
-        Effect.andThen(Effect.repeat(nextFrame, { until: () => lists.every((list) => list.matches === matches), times: 300 })),
-        Effect.andThen(nextFrame),
-        Effect.andThen(
-            Effect.suspend(() =>
-                Effect.forEach(
-                    lists.filter((list) => list.matches !== matches),
-                    ({ media }) => Effect.fail(new Cause.UnknownError(media, `${server.browser} keeps its answer to ${media} under ${Struct.keys(features).join(', ')}`)),
-                    { discard: true },
-                ),
-            ),
-        ),
-    );
+const emulated = MutableRef.make<PageMedia>({});
+
+const queries = { colorScheme: (value) => `(prefers-color-scheme: ${value})`, contrast: (value) => `(prefers-contrast: ${value})`, forcedColors: (value) => `(forced-colors: ${value})`, media: (value) => value, reducedMotion: (value) => `(prefers-reduced-motion: ${value})` } satisfies Record.ReadonlyRecord<
+    keyof MediaFeatures,
+    (value: string) => string
+>;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const emulateMedia = Effect.fnUntraced(function* (features: MediaFeatures) {
     const held = MutableRef.get(emulated);
@@ -57,6 +41,21 @@ const emulateMedia = Effect.fnUntraced(function* (features: MediaFeatures) {
     MutableRef.set(emulated, { ...held, ...features });
     yield* emulate(features, lists, true);
 });
+
+const emulate = (features: PageMedia, lists: readonly MediaQueryList[], matches: boolean) =>
+    Effect.promise(() => commands.emulateMedia(features)).pipe(
+        Effect.andThen(Effect.repeat(nextFrame, { until: () => lists.every((list) => list.matches === matches), times: 300 })),
+        Effect.andThen(nextFrame),
+        Effect.andThen(
+            Effect.suspend(() =>
+                Effect.forEach(
+                    lists.filter((list) => list.matches !== matches),
+                    ({ media }) => Effect.fail(new Cause.UnknownError(media, `${server.browser} keeps its answer to ${media} under ${Struct.keys(features).join(', ')}`)),
+                    { discard: true },
+                ),
+            ),
+        ),
+    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

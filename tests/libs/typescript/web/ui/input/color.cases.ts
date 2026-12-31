@@ -12,8 +12,6 @@ const Message = UiSchema.TaggedEnum({ Moved: { color: Color }, Saved: { color: C
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const parse = (css: string) => Result.getOrThrow(Color.parse(css));
-
 const ColorPage = Html.component({ name: 'ColorPage', props: Schema.Struct({ color: Color, opacity: Schema.optionalKey(Schema.Boolean), wide: Schema.optionalKey(Schema.Boolean) }), model: Schema.Struct({ color: Color, saves: Schema.Int }), message: Message, reads: Localized.reads }).make({
     init: ({ props }) => ({ color: props.color, saves: 0 }),
     update: { Moved: ($, { color }) => $.evolve({ color }), Saved: ($, { color }) => $.evolve({ color, saves: (saves) => saves + 1 }) },
@@ -33,6 +31,8 @@ const ColorPage = Html.component({ name: 'ColorPage', props: Schema.Struct({ col
             h.output.attr('aria-label', 'Saves').children(`${saves}`),
         ),
 });
+
+const parse = (css: string) => Result.getOrThrow(Color.parse(css));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

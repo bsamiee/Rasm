@@ -13,8 +13,6 @@ interface Scale extends InferableScaleLike<ChartValue> {
 
 const isScaleFactory = (source: unknown): source is () => Scale => Predicate.isFunction(source) && !('copy' in source);
 
-const configured = (source: ChartPositionScaleOptions['scale']): source is Scale => Predicate.isFunction(source) && 'copy' in source;
-
 const mapScale = Object.assign(
     (source: ChartPositionScaleOptions['scale'], transform: (scale: Scale, inferred: boolean) => Scale): ChartPositionScaleOptions['scale'] => {
         const inferred = isScaleFactory(source);
@@ -27,6 +25,8 @@ const mapScale = Object.assign(
     },
     { isScaleFactory },
 );
+
+const configured = (source: ChartPositionScaleOptions['scale']): source is Scale => Predicate.isFunction(source) && 'copy' in source;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

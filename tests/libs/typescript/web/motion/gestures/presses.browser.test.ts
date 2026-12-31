@@ -11,13 +11,17 @@ import { HtmlMount } from 'effect/ui/html';
 import { page } from 'vitest/browser';
 import { PressesCases } from '#/gestures/presses.cases';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const HOURS = 36_000_000;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Act = Schema.Struct({ type: Schema.Literals(['pointerdown', 'pointerdown', 'pointerup', 'pointercancel', 'contextmenu', 'blur']), pointerId: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3 })) });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const HOURS = 36_000_000;
+const expectEventually = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read, { timeout: 5000 }).toStrictEqual(value));
 
 const numbers = (element: Element, name: string) => getComputedStyle(element).getPropertyValue(name).trim().split(' ').map(globalThis.Number);
 
@@ -35,8 +39,6 @@ const open = Effect.fnUntraced(function* (state: (typeof PressesCases)[keyof typ
     const places = (name: keyof typeof drawings) => listed(drawings[name].element()).map(({ at, ended }) => [...at, ended < 0 ? 'held' : 'ended']);
     return { ...opened, at: opened.coordsIn(drawings.pad), pad: drawings.pad.element(), places, depths: () => Object.values(drawings).map((drawing) => numbers(drawing.element(), '--press-depth')[0]) };
 });
-
-const expectEventually = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read, { timeout: 5000 }).toStrictEqual(value));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

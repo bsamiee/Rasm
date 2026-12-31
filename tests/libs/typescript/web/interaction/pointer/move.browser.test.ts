@@ -6,9 +6,11 @@ import { Array, Effect, Fiber, Stream } from 'effect';
 import { page, userEvent } from 'vitest/browser';
 import { MoveCases } from '#/pointer/move.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const board = page.getByTestId('board');
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const open = Effect.fnUntraced(function* (state: (typeof MoveCases)[keyof typeof MoveCases]) {
     const { coordsIn, expectStatus, ...rest } = yield* openCase(state);

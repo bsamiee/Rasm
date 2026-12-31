@@ -17,24 +17,37 @@ import { assert, describe, it } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LINEAR_SRGB_TO_P3 = [
-    [0.8224621, 0.177538, 0],
-    [0.0331941, 0.9668058, 0],
-    [0.0170827, 0.0723974, 0.9105199],
-];
-const WCAG_LUMINANCE = [0.2126, 0.7152, 0.0722];
-const CIELAB_VOLUME_OF_SRGB = 832_870;
 const AFFINE_GRADE = [
     { weights: [0.8, 0.1, 0], offset: 0.05 },
     { weights: [0, 0.9, 0.05], offset: 0 },
     { weights: [0.2, 0, 0.6], offset: 0.1 },
 ];
 
+const CIELAB_VOLUME_OF_SRGB = 832_870;
+
+const LINEAR_SRGB_TO_P3 = [
+    [0.8224621, 0.177538, 0],
+    [0.0331941, 0.9668058, 0],
+    [0.0170827, 0.0723974, 0.9105199],
+];
+
+const WCAG_LUMINANCE = [0.2126, 0.7152, 0.0722];
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const coordinates = ({ coords }: Color) => coords.map((coord) => coord ?? 0);
 
 const dot = (left: readonly number[], right: readonly number[]) => Number.sumAll(Array.zipWith(left, right, Number.multiply));
 
 const toLinear = (value: number) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+
+const contrast = (left: readonly number[], right: readonly number[]) => {
+    const first = dot(WCAG_LUMINANCE, left.map(toLinear));
+    const second = dot(WCAG_LUMINANCE, right.map(toLinear));
+    return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+};
+
+const grade = (rgb: readonly number[]) => AFFINE_GRADE.map(({ weights, offset }) => dot(weights, rgb) + offset);
 
 const toDisplayP3 = (rgb: readonly number[]) => {
     const linear = rgb.map(toLinear);
@@ -44,9 +57,15 @@ const toDisplayP3 = (rgb: readonly number[]) => {
     });
 };
 
-const grade = (rgb: readonly number[]) => AFFINE_GRADE.map(({ weights, offset }) => dot(weights, rgb) + offset);
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-const coordinates = ({ coords }: Color) => coords.map((coord) => coord ?? 0);
+const CLUSTERS = [
+    { center: [200, 40, 40], share: 5 },
+    { center: [40, 160, 60], share: 4 },
+    { center: [40, 60, 190], share: 3 },
+    { center: [220, 200, 60], share: 2 },
+    { center: [120, 120, 120], share: 1 },
+];
 
 const affineLut = (size: number) =>
     Result.getOrThrow(
@@ -59,12 +78,6 @@ const affineLut = (size: number) =>
         ),
     );
 
-const contrast = (left: readonly number[], right: readonly number[]) => {
-    const first = dot(WCAG_LUMINANCE, left.map(toLinear));
-    const second = dot(WCAG_LUMINANCE, right.map(toLinear));
-    return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
-};
-
 const assertPixels = (output: Bitmap, source: Bitmap, { expected, tolerance }: { readonly expected: (rgb: readonly number[]) => readonly number[]; readonly tolerance: number }) => {
     assert.deepStrictEqual([output.width, output.height, output.space, output.data.length], [source.width, source.height, spaces.P3, source.data.length]);
     assert.isTrue(
@@ -74,16 +87,6 @@ const assertPixels = (output: Bitmap, source: Bitmap, { expected, tolerance }: {
         }),
     );
 };
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const CLUSTERS = [
-    { center: [200, 40, 40], share: 5 },
-    { center: [40, 160, 60], share: 4 },
-    { center: [40, 60, 190], share: 3 },
-    { center: [220, 200, 60], share: 2 },
-    { center: [120, 120, 120], share: 1 },
-];
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

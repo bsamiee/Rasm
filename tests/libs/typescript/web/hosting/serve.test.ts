@@ -18,8 +18,9 @@ import { hosting } from '#/sample-app/hosting';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const root = join(import.meta.dirname, 'sample-app');
 const PLAN = 'A+B: plan #1*.txt';
+const root = join(import.meta.dirname, 'sample-app');
+
 const COUNTING_SERVER = `
 import { DurableObject } from 'cloudflare:workers';
 import served from ${Formatter.formatJson(join(root, 'server/main.ts'))};
@@ -37,13 +38,17 @@ export default { ...served, fetch: async (request, env, context) => (request.met
 
 const build = (config: InlineConfig, { server, ...options }: Parameters<typeof hostedApp>[1]) => Effect.promise(() => createBuilder({ configFile: false, logLevel: 'warn', ...config, plugins: [hostedApp(hosting, { server: resolve(root, server), ...options })] }).then((builder) => builder.buildApp()));
 
-const template = (title: string) => `<!DOCTYPE html><html lang="en"><head><title>${title}</title></head><body><div id="app"><!--app-html--></div></body></html>`;
 const decodeAddress = Schema.decodeUnknownEffect(Schema.Struct({ port: Schema.Port }));
+
 const read = Effect.flatMap(({ text }: HttpClientResponse.HttpClientResponse) => text);
+
+const template = (title: string) => `<!DOCTYPE html><html lang="en"><head><title>${title}</title></head><body><div id="app"><!--app-html--></div></body></html>`;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const folder = FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped());
+
+const forwarded = { _tag: 'ForwardAuth', id: 'x-forwarded-user', email: 'x-forwarded-email', logout: '/' } as const;
 
 class Bundle extends Context.Service<Bundle, string>()('@rasm/test-web-hosting/serve.test/Bundle') {
     static readonly layer = Layer.effect(
@@ -60,11 +65,11 @@ class Bundle extends Context.Service<Bundle, string>()('@rasm/test-web-hosting/s
     );
 }
 
-const forwarded = { _tag: 'ForwardAuth', id: 'x-forwarded-user', email: 'x-forwarded-email', logout: '/' } as const;
 const hosts = {
     Node: (state: string, identity: Readonly<Record<string, string>>) => Bundle.use((outDir) => startApp({ outDir, bundle: App.bundle, env: { LOG_LEVEL: 'warning', NOTES: join(state, 'notes.sqlite'), EXPORTS: join(state, 'exports.sqlite'), ...identity } })),
     workerd: (state: string, identity: Readonly<Record<string, string>>) => startWorkerd({ root, state, env: { LOG_LEVEL: 'warning', ...identity } }),
 };
+
 const start = Effect.fnUntraced(function* (host: keyof typeof hosts, state: string) {
     const identity = yield* Identity.encodeEnv(forwarded);
     const { client } = yield* hosts[host](state, identity);

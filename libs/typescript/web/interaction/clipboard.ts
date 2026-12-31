@@ -14,7 +14,6 @@ declare global {
 }
 
 const Args = Schema.Struct({ items: ClipboardItems.Items, accept: ClipboardItems.Accept, allowCut: Schema.optional(Schema.Boolean) });
-
 const Event = UiSchema.TaggedEnum({ Copied: {}, Cut: {}, Pasted: ClipboardItems.Paste });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

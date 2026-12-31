@@ -5,7 +5,14 @@ import { AsyncResult, Atom } from 'effect/reactivity';
 import { UiAtom } from 'effect/ui';
 import { UiError } from '#/errors';
 
-// --- [OPERATIONS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Outcome {
+    readonly name: string;
+    readonly failure: Option.Option<UiError>;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readCookies = (): Readonly<Record<string, string>> => Result.try(() => Cookies.parseHeader(document.cookie)).pipe(Result.getOrElse(Record.empty));
 
@@ -42,13 +49,7 @@ const withLock =
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const cookies = Atom.writable(readCookies, (context, current: Readonly<Record<string, string>>) => context.setSelf(current)).pipe(Atom.keepAlive);
-
 const unsaved = Atom.make<Readonly<Record<string, string>>>({}).pipe(Atom.keepAlive);
-
-interface Outcome {
-    readonly name: string;
-    readonly failure: Option.Option<UiError>;
-}
 
 const writeError: Atom.Writable<Option.Option<UiError>, Outcome> = Atom.writable(
     (): Option.Option<UiError> => Option.none(),

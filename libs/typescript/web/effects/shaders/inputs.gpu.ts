@@ -4,9 +4,8 @@ import { d, std, tgpu } from 'typegpu';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const texture = d.texture2d(d.f32);
-
 const Frame = d.struct({ extent: d.vec2f, box: d.vec2f, bleed: d.f32, time: d.f32, delta: d.f32, step: d.f32, count: d.f32, presses: d.f32 });
+const texture = d.texture2d(d.f32);
 
 const layout = tgpu.bindGroupLayout({ frameValues: { uniform: Frame }, linear: { sampler: 'filtering' }, rampRows: { texture }, recordRows: { texture }, pressRows: { texture } });
 

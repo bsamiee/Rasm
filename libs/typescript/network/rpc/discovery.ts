@@ -14,6 +14,7 @@ class Discovery extends RpcGroup.make(Rpc.make('rpc.discover', { payload: Schema
                 Effect.map((document) => ({ 'rpc.discover': () => Effect.succeed(document) })),
             ),
         );
+
     static readonly layerRoute = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>, { path, ...description }: Description & { readonly path: HttpRouter.PathInput }) => Layer.suspend(() => HttpRouter.add('GET', path, HttpServerResponse.jsonUnsafe(OpenRpc.fromRpcGroup(group, description))));
 }
 

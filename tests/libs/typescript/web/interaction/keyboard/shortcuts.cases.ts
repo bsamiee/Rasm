@@ -6,15 +6,16 @@ import { Html } from 'effect/ui/html';
 import { Dialog } from 'effect/ui/kit';
 import { Case } from 'effect/ui/testing';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Message = UiSchema.TaggedEnum({ Ran: { command: Schema.String }, Toggled: {}, Shown: { open: Schema.Boolean } });
-
-const CanvasMessage = UiSchema.TaggedEnum({ Turned: { id: Schema.String, isHeld: Schema.Boolean } });
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const keys = { search: { hotkey: 'Mod+K' }, layers: { hotkey: ['G', 'L'] }, note: { hotkey: 'N' }, help: { hotkey: '?' }, all: { hotkey: 'Mod+A' }, save: { hotkey: 'Mod+S' }, redo: { hotkey: { default: 'Mod+Y', mac: 'Mod+Shift+Z' } }, settings: { hotkey: 'Mod+E' } } as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const CanvasMessage = UiSchema.TaggedEnum({ Turned: { id: Schema.String, isHeld: Schema.Boolean } });
+const Message = UiSchema.TaggedEnum({ Ran: { command: Schema.String }, Toggled: {}, Shown: { open: Schema.Boolean } });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const CommandKeys = Html.component({ name: 'CommandKeys', model: Schema.Struct({ log: Schema.Array(Schema.String), pressed: Schema.Int, open: Schema.Boolean }), message: Message }).make({
     init: () => ({ log: [], pressed: 0, open: false }),

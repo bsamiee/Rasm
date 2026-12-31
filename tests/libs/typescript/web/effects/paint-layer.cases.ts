@@ -20,9 +20,11 @@ const Surface = Html.component({ name: 'PaintLayer', props: Schema.Struct({ laye
             .children(h.a.attr('href', '#read').children(h.props.text), ...h.props.layers.map((layer) => PaintLayer.view(h, layer))),
 });
 
-const pointer = { x: { follows: 'pointer-x', from: 0, to: 1 }, y: { follows: 'pointer-y', from: 0, to: 1 } } as const;
-const grid = Pattern.make({ cell: { width: 28, height: 28 }, mark: { _tag: 'Path', data: 'M-14 -14H14M-14 -14V14' }, stroke: { width: 1 } });
 const grain = SvgFilter.make({ input: { _tag: 'Turbulence', frequency: { x: 0.8, y: 0.8 }, octaves: 3 }, alpha: { gain: 3, bias: -1.2 } });
+const grid = Pattern.make({ cell: { width: 28, height: 28 }, mark: { _tag: 'Path', data: 'M-14 -14H14M-14 -14V14' }, stroke: { width: 1 } });
+
+const pointer = { x: { follows: 'pointer-x', from: 0, to: 1 }, y: { follows: 'pointer-y', from: 0, to: 1 } } as const;
+
 const props = { text: 'Harbour Library', radius: 24 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

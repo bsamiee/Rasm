@@ -34,6 +34,7 @@ interface Definition<S extends Schema.Top, K, R> {
     readonly timestamp?: ((event: S['Type']) => DateTime.Utc | undefined) | undefined;
     readonly handshake?: ((event: S['Type']) => HttpServerResponse.HttpServerResponse | undefined) | undefined;
 }
+
 interface ReceiverOptions<K, E, R, EOpen, ROpen> {
     readonly secrets: Array.NonEmptyReadonlyArray<K> | Effect.Effect<Array.NonEmptyReadonlyArray<K>, EOpen, ROpen> | ((request: HttpServerRequest.HttpServerRequest) => Effect.Effect<Array.NonEmptyReadonlyArray<K>, E, R>);
     readonly requireContentType?: boolean | undefined;
@@ -43,6 +44,7 @@ interface ReceiverOptions<K, E, R, EOpen, ROpen> {
 const Text = Schema.Uint8Array.pipe(
     Schema.decodeTo(Schema.String, { decode: SchemaGetter.transformEffect((bytes, options) => Effect.try({ try: () => decoder.decode(bytes), catch: () => new SchemaIssue.InvalidValue({ expected: 'UTF-8 byte sequence' }, bytes, options) })), encode: SchemaGetter.transform((text) => encoder.encode(text)) }),
 );
+
 const Form = Text.pipe(Schema.decodeTo(Schema.RecordFromUrlParams.to, SchemaTransformation.transform({ decode: (text: string) => UrlParams.toReadonlyRecord(UrlParams.fromInput(new URLSearchParams(text))), encode: UrlParams.toString })));
 
 class Endpoint<S extends Schema.Top = Schema.Top, K = never, out R = unknown> extends Data.Class<Definition<S, K, R>> {
@@ -83,8 +85,6 @@ class Endpoint<S extends Schema.Top = Schema.Top, K = never, out R = unknown> ex
         return this.binding === undefined ? Effect.map(this.#encode(event), (body) => ({ headers: { 'content-type': this.contentType }, body })) : Effect.fromResult(this.binding.encode(event));
     }
 
-    // --- [RECEIVING]
-
     receiver<E = never, RSecrets = never, EOpen = never, ROpen = never>({
         secrets,
         requireContentType = true,
@@ -109,8 +109,6 @@ class Endpoint<S extends Schema.Top = Schema.Top, K = never, out R = unknown> ex
     }: ReceiverOptions<K, E, RSecrets, EOpen, ROpen> & NonNullable<Parameters<typeof HttpRouter.route>[3]> & { readonly path: HttpRouter.PathInput; readonly handle: (delivery: Endpoint<S>['Delivery']) => Effect.Effect<A, EHandle, RHandle> }) {
         return HttpRouter.addAll(Effect.map(this.receiver(options), (receiver) => [HttpRouter.route('*', path, receiver.receive(handle), { uninterruptible, redactedParams })]));
     }
-
-    // --- [SENDING]
 
     sender<E = never, ROpen = never>({
         secrets,

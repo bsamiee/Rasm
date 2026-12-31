@@ -5,18 +5,19 @@ import { SchemaRegistryError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Identity = Schema.Struct({ ...Struct.Record(['id', 'contentId', 'globalId'], Schema.optional(Schema.Natural)), guid: Schema.optional(Schema.String.check(Schema.isGUID())), messageIndexes: Schema.Natural.pipe(Schema.Array, Schema.mutable, Schema.optional) }).check(
-    Schema.makeFilter(({ messageIndexes: _, ...ids }) => Object.values(ids).some(Predicate.isNotUndefined), { expected: 'schema ID or GUID' }),
-);
-
 interface Options {
     readonly serdeType: keyof typeof SerdeType;
     readonly schemaType: string;
     readonly headers: Readonly<Record<string, unknown>>;
 }
+
 interface Envelope extends Options {
     readonly topic: string;
 }
+
+const Identity = Schema.Struct({ ...Struct.Record(['id', 'contentId', 'globalId'], Schema.optional(Schema.Natural)), guid: Schema.optional(Schema.String.check(Schema.isGUID())), messageIndexes: Schema.Natural.pipe(Schema.Array, Schema.mutable, Schema.optional) }).check(
+    Schema.makeFilter(({ messageIndexes: _, ...ids }) => Object.values(ids).some(Predicate.isNotUndefined), { expected: 'schema ID or GUID' }),
+);
 
 class WireFormat extends Data.Class<{ readonly write: (payload: Buffer, identity: typeof Identity.Type, envelope: Envelope) => { readonly payload: Buffer; readonly headers?: Envelope['headers'] }; readonly read: (message: Buffer, envelope: Envelope) => { readonly identity: unknown; readonly offset: number } }> {
     readonly serde = {
@@ -49,9 +50,10 @@ class WireFormat extends Data.Class<{ readonly write: (payload: Buffer, identity
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const identify = Schema.decodeUnknownSync(Identity);
 const frame = <A>(topic: string, { buffer, byteOffset, byteLength }: Uint8Array, { serdeType = SerdeType.VALUE, schemaType = AVRO_TYPE, headers = {} }: Partial<Options>, run: (bytes: Buffer, envelope: Envelope) => A) =>
     Result.try({ try: () => run(Buffer.from(buffer, byteOffset, byteLength), { topic, serdeType, schemaType, headers }), catch: SchemaRegistryError.from({ _tag: 'Serialization' }, topic) });
+
+const identify = Schema.decodeUnknownSync(Identity);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

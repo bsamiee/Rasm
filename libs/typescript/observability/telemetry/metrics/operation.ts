@@ -25,7 +25,6 @@ class OperationMetrics<A = unknown, E = unknown> extends Data.Class<{
     readonly duration = Metric.mapInput(Metric.histogram(this.name, { boundaries: Predicate.isIterable(this.boundaries) ? this.boundaries : exponentialBoundaries(this.boundaries), description: this.description, attributes: { unit: 's' } }), Duration.toSeconds);
 
     readonly #counts = Array.fromNullishOr(this.count).map(({ name, unit, description }) => Metric.update(Metric.counter(name, { description, incremental: true, attributes: { unit } }), 1));
-
     readonly #limiters = Function.memoize((_: Metric.MetricRegistry) => Record.map(this.cardinalityLimits ?? {}, (maximum) => OperationMetrics.limit(maximum)));
 
     record(elapsed: Duration.Input | undefined, attributes?: Metric.Metric.AttributeSet, exit?: Exit.Exit<A, E>): Effect.Effect<void> {
@@ -51,18 +50,18 @@ class OperationMetrics<A = unknown, E = unknown> extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const exponentialBoundaries = ({ min = '1 milli', max = '1 minute', precision = 0.35 }: Partial<Exclude<OperationMetrics['boundaries'], readonly number[] | undefined>> = {}) => {
+    const start = Duration.toSeconds(min);
+    const factor = (1 + precision) / (1 - precision);
+    return Metric.exponentialBoundaries({ start, factor, count: Math.ceil((Math.log(Duration.toSeconds(max)) - Math.log(start)) / Math.log(factor)) + 2 });
+};
+
 const nameError = Match.type<unknown>().pipe(
     Match.when(Schema.is(Schema.Struct({ reason: Tagged })), ({ reason }) => reason._tag),
     Match.when(Schema.is(Tagged), ({ _tag }) => _tag),
     Match.when(Match.instanceOf(Error), ({ name }) => name || ERROR_TYPE_VALUE_OTHER),
     Match.orElse(Function.constant(ERROR_TYPE_VALUE_OTHER)),
 );
-
-const exponentialBoundaries = ({ min = '1 milli', max = '1 minute', precision = 0.35 }: Partial<Exclude<OperationMetrics['boundaries'], readonly number[] | undefined>> = {}) => {
-    const start = Duration.toSeconds(min);
-    const factor = (1 + precision) / (1 - precision);
-    return Metric.exponentialBoundaries({ start, factor, count: Math.ceil((Math.log(Duration.toSeconds(max)) - Math.log(start)) / Math.log(factor)) + 2 });
-};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

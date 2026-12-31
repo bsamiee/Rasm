@@ -7,13 +7,17 @@ import { Xml } from 'effect/encoding';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const elementsAt = (element: Xml.Element, ...path: readonly string[]) => path.reduce<readonly Xml.Element[]>((elements, name) => elements.flatMap((parent) => Xml.children(parent, name)), [element]);
+
 const textAt = (element: Xml.Element, ...path: readonly string[]) =>
     Array.findFirst(
         elementsAt(element, ...path).map((each) => Xml.text(each).trim()),
         String.isNonEmpty,
     );
-const decodeFinite = Schema.decodeOption(Schema.FiniteFromString);
+
 const readNamed = (element: Xml.Element) => ({ name: element.attributes['name'] ?? '', description: textAt(element, 'shortdesc') });
+
+const decodeFinite = Schema.decodeOption(Schema.FiniteFromString);
+
 const readTyped = (element: Xml.Element) => ({
     ...readNamed(element),
     type: Option.liftPredicate(Array.getSomes(elementsAt(element, 'datatype').map((datatype) => Option.map(textAt(datatype, 'type'), (name) => `${name}${'[]'.repeat(elementsAt(datatype, 'array').length)}`))).join(' | '), String.isNonEmpty),
@@ -21,6 +25,7 @@ const readTyped = (element: Xml.Element) => ({
     maximum: Option.flatMap(textAt(element, 'datatype', 'max'), decodeFinite),
     optional: element.attributes['optional'] === 'true',
 });
+
 const extendScriptDeclarations = Effect.fn('extendScriptDeclarations')(function* (dictionary: string, { core = { root: 'types-for-adobe/shared', lib: [], types: ['types-for-adobe/shared/global', 'types-for-adobe/shared/ScriptUI'] } }: { readonly core?: typeof TypeScriptDeclarations.Sources.Type | undefined } = {}) {
     const coreCatalog = yield* TypeScriptDeclarations.use(({ load }) => load(core));
     const root = yield* Effect.fromResult(Xml.parse(dictionary, { maxElementSize: Infinity }));

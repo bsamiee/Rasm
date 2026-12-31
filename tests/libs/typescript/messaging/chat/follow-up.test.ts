@@ -16,7 +16,6 @@ const defer = Effect.gen(function* () {
     const reply = yield* fake.interact(yield* fake.command(yield* fake.makeThread(), 'review', { userId: 'reviewer', text: 'summary' }));
     return yield* Effect.flatMap(Schema.decodeUnknownEffect(ChatInteraction.Defer)(reply), FollowUp.create);
 });
-const outcomes = ChatTest.ChatTest.use(({ calls }) => Effect.map(calls, (all) => all.filter(({ op }) => op === 'followUp').map(({ outcome }) => outcome)));
 
 const logged = (logger: Logger.Logger<unknown, unknown>) => (value: unknown) =>
     Effect.logError('Follow-up expired', value, Cause.fail(value)).pipe(
@@ -24,6 +23,8 @@ const logged = (logger: Logger.Logger<unknown, unknown>) => (value: unknown) =>
         Effect.andThen(Effect.all([TestConsole.logLines, TestConsole.errorLines])),
         Effect.map((lines) => inspect(lines, { depth: null })),
     );
+
+const outcomes = ChatTest.ChatTest.use(({ calls }) => Effect.map(calls, (all) => all.filter(({ op }) => op === 'followUp').map(({ outcome }) => outcome)));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

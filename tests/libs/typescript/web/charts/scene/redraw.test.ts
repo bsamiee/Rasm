@@ -11,15 +11,11 @@ import { samples } from '#/fixtures/samples.browser';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const rows = samples(12);
-
+const scales = { x: { scale: scaleLinear }, y: { scale: scaleLinear } };
 const size = { width: 400, height: 200 };
 
-const scales = { x: { scale: scaleLinear }, y: { scale: scaleLinear } };
-
 const spread = dot(rows, { x: 'load', y: 'latency' });
-
 const swarm = dot(rows, { x: 'load', layout: dodgeY() });
-
 const composed = compositeMark([spread, dot(rows, { id: 'ring', x: 'load', y: 'latency', r: 8 })]);
 
 const liftWest: Parameters<typeof redraw<(typeof rows)[number], ChartValue, ChartValue, ChartValue, ChartValue, string, string>>[1] = ({ mapSiblings, pointsOf, render, surface }) =>

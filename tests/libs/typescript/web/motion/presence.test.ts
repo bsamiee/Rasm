@@ -4,11 +4,13 @@ import { Array, Function, Schema } from 'effect';
 import { HtmlCommand } from 'effect/ui/html';
 import { Story } from 'effect/ui/testing';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Shown = ReturnType<typeof Story.start<typeof Letters>>;
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const Letters = Presence.of({ item: Schema.String, key: Function.identity });
-
-type Shown = ReturnType<typeof Story.start<typeof Letters>>;
 
 const show = (story: Shown, items: string) => {
     const changed = story.props({ ...story.current.props, items: [...items] });
@@ -16,7 +18,6 @@ const show = (story: Shown, items: string) => {
 };
 
 const exit = (story: Shown) => story.resolve(HtmlCommand.WaitForAnimations, { found: true });
-
 const acknowledge = (story: Shown) => (story.current.emitted.length === 0 ? story : story.emitted({ _tag: 'Settled' }));
 
 const shown = (story: Shown) =>

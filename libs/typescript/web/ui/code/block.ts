@@ -14,51 +14,23 @@ import { Localized } from '#/localized';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const NOTE = /\[!code (?<name>\+\+|--|\w+)(?::(?<value>(?:\\.|[^\[\]])+))?\]/giv;
-
+const OPTIONS = /(?:^|\s)(?<name>[\w\-]+)(?:=(?:"(?<double>[^"]*)"|'(?<single>[^']*)'|(?<bare>[^\s"'\{]+)))?(?=\s|$)/gv;
 const RANGES = /(?:^|\s)(?:(?<name>\w+)=)?\{(?<lines>[\d,\-]+)\}/gv;
-
 const WORDS = /(?:^|\s)\/(?<word>(?:\\.|[^\/])+)\//gv;
 
-const OPTIONS = /(?:^|\s)(?<name>[\w\-]+)(?:=(?:"(?<double>[^"]*)"|'(?<single>[^']*)'|(?<bare>[^\s"'\{]+)))?(?=\s|$)/gv;
-
 const commentOpeners = ['{/*', '/*', '<!--', '//', '#', '--', ';;', ';', '%'];
-
 const commentClosers = new Set(['', '*/}', '*/', '-->']);
 
 const markKindsByName: Record.ReadonlyRecord<string, (typeof CodeLine.Mark.Kind)['Type']> = { '++': 'inserted', '--': 'deleted', add: 'inserted', remove: 'deleted', highlight: 'highlighted', hl: 'highlighted', focus: 'focused', error: 'error', warning: 'warning', info: 'info' };
 
-const messages = translate(
-    'en',
-    { code: 'Code', copy: 'Copy', copied: 'Copied', failed: 'Not copied. Select the text and copy it yourself.', expand: (count: number, format: Format) => `Show all ${format.number(count)} lines` },
-    {
-        ar: { code: 'نص برمجي', copy: 'نسخ', copied: 'تم النسخ', failed: 'لم يتم النسخ. حدد النص وانسخه بنفسك.', expand: (count, format) => `عرض كل الأسطر (${format.number(count)})` },
-        fa: { code: 'کد', copy: 'کپی', copied: 'کپی شد', failed: 'کپی نشد. متن را انتخاب و خودتان کپی کنید.', expand: (count, format) => `نمایش هر ${format.number(count)} خط` },
-    },
-);
+const CodeRef = Html.ref('CodeBlockCode', 'pre');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Line = typeof CodeLine.Type;
-
 type Marks = readonly (typeof CodeLine.Mark.Type)[];
 
-class HighlightCode extends Query.Service<HighlightCode>()('code/HighlightCode', { args: { language: Schema.String, code: Schema.String }, success: Schema.Array(CodeLine), error: UiError, staleTime: 'Infinity', idleTimeToLive: 0 }) {
-    static readonly layer = this.toLayer(
-        Effect.map(
-            CodeHighlighter,
-            ({ highlight }) =>
-                ({ language, code }: Query.Args<typeof HighlightCode>) =>
-                    Effect.tapError(highlight(language, code), Effect.logWarning),
-        ),
-    );
-}
-
 const CopyState = Schema.Literals(['idle', 'copied', 'failed']);
-
-class CopyText extends Command.Service<CopyText>()('code/CopyText', { args: { text: Schema.String }, success: CopyState }) {
-    static readonly layer = this.toLayer(({ text }) => Effect.match(Effect.tryPromise({ try: () => navigator.clipboard.writeText(text), catch: UiError.from({ _tag: 'Rejected' }, 'clipboard') }), { onFailure: () => 'failed' as const, onSuccess: () => 'copied' as const }));
-}
-
 const Message = UiSchema.TaggedEnum({ CopyPressed: {}, CopySettled: { copyState: CopyState }, CopyBlurred: {}, Expanded: {}, EndPressed: {}, FollowChanged: { followsEnd: Schema.Boolean } });
 
 const Props = Schema.Struct({
@@ -73,9 +45,42 @@ const Props = Schema.Struct({
     streaming: Schema.optionalKey(Schema.Boolean),
 });
 
-// --- [NOTATION] ------------------------------------------------------------------------
+class CopyText extends Command.Service<CopyText>()('code/CopyText', { args: { text: Schema.String }, success: CopyState }) {
+    static readonly layer = this.toLayer(({ text }) => Effect.match(Effect.tryPromise({ try: () => navigator.clipboard.writeText(text), catch: UiError.from({ _tag: 'Rejected' }, 'clipboard') }), { onFailure: () => 'failed' as const, onSuccess: () => 'copied' as const }));
+}
 
+class HighlightCode extends Query.Service<HighlightCode>()('code/HighlightCode', { args: { language: Schema.String, code: Schema.String }, success: Schema.Array(CodeLine), error: UiError, staleTime: 'Infinity', idleTimeToLive: 0 }) {
+    static readonly layer = this.toLayer(
+        Effect.map(
+            CodeHighlighter,
+            ({ highlight }) =>
+                ({ language, code }: Query.Args<typeof HighlightCode>) =>
+                    Effect.tapError(highlight(language, code), Effect.logWarning),
+        ),
+    );
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const messages = translate(
+    'en',
+    { code: 'Code', copy: 'Copy', copied: 'Copied', failed: 'Not copied. Select the text and copy it yourself.', expand: (count: number, format: Format) => `Show all ${format.number(count)} lines` },
+    {
+        ar: { code: 'نص برمجي', copy: 'نسخ', copied: 'تم النسخ', failed: 'لم يتم النسخ. حدد النص وانسخه بنفسك.', expand: (count, format) => `عرض كل الأسطر (${format.number(count)})` },
+        fa: { code: 'کد', copy: 'کپی', copied: 'کپی شد', failed: 'کپی نشد. متن را انتخاب و خودتان کپی کنید.', expand: (count, format) => `نمایش هر ${format.number(count)} خط` },
+    },
+);
+
+// --- [NOTATION]
+
+const createLineMarks = (code: string, name: string, from: number, to: number): Marks => Option.toArray(Record.get(markKindsByName, name)).flatMap((kind) => CodeLine.Mark.fromLines(code, { from, to, kind }));
 const unescape = (text: string) => text.replaceAll(/\\(?<escaped>.)/gv, '$<escaped>');
+
+const createWordMarks = (code: string, value: string, line: number): Marks => {
+    const { word = value, count = '' } = /^(?<word>(?:\\.|[^:])+)(?::(?<count>\d+))?$/v.exec(value)?.groups ?? {};
+    const lines = CodeLine.Mark.fromLines(code, { from: line, to: count === '' ? Number.POSITIVE_INFINITY : line + Number(count) - 1, kind: 'highlighted' });
+    return CodeLine.Mark.fromText(code, unescape(word), 'highlighted').filter(({ start, end }) => lines.some((range) => start >= range.start && end <= range.end));
+};
 
 const parseNotes = (text: string) => {
     const matches = text.matchAll(NOTE).toArray();
@@ -89,14 +94,6 @@ const parseNotes = (text: string) => {
     const opener = commentOpeners.find((delimiter) => code.endsWith(delimiter)) ?? '';
     return isNote ? { code: code.slice(0, code.length - opener.length).trimEnd(), notes: matches.slice(first) } : { code: text, notes: [] };
 };
-
-const createWordMarks = (code: string, value: string, line: number): Marks => {
-    const { word = value, count = '' } = /^(?<word>(?:\\.|[^:])+)(?::(?<count>\d+))?$/v.exec(value)?.groups ?? {};
-    const lines = CodeLine.Mark.fromLines(code, { from: line, to: count === '' ? Number.POSITIVE_INFINITY : line + Number(count) - 1, kind: 'highlighted' });
-    return CodeLine.Mark.fromText(code, unescape(word), 'highlighted').filter(({ start, end }) => lines.some((range) => start >= range.start && end <= range.end));
-};
-
-const createLineMarks = (code: string, name: string, from: number, to: number): Marks => Option.toArray(Record.get(markKindsByName, name)).flatMap((kind) => CodeLine.Mark.fromLines(code, { from, to, kind }));
 
 const parseCommentNotation = (source: string): { readonly code: string; readonly marks: Marks } => {
     const lines = CodeLine.splitLines(source).map(parseNotes);
@@ -138,9 +135,7 @@ const parseFenceMeta = (meta: string, code: string) => ({
         .find(({ groups = {} }) => groups['name'] === 'title')?.groups,
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const CodeRef = Html.ref('CodeBlockCode', 'pre');
+// --- [RENDERING]
 
 const focusCode = Command.asNoop(HtmlCommand.Focus.make({ ref: CodeRef, options: { preventScroll: true } }));
 

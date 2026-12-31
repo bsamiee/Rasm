@@ -6,8 +6,8 @@ import { SchemaFormat } from '#/format';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Definition = Parameters<typeof avro.Type.forSchema>[0];
 type ClientType = Awaited<ReturnType<AvroDeserializer['toType']>>[0];
+type Definition = Parameters<typeof avro.Type.forSchema>[0];
 
 class CopyingSerializer extends AvroSerializer {
     override serialize(...[topic, message, headers]: Parameters<AvroSerializer['serialize']>) {

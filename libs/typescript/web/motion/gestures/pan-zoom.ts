@@ -28,9 +28,7 @@ const Args = Schema.Struct({
 });
 
 const Still = Point.pipe(Schema.withConstructorDefault(Effect.succeed({ x: 0, y: 0 })));
-
 const Change = Schema.Struct({ origin: Point, delta: Still, factor: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1))), angle: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))), velocity: Still });
-
 const Event = Schema.TaggedUnion({ Tapped: { point: Point, count: Schema.Int }, Previewed: { change: Change }, Committed: { change: Change }, Cancelled: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

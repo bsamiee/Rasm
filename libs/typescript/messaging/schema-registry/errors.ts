@@ -4,8 +4,8 @@ import { HttpClient, HttpClientError } from 'effect/http';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const reasonsByStatus = new Map([[401, 'AccessDenied' as const], [403, 'AccessDenied' as const], [404, 'NotFound' as const], [409, 'Incompatible' as const], ...[408, 429, 500, 502, 503, 504].map((status) => [status, 'Unavailable'] as const)]);
 const invalidSchemaCodes: ReadonlySet<number> = new Set([422, 42_201]);
+const reasonsByStatus = new Map([[401, 'AccessDenied' as const], [403, 'AccessDenied' as const], [404, 'NotFound' as const], [409, 'Incompatible' as const], ...[408, 429, 500, 502, 503, 504].map((status) => [status, 'Unavailable'] as const)]);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

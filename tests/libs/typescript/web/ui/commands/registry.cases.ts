@@ -6,9 +6,11 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Ran: { id: Schema.String }, Rebound: {}, Offered: {}, Redrawn: {}, Opened: {} });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const command = (id: string, label: string) => ({ id, label, message: Message.Ran({ id }) });
 

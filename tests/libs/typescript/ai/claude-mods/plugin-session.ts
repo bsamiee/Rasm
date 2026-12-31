@@ -15,6 +15,7 @@ class PluginSession extends Context.Service<PluginSession>()('@rasm/test-claude-
     }),
 }) {
     static readonly layer = (options: Parameters<typeof PluginSession.make>[0]) => Layer.merge(Layer.effect(this, this.make(options)), ProcessTable.layer).pipe(Layer.provideMerge(layer));
+
     static readonly evaluate = (operation: string, ...args: readonly Schema.Json[]) => PluginSession.use((session) => session.evaluate(operation, ...args));
     static readonly runsAfter = (pid: number, limit: Duration.Input = 0) => ProcessTable.use((table) => table.instance(pid)).pipe(Effect.repeat({ until: Option.isNone, schedule: Schedule.spaced('20 millis').pipe(Schedule.upTo({ duration: limit })) }), Effect.map(Option.isSome));
 }

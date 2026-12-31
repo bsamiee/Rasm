@@ -7,9 +7,10 @@ import { Option, Result, Schema } from 'effect';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const Side = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 512 }));
+
+const INK = Option.some({ bounds: Box.make({ x: 4, y: 4, width: 12, height: 12 }), centroid: Point.of(12, 8), radius: 9 });
 const SQUARE = { viewBox: Box.make({ x: 0, y: 0, width: 24, height: 24 }), size: { width: 24, height: 24 } };
 const WIDE = { viewBox: Box.make({ x: 0, y: 0, width: 24, height: 12 }), size: { width: 24, height: 12 } };
-const INK = Option.some({ bounds: Box.make({ x: 4, y: 4, width: 12, height: 12 }), centroid: Point.of(12, 8), radius: 9 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

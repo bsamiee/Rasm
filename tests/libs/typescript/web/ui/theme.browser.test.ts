@@ -13,12 +13,12 @@ import partsCss from '@rasm/web-ui/styles/parts.css?inline';
 
 const type = TypeScale.make({ progression: { _tag: 'Fluid', width: { min: 320, max: 1280 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 }, relativeTo: 'viewport-width' }, range: { negative: 1, positive: 5 }, leading: [{ size: 16, ratio: 1.5 }], tracking: [{ size: 16, em: 0 }] });
 
+const attachMarkup = (markup: string) => Effect.map(attachElement('div', { innerHTML: markup }), (root) => (part: string) => root.querySelector<HTMLElement>(`.part-${part}`) ?? root);
+
 const attachTheme = Effect.fnUntraced(function* (rules: Parameters<typeof Theme.of>[0], options?: Parameters<Theme['toCss']>[0]) {
     const css = yield* Effect.fromResult(Theme.of(rules).toCss(options));
     return yield* attachElement('style', { textContent: [css, baseCss, partsCss].join('\n') });
 });
-
-const attachMarkup = (markup: string) => Effect.map(attachElement('div', { innerHTML: markup }), (root) => (part: string) => root.querySelector<HTMLElement>(`.part-${part}`) ?? root);
 
 const readLength = (element: HTMLElement, token: string) => {
     element.style.setProperty('width', `var(${token})`);
@@ -49,7 +49,6 @@ it.effect(
         yield* attachTheme({});
         const findPart = yield* attachMarkup("<section class='part-card' data-density='compact'><button class='part-button' data-size='xs'></button><i class='part-m'></i></section><section class='part-stack'></section>");
         const readSpace = (part: string) => readLength(findPart(part), '--space-m');
-
         assert.deepStrictEqual([readLength(findPart('button'), '--control-size'), readLength(findPart('m'), '--control-size')], [24, 32]);
         assert.approximately(readSpace('card') / readSpace('stack'), 0.75, 0.01);
     }),
@@ -60,7 +59,6 @@ it.effect(
     Effect.fnUntraced(function* () {
         yield* attachTheme({});
         const at = yield* attachMarkup("<section class='part-stack' hidden></section><section class='part-card' hidden></section><button class='part-button' hidden></button><i class='part-group'></i>");
-
         assert.deepStrictEqual(
             ['stack', 'card', 'button'].map((part) => getComputedStyle(at(part)).display),
             ['none', 'none', 'none'],
@@ -81,7 +79,6 @@ it.effect(
             return { backgroundColor, borderTopWidth, backdropFilter };
         };
         const bare = { backgroundColor: 'rgba(0, 0, 0, 0)', borderTopWidth: '0px', backdropFilter: 'none' };
-
         assert.deepStrictEqual([paint('title'), paint('button')], [bare, bare]);
         assert.notStrictEqual(paint('card').backgroundColor, bare.backgroundColor);
         assert.deepStrictEqual(paint('hero'), paint('card'));
@@ -98,7 +95,6 @@ it.effect(
         const readColors = (findPart: typeof light) => [getComputedStyle(findPart('card')).backgroundColor, getComputedStyle(findPart('badge')).color];
         yield* attachElement('style', { textContent: ':root { color-scheme: dark; }' });
         const whole = readColors(light);
-
         assert.deepStrictEqual(readColors(dark), whole);
     }),
 );
@@ -137,7 +133,6 @@ it.effect(
         yield* attachTheme({});
         const [latin, persian] = yield* Effect.all([attachMarkup("<h2 class='part-display'>Plan</h2>"), attachMarkup("<div lang='fa' dir='rtl'><h2 class='part-display'>نقشه</h2></div>")]);
         const spacing = (findPart: typeof latin) => Number.parseFloat(getComputedStyle(findPart('display')).letterSpacing) || 0;
-
         assert.deepStrictEqual([spacing(latin) < 0, spacing(persian)], [true, 0]);
     }),
 );
@@ -201,7 +196,6 @@ it.effect(
             return getComputedStyle(element).fontFamily;
         });
         const sources = [...(style.sheet?.cssRules ?? [])].filter((rule) => rule instanceof CSSFontFaceRule).map((rule) => rule.style.getPropertyValue('src'));
-
         assert.deepStrictEqual(families, [String.raw`"A\"pec\\Lab", "A\"pec\\Lab fallback", sans-serif`, String.raw`"Heading\a Font", serif`, 'ui-monospace, Mono']);
         assert.deepStrictEqual(sources, [String.raw`local("Test\"Font")`]);
     }),

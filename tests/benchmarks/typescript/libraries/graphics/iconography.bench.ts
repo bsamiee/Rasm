@@ -18,10 +18,10 @@ import { assert, describe, it } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SYMBOLS_ROOT = fileURLToPath(new URL('outlined/', import.meta.resolve('@material-symbols/svg-400/package.json')));
+const FRAME = Frame.cases.Contain.make({ width: 96, height: 96 });
 const OUTLINE = /\bd="(?<data>[^"]+)"/v;
 const PAINT = { color: '#1a2b3c', channels: [0x1a, 0x2b, 0x3c, 0xff] };
-const FRAME = Frame.cases.Contain.make({ width: 96, height: 96 });
+const SYMBOLS_ROOT = fileURLToPath(new URL('outlined/', import.meta.resolve('@material-symbols/svg-400/package.json')));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

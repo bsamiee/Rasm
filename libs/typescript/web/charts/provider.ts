@@ -12,7 +12,6 @@ import { ChartTheme } from '#/theme';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DEFAULT_THEME = ChartTheme.make({});
-
 const ENGLISH = new Intl.Locale('en');
 
 // --- [TYPES] ---------------------------------------------------------------------------

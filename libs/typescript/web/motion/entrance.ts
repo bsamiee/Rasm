@@ -5,7 +5,6 @@ import { HtmlMount } from 'effect/ui/html';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Args = Schema.Struct({ amount: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))), repeat: Schema.optionalKey(Schema.Boolean) });
-
 const Event = Schema.Struct({ isShown: Schema.Boolean });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

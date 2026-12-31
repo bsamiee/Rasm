@@ -25,6 +25,7 @@ const makeWritable = Effect.fnUntraced(function* (folder: string, covers: (entry
         { concurrency: 'unbounded', discard: true },
     );
 });
+
 const makeFoldersWritable = (folder: string) => makeWritable(folder, (entry) => entry.isDirectory());
 
 const discard = Effect.fnUntraced(function* (folder: string) {
@@ -38,6 +39,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
     const contains = (outer: string, inner: string) => Option.isSome(resolveWithin(outer, relative(outer, inner)));
     const locate = (path: string) => Effect.map(fs.realPath(dirname(resolve(path))), (directory) => ({ directory, path: join(directory, basename(resolve(path))) }));
     const receiver = Option.filter(NxWorkspace.callerOnPlatform(root), () => prepare === undefined);
+
     const [fetches, placements] = Array.partition(pairs, ([source, destination]) =>
         Option.all({ caller: receiver, from: Option.fromUndefinedOr(source) }).pipe(
             Option.filter(({ from }) => contains(root, from) && !contains(root, destination)),
@@ -45,6 +47,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         ),
     );
     yield* Effect.all(fetches, { discard: true });
+
     const locations = yield* Effect.forEach(
         placements,
         Effect.fnUntraced(function* ([source, destination]) {
@@ -63,6 +66,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         ({ to }) => Effect.fail(PlatformError.badArgument({ module: 'FileSystem', method: 'install', description: `Install path overlaps a source or another destination: ${to.path}` })),
         { discard: true },
     );
+
     const staged = yield* Effect.forEach(
         targets,
         Effect.fnUntraced(function* ({ from, to: { path, directory }, destination }) {
@@ -82,6 +86,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         }),
         { concurrency: 'unbounded' },
     );
+
     yield* NxRuntime.lock(NxWorkspace.dataDirectory(root, 'install.lock'));
     yield* Effect.forEach(
         staged,
@@ -106,6 +111,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         }),
         { discard: true },
     );
+
     const siblings = yield* Effect.forEach(Array.dedupe(targets.map(({ to }) => to.directory)), (directory) =>
         Effect.map(
             fs.readDirectory(directory),

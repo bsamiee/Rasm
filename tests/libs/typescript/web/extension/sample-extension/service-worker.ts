@@ -9,6 +9,7 @@ const isDone = Schema.is(Message.cases.Done);
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 ExtensionOverlay.forwardPageZoom();
+
 browser.runtime.onConnect.addListener((port) => {
     port.onMessage.addListener((message: unknown) => {
         port.postMessage(message);

@@ -12,26 +12,19 @@ const LARGEST = Struct.makeReducer<typeof Box.Size.Type>({ width: Number.Reducer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Stack = { readonly extent: typeof Box.Size.Type; readonly layers: number; readonly panels: readonly { readonly column: number; readonly row: number; readonly x: number; readonly y: number; readonly z: number; readonly mirrored: boolean; readonly inverted: boolean }[] };
 type Slot = Omit<typeof Cell.Type, 'page'> & { readonly offset: number };
+type Stack = { readonly extent: typeof Box.Size.Type; readonly layers: number; readonly panels: readonly { readonly column: number; readonly row: number; readonly x: number; readonly y: number; readonly z: number; readonly mirrored: boolean; readonly inverted: boolean }[] };
 
 const Count = Schema.Int.check(Schema.isGreaterThan(0));
 const Folds = Count.check(Schema.makeFilter((count: number) => Number.Number.isInteger(Math.log2(count)), { expected: 'power of 2' }));
 
 const Spacing = Schema.Struct({ bleed: Box.Extent, gutter: Box.Extent, margin: Box.Extent });
-
 const Layout = Schema.Struct({ columns: Count, rows: Count, rotated: Schema.Boolean, waste: Schema.Finite });
-
 const Folding = Schema.Literals(['Flat', 'Folded']);
-
 const Side = Schema.Literals(['Front', 'Back']);
-
 const Cell = Schema.Struct({ page: Schema.Option(Schema.Int), side: Side, column: Schema.Int, row: Schema.Int, turns: Schema.Int });
-
 const Plan = Schema.Struct({ signatures: Count, pagesPerSignature: Count, blanks: Schema.Int, order: Cell.pipe(Schema.Array, Schema.Array) });
-
 const Scheme = Schema.TaggedUnion({ StepAndRepeat: { page: Schema.Natural, layout: Layout }, NUp: { layout: Layout, folding: Folding }, Booklet: { creep: Box.Extent } });
-
 const Signature = Schema.Struct({ columns: Folds.check(Schema.isGreaterThanOrEqualTo(2)), rows: Folds });
 
 class Imposition extends Schema.Class<Imposition, { readonly brand: unique symbol }>('Imposition')({ sheet: Box.Size, scheme: Scheme, spacing: Spacing }) {
@@ -144,10 +137,10 @@ class Imposition extends Schema.Class<Imposition, { readonly brand: unique symbo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeSignature = Schema.decodeResult(Signature);
 const decodeCount = Schema.decodeResult(Count);
-const decodeSpacing = Schema.decodeResult(Spacing);
 const decodeLayout = Schema.decodeUnknownResult(Layout);
+const decodeSignature = Schema.decodeResult(Signature);
+const decodeSpacing = Schema.decodeResult(Spacing);
 
 const quarter = (turns: number): Transform => Transform.rotate((-turns * Math.PI) / 2);
 

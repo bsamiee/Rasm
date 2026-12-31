@@ -40,8 +40,6 @@ class ControlFlow extends Data.Class<{ readonly ends: HashMap.HashMap<End, Analy
         return Option.match(context.scope.succeeded, { onNone: () => ControlFlow.unknownStatus(context), onSome: (holds) => ControlFlow.of(holds ? 'zero' : 'nonzero', context) });
     }
 
-    // --- [OUTCOMES]
-
     static join(flows: Iterable<ControlFlow>): ControlFlow {
         return Iterable.reduce(flows, ControlFlow.none, (left, right) => {
             const first = HashMap.isEmpty(left.ends) ? right : left;
@@ -49,6 +47,8 @@ class ControlFlow extends Data.Class<{ readonly ends: HashMap.HashMap<End, Analy
             return first === right || HashMap.isEmpty(right.ends) ? first : new ControlFlow({ ends: combine() });
         });
     }
+
+    // --- [OUTCOMES]
 
     reach(...ends: readonly End[]): Option.Option<AnalysisContext> {
         return outcomes.combineAll(ends.length === 0 ? Iterable.map(HashMap.values(this.ends), Option.some) : ends.map((end) => HashMap.get(this.ends, end)));

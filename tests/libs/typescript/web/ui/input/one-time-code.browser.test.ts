@@ -10,7 +10,17 @@ import { Array, Effect, Schema, Struct } from 'effect';
 import { page, userEvent } from 'vitest/browser';
 import { OneTimeCodeCases } from '#/input/one-time-code.cases';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface TextLine {
+    readonly text: string;
+    readonly caret: number;
+    readonly isAllSelected?: boolean;
+}
+
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [PAGE]
 
 const slot = (position: number) => page.getByRole('textbox', { name: `Verification code ${position} of`, exact: false });
 
@@ -54,20 +64,14 @@ const assertPresent = <A>(value: A | null | undefined): A => value ?? assert.fai
 
 // --- [MODEL]
 
-interface TextLine {
-    readonly text: string;
-    readonly caret: number;
-    readonly isAllSelected?: boolean;
-}
+const moveCaret =
+    (offset: number) =>
+    ({ text, caret }: TextLine): TextLine => ({ text, caret: caret + offset });
 
 const typeDigit =
     (digit: string) =>
     ({ text, caret, isAllSelected = false }: TextLine): TextLine =>
         isAllSelected ? { text: digit, caret: 1 } : { text: text.slice(0, caret) + digit + text.slice(caret + 1), caret: caret + 1 };
-
-const moveCaret =
-    (offset: number) =>
-    ({ text, caret }: TextLine): TextLine => ({ text, caret: caret + offset });
 
 const keyEffects = {
     '4': typeDigit('4'),
@@ -246,13 +250,11 @@ it.live.each([
         const boxes = getSlots().map((element) => element.getBoundingClientRect());
         const target = assertPresent(container.querySelector<HTMLInputElement>('input[aria-hidden]'));
         const { left, top, width: targetWidth, height } = target.getBoundingClientRect();
-
         assert.strictEqual(container.scrollWidth, container.clientWidth);
         assert.lengthOf(Array.dedupe(boxes.map((box) => Math.round(box.top))), rows);
         assert.isAtLeast(Math.round(left), Math.round(assertPresent(boxes.at(-1)).right));
         assert.isAtLeast(Number.parseFloat(getComputedStyle(assertPresent(getSlots()[0])).fontSize), 16);
         assert.strictEqual(document.elementFromPoint(left + targetWidth / 2, top + height / 2), target);
-
         yield* Effect.sync(() => writeValue(target, code));
         yield* expectStatus('Completed', code);
     }),
@@ -276,7 +278,6 @@ it.live(
         yield* clickButton('Refuse');
         yield* Effect.promise(() => expect.element(page.getByRole('group', { name: 'Verification code' })).toBeVisible());
         yield* Effect.promise(() => expect.element(slot(6)).toHaveAccessibleDescription('Sent to your phone That code has expired'));
-
         assert.deepStrictEqual(yield* Effect.promise(() => scanAccessibility(container)), []);
     }),
 );

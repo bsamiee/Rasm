@@ -16,9 +16,7 @@ import { samplePdf } from '#/sample-pdf';
 const OPTIONS = { resolution: 144, languages: [new Intl.Locale('en')] };
 
 const row = (index: number) => Box.make({ x: 120, y: 116 + 48 * index, width: 600, height: 40 });
-
 const line = (text: string, index: number) => [Recognition.Line.make({ confidence: 1, words: [Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(row(index)) })] })] as const;
-
 const cell = (text: string, index: number, header: boolean) => Recognition.Cell.make({ row: index - 3, column: 0, rowSpan: 1, columnSpan: 2, header, bounds: row(index), lines: line(text, index) });
 
 const { Block } = Recognition;
@@ -35,9 +33,8 @@ const recognizing = (blocks: Recognition['blocks']) => Effect.provideService(Rec
 
 const picture = (width: number, height: number, bottom: number) => `q ${width} 0 0 ${height} 72 ${bottom} cm BI /W 1 /H 1 /CS /G /BPC 8 /F /AHx ID 80> EI Q`;
 
-const markedContent = (mcid: number) => StructureElement.Content.make({ page: 0, mcid, stream: Option.none() });
-
 const element = StructureElement.of;
+const markedContent = (mcid: number) => StructureElement.Content.make({ page: 0, mcid, stream: Option.none() });
 
 const TREE = element('Document', [
     element('H1', [markedContent(0)]),

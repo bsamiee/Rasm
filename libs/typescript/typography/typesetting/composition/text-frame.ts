@@ -14,10 +14,11 @@ import { Span } from '#/text/span';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ROUNDING = Math.sqrt(globalThis.Number.EPSILON);
-const STARTS = { anywhere: { column: false, frame: false }, column: { column: true, frame: false }, frame: { column: true, frame: true } } as const satisfies Record<ParagraphStyle['keep']['start'], Record<'column' | 'frame', boolean>>;
 const GRID = { none: () => false, all: () => true, first: (index: number) => index === 0 } as const satisfies Record<ParagraphStyle['grid'], (index: number) => boolean>;
+const ROUNDING = Math.sqrt(globalThis.Number.EPSILON);
 const SHARES = { top: 0, center: 0.5, bottom: 1 } as const;
+const STARTS = { anywhere: { column: false, frame: false }, column: { column: true, frame: false }, frame: { column: true, frame: true } } as const satisfies Record<ParagraphStyle['keep']['start'], Record<'column' | 'frame', boolean>>;
+
 const BASELINES = {
     ascent: (font: FontInstance) => {
         const { typo, horizontal } = font.metrics;
@@ -38,11 +39,12 @@ const BASELINES = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Slot = { readonly paragraph: Paragraph; readonly place: { readonly paragraph: number; readonly index: number }; readonly line: Line; readonly lines: number; readonly previous: ParagraphStyle | undefined; readonly widest: number };
 type Band = { readonly left: number; readonly width: number };
-type PlacedLine = { readonly slot: Slot; readonly baseline: number; readonly band: Band };
-type Widths = readonly (readonly number[])[];
 type Reason = 'widow' | 'orphan' | 'keep' | 'overfull';
+type Slot = { readonly paragraph: Paragraph; readonly place: { readonly paragraph: number; readonly index: number }; readonly line: Line; readonly lines: number; readonly previous: ParagraphStyle | undefined; readonly widest: number };
+type Widths = readonly (readonly number[])[];
+type PlacedLine = { readonly slot: Slot; readonly baseline: number; readonly band: Band };
+
 const Options = Schema.Struct({
     box: Box,
     columns: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(1))),
@@ -54,12 +56,14 @@ const Options = Schema.Struct({
     verticalJustification: Schema.Union([Schema.Literals(Struct.keys(SHARES)), Schema.Struct({ paragraphSpacing: Box.Extent })]).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed('top'))),
     exclusions: Schema.Array(Schema.toType(Region)).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
 });
+
 class TextFrame extends Data.Class<{
     readonly columns: Array.NonEmptyReadonlyArray<{ readonly box: Box; readonly lines: readonly (Slot['place'] & { readonly line: Line; readonly baseline: number })[] }>;
     readonly overflow: Option.Option<Slot['place']>;
     readonly violations: readonly (Slot['place'] & { readonly reason: Reason; readonly isMoved: boolean })[];
 }> {
     static readonly Options = Options;
+
     static readonly of = (paragraphs: Array.NonEmptyReadonlyArray<Paragraph>, frames: Array.NonEmptyReadonlyArray<(typeof Options)['Encoded']>) => {
         const thread = decodeThread(frames);
         const direction = Array.headNonEmpty(paragraphs).bidi.base();
@@ -102,6 +106,7 @@ class TextFrame extends Data.Class<{
                 }),
         );
     };
+
     static readonly rows = (rows: readonly Array.NonEmptyReadonlyArray<TextFrame>[]) => {
         const [height, tops] = Array.mapAccum(rows, 0, (top, cells) => {
             const tallest = Number.ReducerMax.combineAll(cells.map((frame) => Array.headNonEmpty(frame.columns).box.height));
@@ -113,6 +118,7 @@ class TextFrame extends Data.Class<{
     get drawing() {
         return Drawing.concat(...this.columns.flatMap(({ box, lines }) => lines.map(({ line, baseline }) => line.drawing.place(Point.of(box.x, baseline), 'down'))));
     }
+
     hit({ x, y }: Point) {
         const beyond = (value: number, low: number, high: number) => Math.max(low - value, 0, value - high);
         const candidates = this.columns.flatMap(({ box, lines }) => lines.map(({ line, baseline, ...place }) => ({ line, box, place, horizontal: beyond(x, box.minX, box.maxX), vertical: beyond(y, baseline - line.ascent, baseline + line.descent) })));
@@ -121,6 +127,7 @@ class TextFrame extends Data.Class<{
             return { ...place, ...line.hit(x - box.x) };
         });
     }
+
     selection(paragraph: number, span: Span): readonly Box[] {
         return this.columns.flatMap(({ box, lines }) => lines.flatMap(({ line, baseline, paragraph: own }) => (own === paragraph ? line.selection(span).map(({ start, end }) => Box.make({ x: box.x + start, y: baseline - line.ascent, width: end - start, height: line.ascent + line.descent })) : [])));
     }
@@ -130,22 +137,27 @@ class TextFrame extends Data.Class<{
 
 const decodeThread = Schema.decodeSync(Schema.NonEmptyArray(Options));
 const widthOf = ({ box, columns, gap }: Pick<typeof Options.Type, 'box' | 'columns' | 'gap'>) => Math.max(0, (box.width + gap) / columns - gap);
+
 const bisect = (low: number, high: number, holds: (probe: number) => boolean): readonly [number, number] => {
     const middle = (low + high) / 2;
     const half = () => (holds(middle) ? ([low, middle] as const) : ([middle, high] as const));
     return high - low > ROUNDING * Math.max(1, high) ? bisect(...half(), holds) : [low, high];
 };
+
 const greatest = (target: number, exceeds: (amount: number) => boolean) => {
     const [low, high] = bisect(0, target, exceeds);
     return exceeds(high) ? low : high;
 };
+
 const holds = (tried: readonly number[]) => (row: readonly number[]) => row.every((value, index) => value === lineWidthAt(tried, index));
 const same = (state: Widths) => (tried: Widths) => state.every((row, index) => holds(Array.getUnsafe(tried, index))(row));
+
 const penalty = ({ paragraph, place: { index }, lines, previous }: Slot): Reason | undefined => {
     const ends = Match.valueTags(paragraph.style.keep.lines, { None: () => [], Together: () => ['keep' as const], Ends: ({ start, end }) => [...(index < start ? ['orphan' as const] : []), ...(lines - index < end ? ['widow' as const] : [])] });
     const reasons = index > 0 ? ends : [];
     return [...(index < (previous?.keep.next ?? 0) ? ['keep' as const] : []), ...reasons][0];
 };
+
 const firstBaseline = ({ firstBaseline: rule, minimumFirstBaseline }: typeof Options.Type, { paragraph, line }: Slot) => {
     const content = Span.between(paragraph.offset(line.span.start), paragraph.offset(line.span.end));
     const highest = (height: (font: FontInstance) => number) => {
@@ -155,6 +167,7 @@ const firstBaseline = ({ firstBaseline: rule, minimumFirstBaseline }: typeof Opt
     const baselineOf = (name: keyof typeof BASELINES | 'leading') => (name === 'leading' ? line.ascent + line.descent : highest(BASELINES[name]));
     return Math.max(minimumFirstBaseline, Predicate.isNumber(rule) ? rule : baselineOf(rule));
 };
+
 const place = (options: typeof Options.Type, left: number) => {
     const { box, grid, exclusions } = options;
     const width = widthOf(options);
@@ -192,6 +205,7 @@ const place = (options: typeof Options.Type, left: number) => {
         );
     return { left, aligned, blocked, band, walk };
 };
+
 const distribute = ({ box, verticalJustification }: typeof Options.Type, height: number, placedLines: readonly PlacedLine[], { aligned, blocked, band, walk }: ReturnType<typeof place>): readonly PlacedLine[] => {
     const last = (lines: readonly PlacedLine[], otherwise: number) => lines.at(-1)?.baseline ?? otherwise;
     const slack = Math.max(0, height - last(placedLines, height));
@@ -228,6 +242,7 @@ const distribute = ({ box, verticalJustification }: typeof Options.Type, height:
     };
     return Predicate.isObject(verticalJustification) ? spreadLines(verticalJustification.paragraphSpacing) : shifted(SHARES[verticalJustification]);
 };
+
 const fill = (options: typeof Options.Type, direction: TextDirection, slots: readonly Slot[]) => {
     const { box, columns, gap, grow, balance } = options;
     const width = widthOf(options);

@@ -6,11 +6,9 @@ import { InputField } from '#/input/field';
 import { Handles } from '#/input/handles';
 import type { Localized } from '#/localized';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const texts = translate('en', { start: (axis: string) => `${axis}, start`, end: (axis: string) => `${axis}, end` }, { ar: { start: (axis) => `${axis}، البداية`, end: (axis) => `${axis}، النهاية` }, fa: { start: (axis) => `${axis}، آغاز`, end: (axis) => `${axis}، پایان` } });
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+type Range = readonly [start: number, end: number];
 
 interface Axis {
     readonly label: string;
@@ -18,8 +16,6 @@ interface Axis {
     readonly reversed?: boolean | undefined;
     readonly format?: ((value: number) => string) | undefined;
 }
-
-type Range = readonly [start: number, end: number];
 
 interface PadOptions<Msg, R> {
     readonly x: Axis;
@@ -32,6 +28,8 @@ type InputXyPad<Msg, R = never> =
     | (InputField<{ readonly x: Range; readonly y: Range }, Msg, R> & PadOptions<Msg, R> & { readonly region: true; readonly minStepsBetweenValues?: number | undefined });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate('en', { start: (axis: string) => `${axis}, start`, end: (axis: string) => `${axis}, end` }, { ar: { start: (axis) => `${axis}، البداية`, end: (axis) => `${axis}، النهاية` }, fa: { start: (axis) => `${axis}، آغاز`, end: (axis) => `${axis}، پایان` } });
 
 const InputXyPad = <Msg, R = never>(h: Localized<Msg>, options: InputXyPad<Msg, R>): View.Content<Msg, R> => {
     const { x, y, region, children, value, key, disabled = false } = options;

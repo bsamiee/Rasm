@@ -7,6 +7,7 @@ import { SampleServer } from '#/sample-server';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const updatedUri = Filter.map(Filter.fromPredicateOption(Schema.decodeUnknownOption(Schema.Struct({ method: Schema.Literal(McpSchema.ResourceUpdatedNotification._tag), payload: McpSchema.ResourceUpdatedNotification.payloadSchema.mapFields(Struct.pick(['uri'])) }))), ({ payload }) => payload.uri);
+
 const updated = (client: McpTest.Client, until: string) =>
     Stream.fromQueue(client.notifications).pipe(
         Stream.filterMap(updatedUri),
@@ -17,12 +18,13 @@ const updated = (client: McpTest.Client, until: string) =>
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const URIS = { alpha: 'test://template/alpha/data', beta: 'test://template/beta/data', opal: 'test://template/opal/data', watched: 'test://watched-resource' } as const;
 const Siblings = new Map([
     [undefined, ['fallback']],
     [7, ['fern', 'fig', 'pine']],
     [8, ['oak']],
 ]);
+
+const URIS = { alpha: 'test://template/alpha/data', beta: 'test://template/beta/data', opal: 'test://template/opal/data', watched: 'test://watched-resource' } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

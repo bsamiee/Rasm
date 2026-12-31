@@ -4,14 +4,13 @@ import { Array, HashSet, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const stepAt = (kind: string, time: number, canJoin = true) => ({ step: { kind, time }, canJoin });
 const typed = (words: readonly (readonly [present: string, options?: Parameters<typeof UndoHistory.commit>[2]])[]) => Array.reduce(words, UndoHistory.start(''), (history, [present, options]) => UndoHistory.commit(history, present, options));
 
 const walk = (history: UndoHistory<string>, step: typeof UndoHistory.undo): readonly string[] => {
     const next = step(history);
     return next === history ? [] : [next.present, ...walk(next, step)];
 };
-
-const stepAt = (kind: string, time: number, canJoin = true) => ({ step: { kind, time }, canJoin });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

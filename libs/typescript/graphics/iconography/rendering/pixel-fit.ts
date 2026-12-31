@@ -9,8 +9,9 @@ import { Ink } from '#/rendering/ink';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const AXES = { x: { direction: 'y', bounds: ['minX', 'maxX'] }, y: { direction: 'x', bounds: ['minY', 'maxY'] } } as const satisfies Record<keyof Point, { readonly direction: keyof Point; readonly bounds: readonly [keyof Box, keyof Box] }>;
-
 const CAP_REACH = { butt: 0, round: 1, square: 1 } as const satisfies Record<typeof Path.Cap.Type, number>;
+
+const BY_POSITION = Order.Struct({ position: Order.Number });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -95,10 +96,7 @@ class PixelFit extends Schema.Class<PixelFit, { readonly brand: unique symbol }>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const BY_POSITION = Order.Struct({ position: Order.Number });
-
 const snap = (position: number, reach: number): number => Math.round(position + reach) - reach;
-
 const offGrid = (position: number): number => Math.abs(position - Math.round(position));
 
 const mean = (samples: readonly (readonly [weight: number, value: number])[]): number | undefined => {

@@ -19,19 +19,16 @@ const CONTENTS = /^<[\s\da-f]*>$/iv;
 const END_OF_FILE = /%%EOF(?:\r\n|\r|\n)?/gv;
 const CHAINS = { Trusted: 0, Incomplete: -1, Revoked: 12 } as const;
 const PKIJS = { _tag: 'Failed', engine: 'pkijs' } as const satisfies PdfError['reason'];
+const isSameObject = Equivalence.Struct({ text: Equivalence.String, bytes: Bytes.Equivalence });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Authority = TimestampAuthority | URL;
 
 const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-
 const Dictionary = Schema.Struct({ subFilter: Schema.Literals(Struct.keys(TIMESTAMP_PLACES)), byteRange: Schema.Tuple([Schema.Natural, Schema.Natural, Schema.Natural, Schema.Natural]), contents: Schema.Uint8Array, certification: Schema.Option(Schema.Literals(PERMISSIONS)) });
-
 const Field = Schema.TaggedUnion({ Unsigned: { field: Schema.String }, Signed: { field: Schema.String, ...Struct.omit(Dictionary.fields, ['contents']), revision: Revision } });
-
 const History = Schema.TaggedUnion({ Valid: {}, Violated: { revision: Revision } });
-
 const Chain = Schema.Literals([...Struct.keys(CHAINS), 'Untrusted']);
 
 const Verification = Schema.Struct({
@@ -47,97 +44,6 @@ const Verification = Schema.Struct({
             laterRevisions: Schema.Array(Schema.Literals(['ValidationData', 'Signature', 'Modification'])),
         }),
     ),
-});
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeDictionary = Schema.decodeUnknownEffect(Dictionary);
-
-const pkijs = Effect.tryPromise({ try: () => import('pkijs'), catch: PdfError.from({ _tag: 'Unavailable' }, 'pkijs') });
-
-const listTerminals = (node: PDFObject, parents: readonly string[] = [], ancestors: HashSet.HashSet<number> = HashSet.empty()): readonly { readonly field: string; readonly node: PDFObject }[] => {
-    const path = [...parents, ...Option.toArray(PdfObject.text(node.get('T')))];
-    const visited = node.isIndirect() ? HashSet.add(ancestors, node.asIndirect()) : ancestors;
-    return Array.match(
-        PdfObject.elements(node.get('Kids')).filter((kid) => (!kid.isIndirect() || !HashSet.has(visited, kid.asIndirect())) && kid.get('T').isString()),
-        { onEmpty: () => [{ field: path.join('.'), node }], onNonEmpty: (kids) => kids.flatMap((kid) => listTerminals(kid, path, visited)) },
-    );
-};
-
-const countRevisions = (document: PdfDocument) => document.use('revisions', (pdf) => pdf.countVersions());
-
-const withPassword = ({ password }: PdfDocument) => (password === undefined ? {} : { password });
-
-const openRevision = Effect.fnUntraced(function* (whole: PdfDocument, bytes: Uint8Array, end: number) {
-    const document = yield* PdfDocument.open(bytes.subarray(0, end), withPassword(whole));
-    return { end, document, version: yield* countRevisions(document) };
-});
-
-const readFields = Effect.fnUntraced(function* (document: PdfDocument, bytes: Uint8Array) {
-    const read = yield* document.use('signature fields', (pdf) =>
-        PdfObject.elements(pdf.getTrailer().get('Root', 'AcroForm', 'Fields'))
-            .flatMap((root) => listTerminals(root))
-            .filter(({ node }) => node.getInheritable('FT').asName() === 'Sig')
-            .map(({ field, node }) => ({
-                field,
-                signature: Option.map(
-                    Option.liftPredicate(node.getInheritable('V'), (value) => value.isDictionary()),
-                    (signature) => ({
-                        subFilter: signature.get('SubFilter').asName(),
-                        byteRange: PdfObject.elements(signature.get('ByteRange')).map((entry) => (entry.isInteger() ? entry.asNumber() : undefined)),
-                        contents: signature.get('Contents').asByteString(),
-                        certification: Option.map(
-                            Array.findFirst(PdfObject.elements(signature.get('Reference')), (reference) => reference.get('TransformMethod').asName() === DOC_MDP.method),
-                            (reference) => PdfObject.present(reference.get('TransformParams', 'P')).pipe(Option.match({ onNone: () => DOC_MDP.permissions, onSome: (permissions) => permissions.asNumber() })),
-                        ),
-                    }),
-                ),
-            })),
-    );
-    const fields = yield* Effect.forEach(read, ({ field, signature }) =>
-        signature.pipe(
-            Option.map((raw) =>
-                decodeDictionary(raw).pipe(
-                    Effect.mapError(PdfError.from({ _tag: 'Malformed' }, `signature field ${field}`)),
-                    Effect.flatMap((dictionary) => Effect.map(openRevision(document, bytes, dictionary.byteRange[2] + dictionary.byteRange[3]), (revision) => ({ field, ...dictionary, revision }))),
-                ),
-            ),
-            Effect.transposeOption,
-            Effect.map((dictionary) => ({ field, signature: dictionary })),
-        ),
-    );
-    return { fields, signed: Array.getSomes(Array.map(fields, ({ signature }) => signature)) };
-});
-
-const verifySigner = (engine: Effect.Success<typeof pkijs>, { cms, data, subject }: { readonly cms: SignedData; readonly data: ArrayBuffer; readonly subject: string }) =>
-    Effect.tryPromise({ try: () => cms.verify({ signer: 0, data, extendedMode: true }), catch: (cause) => (cause instanceof engine.SignedDataVerifyError ? cause : PdfError.of(PKIJS, subject, cause)) }).pipe(
-        Effect.catchIf((failure) => failure instanceof engine.SignedDataVerifyError, Effect.succeed),
-        Effect.map(({ signatureVerified, signerCertificate, date }) => ({ cms, intact: signatureVerified === true, certificate: Option.fromNullishOr(signerCertificate), signedAt: signatureVerified === true ? Option.fromUndefinedOr(date) : Option.none() })),
-    );
-
-const readObjects = (document: PdfDocument) =>
-    document.use('revision contents', (pdf, _, own) => {
-        const root = pdf.getTrailer().get('Root');
-        const store = root.get('DSS');
-        return {
-            catalog: Record.fromEntries(PdfObject.entries(root).flatMap(([key, value]) => (key === 'DSS' ? [] : [[key, value.toString()]]))),
-            store: store.toString(),
-            validation: new Set([store, ...PdfObject.entries(store).map(([, value]) => value)].map((object) => object.asIndirect())),
-            objects: Array.makeBy(pdf.countObjects() - 1, (index) => {
-                const object = pdf.newIndirect(index + 1);
-                return PdfObject.isSame(object, root) ? { text: '', bytes: new Uint8Array() } : { text: object.resolve().toString(), bytes: object.isStream() ? own(object.readRawStream()).asUint8Array().slice() : new Uint8Array() };
-            }),
-        };
-    });
-
-const isSameObject = Equivalence.Struct({ text: Equivalence.String, bytes: Bytes.Equivalence });
-
-const writeWith = Effect.fnUntraced(function* (document: PdfDocument, subject: string, run: (target: PDF, library: Effect.Success<typeof Libpdf.library>, authority: (source: Authority) => TimestampAuthority) => Promise<Pick<SignResult, 'bytes' | 'warnings'>>) {
-    const [library, target] = yield* Effect.all([Libpdf.library, Libpdf.load(document)]);
-    const authority = (source: Authority) => (source instanceof URL ? new library.HttpTimestampAuthority(source.href) : source);
-    const { bytes, warnings } = yield* Effect.tryPromise({ try: () => run(target, library, authority), catch: (cause) => PdfError.of(cause instanceof library.TimestampError ? { _tag: 'Unavailable' } : { _tag: 'Failed', engine: 'libpdf' }, subject, cause) });
-    yield* Effect.forEach(warnings, ({ code, message }) => Effect.logWarning(message).pipe(Effect.annotateLogs({ code, subject })), { discard: true });
-    return yield* PdfDocument.open(bytes, withPassword(document));
 });
 
 const Signature = Object.assign(Field, {
@@ -284,6 +190,94 @@ const Signature = Object.assign(Field, {
         );
         return bytes.slice(0, revision.end);
     }, Effect.scoped),
+});
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeDictionary = Schema.decodeUnknownEffect(Dictionary);
+
+const pkijs = Effect.tryPromise({ try: () => import('pkijs'), catch: PdfError.from({ _tag: 'Unavailable' }, 'pkijs') });
+
+const listTerminals = (node: PDFObject, parents: readonly string[] = [], ancestors: HashSet.HashSet<number> = HashSet.empty()): readonly { readonly field: string; readonly node: PDFObject }[] => {
+    const path = [...parents, ...Option.toArray(PdfObject.text(node.get('T')))];
+    const visited = node.isIndirect() ? HashSet.add(ancestors, node.asIndirect()) : ancestors;
+    return Array.match(
+        PdfObject.elements(node.get('Kids')).filter((kid) => (!kid.isIndirect() || !HashSet.has(visited, kid.asIndirect())) && kid.get('T').isString()),
+        { onEmpty: () => [{ field: path.join('.'), node }], onNonEmpty: (kids) => kids.flatMap((kid) => listTerminals(kid, path, visited)) },
+    );
+};
+
+const countRevisions = (document: PdfDocument) => document.use('revisions', (pdf) => pdf.countVersions());
+const withPassword = ({ password }: PdfDocument) => (password === undefined ? {} : { password });
+
+const openRevision = Effect.fnUntraced(function* (whole: PdfDocument, bytes: Uint8Array, end: number) {
+    const document = yield* PdfDocument.open(bytes.subarray(0, end), withPassword(whole));
+    return { end, document, version: yield* countRevisions(document) };
+});
+
+const readFields = Effect.fnUntraced(function* (document: PdfDocument, bytes: Uint8Array) {
+    const read = yield* document.use('signature fields', (pdf) =>
+        PdfObject.elements(pdf.getTrailer().get('Root', 'AcroForm', 'Fields'))
+            .flatMap((root) => listTerminals(root))
+            .filter(({ node }) => node.getInheritable('FT').asName() === 'Sig')
+            .map(({ field, node }) => ({
+                field,
+                signature: Option.map(
+                    Option.liftPredicate(node.getInheritable('V'), (value) => value.isDictionary()),
+                    (signature) => ({
+                        subFilter: signature.get('SubFilter').asName(),
+                        byteRange: PdfObject.elements(signature.get('ByteRange')).map((entry) => (entry.isInteger() ? entry.asNumber() : undefined)),
+                        contents: signature.get('Contents').asByteString(),
+                        certification: Option.map(
+                            Array.findFirst(PdfObject.elements(signature.get('Reference')), (reference) => reference.get('TransformMethod').asName() === DOC_MDP.method),
+                            (reference) => PdfObject.present(reference.get('TransformParams', 'P')).pipe(Option.match({ onNone: () => DOC_MDP.permissions, onSome: (permissions) => permissions.asNumber() })),
+                        ),
+                    }),
+                ),
+            })),
+    );
+    const fields = yield* Effect.forEach(read, ({ field, signature }) =>
+        signature.pipe(
+            Option.map((raw) =>
+                decodeDictionary(raw).pipe(
+                    Effect.mapError(PdfError.from({ _tag: 'Malformed' }, `signature field ${field}`)),
+                    Effect.flatMap((dictionary) => Effect.map(openRevision(document, bytes, dictionary.byteRange[2] + dictionary.byteRange[3]), (revision) => ({ field, ...dictionary, revision }))),
+                ),
+            ),
+            Effect.transposeOption,
+            Effect.map((dictionary) => ({ field, signature: dictionary })),
+        ),
+    );
+    return { fields, signed: Array.getSomes(Array.map(fields, ({ signature }) => signature)) };
+});
+
+const verifySigner = (engine: Effect.Success<typeof pkijs>, { cms, data, subject }: { readonly cms: SignedData; readonly data: ArrayBuffer; readonly subject: string }) =>
+    Effect.tryPromise({ try: () => cms.verify({ signer: 0, data, extendedMode: true }), catch: (cause) => (cause instanceof engine.SignedDataVerifyError ? cause : PdfError.of(PKIJS, subject, cause)) }).pipe(
+        Effect.catchIf((failure) => failure instanceof engine.SignedDataVerifyError, Effect.succeed),
+        Effect.map(({ signatureVerified, signerCertificate, date }) => ({ cms, intact: signatureVerified === true, certificate: Option.fromNullishOr(signerCertificate), signedAt: signatureVerified === true ? Option.fromUndefinedOr(date) : Option.none() })),
+    );
+
+const readObjects = (document: PdfDocument) =>
+    document.use('revision contents', (pdf, _, own) => {
+        const root = pdf.getTrailer().get('Root');
+        const store = root.get('DSS');
+        return {
+            catalog: Record.fromEntries(PdfObject.entries(root).flatMap(([key, value]) => (key === 'DSS' ? [] : [[key, value.toString()]]))),
+            store: store.toString(),
+            validation: new Set([store, ...PdfObject.entries(store).map(([, value]) => value)].map((object) => object.asIndirect())),
+            objects: Array.makeBy(pdf.countObjects() - 1, (index) => {
+                const object = pdf.newIndirect(index + 1);
+                return PdfObject.isSame(object, root) ? { text: '', bytes: new Uint8Array() } : { text: object.resolve().toString(), bytes: object.isStream() ? own(object.readRawStream()).asUint8Array().slice() : new Uint8Array() };
+            }),
+        };
+    });
+
+const writeWith = Effect.fnUntraced(function* (document: PdfDocument, subject: string, run: (target: PDF, library: Effect.Success<typeof Libpdf.library>, authority: (source: Authority) => TimestampAuthority) => Promise<Pick<SignResult, 'bytes' | 'warnings'>>) {
+    const [library, target] = yield* Effect.all([Libpdf.library, Libpdf.load(document)]);
+    const authority = (source: Authority) => (source instanceof URL ? new library.HttpTimestampAuthority(source.href) : source);
+    const { bytes, warnings } = yield* Effect.tryPromise({ try: () => run(target, library, authority), catch: (cause) => PdfError.of(cause instanceof library.TimestampError ? { _tag: 'Unavailable' } : { _tag: 'Failed', engine: 'libpdf' }, subject, cause) });
+    yield* Effect.forEach(warnings, ({ code, message }) => Effect.logWarning(message).pipe(Effect.annotateLogs({ code, subject })), { discard: true });
+    return yield* PdfDocument.open(bytes, withPassword(document));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -22,19 +22,20 @@ const probePaths: ReadonlySet<string> = new Set(Record.values(App.probes));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Access = Identity | RequireSignedIn | RequireAllowed;
+type AccessServices<A> = [A] extends [undefined] ? never : Access;
 type Binding = App['env'][string];
 type BindingSchemas<TImages> = ReturnType<typeof bindingSchemas<TImages>>;
-type StorageError = SqlError.SqlError | Config.ConfigError | Schema.SchemaError;
-interface BindingSchemaLambda<TImages> extends Struct.Lambda {
-    (binding: Binding): BindingSchemas<TImages>[Binding['_tag']];
-    readonly '~lambda.in': Binding;
-    readonly '~lambda.out': BindingSchemas<TImages>[this['~lambda.in']['_tag']];
-}
 type NamedBinding = Binding & { readonly variable: string };
+type RegisterTask = ReturnType<WebHostState['Service']['register']>;
+type RequestServices = HtmlRenderer | HttpClient.HttpClient | Layer.Success<typeof webCrypto>;
+type Requirements = RequestServices | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown> | HttpRouter.Request.From<'Requires', RequestServices | WebHost>;
+type StorageError = SqlError.SqlError | Config.ConfigError | Schema.SchemaError;
+
 type BindingReaders<TImages> = { readonly [K in Exclude<Binding['_tag'], 'Images'>]?: (binding: Extract<NamedBinding, { readonly _tag: K }>) => Effect.Effect<BindingSchemas<TImages>[K]['Type'], Config.ConfigError | Schema.SchemaError | HostingError> } & {
     readonly Images?: (binding: Extract<NamedBinding, { readonly _tag: 'Images' }>) => Effect.Effect<TImages, HostingError>;
 };
-type RequestServices = HtmlRenderer | HttpClient.HttpClient | Layer.Success<typeof webCrypto>;
+
 type Options<ReadinessErr = never> = {
     readonly readiness?: Effect.Effect<void, ReadinessErr>;
     readonly renderer?: Parameters<typeof HtmlRenderer.make>[1];
@@ -43,10 +44,14 @@ type Options<ReadinessErr = never> = {
     readonly worker?: { readonly disableLogger?: boolean; readonly passThroughOnException?: boolean; readonly flushTimeout?: Duration.Input };
 };
 
-type Requirements = RequestServices | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Error', unknown> | HttpRouter.Request<'GlobalError', unknown> | HttpRouter.Request.From<'Requires', RequestServices | WebHost>;
-type Access = Identity | RequireSignedIn | RequireAllowed;
-type AccessServices<A> = [A] extends [undefined] ? never : Access;
-type RegisterTask = ReturnType<WebHostState['Service']['register']>;
+interface BindingSchemaLambda<TImages> extends Struct.Lambda {
+    (binding: Binding): BindingSchemas<TImages>[Binding['_tag']];
+    readonly '~lambda.in': Binding;
+    readonly '~lambda.out': BindingSchemas<TImages>[this['~lambda.in']['_tag']];
+}
+
+const JsonString = Schema.fromJsonString(Schema.Json);
+const WebhookBinding = Schema.Struct({ path: Schema.TemplateLiteral(['/', Schema.String]), secret: Schema.Redacted(Schema.String) });
 
 class WebHostState extends Context.Service<WebHostState>()('@rasm/web-hosting/host/WebHostState', {
     make: Effect.gen(function* () {
@@ -112,24 +117,10 @@ class WebHost extends Context.Service<WebHost, { readonly waitUntil: <A, E>(effe
         };
 
     static readonly trigger = (names: Iterable<string>) => WebHostState.use(({ resolve }) => Effect.flatMap(resolve, (find) => Effect.forEach(names, (name) => Effect.flatten(find(name)), { concurrency: 'unbounded', discard: true })));
-
     static readonly drain = WebHostState.use(({ draining }) => Ref.set(draining, true));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const signIn = (access: App['access']) =>
-    UndefinedOr.match(access, {
-        onUndefined: () => Effect.succeed(Layer.succeedContext(Context.makeUnsafe<Access>(new Map()))),
-        onDefined: (accessOptions) =>
-            Config.Boolean(ReservedNames.variables.development).pipe(
-                Config.withDefault(false),
-                Effect.map((development) => Identity.layer(accessOptions, { development })),
-            ),
-    }).pipe(Layer.unwrap);
-
-const JsonString = Schema.fromJsonString(Schema.Json);
-const WebhookBinding = Schema.Struct({ path: Schema.TemplateLiteral(['/', Schema.String]), secret: Schema.Redacted(Schema.String) });
 
 const layerOf = <A, E>() => Schema.declare((value): value is Layer.Layer<A, E> => Layer.isLayer(value));
 
@@ -169,6 +160,16 @@ const bindEnvironment = <const E extends App['env'], TImages>(app: App<E>, bindi
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const signIn = (access: App['access']) =>
+    UndefinedOr.match(access, {
+        onUndefined: () => Effect.succeed(Layer.succeedContext(Context.makeUnsafe<Access>(new Map()))),
+        onDefined: (accessOptions) =>
+            Config.Boolean(ReservedNames.variables.development).pipe(
+                Config.withDefault(false),
+                Effect.map((development) => Identity.layer(accessOptions, { development })),
+            ),
+    }).pipe(Layer.unwrap);
 
 const untracedProbes = Layer.effect(
     HttpMiddleware.TracerDisabledWhen,

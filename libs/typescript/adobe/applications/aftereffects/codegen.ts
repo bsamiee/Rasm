@@ -4,7 +4,6 @@ import { readAfterEffectsDeclarations } from '#/declarations.node';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeClasses = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Declaration.cases.Class)));
 const writeClasses = Effect.fnUntraced(function* ({ pages }: { readonly pages: string }) {
     const [files, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const root = path.join(pages, 'after-effects-api');
@@ -13,6 +12,8 @@ const writeClasses = Effect.fnUntraced(function* ({ pages }: { readonly pages: s
     const text = yield* encodeClasses(Record.collect(catalog.read().classes, (_, read) => read()));
     return { 'classes.js': `const classes = ${Codegen.literal(text)};\n\nexport { classes };\n`, 'classes.d.ts': 'declare const classes: string;\n\nexport { classes };\n' };
 });
+
+const encodeClasses = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Declaration.cases.Class)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

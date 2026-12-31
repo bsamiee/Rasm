@@ -8,13 +8,13 @@ import { vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { SceneViewportCases } from '#/viewport/scene-viewport.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const SIDE = 400;
+// --- [VALUES] --------------------------------------------------------------------------
 
 const HALF_VIEW = Math.PI / 12;
-
+const SIDE = 400;
 const FOCAL = SIDE / 2 / Math.tan(HALF_VIEW);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const drawn = Effect.fnUntraced(function* (state: Exclude<keyof typeof SceneViewportCases, 'failing'>) {
     const { container } = yield* openCase(SceneViewportCases[state], { width: SIDE, height: SIDE, style: `display: grid; block-size: ${SIDE}px;` });

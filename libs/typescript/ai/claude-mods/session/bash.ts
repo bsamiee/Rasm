@@ -25,6 +25,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
         const context = yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem>();
         const startups = path.join(yield* Config.String('CLAUDE_PLUGIN_DATA'), 'dialect', yield* random.uuidV7());
         yield* Effect.addFinalizer(() => Effect.ignore(fs.remove(startups, { recursive: true, force: true })));
+
         const settings = yield* Effect.gen(function* () {
             const [{ stdout }, module] = yield* Effect.all([runProcess(['env', '-0'], { extendEnv: false }), Effect.flatMap(fs.readFile(path.join(engine.plugin.root, wasm)), (bytes) => engine.wasm.compile(bytes))], { concurrency: 'unbounded' });
             const variables = Record.fromEntries(stdout.matchAll(VARIABLES).map(([, name = '', value = '']) => [name, value] as const));
@@ -44,13 +45,16 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
                 Effect.map(({ kind, mtimeMs, size, version, realPath }) => (kind === 'file' ? Option.some({ file, mtimeMs, size, version, realPath }) : Option.none())),
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
             );
+
         const listFiles = (folder: string, pattern: string) =>
             fs.glob(pattern, { root: folder }).pipe(
                 Effect.flatMap((names) => Effect.forEach(names.toSorted(COLLATOR.compare), (name) => statFile(path.join(folder, name)), { concurrency: 'unbounded' })),
                 Effect.map(Array.getSomes),
             );
+
         const sourceFile = (file: string) => Effect.fromResult(CommandLine.join(['.', file]));
         const launches = new WeakMap<Script['dialect'], { readonly cwd: string; readonly prelude: readonly string[] }>();
+
         const dialects = yield* Cache.makeWith(
             Effect.fnUntraced(function* ({ cwd, sources }: { readonly cwd: string; readonly sources: Effect.Success<ReturnType<typeof listFiles>> }) {
                 const { binary, variables, parser } = yield* settings;
@@ -73,12 +77,14 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
             const agents = agentId === undefined ? [] : yield* engine.agent.list();
             const cwd = agents.find(({ id }) => id === agentId)?.cwd ?? (yield* engine.session.cwd());
             const { binary, home, launch, parser } = yield* settings;
+
             const environment = Effect.gen(function* () {
                 const sessionHooks = Effect.flatMap(engine.session.id(), (session) => listFiles(path.join(home, 'session-env', session), '*-hook-[0-9]*.sh'));
                 const [snapshots, envFile, hooks] = yield* Effect.all([listFiles(path.join(home, 'shell-snapshots'), `snapshot-${Glob.escape(path.basename(binary))}-*`), Option.match(launch, { onNone: () => Effect.succeedNone, onSome: statFile }), sessionHooks], { concurrency: 'unbounded' });
                 const sources = [...(Array.isReadonlyArrayNonEmpty(snapshots) ? [Array.max(snapshots, BY_MTIME)] : []), ...Option.toArray(envFile), ...hooks];
                 return yield* Cache.get(dialects, { cwd, sources });
             });
+
             const command = Effect.fnUntraced(function* (original: Script) {
                 const { cmd } = yield* Effect.fromOption(original.simpleCommand, () => PlatformError.badArgument({ module: 'Bash', method: 'command', description: 'one simple command is taken, with no list, pipeline, &, negation, leading assignment or compound statement' }));
                 const script = yield* original.edit((editor) => [editor.before(cmd.args[0], ['exec'])]);
@@ -87,6 +93,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
                 const text = [...selected.prelude, script.source].join('\n');
                 return { script, command: ChildProcess.make(dialect.binary, ['-c', script.isRedacted ? Redacted.make(text) : text], { cwd: selected.cwd, env: dialect.environment, extendEnv: false, stdin: 'ignore' }) };
             });
+
             return {
                 environment,
                 parse: (source: string) => Effect.flatMap(environment, (current) => parser.parse(source, current)),
@@ -99,6 +106,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
                 }),
             };
         });
+
         return {
             shell,
             analyze: Effect.fnUntraced(function* (command: string, agentId?: string) {

@@ -3,8 +3,11 @@ import { Cause, Config, ConfigProvider, Console, Context, Effect, Option, Runtim
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const encode = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const configuration = Config.all({ host: Config.String('host'), port: Config.Int('port'), regionName: Config.String('regionName'), literalName: Config.String('literalName'), home: Config.String('HOME'), profile: Config.String('USERPROFILE'), fail: Config.Boolean('fail').pipe(Config.withDefault(false)) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encode = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

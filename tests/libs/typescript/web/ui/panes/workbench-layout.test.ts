@@ -3,13 +3,15 @@ import { UndoHistory } from '@rasm/web-interaction/undo-history';
 import { WorkbenchLayout } from '@rasm/web-ui/panes/workbench-layout';
 import { Array, Record, Schema, Struct } from 'effect';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Step = Schema.TaggedUnion({ Open: { path: Schema.Literals(['a', 'b', 'c', 'd']), kind: Schema.Literals(['regular', 'preview']) }, Close: { index: Schema.Literals([0, 1, 2]) }, Split: { index: Schema.Literals([0, 1, 2]), side: Schema.Literals(['start', 'end', 'top', 'bottom']) }, Reopen: {}, Back: {}, Undo: {} });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const initialLayout = ['plan', 'section', 'detail'].reduce((layout, path) => layout.open(path), WorkbenchLayout.fromSizes({ files: 1, editor: 3 }, ['files']));
 
 const getTabIds = ({ groups }: WorkbenchLayout) => Record.map(groups, ({ tabs }) => tabs.map(Struct.get('id')));
-
-const Step = Schema.TaggedUnion({ Open: { path: Schema.Literals(['a', 'b', 'c', 'd']), kind: Schema.Literals(['regular', 'preview']) }, Close: { index: Schema.Literals([0, 1, 2]) }, Split: { index: Schema.Literals([0, 1, 2]), side: Schema.Literals(['start', 'end', 'top', 'bottom']) }, Reopen: {}, Back: {}, Undo: {} });
 
 const run = (history: UndoHistory<WorkbenchLayout>, step: typeof Step.Type): UndoHistory<WorkbenchLayout> => {
     const { present } = history;

@@ -5,9 +5,12 @@ import { readIllustratorPreferences } from '@rasm/illustrator/preferences.node';
 import { Effect, Option, Schema } from 'effect';
 import { fakeInstallation } from '#/fake-installation';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Units = Schema.Struct({ rulerType: Schema.FiniteFromString });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const PREFERENCES = '/rulerType 2 /plugin { /AIMCPServer {} }';
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -9,11 +9,9 @@ import type { ChartTheme } from '#/theme';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const TOUCHING = 0.01;
-
 const SAME = 0.1;
-
 const TILES = 3;
+const TOUCHING = 0.01;
 
 const KEY = { width: 24, height: 12 };
 
@@ -25,13 +23,10 @@ type Span = ReturnType<typeof spanOf>;
 
 // --- [ATTRIBUTES]
 
-const digits = (values: Record.ReadonlyRecord<string, number | undefined>, places = 2) => Record.map(values, (value) => (value === undefined ? undefined : `${Number.round(value, places)}`));
-
-const formatPath = (points: readonly (readonly [number, number])[], end = '') => `M${points.map((point) => point.map((value) => Number.round(value, 2)).join(',')).join('L')}${end}`;
-
-const scoped = (paint: string | undefined, scope: string) => paint?.replace('url(#', `url(#${scope}`);
-
 const clipOf = (clip: ChartBounds | undefined) => (clip === undefined ? undefined : `xywh(${[clip.x, clip.y, clip.width, clip.height].map((length) => `${Number.round(length, 2)}px`).join(' ')}) view-box`);
+const digits = (values: Record.ReadonlyRecord<string, number | undefined>, places = 2) => Record.map(values, (value) => (value === undefined ? undefined : `${Number.round(value, places)}`));
+const formatPath = (points: readonly (readonly [number, number])[], end = '') => `M${points.map((point) => point.map((value) => Number.round(value, 2)).join(',')).join('L')}${end}`;
+const scoped = (paint: string | undefined, scope: string) => paint?.replace('url(#', `url(#${scope}`);
 
 const ink = (scope: string, { fill, fillOpacity, stroke, strokeOpacity, strokeWidth, opacity, lineCap, lineJoin, strokeDasharray }: SceneStyle = {}) => ({
     ...digits({ 'fill-opacity': fillOpacity, 'stroke-opacity': strokeOpacity, opacity }, 4),
@@ -175,6 +170,11 @@ const definitions = <M>(h: Html.H<M>, { gradients, nodes }: ChartScene, series: 
 
 // --- [CHANGES]
 
+const isMovable = (mark: SceneNode, { gradients }: ChartScene, background: string, most: number) => {
+    const units = SceneSeries.unitsOf([mark]);
+    return Array.isReadonlyArrayNonEmpty(units) && units.length <= most && units.every(({ kind, style: { fill, stroke = 'none' } = {} }) => kind === 'rect' && (stroke === 'none' || stroke === background) && !gradients.some(({ id }) => fill === `url(#${id})`));
+};
+
 const groupsOf = (node: SceneNode): readonly SceneGroup[] => (node.kind === 'group' ? [node, ...node.children.flatMap(groupsOf)] : []);
 
 const moving = <M>(h: Html.H<M>, before: SceneNode, after: SceneNode, { width, height }: ChartScene, scope: string, series: SceneSeries, background: string) => {
@@ -190,11 +190,6 @@ const moving = <M>(h: Html.H<M>, before: SceneNode, after: SceneNode, { width, h
         .class(groups.at(-1)?.className)
         .attr('clip-path', clipOf(groups.find(({ clip }) => clip !== undefined)?.clip))
         .children(...leaving, ...staying);
-};
-
-const isMovable = (mark: SceneNode, { gradients }: ChartScene, background: string, most: number) => {
-    const units = SceneSeries.unitsOf([mark]);
-    return Array.isReadonlyArrayNonEmpty(units) && units.length <= most && units.every(({ kind, style: { fill, stroke = 'none' } = {} }) => kind === 'rect' && (stroke === 'none' || stroke === background) && !gradients.some(({ id }) => fill === `url(#${id})`));
 };
 
 const shiftOf = (before: SceneNode, after: SceneNode) => {

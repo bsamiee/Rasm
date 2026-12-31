@@ -19,9 +19,6 @@ type Fields = Parameters<typeof Wire.pack>[0];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeSignal = Schema.decodeOption(Signal);
-const encode = (type: number, ...body: Fields) => Wire.pack([[{ raw: Uint8Array.of(0, type) }, ...body]]);
-
 const openChannel = Effect.fnUntraced(function* ({ timeout, wire, writer }: { readonly timeout: Duration.Input; readonly wire: Wire<Socket.SocketError>; readonly writer: Socket.Writer }, kind: string, fields: Fields) {
     const toDisconnected = (detail: string) => SshError.from({ _tag: 'Disconnected', detail }, wire.subject);
     const unreachable = SshError.from({ _tag: 'Unreachable' }, wire.subject);
@@ -46,9 +43,9 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, writer }: { re
     const put = (frames: Array.NonEmptyReadonlyArray<Uint8Array>) => Effect.mapError(writer.writeAll(frames), toDisconnected('connection lost'));
     const emit = (...frames: Array.NonEmptyReadonlyArray<Uint8Array>) => SynchronizedRef.updateEffect(openRef, (isOpen) => (isOpen ? Effect.as(put(frames), true) : toDisconnected('channel closed')()));
     const close = SynchronizedRef.updateEffect(openRef, (isOpen) => Effect.as(isOpen ? Effect.ignore(put([encode(MESSAGE.close, peer.senderChannel)])) : Effect.void, false));
-
     const initial: Result.Result<number, SshError> = Result.succeed(peer.windowSize);
     const credit = TxRef.makeUnsafe(initial);
+    const stopSending = (error: SshError) => TxRef.modify(credit, (current) => [Result.isSuccess(current), Result.flatMap(current, () => Result.fail(error))]);
     const transmit = (bytes: Uint8Array): Effect.Effect<void, SshError> =>
         bytes.length === 0
             ? Effect.void
@@ -69,7 +66,6 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, writer }: { re
 
     const [stdout, stderr, replies, consumedBytes] = yield* Effect.all([Queue.unbounded<Uint8Array, SshError | Cause.Done>(), Queue.unbounded<Uint8Array, SshError | Cause.Done>(), Queue.unbounded<boolean, SshError>(), Ref.make(0)]);
     const status = Deferred.makeUnsafe<ChildProcessSpawner.ExitStatus, SshError>();
-    const stopSending = (error: SshError) => TxRef.modify(credit, (current) => [Result.isSuccess(current), Result.flatMap(current, () => Result.fail(error))]);
     const halt = (error: SshError) => Effect.all([stopSending(error), Queue.fail(stdout, error), Queue.fail(stderr, error), Queue.fail(replies, error), Deferred.fail(status, error)], { discard: true });
     const finish = Effect.andThen(Queue.end(stdout), Queue.end(stderr));
     const read = (output: Queue.Dequeue<Uint8Array, SshError | Cause.Done>) =>
@@ -116,6 +112,8 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, writer }: { re
         Effect.forkScoped,
     );
 
+    // --- [INTERFACE]
+
     const inputLock = Semaphore.makeUnsafe(1);
     const endInput = stopSending(SshError.of({ _tag: 'Protocol', detail: 'write after eof' }, wire.subject)).pipe(Effect.flatMap((writable) => (writable ? emit(encode(MESSAGE.eof, peer.senderChannel)) : Effect.void)));
     const request = (reply: boolean, name: string, ...body: Fields) => encode(MESSAGE.request, peer.senderChannel, name, reply, ...body);
@@ -136,6 +134,9 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, writer }: { re
             }),
     };
 });
+
+const decodeSignal = Schema.decodeOption(Signal);
+const encode = (type: number, ...body: Fields) => Wire.pack([[{ raw: Uint8Array.of(0, type) }, ...body]]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

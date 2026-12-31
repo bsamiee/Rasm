@@ -84,7 +84,6 @@ fonts.suite('Paragraph', (methods) => {
                     .flatMap(({ glyphs }) => glyphs)
                     .find(({ cluster }) => cluster === point),
             );
-
             assert.closeTo(line.advance(), stops[1].position, 1e-6);
             assert.closeTo(decimal.pen.x + decimal.xOffset, stops[0].position, 1e-6);
         }),
@@ -95,7 +94,6 @@ fonts.suite('Paragraph', (methods) => {
         Effect.fnUntraced(function* () {
             const dropCap = yield* makeParagraph(PROSE, { paragraph: { initialLetter: { size: 3, sink: 3 } } });
             const [, second, third, fourth] = dropCap.compose(200);
-
             assert.isAbove(yield* Effect.fromNullishOr(second?.offset), 0);
             assert.strictEqual(third?.offset, second?.offset);
             assert.strictEqual(fourth?.offset, 0);
@@ -110,7 +108,6 @@ fonts.suite('Paragraph', (methods) => {
         Effect.fnUntraced(function* ({ marginAlignment, hangs }) {
             const quoted = yield* makeParagraph('"Typography," said the printer.', { paragraph: { marginAlignment } });
             const [line] = quoted.compose(400);
-
             assert.strictEqual(line.hang.start > 0, hangs);
         }),
     );
@@ -123,7 +120,6 @@ fonts.suite('Paragraph', (methods) => {
         Effect.fnUntraced(function* ({ extra, hyphenates }) {
             const text = 'internationalization';
             const limited = yield* makeParagraph(text, { paragraph: { hyphens: 'auto', hyphenateLimitChars: { word: text.length + extra } } });
-
             assert.strictEqual(
                 limited.segmentation.breaks.some((point) => point._tag === 'Hyphenation'),
                 hyphenates,
@@ -137,7 +133,6 @@ fonts.suite('Paragraph', (methods) => {
             const flex = fonts.open(fonts.googleSansFlex);
             const justified = yield* makeParagraph(PROSE, { paragraph: { alignment: { _tag: 'Justified', last: 'start', single: 'justified' }, spacing: { word: { min: 0.75, desired: 1, max: 1.5 }, letter: { min: -0.02, desired: 0, max: 0.05 }, glyph: { min: 0.9, desired: 1, max: 1.1 } } } }, flex);
             const [first] = justified.compose(200);
-
             assert.closeTo(first.advance(), 200, 1e-6);
         }),
     );
@@ -162,7 +157,6 @@ fonts.suite('Paragraph', (methods) => {
             const paragraph = yield* makeParagraph('سلام بسلام', { paragraph: { direction: 'RTL', alignment: { _tag: 'Justified', last: 'justified', single: 'justified' }, kashida: { _tag: kashida, lower: 1, upper: 6 } }, character: { size: 20, language: 'ar' } }, arabic);
             const measure = paragraph.measure(Infinity).width + 32;
             const [line] = paragraph.compose(measure);
-
             assert.isAbove(line.addedWidths.kashida, 0);
             assert.closeTo(line.advance(), measure, 1e-6);
         }),
@@ -174,7 +168,6 @@ fonts.suite('Paragraph', (methods) => {
             const typography = { size: 20, autospace: { spacing: { _tag: 'Spaced', contexts: ['punctuation'], existing: 'insert' }, size: 0.125 } } as const;
             const advance = (language: string) => Effect.map(makeParagraph('bonjour; monde!', { character: { ...typography, language } }), (paragraph) => paragraph.compose(400)[0].advance());
             const [french, english] = yield* Effect.all([advance('fr'), advance('en')]);
-
             assert.closeTo(french - english, 2 * typography.autospace.size * typography.size, 1e-6);
         }),
     );

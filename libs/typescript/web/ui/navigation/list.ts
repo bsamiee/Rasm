@@ -14,17 +14,18 @@ const externalAddress = /^(?:[a-z][\w+\-.]*:|\/\/)/iv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Scrolled: ScrollSpy.Event.fields, FollowedSection: { section: Schema.String }, ChangedQuery: { query: Schema.String } });
-
-const Events = UiSchema.TaggedEnum({ ChangedSection: { section: Schema.NullOr(Schema.String) } });
-
 interface NavigationList<Msg, R = never> extends ListItem<Msg, R> {
     readonly href?: string | undefined;
     readonly links?: readonly NavigationList<Msg, R>[] | undefined;
     readonly folds?: 'open' | 'closed' | undefined;
 }
 
-// --- [ADDRESSES] -----------------------------------------------------------------------
+const Events = UiSchema.TaggedEnum({ ChangedSection: { section: Schema.NullOr(Schema.String) } });
+const Message = UiSchema.TaggedEnum({ Scrolled: ScrollSpy.Event.fields, FollowedSection: { section: Schema.String }, ChangedQuery: { query: Schema.String } });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [ADDRESSES]
 
 const parsePath = (address: string): readonly string[] =>
     address
@@ -52,7 +53,7 @@ const readAddresses = <Msg, R>(links: readonly NavigationList<Msg, R>[], current
     return { sectionOf: ({ href }: NavigationList<Msg, R>) => (href === undefined ? undefined : sections.get(href)), page, pageState: page?.depth === here?.length ? 'page' : 'true' } as const;
 };
 
-// --- [STATE] ---------------------------------------------------------------------------
+// --- [STATE]
 
 const isFollowedInPanel = ({ altKey, ctrlKey, metaKey, shiftKey, target }: MouseEvent): boolean => !(altKey || ctrlKey || metaKey || shiftKey) && target instanceof Element && target.closest('[popover] a[href]') !== null;
 
@@ -98,7 +99,7 @@ const NavigationState = Html.component({
     },
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [RENDERING]
 
 const NavigationList = <Msg, R = never>(
     h: Html.H<Msg>,

@@ -9,16 +9,14 @@ import { Case } from 'effect/ui/testing';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Meeting = Schema.Struct({ id: Schema.String, title: Schema.String, start: Schema.DateTimeUtcFromString, end: Schema.optionalKey(Schema.DateTimeUtcFromString), allDay: Schema.optionalKey(Schema.Boolean) });
-
-const Meetings = Collection.of(Meeting, { key: 'id', title: 'title' });
-
 const Message = UiSchema.TaggedEnum({ ChangedView: { view: CollectionCalendar.View }, ChangedEnd: { id: Schema.String, end: Schema.DateTimeUtc }, RequestedMeeting: { start: Schema.DateTimeUtc, end: Schema.DateTimeUtc }, Opened: { title: Schema.String }, Moved: { id: Schema.String, start: Schema.DateTimeUtc } });
-
 const Props = Schema.Struct({ meetings: Schema.Array(Schema.toType(Meeting)), period: CollectionCalendar.View.fields.period, movable: Schema.optional(Schema.Boolean) });
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeMeetings = Schema.decodeSync(Schema.Array(Meeting));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const meetings = decodeMeetings([
     { id: 'review', title: 'Review', start: '2026-12-22T09:00:00Z', end: '2026-12-22T10:30:00Z' },
@@ -35,7 +33,7 @@ const long = decodeMeetings([
     { id: 'fair', title: 'Fair', start: '2026-12-07T23:00:00Z', end: '2026-12-10T23:00:00Z', allDay: true },
 ]);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+const Meetings = Collection.of(Meeting, { key: 'id', title: 'title' });
 
 const Schedule = Html.component({ name: 'Schedule', props: Props, model: Schema.Struct({ view: CollectionCalendar.View, status: Schema.String }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { period } }) => ({ view: { period, date: DateTime.makeUnsafe('2026-12-22T12:00:00Z') }, status: '' }),
@@ -79,6 +77,8 @@ const SchedulePage = Html.component({ name: 'SchedulePage', props: Schema.Struct
         });
     },
 });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const CalendarCases = Case.make(SchedulePage, {
     week: { props: { meetings, period: 'week' as const } },

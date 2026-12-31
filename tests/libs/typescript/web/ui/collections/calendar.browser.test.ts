@@ -9,14 +9,11 @@ import { CalendarCases } from '#/collections/calendar.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const findDay = (name: string) => page.getByRole('list', { name });
 const findMeeting = (title: string) => page.getByRole('listitem').filter({ hasText: title });
-
 const measureMeeting = (title: string) => findMeeting(title).element().getBoundingClientRect();
 
-const findDay = (name: string) => page.getByRole('list', { name });
-
 const expectStatus = (text: string) => Effect.promise(() => expect.element(page.getByRole('status', { name: 'Status' })).toHaveTextContent(text));
-
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -52,7 +49,6 @@ it.effect(
     'draws a month from the first day of the reader’s week, with what does not fit counted',
     Effect.fnUntraced(function* () {
         yield* openCase(CalendarCases.month, { width: 1024, height: 900 });
-
         const lists = page.getByRole('list').elements();
 
         expect(lists).toHaveLength(35);
@@ -60,7 +56,6 @@ it.effect(
 
         const more = page.getByRole('button', { name: 'more events, Thursday, December 10', exact: false });
         const meetings = findDay('Thursday, December 10').getByRole('listitem');
-
         yield* Effect.promise(() => expect.poll(() => meetings.elements().length - 1 + Number(more.element().textContent.split('+')[1])).toBe(6));
         yield* Effect.promise(() => userEvent.click(more));
         yield* expectStatus('day 2026-12-09T23:00:00.000Z');
@@ -92,7 +87,6 @@ it.effect(
         yield* press('Previous');
         yield* expectStatus('month 2026-11-21T23:00:00.000Z');
         yield* press('Sunday, November 22');
-
         yield* expectStatus('day 2026-11-21T23:00:00.000Z');
     }),
 );
@@ -117,12 +111,10 @@ it.effect(
         end.element().focus();
         yield* keyboard('{ArrowDown}');
         yield* expectStatus('review until 2026-12-22T11:00:00.000Z');
-
         const { height } = measureMeeting('Review');
         const pointAt = coordsIn(end);
         yield* pointer({ ...pointAt(5, 2), keys: '[MouseLeft>]' }, pointAt(5, 2 + height / 3), pointAt(5, 2 + (2 * height) / 3), { keys: '[/MouseLeft]' });
         yield* expectStatus('review until 2026-12-22T11:30:00.000Z');
-
         yield* press('New event');
         yield* expectStatus('new 2026-12-22T07:00:00.000Z 2026-12-22T07:30:00.000Z');
     }),
@@ -174,7 +166,6 @@ it.effect.each([
         const hears = (text: RegExp) => Effect.promise(() => expect.poll(() => container.querySelector(`[aria-live='assertive']`)?.textContent).toMatch(text));
         const lift = Effect.suspend(() => {
             page.getByRole('button', { name: handle, exact: true }).element().focus();
-
             return keyboard('{Enter}');
         });
         yield* lift;

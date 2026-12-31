@@ -9,9 +9,8 @@ import { FileCases } from '#/input/file.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
-
 const makeFile = (name: string, type: string, size = 4) => new File([new Uint8Array(size)], name, { type, lastModified: 1 });
+const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
 
 const paste = (name: string, files: readonly File[]) =>
     Effect.sync(() => {

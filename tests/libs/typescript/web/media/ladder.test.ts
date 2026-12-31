@@ -6,6 +6,7 @@ import { expect } from 'vitest';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const formats = [{ mime: 'image/webp', quality: 0.8 }] as const;
+
 const between = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }));
 const sizeOf = (width: number, overhead: number) => overhead + width ** 2;
 const walk = (ladder: Ladder, original: number, overhead = 0) => Array.unfold<readonly { readonly width: number; readonly size: ByteSize.ByteSize }[], number>([], (rungs) => Option.map(ladder.nextWidth(original, rungs), (width) => [width, [...rungs, { width, size: ByteSize.bytes(sizeOf(width, overhead)) }]]));

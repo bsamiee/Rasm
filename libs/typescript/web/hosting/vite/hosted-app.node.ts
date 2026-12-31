@@ -16,7 +16,9 @@ import { nodeServer } from '#/vite/node-server.node';
 
 const WORKER_ENTRY = 'virtual:@rasm/web-hosting/worker';
 const RESOLVED_ENTRY = `\0${WORKER_ENTRY}`;
+
 const cluster = Struct.Record(['Queue', 'Workflow', 'DurableObject'], () => Option.none());
+
 const addedFlags = [
     { flag: 'enable_request_signal', builtInFrom: '2026-11-17', disabledBy: 'disable_request_signal' },
     { flag: 'nodejs_compat', builtInFrom: '2026-08-04', disabledBy: 'no_nodejs_compat' },
@@ -25,10 +27,15 @@ const addedFlags = [
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type DevBindings<E extends App['env']> = { readonly [K in keyof E as E[K]['_tag'] extends 'Sqlite' | 'Postgres' | 'Bucket' | 'Kv' | 'Images' ? K : never]?: E[K]['_tag'] extends 'Postgres' ? HyperdriveBindingOptions['dev'] : BindingDevOptions };
-type WorkerOptions<E extends App['env']> = Omit<WorkerConfig, 'name' | 'entrypoint' | 'domains'> & { readonly devBindings?: DevBindings<E>; readonly vite?: Omit<PluginConfig, 'config' | 'types'> };
 type WorkerEnv = NonNullable<WorkerConfig['env']>;
+type WorkerOptions<E extends App['env']> = Omit<WorkerConfig, 'name' | 'entrypoint' | 'domains'> & { readonly devBindings?: DevBindings<E>; readonly vite?: Omit<PluginConfig, 'config' | 'types'> };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const headersFile = ({ cache, responses }: App, { base, build: { assetsDir } }: Pick<ResolvedConfig, 'base' | 'build'>) =>
+    [`${base}*`, ...Record.collect({ ...(responses !== false && responses.headers('https')), 'Cache-Control': cache.publicAsset.header }, (name, value) => `  ${name}: ${value}`), `${base}${assetsDir}/*`, '  ! Cache-Control', `  Cache-Control: ${cache.hashedAsset.header}`, ''].join('\n');
+
+const isAssets = ({ type }: WorkerEnv[string]) => type === 'assets';
 
 const workerBinding = (app: App, variable: string, dev: HyperdriveBindingOptions['dev'] | undefined) => {
     const name = app.resourceName('production', variable);
@@ -47,8 +54,6 @@ const workerBinding = (app: App, variable: string, dev: HyperdriveBindingOptions
         RateLimit: (simple) => Option.some(bindings.rateLimit({ namespace: `${Math.abs(Hash.string(name))}`, simple: Struct.pick(simple, ['limit', 'period']) })),
     });
 };
-
-const isAssets = ({ type }: WorkerEnv[string]) => type === 'assets';
 
 const workerConfig = <const E extends App['env']>(app: App<E>, { devBindings, env = {}, compatibilityFlags, ...worker }: Omit<WorkerOptions<E>, 'vite'>): Omit<WorkerConfig, 'entrypoint'> =>
     Result.gen(function* () {
@@ -86,8 +91,20 @@ const workerConfig = <const E extends App['env']>(app: App<E>, { devBindings, en
         };
     }).pipe(Result.getOrThrow);
 
-const headersFile = ({ cache, responses }: App, { base, build: { assetsDir } }: Pick<ResolvedConfig, 'base' | 'build'>) =>
-    [`${base}*`, ...Record.collect({ ...(responses !== false && responses.headers('https')), 'Cache-Control': cache.publicAsset.header }, (name, value) => `  ${name}: ${value}`), `${base}${assetsDir}/*`, '  ! Cache-Control', `  Cache-Control: ${cache.hashedAsset.header}`, ''].join('\n');
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const builtApp: Plugin = {
+    name: '@rasm/web-hosting/vite/hosted-app.node:build',
+    apply: 'build',
+    sharedDuringBuild: true,
+    config: () => ({ html: { cspNonce: ReservedNames.noncePlaceholder } }),
+    configEnvironment: (name) => (name === 'client' ? undefined : { build: { chunkImportMap: false } }),
+    outputOptions(options) {
+        const { name, config } = this.environment;
+        const isMinified = options.minify === undefined || options.minify === true || options.minify === 'dce-only';
+        return config.consumer === 'server' ? { ...options, ...(isMinified && { minify: { mangle: false } }), ...(name !== App.bundle.environment && { chunkFileNames: posix.join(config.build.assetsDir, '[name].js') }) } : options;
+    },
+};
 
 const workerServer = <const E extends App['env']>(app: App<E>, server: string, { vite, ...worker }: WorkerOptions<E>): PluginOption => {
     const state = { development: false, page: false };
@@ -135,19 +152,6 @@ const workerServer = <const E extends App['env']>(app: App<E>, server: string, {
             },
         }),
     ];
-};
-
-const builtApp: Plugin = {
-    name: '@rasm/web-hosting/vite/hosted-app.node:build',
-    apply: 'build',
-    sharedDuringBuild: true,
-    config: () => ({ html: { cspNonce: ReservedNames.noncePlaceholder } }),
-    configEnvironment: (name) => (name === 'client' ? undefined : { build: { chunkImportMap: false } }),
-    outputOptions(options) {
-        const { name, config } = this.environment;
-        const isMinified = options.minify === undefined || options.minify === true || options.minify === 'dce-only';
-        return config.consumer === 'server' ? { ...options, ...(isMinified && { minify: { mangle: false } }), ...(name !== App.bundle.environment && { chunkFileNames: posix.join(config.build.assetsDir, '[name].js') }) } : options;
-    },
 };
 
 const hostedApp = <const E extends App['env']>(app: App<E>, { server, worker, node = {} }: { readonly server: string; readonly worker?: WorkerOptions<E>; readonly node?: Omit<Parameters<typeof nodeServer>[0], 'entry'> | false }): PluginOption => [

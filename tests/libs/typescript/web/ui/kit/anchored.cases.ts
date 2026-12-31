@@ -6,15 +6,15 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const TipMessage = UiSchema.TaggedEnum({ Shown: { name: Schema.String }, Hidden: { name: Schema.String }, Removed: {} });
-
-const CardMessage = UiSchema.TaggedEnum({ Shown: { open: Schema.Boolean } });
-
-const DetailsMessage = UiSchema.TaggedEnum({ Shown: { row: Schema.NullOr(Schema.String) }, Hidden: {}, Loaded: {}, Removed: {} });
-
 const Row = Schema.Struct({ name: Schema.String, left: Schema.Finite, height: Schema.Finite });
 
+const TipMessage = UiSchema.TaggedEnum({ Shown: { name: Schema.String }, Hidden: { name: Schema.String }, Removed: {} });
+const CardMessage = UiSchema.TaggedEnum({ Shown: { open: Schema.Boolean } });
+const DetailsMessage = UiSchema.TaggedEnum({ Shown: { row: Schema.NullOr(Schema.String) }, Hidden: {}, Loaded: {}, Removed: {} });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const walls = { name: 'Walls', left: 300, height: 60 } as const;
 
 const SheetTips = Html.component({ name: 'SheetTips', props: Schema.Struct({ width: Schema.Finite, nested: Schema.Boolean }), model: Schema.Struct({ shown: Schema.Array(Schema.String), removed: Schema.Boolean }), message: TipMessage }).make({
     init: () => ({ shown: [], removed: false }),
@@ -82,8 +82,6 @@ const RowDetails = Html.component({
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-const walls = { name: 'Walls', left: 300, height: 60 } as const;
 
 const AnchoredCases = {
     ...Case.make(SheetTips, { tooltip: { props: { width: 80, nested: false } }, wideTooltip: { props: { width: 600, nested: false } }, nestedTooltip: { props: { width: 300, nested: true } } } as const),

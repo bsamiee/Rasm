@@ -14,13 +14,13 @@ import type { SshKey } from '#/key';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MAX_CONTROL_PATH = (process.platform === 'linux' ? 108 : 104) - 18;
-const SHUTDOWN = Duration.seconds(5);
 const PERSIST = '300';
+const SHUTDOWN = Duration.seconds(5);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Endpoint = Extract<Destination['route'], { readonly _tag: 'Jump' }>['hops'][number];
 type Directives = Record.ReadonlyRecord<string, string | string[]>;
+type Endpoint = Extract<Destination['route'], { readonly _tag: 'Jump' }>['hops'][number];
 type Rendered = readonly [directives: Directives, files: Record.ReadonlyRecord<string, string>, repeated?: readonly Directives[]];
 
 class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient', {
@@ -35,7 +35,6 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
             );
         const terminate = fs.glob('*/*/control', { root }).pipe(Effect.flatMap(Effect.forEach((control) => endMaster(path.join(root, control)), { concurrency: 'unbounded', discard: true })), Effect.ignore);
         yield* folder === undefined ? Effect.addFinalizer(() => terminate) : Effect.void;
-
         const open = Effect.fnUntraced(function* (destination: Destination) {
             const { name, route } = destination;
             const { hops, preferred, directives } = yield* Match.valueTags(route, {
@@ -62,7 +61,6 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
                 }, Effect.scoped),
                 { discard: true },
             );
-
             const candidates = Array.append(
                 preferred.map(({ host, port, timeout }) => ({ timeout, args: ['-o', `HostName=${Host.formatHost(host)}`, ...Option.match(port, { onNone: () => [], onSome: (value) => ['-o', `Port=${value}`] }), '-o', `ConnectTimeout=${Duration.toSeconds(timeout)}`] })),
                 { timeout: Option.getOrUndefined(destination.timeout), args: Array.empty<string>() },
@@ -94,6 +92,7 @@ class SshClient extends Context.Service<SshClient>()('@rasm/ssh/client/SshClient
 
 const isDestination = Schema.is(Destination);
 const decodeDestination = Schema.decodeEffect(Destination);
+
 const parseTarget = (target: string): typeof Destination.Encoded => {
     const { user, host = '', port } = { ...(/^ssh:\/\/(?:(?<user>[^@]*)@)?\[?(?<host>[^\/\[\]]+?)\]?(?::(?<port>\d+))?\/?$/v.exec(target) ?? /^(?:(?<user>.*)@)?(?<host>[^@]*)$/v.exec(target))?.groups };
     return { name: host.replaceAll(':', '_'), ...(host.includes(':') && { host }), ...(user !== undefined && { user }), ...(port !== undefined && { port: Number(port) }), config: ['~/.ssh/config', '/etc/ssh/ssh_config'] };

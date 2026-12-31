@@ -10,22 +10,17 @@ import { makeResource } from '#/make-resource';
 import { openRegistry } from '#/open-registry';
 import { registerToolkit } from '#/register-toolkit';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Transport = Pick<Parameters<typeof McpServer.layerStdio>[0], 'extensions' | 'cacheHints'> & { readonly protocols?: Array.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter> | undefined };
-type Settings = Parameters<typeof openRegistry>[0];
-type Limits = Pick<Settings, 'retention' | 'notices' | 'answerWithin' | 'reportWithin'>;
-type Options<A, E, R, ES, RS> = Omit<Settings, keyof Limits> & Partial<Limits> & { readonly registrations: Layer.Layer<A, E, R>; readonly store?: Layer.Layer<KeyValueStore.KeyValueStore, ES, RS> | undefined };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isListen = Schema.is(Schema.Struct({ 'mcp-method': Schema.Literal('subscriptions/listen') }));
-const isCalled = Schema.is(Schema.Struct({ _tag: Schema.tag('Request'), id: Schema.Union([Schema.String, Schema.Finite]), isNotification: Schema.optionalKey(Schema.Never) }));
+// --- [VALUES] --------------------------------------------------------------------------
 
 const outsideCall = Effect.die(new Cause.IllegalArgumentError('a handle belongs to a tool call, and none runs here'));
 const handles = McpServer.middleware<{ provides: Handle }>()((effect) => Effect.provideService(effect, Handle, { id: '', get: () => outsideCall, set: () => outsideCall, update: () => outsideCall, modify: () => outsideCall }));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Settings = Parameters<typeof openRegistry>[0];
+type Limits = Pick<Settings, 'retention' | 'notices' | 'answerWithin' | 'reportWithin'>;
+type Options<A, E, R, ES, RS> = Omit<Settings, keyof Limits> & Partial<Limits> & { readonly registrations: Layer.Layer<A, E, R>; readonly store?: Layer.Layer<KeyValueStore.KeyValueStore, ES, RS> | undefined };
+type Transport = Pick<Parameters<typeof McpServer.layerStdio>[0], 'extensions' | 'cacheHints'> & { readonly protocols?: Array.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter> | undefined };
 
 class Server extends Context.Service<Server, Effect.Success<ReturnType<typeof openRegistry>>['service']>()('@rasm/mcp/server') {
     static readonly protocols: Array.NonEmptyReadonlyArray<McpProtocol.ProtocolAdapter> = Option.getOrThrow(
@@ -37,7 +32,12 @@ class Server extends Context.Service<Server, Effect.Success<ReturnType<typeof op
 
     static readonly defaults = { retention: Duration.hours(1), notices: 256, ...Struct.Record(['answerWithin', 'reportWithin'], Duration.seconds(50)) } as const;
 
-    // --- [TRANSPORTS]
+    // --- [REGISTRATIONS]
+
+    static readonly toolkit = <Tools extends Parameters<typeof registerToolkit>[0]['tools']>(toolkit: Toolkit.Toolkit<Tools>, options?: Parameters<typeof registerToolkit<Tools>>[1]) => Layer.effectDiscard(registerToolkit(toolkit, options));
+    static readonly resource = makeResource(Server.useSync(Struct.get('uri')));
+
+    // --- [LAYERS]
 
     static readonly layer = <A, E, R, ES = never, RS = never>({ registrations, store = KeyValueStore.layerMemory, ...options }: Options<A, E, R, ES, RS>) =>
         Effect.gen(function* () {
@@ -115,13 +115,12 @@ class Server extends Context.Service<Server, Effect.Success<ReturnType<typeof op
         });
         return Layer.mergeAll(Layer.effectDiscard(Effect.logError('application failed to start', cause)), HttpRouter.add('POST', path, answerUnavailable), HttpRouter.add('GET', path, refusal), HttpRouter.add('DELETE', path, refusal));
     };
-
-    // --- [REGISTRATIONS]
-
-    static readonly toolkit = <Tools extends Parameters<typeof registerToolkit>[0]['tools']>(toolkit: Toolkit.Toolkit<Tools>, options?: Parameters<typeof registerToolkit<Tools>>[1]) => Layer.effectDiscard(registerToolkit(toolkit, options));
-
-    static readonly resource = makeResource(Server.useSync(Struct.get('uri')));
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isCalled = Schema.is(Schema.Struct({ _tag: Schema.tag('Request'), id: Schema.Union([Schema.String, Schema.Finite]), isNotification: Schema.optionalKey(Schema.Never) }));
+const isListen = Schema.is(Schema.Struct({ 'mcp-method': Schema.Literal('subscriptions/listen') }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

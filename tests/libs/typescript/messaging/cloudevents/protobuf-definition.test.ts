@@ -7,10 +7,17 @@ import { protobufDefinition } from '@rasm/cloudevents/protobuf-definition';
 import { Array, Option, Result, Schema, SchemaIssue } from 'effect';
 import { ProtobufDescriptor } from 'effect/protobuf';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { LABEL_OPTIONAL } = ProtobufDescriptor.FieldDescriptorProto_Label;
 const { TYPE_INT32, TYPE_STRING } = ProtobufDescriptor.FieldDescriptorProto_Type;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Order = Schema.Struct({ quantity: Schema.Int.check(Schema.isGreaterThan(0)), sku: Schema.NonEmptyString });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const registry = Result.getOrThrow(
     ProtobufDescriptor.make([
         {
@@ -29,8 +36,9 @@ const registry = Result.getOrThrow(
         },
     ]),
 );
-const Order = Schema.Struct({ quantity: Schema.Int.check(Schema.isGreaterThan(0)), sku: Schema.NonEmptyString });
+
 const catalog = new EventCatalog({ definitions: { 'order.placed': { source: '/orders', ...protobufDefinition(Option.getOrThrow(Option.fromUndefinedOr(registry.getMessage('shop.Order'))), Order) } } });
+
 const message = Uint8Array.fromHex('089601120774657374696e67');
 
 // --- [TESTS] ---------------------------------------------------------------------------

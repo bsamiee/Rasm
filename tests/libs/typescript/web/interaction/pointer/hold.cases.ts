@@ -8,9 +8,11 @@ import { Case } from 'effect/ui/testing';
 
 const Message = UiSchema.TaggedEnum({ Reported: { event: Hold.Event }, Clicked: {}, Frozen: {} });
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const describe = Hold.Event.match({ Started: () => 'down', Held: ({ count }) => `held ${count}`, Ended: () => 'up', Cancelled: () => 'cancelled' });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const DeleteButton = Html.component({ name: 'DeleteButton', props: Schema.Struct({ ...Hold.Args.fields, zoom: Schema.optional(Schema.Finite) }), model: Schema.Struct({ log: Schema.Array(Schema.String), clicks: Schema.Int, frozen: Schema.Boolean }), message: Message }).make({
     init: () => ({ log: [], clicks: 0, frozen: false }),

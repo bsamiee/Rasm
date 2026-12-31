@@ -17,24 +17,6 @@ import { storageCases } from '#/storage-cases';
 
 class BlobService extends Context.Service<BlobService, BlobServiceClient>()('@rasm/test-object-storage/providers/azure.test/BlobService') {}
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const azurite = Layer.effect(
-    BlobService,
-    Effect.gen(function* () {
-        const container = yield* Container.start(() => new AzuriteContainer(manifest.nx.metadata.docker.images.azurite).withInMemoryPersistence().withSkipApiVersionCheck());
-        return BlobServiceClient.fromConnectionString(container.getConnectionString());
-    }),
-);
-const azure = Layer.unwrap(
-    BlobService.use((service) =>
-        Effect.map(
-            Effect.promise(() => service.createContainer('objects')),
-            ({ containerClient }) => Azure.layer({ containerClient }),
-        ),
-    ),
-);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const observe = Effect.fnUntraced(function* (prefix: string) {
@@ -46,6 +28,25 @@ const observe = Effect.fnUntraced(function* (prefix: string) {
         }),
     );
 });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const azurite = Layer.effect(
+    BlobService,
+    Effect.gen(function* () {
+        const container = yield* Container.start(() => new AzuriteContainer(manifest.nx.metadata.docker.images.azurite).withInMemoryPersistence().withSkipApiVersionCheck());
+        return BlobServiceClient.fromConnectionString(container.getConnectionString());
+    }),
+);
+
+const azure = Layer.unwrap(
+    BlobService.use((service) =>
+        Effect.map(
+            Effect.promise(() => service.createContainer('objects')),
+            ({ containerClient }) => Azure.layer({ containerClient }),
+        ),
+    ),
+);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

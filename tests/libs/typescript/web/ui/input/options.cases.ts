@@ -13,7 +13,6 @@ import { Case } from 'effect/ui/testing';
 const Material = Schema.Struct({ id: Schema.Int, finish: Schema.String });
 
 const Message = UiSchema.TaggedEnum({ Chose: { value: Material }, Cleared: {}, Tagged: { tags: Schema.Array(Schema.String) }, Created: { tag: Schema.String }, Searched: { text: Schema.String }, Highlighted: { value: Schema.NullOr(Material) } });
-
 const WordsMessage = UiSchema.TaggedEnum({ Chose: { value: Schema.String } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------

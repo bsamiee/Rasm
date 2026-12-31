@@ -17,7 +17,6 @@ const RAMPS = Color.channelRamps(256);
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Space = Schema.Literals(['XYZ', 'LAB', 'LUV', 'YCBR', 'YXY', 'RGB', 'GRAY', 'HSV', 'HLS', 'CMYK', 'CMY', '2CLR', '3CLR', '4CLR', '5CLR', '6CLR', '7CLR', '8CLR', '9CLR', 'ACLR', 'BCLR', 'CCLR', 'DCLR', 'ECLR', 'FCLR']);
-
 const Source = Schema.TaggedUnion({ Builtin: { name: Schema.String }, Bytes: { bytes: Schema.Uint8Array } });
 
 class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbol }>('IccProfile')({

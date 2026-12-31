@@ -7,12 +7,12 @@ import { MotionToken } from '#/token';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const PIN = 'layout-pin';
-
 const RESIZE = 'layout-resize';
-
 const SIZE = 'data-layout-size';
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+type Place = Readonly<Record<'left' | 'right' | 'top' | 'width' | 'height' | 'visibleHeight', number>> & { readonly element: HTMLElement };
 
 const Args = Schema.Struct({
     transition: Schema.optionalKey(MotionToken),
@@ -23,8 +23,6 @@ const Args = Schema.Struct({
     pin: Schema.optionalKey(Schema.Boolean),
     arc: Schema.optionalKey(Schema.Struct({ strength: Schema.Finite, peak: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))) })),
 });
-
-type Place = Readonly<Record<'left' | 'right' | 'top' | 'width' | 'height' | 'visibleHeight', number>> & { readonly element: HTMLElement };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -3,30 +3,26 @@ import { Array, Data, Number, Option, Schema, TextDiff } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const NUMERAL = /(?<![\p{L}\p{Nd}_][,.]?)\p{Nd}+(?:[',.\u{66B}\u{66C}\u{2019}]\p{Nd}+|[\u{A0}\u{2009}\u{202F}]\p{Nd}{3}(?!\p{Nd}))*/gv;
-
+const DIGIT = /\p{Nd}/gv;
 const HUMP = /(?<=[\p{Ll}\p{Nd}])(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll})|(?<=[._])|(?=[._])/v;
-
 const JOINED = /[[\p{Script=Adlam}\p{Script=Arabic}\p{Script=Hanifi_Rohingya}\p{Script=Khmer}\p{Script=Mandaic}\p{Script=Mongolian}\p{Script=Myanmar}\p{Script=Nko}\p{Script=Syriac}\p{Script=Tibetan}]--\p{Nd}]/v;
+const NUMERAL = /(?<![\p{L}\p{Nd}_][,.]?)\p{Nd}+(?:[',.\u{66B}\u{66C}\u{2019}]\p{Nd}+|[\u{A0}\u{2009}\u{202F}]\p{Nd}{3}(?!\p{Nd}))*/gv;
 
 const KINDS = [
     { kind: 'word', holds: /[\p{L}\p{N}]/v },
     { kind: 'mark', holds: /\S/v },
 ] as const;
 
-const DIGIT = /\p{Nd}/gv;
-
 const DECIMAL_FACES = 10;
-
 const SEXAGESIMAL_TENS = 60 / DECIMAL_FACES;
+
+const segmenters = new Map<string, { readonly word: Intl.Segmenter; readonly grapheme: Intl.Segmenter; readonly decimals: ReadonlySet<string> }>();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Span = { readonly start: number; readonly text: string };
-
-type Word = Span & { readonly kind: 'mark' | 'numeral' | 'space' | 'word' };
-
 type Unit = Span & { readonly steps: number; readonly faces: number };
+type Word = Span & { readonly kind: 'mark' | 'numeral' | 'space' | 'word' };
 
 const Matching = Schema.Struct({
     unit: Schema.optionalKey(Schema.Literals(['grapheme', 'word'])),
@@ -83,8 +79,6 @@ class TextSegmentation extends Data.Class<{ readonly text: string; readonly loca
 
 // --- [CUTTING]
 
-const segmenters = new Map<string, { readonly word: Intl.Segmenter; readonly grapheme: Intl.Segmenter; readonly decimals: ReadonlySet<string> }>();
-
 const canonical = Option.liftThrowable(Intl.getCanonicalLocales);
 
 const segmentersOf = (locale: string) =>
@@ -95,14 +89,10 @@ const segmentersOf = (locale: string) =>
     });
 
 const cut = (segmenter: Intl.Segmenter, text: string, start: number): readonly Span[] => Array.fromIterable(segmenter.segment(text)).map(({ segment, index }) => ({ start: start + index, text: segment }));
-
 const graphemesOf = ({ locale }: TextSegmentation, { text, start }: Word) => cut(segmentersOf(locale).grapheme, text, start);
-
-const kindOf = (text: string): Word['kind'] => KINDS.find(({ holds }) => holds.test(text))?.kind ?? 'space';
-
-const wordsIn = (text: string, start: number, locale: string): readonly Word[] => cut(segmentersOf(locale).word, text, start).flatMap((word) => Array.mapAccum(word.text.split(HUMP), word.start, (index, part) => [index + part.length, { start: index, text: part, kind: kindOf(part) }])[1]);
-
 const isInked = ({ kind }: Word) => kind !== 'space';
+const kindOf = (text: string): Word['kind'] => KINDS.find(({ holds }) => holds.test(text))?.kind ?? 'space';
+const wordsIn = (text: string, start: number, locale: string): readonly Word[] => cut(segmentersOf(locale).word, text, start).flatMap((word) => Array.mapAccum(word.text.split(HUMP), word.start, (index, part) => [index + part.length, { start: index, text: part, kind: kindOf(part) }])[1]);
 
 // --- [MATCHING]
 

@@ -4,14 +4,13 @@ import { Effect, FileSystem, Path, Schedule, Schema, Struct } from 'effect';
 import { ChildProcess } from 'effect/process';
 import { PluginSession } from '#/plugin-session';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const STUBBORN = 'trap "" TERM; echo $$; exec sleep 60';
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const { runsAfter } = PluginSession;
+
+const decodeClaim = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Struct({ loadId: Schema.String, stale: Schema.Json }) }));
 const decodePid = Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(1)));
 const decodeStarted = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Struct({ pid: Schema.Int, ...Struct.Record(['session', 'key', 'folder', 'stdout', 'stderr', 'loadId'], Schema.String) }) }));
-const decodeClaim = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Struct({ loadId: Schema.String, stale: Schema.Json }) }));
 const decodeStored = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.JsonObject }));
 
 const kill = Effect.fnUntraced(function* (pid: number) {
@@ -19,8 +18,14 @@ const kill = Effect.fnUntraced(function* (pid: number) {
     const instance = yield* Effect.fromOption(yield* table.instance(pid));
     yield* table.signal([{ pid, instance }], 'SIGKILL');
 });
+
 const readPrinted = (file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(Effect.repeat({ while: (text) => text === '', schedule: Schedule.spaced('20 millis') }), Effect.timeout('10 seconds'));
 const readPid = (file: string) => Effect.flatMap(readPrinted(file), (text) => decodePid(text.trim()));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const STUBBORN = 'trap "" TERM; echo $$; exec sleep 60';
+
 const start = Effect.fnUntraced(function* ({ evaluate }: PluginSession['Service'], key: string, script: string, operation: 'Programs.start' | 'Programs.recover' | 'Programs.replace' | 'Programs.stopDuringPromotion' = 'Programs.start') {
     const { value } = yield* evaluate(operation, key, script).pipe(Effect.flatMap(decodeStarted));
     const entry = `detached/${value.session}/${value.key}`;
@@ -70,7 +75,6 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { buildPerTest: true, exc
             const listed = yield* session.evaluate('DetachedProcesses.list');
             const stopped = yield* session.evaluate('DetachedProcesses.stopSession');
             yield* session.evaluate('Engine.store.delete', entry);
-
             const invalid = { failure: [{ subject: entry, reason: { _tag: 'InvalidReply' } }] };
 
             expect([listed, stopped]).toMatchObject([invalid, invalid]);
@@ -139,7 +143,6 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { buildPerTest: true, exc
             const [fs, session] = yield* Effect.all([FileSystem.FileSystem, PluginSession]);
             const child = yield* start(session, 'worker', 'exec sleep 60');
             const done = yield* start(session, 'done', 'true');
-
             yield* done.wait;
 
             expect(yield* session.evaluate('Programs.finishWithoutSupervisor', child.key, 'stop')).toHaveProperty('failure');
@@ -257,7 +260,6 @@ layer(PluginSession.layer({ plugin: 'shell-plugin' }), { buildPerTest: true, exc
             expect(yield* session.evaluate('Programs.startFor', owner.pid, script)).toStrictEqual({ failure: { _tag: 'Unconfigured', missing: ['CLAUDE_PID'] } });
             expect(yield* fs.exists(file)).toBe(false);
             expect(yield* session.evaluate('Programs.startFor', session.pid, script)).toStrictEqual({ failure: { _tag: 'Denied', event: 'store.set' } });
-
             expect(yield* fs.exists(file)).toBe(false);
             expect(yield* session.evaluate('DetachedProcesses.find', 'denied')).toStrictEqual({ value: { _id: 'Option', _tag: 'None' } });
         }),

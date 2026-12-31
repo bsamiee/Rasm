@@ -16,20 +16,27 @@ import type { ChartPositionScaleOptions, ChartScaleInput, SceneNode, StaticChart
 import { resolveFocusPresentation } from '@tanstack/charts/universal';
 import { Array, DateTime, Match, Number, Schema } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const amounts: ChartPositionScaleOptions = { scale: scaleLinear, nice: true, grid: true, axis: { line: false, ticks: { size: 0 } } };
+const channels = ['shop', 'phone'] as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Row = Schema.Struct({ shop: Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: -900, maximum: 900 }))), phone: Schema.Int.check(Schema.isBetween({ minimum: -900, maximum: 900 })) });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const named = (rows: readonly (typeof Row.Type)[]) => rows.map((row, index) => ({ ...row, month: `Month ${index + 1}`, start: DateTime.toDateUtc(DateTime.makeUnsafe({ year: 2026, month: 1, day: 1 + index })) }));
 
 const year = named([12, 48, 31, 20, 55].map((shop, index) => ({ shop, phone: 60 - 11 * index })));
-
-const channels = ['shop', 'phone'] as const;
-
 const long = series(year, channels);
 
-const compiled = (definition: StaticChartDefinition) => createChartScene(definition, { width: 480, height: 240 });
+const banded = () => scaleBand<string>().padding(0.2);
+const chartOf = (marks: StaticChartDefinition['marks'], x: ChartPositionScaleOptions, y: ChartPositionScaleOptions, options: Pick<StaticChartDefinition, 'focus'> = {}): StaticChartDefinition => ({ marks, scales: { x, y }, ...options });
+const names = (scale: () => ChartScaleInput<string>): ChartPositionScaleOptions => ({ scale, axis: { ticks: { size: 0 } } });
 
+const compiled = (definition: StaticChartDefinition) => createChartScene(definition, { width: 480, height: 240 });
 const leavesOf = (nodes: readonly SceneNode[]): readonly SceneNode[] => nodes.filter((node) => node.kind !== 'group' || node.focus === undefined).flatMap((node) => (node.kind === 'group' ? leavesOf(node.children) : [node]));
 
 const cornersOf = Match.type<SceneNode>().pipe(
@@ -46,22 +53,13 @@ const cornersOf = Match.type<SceneNode>().pipe(
     Match.orElse(() => []),
 );
 
-const chartOf = (marks: StaticChartDefinition['marks'], x: ChartPositionScaleOptions, y: ChartPositionScaleOptions, options: Pick<StaticChartDefinition, 'focus'> = {}): StaticChartDefinition => ({ marks, scales: { x, y }, ...options });
-
-const names = (scale: () => ChartScaleInput<string>): ChartPositionScaleOptions => ({ scale, axis: { ticks: { size: 0 } } });
-
-const amounts: ChartPositionScaleOptions = { scale: scaleLinear, nice: true, grid: true, axis: { line: false, ticks: { size: 0 } } };
-
-const banded = () => scaleBand<string>().padding(0.2);
+const countOf = (definition: StaticChartDefinition, keys: RegExp) => leavesOf(compiled(definition).nodes).filter(({ key }) => keys.test(key)).length;
+const cursorsOf = (definition: StaticChartDefinition) => compiled(definition).focusGuides?.map(({ markId }) => markId) ?? [];
 
 const shapesOf = (scene: ReturnType<typeof compiled>) =>
     leavesOf(scene.nodes)
         .filter(({ key }) => /^(?:area|bar|dot|line|x-grid|y-grid)/v.test(key))
         .map((node) => ({ key: node.key, corners: cornersOf(node) }));
-
-const countOf = (definition: StaticChartDefinition, keys: RegExp) => leavesOf(compiled(definition).nodes).filter(({ key }) => keys.test(key)).length;
-
-const cursorsOf = (definition: StaticChartDefinition) => compiled(definition).focusGuides?.map(({ markId }) => markId) ?? [];
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

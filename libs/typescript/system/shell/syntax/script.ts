@@ -26,24 +26,6 @@ type Parsed = {
 };
 
 class Script extends Data.Class<Parsed> {
-    readonly #reading;
-
-    constructor(parsed: Parsed, split: Parameters<typeof Expansion.of>[1]['split']) {
-        super(parsed);
-        const { scope, redacted, tree } = parsed;
-        this.#reading = { scope, split: Function.memoize(split), secret: this.isRedacted ? (part: WordPart) => redacted.some(({ start, end }) => tree.start(part) < end && tree.end(part) > start) : Function.constFalse };
-    }
-
-    // --- [COMMAND]
-
-    get dialect(): Scope['dialect'] {
-        return this.scope.dialect;
-    }
-
-    get isRedacted(): boolean {
-        return Array.isReadonlyArrayNonEmpty(this.redacted);
-    }
-
     static parseCommand(processor: Processor, dialect: Scope['dialect']) {
         const parse = Option.liftThrowable((source: string) => processor(source, { variant: dialect.variant }));
         const reading = { role: 'Argument', split: Option.none, secret: Function.constFalse, scope: Scope.start({ dialect, processor }).clear(Parameter.unknown()) } as const;
@@ -72,17 +54,34 @@ class Script extends Data.Class<Parsed> {
             );
     }
 
+    readonly #reading;
+    readonly texts = Function.memoize((node: Node) => Object.freeze(this.tree.reach(node).flatMap((link) => (link.node.type === 'Word' ? Option.toArray(this.expand(link.node).text) : []))));
+
+    constructor(parsed: Parsed, split: Parameters<typeof Expansion.of>[1]['split']) {
+        super(parsed);
+        const { scope, redacted, tree } = parsed;
+        this.#reading = { scope, split: Function.memoize(split), secret: this.isRedacted ? (part: WordPart) => redacted.some(({ start, end }) => tree.start(part) < end && tree.end(part) > start) : Function.constFalse };
+    }
+
+    get dialect(): Scope['dialect'] {
+        return this.scope.dialect;
+    }
+
+    get isRedacted(): boolean {
+        return Array.isReadonlyArrayNonEmpty(this.redacted);
+    }
+
     get simpleCommand() {
         const { stmts } = this.tree.syntax;
         return stmts.length === 1 ? Option.filter(Array.head(stmts), isSimple) : Option.none();
     }
 
+    // --- [EVALUATION]
+
     argv<const Operands extends readonly CommandLine.Word[]>(...operands: Operands) {
         const { binary } = this.dialect;
         return [binary, '-c', this.isRedacted ? Redacted.make(this.source) : this.source, binary, ...operands] as const;
     }
-
-    // --- [EXPANSION]
 
     expand(word: Word, reading: Reading = {}): Expansion {
         return Expansion.of(word, { ...this.#reading, ...reading, role: this.tree.role(word) });
@@ -91,8 +90,6 @@ class Script extends Data.Class<Parsed> {
     calculate(node: Parameters<typeof Expansion.calculate>[0], reading: Reading = {}): Expansion {
         return Expansion.calculate(node, { ...this.#reading, ...reading });
     }
-
-    readonly texts = Function.memoize((node: Node) => Object.freeze(this.tree.reach(node).flatMap((link) => (link.node.type === 'Word' ? Option.toArray(this.expand(link.node).text) : []))));
 
     // --- [DISPLAY]
 

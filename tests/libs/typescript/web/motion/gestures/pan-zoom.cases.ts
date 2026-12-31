@@ -4,15 +4,16 @@ import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Placement = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, scale: Schema.Finite, angle: Schema.Finite });
-
-const Message = UiSchema.TaggedEnum({ Reported: { event: PanZoom.Event } });
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const PLAN = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><path d="M0 0H200V150H0ZM200 150H400V300H200Z" fill="gray"/></svg>')}`;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Message = UiSchema.TaggedEnum({ Reported: { event: PanZoom.Event } });
+const Placement = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, scale: Schema.Finite, angle: Schema.Finite });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Sheet = Html.component({ name: 'Sheet', props: PanZoom.Args, model: Schema.Struct({ placed: Placement, change: Schema.Option(PanZoom.Change), committed: Schema.Int, tapped: Schema.Int }), message: Message }).make({
     init: () => ({ placed: { x: 0, y: 0, scale: 1, angle: 0 }, change: Option.none(), committed: 0, tapped: 0 }),

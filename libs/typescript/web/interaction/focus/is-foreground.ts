@@ -3,7 +3,6 @@ import { Array, Option } from 'effect';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const boxOf = (element: Element): Element => (element.parentElement !== null && getComputedStyle(element).display === 'contents' ? boxOf(element.parentElement) : element);
-
 const isShown = (element: Element) => element.closest('[inert], [aria-hidden="true"]') === null && boxOf(element).checkVisibility({ visibilityProperty: true });
 
 const isForeground = (element: Element): boolean => {

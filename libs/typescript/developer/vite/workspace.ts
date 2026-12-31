@@ -2,7 +2,7 @@ import { dirname, relative, resolve } from 'node:path';
 import process from 'node:process';
 import { normalizePath, type Plugin, searchForWorkspaceRoot } from 'vite';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const workspace = ({ cacheDir = process.env['CACHE_DIR'] ?? '.cache' }: { readonly cacheDir?: string | undefined } = {}): Plugin => ({
     name: 'vite/workspace',

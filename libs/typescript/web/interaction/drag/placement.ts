@@ -4,38 +4,6 @@ import { Point } from '#/point';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Side = Schema.Literals(['center', 'top', 'bottom', 'inline-start', 'inline-end']);
-
-const Operation = Schema.Literals(['move', 'copy', 'link']);
-
-const Place = Schema.TaggedUnion({ Between: { list: Schema.String, before: Schema.NullOr(Schema.String) }, On: { id: Schema.String, side: Side }, At: { id: Schema.String, ...Point.fields } });
-
-const Payload = Schema.Struct({ ids: Schema.Array(Schema.String), activeId: Schema.NullOr(Schema.String), types: Schema.Array(Schema.String), from: Schema.NullOr(Schema.String) });
-
-const Refusal = Schema.TaggedUnion({ Type: {}, Full: { capacity: Schema.Natural }, Inside: {}, Pinned: {}, Refused: { reason: Schema.String } });
-
-const Length = Schema.Finite.check(Schema.isGreaterThan(0));
-
-const Zone = Schema.Struct({
-    accept: Schema.optional(Schema.Array(Schema.String)),
-    capacity: Schema.optional(Schema.Natural),
-    operations: Schema.optional(Schema.Array(Operation)),
-    axis: Schema.optional(Box.Axis),
-    indent: Schema.optional(Length),
-    onto: Schema.optional(Schema.Array(Schema.String)),
-    sides: Schema.optional(Schema.Array(Side)),
-    edge: Schema.optional(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.5 }))),
-    surface: Schema.optional(Schema.Struct({ ...Struct.Record(['grid', 'parts'], Schema.optionalKey(Schema.Struct({ x: Length, y: Length }))), bounds: Schema.optionalKey(Schema.Struct(Struct.Record(['left', 'top', 'right', 'bottom'], Schema.Finite))) })),
-});
-
-const Board = Schema.Struct({
-    lists: Schema.Record(Schema.String, Schema.Array(Schema.String)),
-    types: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-    zones: Schema.optional(Schema.Record(Schema.String, Zone)),
-    ...Struct.Record(['selected', 'still', 'pinned', 'closed'], Schema.optional(Schema.HashSet(Schema.String))),
-    refused: Schema.optional(Schema.Array(Schema.Struct({ place: Place, refusal: Refusal }))),
-});
-
 interface Area {
     readonly zone: string;
     readonly rows: readonly { readonly id: string; readonly rect: () => Box }[];
@@ -51,26 +19,44 @@ interface Area {
     readonly extent: Point;
 }
 
+const Length = Schema.Finite.check(Schema.isGreaterThan(0));
+const Operation = Schema.Literals(['move', 'copy', 'link']);
+const Payload = Schema.Struct({ ids: Schema.Array(Schema.String), activeId: Schema.NullOr(Schema.String), types: Schema.Array(Schema.String), from: Schema.NullOr(Schema.String) });
+const Refusal = Schema.TaggedUnion({ Type: {}, Full: { capacity: Schema.Natural }, Inside: {}, Pinned: {}, Refused: { reason: Schema.String } });
+const Side = Schema.Literals(['center', 'top', 'bottom', 'inline-start', 'inline-end']);
+const Place = Schema.TaggedUnion({ Between: { list: Schema.String, before: Schema.NullOr(Schema.String) }, On: { id: Schema.String, side: Side }, At: { id: Schema.String, ...Point.fields } });
+
+const Zone = Schema.Struct({
+    accept: Schema.optional(Schema.Array(Schema.String)),
+    capacity: Schema.optional(Schema.Natural),
+    operations: Schema.optional(Schema.Array(Operation)),
+    axis: Schema.optional(Box.Axis),
+    indent: Schema.optional(Length),
+    onto: Schema.optional(Schema.Array(Schema.String)),
+    sides: Schema.optional(Schema.Array(Side)),
+    edge: Schema.optional(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.5 }))),
+    surface: Schema.optional(Schema.Struct({ ...Struct.Record(['grid', 'parts'], Schema.optionalKey(Schema.Struct({ x: Length, y: Length }))), bounds: Schema.optionalKey(Schema.Struct(Struct.Record(['left', 'top', 'right', 'bottom'], Schema.Finite))) })),
+});
+
 type Surface = NonNullable<(typeof Zone.Type)['surface']>;
+
+const Board = Schema.Struct({
+    lists: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+    types: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+    zones: Schema.optional(Schema.Record(Schema.String, Zone)),
+    ...Struct.Record(['selected', 'still', 'pinned', 'closed'], Schema.optional(Schema.HashSet(Schema.String))),
+    refused: Schema.optional(Schema.Array(Schema.Struct({ place: Place, refusal: Refusal }))),
+});
 
 const Drop = Schema.Struct({ payload: Payload, place: Place, operation: Operation });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const between = (list: string, before?: string) => Place.cases.Between.make({ list, before: before ?? null });
-
 const on = (id: string, side: typeof Side.Type = 'center') => Place.cases.On.make({ id, side });
-
 const withoutPosition = (place: typeof Place.Type): typeof Place.Type => (Place.guards.At(place) ? Place.cases.At.make({ id: place.id, x: 0, y: 0 }) : place);
-
 const isSame = (one: typeof Place.Type, other: typeof Place.Type): boolean => (Place.guards.Between(one) && Place.guards.Between(other) ? one.list === other.list && one.before === other.before : Equal.equals(withoutPosition(one), withoutPosition(other)));
-
 const containerOf = (place: typeof Place.Type) => (Place.guards.Between(place) ? place.list : place.id);
-
-const memoizeByOperation = <A extends object>(create: (payload: typeof Payload.Type, operation: typeof Operation.Type) => A) => {
-    const byOperation = Record.map(Struct.Record(Operation.literals, create), (build, operation) => Function.memoize((payload: typeof Payload.Type) => build(payload, operation)));
-    return (payload: typeof Payload.Type, operation: typeof Operation.Type = 'move'): A => byOperation[operation](payload);
-};
 
 // --- [GEOMETRY]
 
@@ -151,6 +137,11 @@ const toSurfaceUnits = ({ parts }: Surface, { x, y }: Point, extent: Point): Poi
 
 // --- [BOARD]
 
+const memoizeByOperation = <A extends object>(create: (payload: typeof Payload.Type, operation: typeof Operation.Type) => A) => {
+    const byOperation = Record.map(Struct.Record(Operation.literals, create), (build, operation) => Function.memoize((payload: typeof Payload.Type) => build(payload, operation)));
+    return (payload: typeof Payload.Type, operation: typeof Operation.Type = 'move'): A => byOperation[operation](payload);
+};
+
 const createRules = ({ lists, types = {}, zones = {}, selected = HashSet.empty(), still = HashSet.empty(), pinned = HashSet.empty(), closed = HashSet.empty(), refused = [] }: typeof Board.Type) => {
     const reasons = HashMap.fromIterable(refused.map(({ place, refusal: reason }) => [withoutPosition(place), reason] as const));
     const positions = new Map(Record.toEntries(lists).flatMap(([list, ids]) => ids.map((id, index) => [id, { list, index }] as const)));
@@ -185,20 +176,15 @@ const createRules = ({ lists, types = {}, zones = {}, selected = HashSet.empty()
         return position && lists[position.list]?.find((other, index) => index > position.index && !isRemoved(other));
     };
     const listDescendants = (list: string): readonly string[] => (lists[list] ?? []).flatMap((id) => [id, ...(isList(id) && positions.get(id)?.list === list ? listDescendants(id) : [])]);
-
-    // --- [REFUSAL]
-
     const getZone = (place: typeof Place.Type): typeof Zone.Type => {
         const id = containerOf(place);
         const findSurface = () => Record.values(zones).find(({ onto = [] }) => onto.includes(types[id] ?? ''));
         return zones[id] ?? (Place.guards.Between(place) || positions.has(id) ? getListZone(id) : findSurface()) ?? {};
     };
-
     const pins = Record.map(lists, (ids) => {
         const lastFree = HashSet.isEmpty(pinned) ? -1 : ids.findLastIndex((id) => !HashSet.has(pinned, id));
         return HashSet.isEmpty(pinned) ? [] : ids.flatMap((id, index) => (HashSet.has(pinned, id) ? [{ index, isLast: lastFree >= 0 && index > lastFree }] : []));
     });
-
     const getRefuse = memoizeByOperation((payload, operation) => {
         const { ids, types: carriedTypes } = payload;
         const carriedIds = localIds(payload);
@@ -230,18 +216,13 @@ const createRules = ({ lists, types = {}, zones = {}, selected = HashSet.empty()
                 Place.guards.Between(place) && isShifted(place) ? Option.some(Refusal.cases.Pinned.make({})) : Option.none(),
             ]);
     });
-
     const refusal = (payload: typeof Payload.Type, place: typeof Place.Type, operation?: typeof Operation.Type): Option.Option<typeof Refusal.Type> => getRefuse(payload, operation)(place);
-
-    // --- [PLACES]
-
     const listPlaces = (list: string, isCarried: (id: string) => boolean): readonly (typeof Place.Type)[] => {
         const { onto = [], indent } = getListZone(list);
         const listNested = (id: string) => (HashSet.has(closed, id) ? [between(id)] : listPlaces(id, isCarried));
         const ids = (lists[list] ?? []).filter((id) => !isCarried(id));
         return [...ids.flatMap((id) => [between(list, id), ...(onto.includes(types[id] ?? '') ? [on(id)] : []), ...(indent !== undefined && isList(id) && positions.get(id)?.list === list ? listNested(id) : [])]), between(list)];
     };
-
     const places = memoizeByOperation((payload, operation): readonly Array.NonEmptyReadonlyArray<typeof Place.Type>[] => {
         const isCarried = getCarried(payload);
         const refuse = getRefuse(payload, operation);
@@ -260,7 +241,6 @@ const createRules = ({ lists, types = {}, zones = {}, selected = HashSet.empty()
             })
             .flatMap((offered) => (Array.isReadonlyArrayNonEmpty(offered) ? [offered] : []));
     });
-
     const findNested = (payload: typeof Payload.Type, { list, before }: typeof Place.cases.Between.Type) => {
         const isCarried = getCarried(payload);
         const siblings = isTree(list) ? lists[list] : undefined;
@@ -269,7 +249,6 @@ const createRules = ({ lists, types = {}, zones = {}, selected = HashSet.empty()
         const parent = siblings && positions.get(list)?.list;
         return { indent: previous !== undefined && isList(previous) ? between(previous) : undefined, outdent: UndefinedOr.map(parent, (id) => between(id, findNext(list, isCarried))) };
     };
-
     const step = (payload: typeof Payload.Type, place: typeof Place.Type, to: 'next' | 'previous' | 'first' | 'last' | 'indent' | 'outdent' | 'nextZone' | 'previousZone', operation?: typeof Operation.Type): typeof Place.Type => {
         const nested = (direction: 'indent' | 'outdent') => {
             const target = Place.guards.Between(place) ? findNested(payload, place)[direction] : undefined;
@@ -284,9 +263,6 @@ const createRules = ({ lists, types = {}, zones = {}, selected = HashSet.empty()
         };
         return to === 'indent' || to === 'outdent' ? nested(to) : adjacent(to);
     };
-
-    // --- [LOCATING]
-
     const locateInTree = (payload: typeof Payload.Type, area: Area, indent: number): typeof Place.Type => {
         const { zone, rows, point, box, rtl, dragged, travel } = area;
         const isCarried = getCarried(payload);
@@ -303,7 +279,6 @@ const createRules = ({ lists, types = {}, zones = {}, selected = HashSet.empty()
         const list = upper.at(-depth - 1) ?? zone;
         return between(list, lower.length > 1 && getDepth(lower) === depth ? next : undefined);
     };
-
     const locateInList = (payload: typeof Payload.Type, area: Area): typeof Place.Type => {
         const { zone, rows, dragged, hoveredId } = area;
         const isCarried = getCarried(payload);
@@ -315,12 +290,10 @@ const createRules = ({ lists, types = {}, zones = {}, selected = HashSet.empty()
         const last = rows.at(-1)?.id;
         return between(zone, next ?? (last === undefined ? undefined : findNext(last, isCarried)));
     };
-
     const snapCorner = (id: string, position: Point, extent: Point): typeof Place.cases.At.Type => {
         const { surface = {} } = zones[id] ?? {};
         return Place.cases.At.make({ id, ...snapToSurface(surface, toSurfaceUnits(surface, position, extent)) });
     };
-
     const locateInZone = (payload: typeof Payload.Type, area: Area): typeof Place.Type => {
         const { zone, hoveredId, rows, point, dragged, scroll, extent } = area;
         const { onto = [], sides = [], edge = 0.25, surface, indent } = zones[zone] ?? {};
@@ -337,7 +310,6 @@ const createRules = ({ lists, types = {}, zones = {}, selected = HashSet.empty()
         const locateListed = () => (indent === undefined ? locateInList(payload, area) : locateInTree(payload, area, indent));
         return Option.getOrElse(direct, listed ? locateListed : locateUnlisted);
     };
-
     return {
         payload: (id: string): Option.Option<typeof Payload.Type> => {
             const candidates = HashSet.has(selected, id) ? selected : HashSet.make(id);

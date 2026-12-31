@@ -3,21 +3,22 @@ import { assertNone, assertSome } from '@effect/vitest/utils';
 import { DragPlacement } from '@rasm/web-interaction/drag/placement';
 import { Array, Equal, HashSet, Option, Record, Schema } from 'effect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const { Place, Refusal } = DragPlacement;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Area = Parameters<ReturnType<typeof DragPlacement.of>['locate']>[1];
 
-const { Place, Refusal } = DragPlacement;
-
-const sizes = Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 20, maximum: 300 }))).check(Schema.isMinLength(2), Schema.isMaxLength(12));
-
 const share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 0.999 }));
-
+const sizes = Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 20, maximum: 300 }))).check(Schema.isMinLength(2), Schema.isMaxLength(12));
 const Tree = Schema.Struct({ parents: Schema.Array(share).check(Schema.isMinLength(3), Schema.isMaxLength(10)), folders: Schema.Array(Schema.Boolean).check(Schema.isMinLength(10), Schema.isMaxLength(10)), grabbed: share, chosen: share, pinned: share, closed: share });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const between = (list: string, before: string | null) => Place.cases.Between.make({ list, before });
+const issued = Refusal.cases.Refused.make({ reason: 'Issued' });
+const keys = { key: String, copy: (id: string) => `${id}*` };
 
 const area = (over: Partial<Area>): Area => ({
     zone: 'a',
@@ -35,13 +36,8 @@ const area = (over: Partial<Area>): Area => ({
     ...over,
 });
 
-const stack = (ids: readonly string[], heights: readonly number[], gap: number) =>
-    Array.mapAccum(ids, 0, (top, id, index) => {
-        const bottom = top + (heights[index] ?? 0);
-        return [bottom + gap, { id, rect: { left: 0, top, right: 400, bottom } }] as const;
-    })[1];
-
-const drawn = (rows: readonly { readonly id: string; readonly rect: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } }[]) => rows.map(({ id, rect }) => ({ id, rect: () => rect }));
+const between = (list: string, before: string | null) => Place.cases.Between.make({ list, before });
+const box = (left: number, top: number, width = 100, height = 40) => ({ left, top, right: left + width, bottom: top + height });
 
 const carry = (board: typeof DragPlacement.Board.Type, id: string) => {
     const rules = DragPlacement.of(board);
@@ -55,6 +51,15 @@ const carry = (board: typeof DragPlacement.Board.Type, id: string) => {
     return { ...rules, locate, payload: Option.getOrThrow(rules.payload(id)) };
 };
 
+const drawn = (rows: readonly { readonly id: string; readonly rect: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } }[]) => rows.map(({ id, rect }) => ({ id, rect: () => rect }));
+const pick = <A>(items: readonly A[], at: number): A => Option.getOrThrow(Array.get(items, Math.floor(at * items.length)));
+
+const stack = (ids: readonly string[], heights: readonly number[], gap: number) =>
+    Array.mapAccum(ids, 0, (top, id, index) => {
+        const bottom = top + (heights[index] ?? 0);
+        return [bottom + gap, { id, rect: { left: 0, top, right: 400, bottom } }] as const;
+    })[1];
+
 const treeOf = ({ parents, folders }: typeof Tree.Type) => {
     const ids = parents.map((_, index) => `n${index}`);
     const homes = ids.map((id, index) => {
@@ -66,14 +71,6 @@ const treeOf = ({ parents, folders }: typeof Tree.Type) => {
     const under = (list: string): readonly string[] => childrenOf(list).flatMap((id) => [id, ...under(id)]);
     return { ids, lists, under };
 };
-
-const pick = <A>(items: readonly A[], at: number): A => Option.getOrThrow(Array.get(items, Math.floor(at * items.length)));
-
-const issued = Refusal.cases.Refused.make({ reason: 'Issued' });
-
-const box = (left: number, top: number, width = 100, height = 40) => ({ left, top, right: left + width, bottom: top + height });
-
-const keys = { key: String, copy: (id: string) => `${id}*` };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -94,7 +91,6 @@ describe('a list of one line', () => {
             );
             const found = locate(payload, [area({ zone: isOwn ? 'a' : 'b', rows: drawn(rows), point: { x: 200, y: top + grip * height }, dragged: { id, rect: { left: 0, top, right: 400, bottom: top + height } } })]);
             const expected = closed.find(({ rect }) => top < (rect.top + rect.bottom) / 2)?.id ?? null;
-
             assertNone(found.refusal);
             assertSome(found.place, between(isOwn ? 'a' : 'b', expected));
         },
@@ -104,7 +100,6 @@ describe('a list of one line', () => {
         const ids = Array.makeBy(1000, (index) => `r${index}`);
         const { locate, payload } = carry({ lists: { a: ['x'], b: ids } }, 'x');
         const rows = stack(ids.slice(400, 408), Array.replicate(30, 8), 0);
-
         assertSome(locate(payload, [area({ zone: 'b', rows: drawn(rows), point: { x: 9, y: 300 }, dragged: { id: 'x', rect: { left: 0, top: 290, right: 400, bottom: 320 } } })]).place, between('b', 'r408'));
     });
 });
@@ -128,7 +123,6 @@ describe('a zone that wraps', () => {
                 area({ rows: drawn(rows), rtl, hoveredId: Option.liftPredicate(cell.id, (hit) => hit !== id), box: { left: 0, top: 0, right: columns * 100, bottom: 600 }, point, dragged: { id, rect: { left: point.x - 50, top: point.y - 30, right: point.x + 50, bottom: point.y + 30 } } }),
             ]);
             const moved = DragPlacement.apply({ a: ids }, { payload, place: Option.getOrThrow(place), operation: 'move' }, keys);
-
             assert.strictEqual(moved['a']?.indexOf(id), ids.indexOf(cell.id));
         },
     );
@@ -174,14 +168,12 @@ describe('a tree', () => {
             Option.fromUndefinedOr(offered[0]),
             Option.map((place) => [place, Option.liftPredicate(step(payload, place, 'next'), (next) => !Equal.equals(next, place))] as const),
         );
-
         assert.sameDeepMembers([...offered], legal);
         assert.deepStrictEqual(walked, [...offered]);
     });
 
     it('goes one level in and out by a step, as a menu asks for it', () => {
         const { step, payload } = carry({ lists, zones: { root: { indent: 24 } } }, 'Notes');
-
         assert.deepStrictEqual(step(payload, between('root', null), 'indent'), between('Doors', null));
         assert.deepStrictEqual(step(payload, between('Doors', null), 'outdent'), between('root', null));
         assert.deepStrictEqual(step(payload, between('Walls', 'Outer'), 'outdent'), between('root', 'Doors'));
@@ -197,7 +189,6 @@ describe('a board', () => {
     it('offers cards the columns, columns the board, and neither the other by key', () => {
         const card = carry({ lists, types, zones }, 'Plan');
         const column = carry({ lists, types, zones }, 'Draft');
-
         assert.deepStrictEqual(card.places(card.payload), [
             [between('Draft', 'Section'), between('Draft', null)],
             [between('Review', 'Roof'), between('Review', null)],
@@ -209,7 +200,6 @@ describe('a board', () => {
         const { payload, refusal } = carry({ lists, types, zones, selected: HashSet.make('Plan', 'Section') }, 'Plan');
         const roof = carry({ lists, types, zones, refused: [{ place: between('Draft', 'Section'), refusal: issued }] }, 'Roof');
         const { payload: column, refusal: inside } = carry({ lists, types }, 'Draft');
-
         assertSome(refusal(payload, between('board', null)), Refusal.cases.Type.make({}));
         assertSome(refusal(payload, between('Review', null)), Refusal.cases.Full.make({ capacity: 2 }));
         assertNone(refusal(payload, between('Draft', null)));
@@ -220,7 +210,6 @@ describe('a board', () => {
 
     it('ends its search where a list and an item share an id', () => {
         const { payload, places } = carry({ lists: { board: ['1', '2'], 1: ['2'], 2: ['1'] } }, '1');
-
         assert.deepStrictEqual(payload.ids, ['1']);
         assert.isArray(places(payload));
     });
@@ -241,7 +230,6 @@ describe('a board', () => {
             const list = Place.guards.Between(place) ? (next[place.list] ?? []) : [];
             const stale = DragPlacement.apply(boardLists, { payload, place: between('l0', 'gone'), operation }, keys);
             const { position, count } = Option.getOrThrow(DragPlacement.position(boardLists, { payload, place, operation }));
-
             assert.sameMembers(Record.values(next).flat(), isCopy ? [...all, ...arrived] : all);
             assert.deepStrictEqual(list.slice(position - 1, position - 1 + arrived.length), arrived);
             assert.strictEqual(count, list.length);
@@ -269,14 +257,12 @@ describe('a surface', () => {
                 Option.filter(Place.guards.On),
                 Option.map(({ side }) => side),
             );
-
         assert.deepStrictEqual([sideAt(20, 100), sideAt(20, 100, true), sideAt(100, 190), sideAt(100, 100)].map(Option.getOrUndefined), ['inline-start', 'inline-end', 'bottom', 'center']);
     });
 
     it('asks the zone further out where the inner one refuses', () => {
         const nested = carry({ lists: { a: ['x'], inner: ['i'], outer: ['o'] }, refused: [between('inner', 'i'), between('inner', null)].map((place) => ({ place, refusal: issued })) }, 'x');
         const dragged = { id: 'x', rect: { left: 0, top: 0, right: 10, bottom: 10 } };
-
         assert.deepStrictEqual(nested.locate(nested.payload, [area({ zone: 'inner', dragged }), area({ zone: 'outer', dragged })]), { place: Option.some(between('outer', null)), refusal: Option.none() });
         assertSome(nested.locate(nested.payload, [area({ zone: 'inner', dragged })]).refusal, issued);
     });
@@ -353,7 +339,6 @@ describe('drawn boards', () => {
         { name: 'and ends with its last', board: { lists: {}, zones: { week: { surface: { parts: { x: 7, y: 96 } } } } }, id: 'x', areas: [area({ zone: 'week', extent: { x: 700, y: 960 }, dragged: { id: 'x', rect: box(690, -40) } })], place: Place.cases.At.make({ id: 'week', x: 6, y: 0 }), refusal: Option.none() },
     ])('$name', ({ board, id, areas, place, refusal, sender }) => {
         const { locate, payload } = carry(board, id);
-
         assert.deepStrictEqual(locate({ ...payload, ...sender }, areas), { place: Option.some(place), refusal });
     });
 
@@ -363,7 +348,6 @@ describe('drawn boards', () => {
         const rows = { lists, zones: { locked: { operations: [] } }, still: HashSet.make('body'), pinned: HashSet.make('title'), selected: HashSet.make('title', 'body', 'note', 'text') };
         const selection = carry(rows, 'note');
         const later = DragPlacement.of({ lists: { ...lists, page: ['title', 'body'] } });
-
         assert.deepStrictEqual(operations(payload), ['copy']);
         assert.deepStrictEqual([selection.payload.ids, selection.payload.activeId], [['text', 'note'], 'note']);
         assert.deepStrictEqual(

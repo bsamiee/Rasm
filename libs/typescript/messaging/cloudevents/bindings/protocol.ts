@@ -12,16 +12,19 @@ const QUOTED_STRING = /^"(?<quoted>(?:[\t !#-\[\]-~\u{80}-\u{10FFFF}]|\\[\t -~\u
 const QUOTED_PAIR = /\\(?<char>.)/gsv;
 const PERCENT_UNSAFE = /[^!#$&-~]+/gv;
 const STRUCTURED = /^application\/cloudevents(?<batched>-batch)?(?:\+|$)/v;
+
 const encoder = new TextEncoder();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Attribute = typeof CloudEvent.AttributeValue.Type;
+
 interface Message {
     readonly headers: Record.ReadonlyRecord<string, unknown>;
     readonly contentType?: string | undefined;
     readonly body?: string | Uint8Array | null | undefined;
 }
+
 interface ValueEncoding<Value> {
     readonly encode: (value: Attribute) => Value;
     readonly decode: (raw: unknown, name: string) => Result.Result<unknown, CloudEventError>;
@@ -35,6 +38,10 @@ class ProtocolBinding<out Value = unknown, in Content extends CloudEvent | reado
     readonly formats: Array.NonEmptyReadonlyArray<EventFormat>;
     readonly key: (event: CloudEvent) => Option.Option<string>;
 }> {
+    readonly #decoders = Record.fromEntries(
+        this.formats.flatMap((format) => [[format.mediaType, (body: string | Uint8Array) => Result.map(format.decode(body), Array.of<CloudEvent>)] as const, ...(format.batch === undefined ? [] : [[format.batchMediaType, (body: string | Uint8Array) => format.decodeBatch(body)] as const])]),
+    );
+
     // --- [VALUE_ENCODINGS]
 
     static readonly text = {
@@ -68,18 +75,6 @@ class ProtocolBinding<out Value = unknown, in Content extends CloudEvent | reado
 
     // --- [MESSAGES]
 
-    readonly #decoders = Record.fromEntries(
-        this.formats.flatMap((format) => [[format.mediaType, (body: string | Uint8Array) => Result.map(format.decode(body), Array.of<CloudEvent>)] as const, ...(format.batch === undefined ? [] : [[format.batchMediaType, (body: string | Uint8Array) => format.decodeBatch(body)] as const])]),
-    );
-
-    #representation(message: Message) {
-        const contentType = contentTypeOf(message);
-        const essence = MIMEType.parse(contentType ?? '')?.essence ?? '';
-        const structured = STRUCTURED.exec(essence);
-        const mode: 'Structured' | 'Batched' = structured?.groups?.['batched'] === undefined ? 'Structured' : 'Batched';
-        return structured === null ? this.#binary(message, contentType) : { contentType, mode, decode: Option.getOrUndefined(Record.get(this.#decoders, essence)) };
-    }
-
     contentMode(message: Message) {
         return this.#representation(message).mode;
     }
@@ -106,6 +101,14 @@ class ProtocolBinding<out Value = unknown, in Content extends CloudEvent | reado
         const { contentType, decode } = this.#representation(message);
         const body = message.body ?? '';
         return decode?.(body) ?? (fallback === undefined ? Result.fail(CloudEventError.of({ _tag: 'UnsupportedMediaType', received: Option.fromUndefinedOr(contentType), expected: Record.keys(this.#decoders) }, 'content-type')) : Result.map(fallback.decode(body), Array.of));
+    }
+
+    #representation(message: Message) {
+        const contentType = contentTypeOf(message);
+        const essence = MIMEType.parse(contentType ?? '')?.essence ?? '';
+        const structured = STRUCTURED.exec(essence);
+        const mode: 'Structured' | 'Batched' = structured?.groups?.['batched'] === undefined ? 'Structured' : 'Batched';
+        return structured === null ? this.#binary(message, contentType) : { contentType, mode, decode: Option.getOrUndefined(Record.get(this.#decoders, essence)) };
     }
 
     #binary({ headers, body }: Message, contentType: string | undefined) {

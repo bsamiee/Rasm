@@ -8,20 +8,16 @@ import { TestApp } from '#/test-app';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const FIELDS = ['Region', ...Array.makeBy(7, (index) => `Field ${index}`)];
 const SUBMIT = { submit: 'Apply settings' } as const;
-
-const field = (placeholder: string) =>
-    Locator.make(`input ${placeholder}`, (root) =>
-        Locator.tag('input')
-            .all(root)
-            .filter((node) => node.props?.['placeholder'] === placeholder),
-    );
 
 const EditorForm = defineForm({
     quantity: { label: 'Quantity', placeholder: 'Units', required: 'Quantity is required', schema: Schema.FiniteFromString },
     token: { label: 'Token', placeholder: 'Access token', required: 'Token is required', secret: true },
     limit: { label: 'Limit', placeholder: 'Optional limit', schema: Schema.FiniteFromString },
 });
+
+const LongForm = defineForm({ region: { label: 'Region', schema: Schema.Literals(['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8']), choices: { r7: 'Region 7' } }, ...Record.fromEntries(Array.makeBy(7, (index) => [`field${index}`, { label: `Field ${index}` }])) });
 
 const PolicyForm = defineForm(
     {
@@ -38,9 +34,12 @@ const ReleaseForm = defineForm({
     notes: { label: 'Notes', placeholder: 'What changed', lines: 3 },
 });
 
-const FIELDS = ['Region', ...Array.makeBy(7, (index) => `Field ${index}`)];
-
-const LongForm = defineForm({ region: { label: 'Region', schema: Schema.Literals(['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8']), choices: { r7: 'Region 7' } }, ...Record.fromEntries(Array.makeBy(7, (index) => [`field${index}`, { label: `Field ${index}` }])) });
+const field = (placeholder: string) =>
+    Locator.make(`input ${placeholder}`, (root) =>
+        Locator.tag('input')
+            .all(root)
+            .filter((node) => node.props?.['placeholder'] === placeholder),
+    );
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -12,7 +12,6 @@ import '@rasm/web-ui/styles/ui.css';
 const button = (name: string | RegExp) => page.getByRole('button', { name, exact: true });
 
 const outcomes = (name: string) => () => [...document.querySelectorAll('button')].find((element) => element.querySelector('.part-label')?.textContent === name)?.querySelector('.part-outcome')?.textContent;
-
 const readAnnouncements = (live: string) => () => [...document.querySelectorAll(`[aria-live='${live}'] > *`)].map(({ textContent }) => textContent);
 
 // --- [TESTS] ---------------------------------------------------------------------------

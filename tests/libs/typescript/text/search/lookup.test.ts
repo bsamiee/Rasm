@@ -10,6 +10,7 @@ const drinks: readonly { readonly id: number; readonly names: Array.NonEmptyRead
     { id: 2, names: ['Tea'] },
     { id: 3, names: ['Café'] },
 ];
+
 const files: typeof drinks = [
     { id: 4, names: ['get_file'] },
     { id: 5, names: ['getfile'] },

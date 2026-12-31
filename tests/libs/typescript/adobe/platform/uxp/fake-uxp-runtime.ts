@@ -8,10 +8,6 @@ import { vi } from 'vitest';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const throwErrno = (cause: unknown): never => {
-    throw Predicate.hasProperty(cause, 'errno') ? { code: cause.errno } : cause;
-};
-
 const fakeUxpRuntime = Effect.fnUntraced(function* ({ plugin = {}, modules = {}, members = {} }: { readonly plugin?: Record.ReadonlyRecord<string, string>; readonly modules?: Record.ReadonlyRecord<string, unknown>; readonly members?: Record.ReadonlyRecord<string, unknown> } = {}) {
     const folder = yield* temporaryFolder({ 'temp/.keep': '', ...Record.mapKeys(plugin, (name) => `plugin/${name}`) });
     const resolve = (path: string) => path.replace(/^plugin-temp:/v, `${folder}/temp`).replace(/^plugin:/v, `${folder}/plugin`);
@@ -84,6 +80,10 @@ const fakeUxpRuntime = Effect.fnUntraced(function* ({ plugin = {}, modules = {},
     vi.stubGlobal('require', fakeRequire({ uxp, fs, ...modules }));
     return { folder, fs, setup, temporary: () => files.readdir(`${folder}/temp`).then((names) => names.filter((name) => name !== '.keep')) };
 });
+
+const throwErrno = (cause: unknown): never => {
+    throw Predicate.hasProperty(cause, 'errno') ? { code: cause.errno } : cause;
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

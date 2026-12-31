@@ -6,17 +6,6 @@ import type { FontInstance } from '#/font/instance';
 import { CharacterStyle } from '#/style/character';
 import { Span } from '#/text/span';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const THRESHOLDS = { weight: { min: 400, max: 500 }, width: 100, oblique: 11, bold: 600 } as const;
-const SHEARS = { auto: ['Italic', 'Oblique'], 'oblique-only': ['Oblique'], none: [] } as const satisfies Record<CharacterStyle['synthesis']['style'], readonly CharacterStyle['slope']['_tag'][]>;
-const PRESENTATIONS: Record<CharacterStyle['emoji'], { readonly presented: Presentation; readonly pictographic: readonly Presentation[] }> = {
-    normal: { presented: 'emoji', pictographic: [] },
-    unicode: { presented: 'emoji', pictographic: ['text'] },
-    emoji: { presented: 'emoji', pictographic: ['emoji'] },
-    text: { presented: 'text', pictographic: ['text'] },
-};
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Range = { readonly min: number; readonly max: number };
@@ -71,6 +60,7 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
             return face.at(style, { bold: style.synthesis.weight === 'auto' && weight >= THRESHOLDS.bold && range.max < THRESHOLDS.bold, slant: !sloped.sloped && SHEARS[style.synthesis.style].some((tag) => tag === style.slope._tag) ? shear : 0 });
         });
     }
+
     runs(text: string, settings?: Parameters<typeof CharacterStyle.of>[0], range: Span = Span.of(text)): Array.NonEmptyReadonlyArray<{ readonly span: Span; readonly font: FontInstance }> {
         const style = CharacterStyle.of(settings);
         const first = Array.headNonEmpty(this.#settings(style).fonts);
@@ -82,9 +72,11 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
             (group) => ({ font: Array.headNonEmpty(group).font, span: Span.between(Array.headNonEmpty(group).span.start, Array.lastNonEmpty(group).span.end) }),
         );
     }
+
     missing(text: string, settings?: Parameters<typeof CharacterStyle.of>[0]) {
         return Array.dedupe(this.#pieces(text, CharacterStyle.of(settings), Span.of(text)).flatMap(({ span, font }) => (Option.isNone(font) ? [span.slice(text)] : [])));
     }
+
     #pieces(text: string, style: CharacterStyle, range: Span) {
         const { fonts, pieces } = this.#settings(style);
         return Span.graphemes(text, range).flatMap(
@@ -98,17 +90,33 @@ class FontStack extends Data.Class<{ readonly families: Array.NonEmptyReadonlyAr
     }
 }
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SHEARS = { auto: ['Italic', 'Oblique'], 'oblique-only': ['Oblique'], none: [] } as const satisfies Record<CharacterStyle['synthesis']['style'], readonly CharacterStyle['slope']['_tag'][]>;
+const THRESHOLDS = { weight: { min: 400, max: 500 }, width: 100, oblique: 11, bold: 600 } as const;
+
+const PRESENTATIONS: Record<CharacterStyle['emoji'], { readonly presented: Presentation; readonly pictographic: readonly Presentation[] }> = {
+    normal: { presented: 'emoji', pictographic: [] },
+    unicode: { presented: 'emoji', pictographic: ['text'] },
+    emoji: { presented: 'emoji', pictographic: ['emoji'] },
+    text: { presented: 'text', pictographic: ['text'] },
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const up = (from: number, bound = Infinity, open = false): Search => ({ from, up: true, bound, open });
 const down = (from: number, bound = -Infinity, open = false): Search => ({ from, up: false, bound, open });
+
 const mirrored = ({ min, max }: Range): Range => ({ min: -max, max: -min });
+
 const dimension =
     (key: 'width' | 'weight') =>
     (search: Search): Stage => ({ read: (descriptor) => Option.some(descriptor[key]), search, sloped: true });
+
 const slanted =
     (key: 'italic' | 'oblique', sign: number, side: Option.Option<number> = Option.none()) =>
     (search: Search, sloped = true): Stage => ({ read: (descriptor) => Option.map(Option.exists(side, (direction) => descriptor.lean * direction < 0) ? Option.none() : descriptor[key], (range) => (sign > 0 ? range : mirrored(range))), search, sloped });
+
 const describe = Function.memoize((face: FontFace): Descriptor => {
     const axis = (tag: string) => Array.findFirst(face.axes, (entry) => entry.tag === tag);
     const lean = -face.metrics.italicAngle;
@@ -125,6 +133,7 @@ const describe = Function.memoize((face: FontFace): Descriptor => {
         lean,
     };
 });
+
 const narrow = (descriptors: Array.NonEmptyReadonlyArray<Descriptor>, stages: readonly Stage[]) => {
     const narrowed = Array.findFirst(stages, ({ read, search: { from, up: rising, bound, open }, sloped }) => {
         const reached = Map.groupBy(
@@ -141,6 +150,7 @@ const narrow = (descriptors: Array.NonEmptyReadonlyArray<Descriptor>, stages: re
     });
     return Option.getOrElse(narrowed, () => ({ descriptors, sloped: true }));
 };
+
 const resolve = (fonts: Array.NonEmptyReadonlyArray<FontInstance>, emoji: CharacterStyle['emoji'], grapheme: string): readonly Piece[] => {
     const covering = (unit: string) => {
         const [first = '', selector = '', ...rest] = unit;

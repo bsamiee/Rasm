@@ -15,8 +15,6 @@ const Batches = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Int.ch
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeBatches = Schema.decodeEffect(Batches);
-
 const nodeProvider = (instructions: Option.Option<() => number | Promise<number>>, probe = async ({ measure }: Pass): Promise<Awaited<ReturnType<Pass['measure']>> & { readonly metrics: (typeof Suite.Case)['Encoded']['metrics'] }> => ({ ...(await measure()), metrics: {} })) => {
     const readInstructions = Option.getOrElse(instructions, () => () => 0);
     return {
@@ -58,6 +56,8 @@ const nodeProvider = (instructions: Option.Option<() => number | Promise<number>
             }).pipe(Effect.provide(layer), Effect.runPromise),
     };
 };
+
+const decodeBatches = Schema.decodeEffect(Batches);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

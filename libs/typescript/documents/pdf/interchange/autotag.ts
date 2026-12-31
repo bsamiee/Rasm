@@ -13,130 +13,13 @@ import { Recognition } from '#/ocr/recognition';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Span = { readonly start: number; readonly end: number };
-
 type Walk = { readonly cursor: number; readonly depth: number; readonly sequence: number; readonly path: Option.Option<number>; readonly tagged: boolean; readonly unbalanced: boolean };
-
 type Step = (walk: Walk, operation: ContentOperation, end: number) => readonly [Walk, Option.Option<Span>];
-
 type Marked = { readonly index: number; readonly bytes: Uint8Array; readonly spans: readonly Span[] };
-
-const { cases, guards, matchOrElse } = Recognition.Block;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const openSequence: Step = (walk, operation) => [{ ...walk, depth: walk.depth + 1, sequence: walk.depth === 0 ? walk.cursor : walk.sequence, tagged: walk.tagged || ('operands' in operation && operation.operands.some((token) => Predicate.hasProperty(token, 'entries') && token.entries.has('MCID'))) }, Option.none()];
-
-const closeSequence: Step = (walk, _, end) => [{ ...walk, depth: walk.depth - 1, unbalanced: walk.unbalanced || walk.depth === 0 }, walk.depth === 1 ? Option.some({ start: walk.sequence, end }) : Option.none()];
-
-const startPath: Step = (walk) => [{ ...walk, path: walk.depth === 0 ? Option.orElse(walk.path, () => Option.some(walk.cursor)) : walk.path }, Option.none()];
-
-const paintPath: Step = (walk, _, end) => [{ ...walk, path: Option.none() }, Option.map(walk.path, (start) => ({ start, end }))];
-
-const paintObject: Step = (walk, _, end) => [walk, walk.depth === 0 ? Option.some({ start: walk.cursor, end }) : Option.none()];
-
-const STEPS = new Map<string, Step>(
-    (
-        [
-            [openSequence, ['BMC', 'BDC']],
-            [closeSequence, ['EMC']],
-            [startPath, ['m', 're']],
-            [paintPath, ['S', 's', 'f', 'F', 'f*', 'B', 'B*', 'b', 'b*', 'n']],
-            [paintObject, ['Tj', 'TJ', "'", '"', 'Do', 'sh', 'BI']],
-        ] as const satisfies readonly (readonly [Step, readonly Op[]])[]
-    ).flatMap(([step, operators]) => operators.map((operator) => [operator, step] as const)),
-);
-
-const readContent = Effect.fnUntraced(function* (document: PdfDocument, index: number) {
-    const { ContentStreamParser } = yield* Libpdf.library;
-    const subject = `page ${index + 1} marked content`;
-    const { bytes, operations } = yield* document.use(
-        subject,
-        (pdf, { Buffer }, own) => {
-            const buffer = own(new Buffer());
-            PdfObject.items(pdf.findPage(index).get('Contents')).forEach((stream) => {
-                buffer.writeLine('');
-                buffer.writeBuffer(own(stream.readStream()));
-            });
-            const source = buffer.asUint8Array().slice();
-            const parser = new ContentStreamParser(source);
-            return {
-                bytes: source,
-                operations: Iterator.from(parser)
-                    .map((operation) => ({ operation, end: parser.tokenizer.position }))
-                    .toArray(),
-            };
-        },
-        { _tag: 'Malformed' },
-    );
-    const [walked, spans] = Array.mapAccum(operations, { cursor: 0, depth: 0, sequence: 0, path: Option.none<number>(), tagged: false, unbalanced: false }, (walk: Walk, { operation, end }): readonly [Walk, Option.Option<Span>] => {
-        const [next, span] = STEPS.get(operation.operator)?.(walk, operation, end) ?? [walk, Option.none()];
-        return [{ ...next, cursor: end }, span];
-    });
-    return yield* walked.unbalanced || walked.depth !== 0 ? PdfError.of({ _tag: 'Malformed' }, subject) : Effect.succeed<Marked>({ index, bytes, spans: walked.tagged ? [] : Array.getSomes(spans) });
-});
-
-const writeMarks = Effect.fnUntraced(function* (document: PdfDocument, { index, bytes, spans }: Marked, tag: (span: number) => Option.Option<{ readonly name: string; readonly mcid: number }>) {
-    const { ops, PdfDict, PdfNumber } = yield* Libpdf.library;
-    yield* document.use(`page ${index + 1} marked content`, (pdf, { Buffer }, own) => {
-        const buffer = own(new Buffer());
-        const rest = spans.reduce((cursor, { start, end }, span) => {
-            const beginMarkedContent = Option.match(tag(span), { onNone: () => ops.beginMarkedContent('/Artifact'), onSome: ({ name, mcid }) => ops.beginMarkedContentProps(`/${name}`, PdfDict.of({ MCID: PdfNumber.of(mcid) })) });
-            [bytes.subarray(cursor, start), beginMarkedContent.toBytes(), bytes.subarray(start, end), ops.endMarkedContent().toBytes()].forEach((part) => {
-                buffer.writeLine('');
-                buffer.writeBuffer(part);
-            });
-            return end;
-        }, 0);
-        buffer.writeBuffer(bytes.subarray(rest));
-        pdf.findPage(index).put('Contents', pdf.addStream(buffer, {}));
-    });
-});
-
-const measureSpans = Effect.fnUntraced(function* (document: PdfDocument, targets: readonly Marked[]) {
-    const units = targets.flatMap(({ index, spans }) => spans.map((_, mcid) => StructureElement.of('Span', [StructureElement.Content.make({ page: index, mcid, stream: Option.none() })])));
-    const copy = yield* PdfDocument.open(yield* document.decrypted);
-    yield* Effect.forEach(targets, (target) => writeMarks(copy, target, (mcid) => Option.some({ name: 'Span', mcid })), { discard: true });
-    yield* Effect.forEach(Array.isReadonlyArrayNonEmpty(units) ? [units] : [], (roots) => StructureElement.write(copy, roots), { discard: true });
-    const layouts = yield* Effect.forEach(targets, ({ index }) => Effect.scoped(Effect.flatMap(copy.page(index), (page) => TextLayout.of(page, { order: 'Structure', preserveImages: true }))));
-    const blocks = layouts.flatMap((layout) => layout.blocks);
-    return new Map([blocks.filter(TextLayout.Block.guards.Image), blocks.filter(TextLayout.Block.guards.Text)].flatMap((kind) => kind.flatMap(({ _tag, bounds, structure }) => structure.slice(0, 1).map((span) => [span.index, { isPicture: _tag === 'Image', bounds: _tag === 'Image' ? bounds : span.bounds }] as const))));
-}, Effect.scoped);
-
-const boundLines = (lines: readonly (typeof Recognition.Line.Type)[]): Option.Option<Box> => Box.unionAll(lines.flatMap(({ words }) => words.map(({ quad }) => quad.bounds)));
-
-const listRegions = matchOrElse({ List: ({ items }): readonly Option.Option<Box>[] => items.map(boundLines), Table: ({ cells }) => cells.map(({ bounds }) => Option.some(bounds)) }, ({ lines }) => [boundLines(lines)]);
-
-const rankPicture = (blocks: TextLayout['blocks'], picture: Box): number => {
-    const isBeside = ({ bounds }: TextLayout['blocks'][number]) => bounds.minX < picture.maxX && picture.minX < bounds.maxX;
-    return Array.findFirstIndex(blocks, (block) => isBeside(block) && block.bounds.center.y > picture.center.y).pipe(
-        Option.map((index) => index - 0.5),
-        Option.orElse(() => Option.map(Array.findLastIndex(blocks, isBeside), (index) => index + 0.5)),
-        Option.getOrElse(() => blocks.length),
-    );
-};
-
-const tagTable = (cells: (typeof Recognition.Block.cases.Table.Type)['cells'], contents: readonly (readonly (typeof StructureElement.Content.Type)[])[]): StructureElement => {
-    const ordered = Array.sort(
-        Array.zipWith(cells, contents, (cell, kids) => ({ ...cell, kids })),
-        Order.Struct({ row: Order.Number, column: Order.Number }),
-    );
-    const rows = Map.groupBy(ordered, ({ row }) => row)
-        .values()
-        .map((row) =>
-            StructureElement.of(
-                'TR',
-                row.map(({ header, rowSpan, columnSpan, kids }) => {
-                    const values = Record.getSomes<string, (typeof StructureElement.Attribute.Type)['values'][string]>({
-                        Scope: header ? Option.some(StructureElement.Name.make({ name: 'Column' })) : Option.none(),
-                        RowSpan: Option.liftPredicate(rowSpan, (span) => span > 1),
-                        ColSpan: Option.liftPredicate(columnSpan, (span) => span > 1),
-                    });
-                    return StructureElement.of(header ? 'TH' : 'TD', kids, { attributes: Record.isEmptyRecord(values) ? [] : [StructureElement.Attribute.make({ owner: 'Table', values })] });
-                }),
-            ),
-        );
-    return StructureElement.of('Table', rows.toArray());
-};
+const { cases, guards, matchOrElse } = Recognition.Block;
 
 const autotag = Effect.fn('autotag')(function* (document: PdfDocument, options: Parameters<typeof Recognition.of>[1]) {
     const roots = yield* StructureElement.read(document);
@@ -246,6 +129,119 @@ const autotag = Effect.fn('autotag')(function* (document: PdfDocument, options: 
     );
     return { pages: tagged.map(({ target }) => target.index), undescribed: Array.dedupe(pageElements.filter(({ element: { role, alt } }) => Option.isNone(alt) && (Option.contains(role, 'Figure') || Option.contains(role, 'Formula'))).map(Struct.get('index'))) };
 });
+
+// --- [CONTENT]
+
+const openSequence: Step = (walk, operation) => [{ ...walk, depth: walk.depth + 1, sequence: walk.depth === 0 ? walk.cursor : walk.sequence, tagged: walk.tagged || ('operands' in operation && operation.operands.some((token) => Predicate.hasProperty(token, 'entries') && token.entries.has('MCID'))) }, Option.none()];
+const closeSequence: Step = (walk, _, end) => [{ ...walk, depth: walk.depth - 1, unbalanced: walk.unbalanced || walk.depth === 0 }, walk.depth === 1 ? Option.some({ start: walk.sequence, end }) : Option.none()];
+const startPath: Step = (walk) => [{ ...walk, path: walk.depth === 0 ? Option.orElse(walk.path, () => Option.some(walk.cursor)) : walk.path }, Option.none()];
+const paintPath: Step = (walk, _, end) => [{ ...walk, path: Option.none() }, Option.map(walk.path, (start) => ({ start, end }))];
+const paintObject: Step = (walk, _, end) => [walk, walk.depth === 0 ? Option.some({ start: walk.cursor, end }) : Option.none()];
+
+const STEPS = new Map<string, Step>(
+    (
+        [
+            [openSequence, ['BMC', 'BDC']],
+            [closeSequence, ['EMC']],
+            [startPath, ['m', 're']],
+            [paintPath, ['S', 's', 'f', 'F', 'f*', 'B', 'B*', 'b', 'b*', 'n']],
+            [paintObject, ['Tj', 'TJ', "'", '"', 'Do', 'sh', 'BI']],
+        ] as const satisfies readonly (readonly [Step, readonly Op[]])[]
+    ).flatMap(([step, operators]) => operators.map((operator) => [operator, step] as const)),
+);
+
+const readContent = Effect.fnUntraced(function* (document: PdfDocument, index: number) {
+    const { ContentStreamParser } = yield* Libpdf.library;
+    const subject = `page ${index + 1} marked content`;
+    const { bytes, operations } = yield* document.use(
+        subject,
+        (pdf, { Buffer }, own) => {
+            const buffer = own(new Buffer());
+            PdfObject.items(pdf.findPage(index).get('Contents')).forEach((stream) => {
+                buffer.writeLine('');
+                buffer.writeBuffer(own(stream.readStream()));
+            });
+            const source = buffer.asUint8Array().slice();
+            const parser = new ContentStreamParser(source);
+            return {
+                bytes: source,
+                operations: Iterator.from(parser)
+                    .map((operation) => ({ operation, end: parser.tokenizer.position }))
+                    .toArray(),
+            };
+        },
+        { _tag: 'Malformed' },
+    );
+    const [walked, spans] = Array.mapAccum(operations, { cursor: 0, depth: 0, sequence: 0, path: Option.none<number>(), tagged: false, unbalanced: false }, (walk: Walk, { operation, end }): readonly [Walk, Option.Option<Span>] => {
+        const [next, span] = STEPS.get(operation.operator)?.(walk, operation, end) ?? [walk, Option.none()];
+        return [{ ...next, cursor: end }, span];
+    });
+    return yield* walked.unbalanced || walked.depth !== 0 ? PdfError.of({ _tag: 'Malformed' }, subject) : Effect.succeed<Marked>({ index, bytes, spans: walked.tagged ? [] : Array.getSomes(spans) });
+});
+
+const writeMarks = Effect.fnUntraced(function* (document: PdfDocument, { index, bytes, spans }: Marked, tag: (span: number) => Option.Option<{ readonly name: string; readonly mcid: number }>) {
+    const { ops, PdfDict, PdfNumber } = yield* Libpdf.library;
+    yield* document.use(`page ${index + 1} marked content`, (pdf, { Buffer }, own) => {
+        const buffer = own(new Buffer());
+        const rest = spans.reduce((cursor, { start, end }, span) => {
+            const beginMarkedContent = Option.match(tag(span), { onNone: () => ops.beginMarkedContent('/Artifact'), onSome: ({ name, mcid }) => ops.beginMarkedContentProps(`/${name}`, PdfDict.of({ MCID: PdfNumber.of(mcid) })) });
+            [bytes.subarray(cursor, start), beginMarkedContent.toBytes(), bytes.subarray(start, end), ops.endMarkedContent().toBytes()].forEach((part) => {
+                buffer.writeLine('');
+                buffer.writeBuffer(part);
+            });
+            return end;
+        }, 0);
+        buffer.writeBuffer(bytes.subarray(rest));
+        pdf.findPage(index).put('Contents', pdf.addStream(buffer, {}));
+    });
+});
+
+const measureSpans = Effect.fnUntraced(function* (document: PdfDocument, targets: readonly Marked[]) {
+    const units = targets.flatMap(({ index, spans }) => spans.map((_, mcid) => StructureElement.of('Span', [StructureElement.Content.make({ page: index, mcid, stream: Option.none() })])));
+    const copy = yield* PdfDocument.open(yield* document.decrypted);
+    yield* Effect.forEach(targets, (target) => writeMarks(copy, target, (mcid) => Option.some({ name: 'Span', mcid })), { discard: true });
+    yield* Effect.forEach(Array.isReadonlyArrayNonEmpty(units) ? [units] : [], (roots) => StructureElement.write(copy, roots), { discard: true });
+    const layouts = yield* Effect.forEach(targets, ({ index }) => Effect.scoped(Effect.flatMap(copy.page(index), (page) => TextLayout.of(page, { order: 'Structure', preserveImages: true }))));
+    const blocks = layouts.flatMap((layout) => layout.blocks);
+    return new Map([blocks.filter(TextLayout.Block.guards.Image), blocks.filter(TextLayout.Block.guards.Text)].flatMap((kind) => kind.flatMap(({ _tag, bounds, structure }) => structure.slice(0, 1).map((span) => [span.index, { isPicture: _tag === 'Image', bounds: _tag === 'Image' ? bounds : span.bounds }] as const))));
+}, Effect.scoped);
+
+// --- [STRUCTURE]
+
+const boundLines = (lines: readonly (typeof Recognition.Line.Type)[]): Option.Option<Box> => Box.unionAll(lines.flatMap(({ words }) => words.map(({ quad }) => quad.bounds)));
+const listRegions = matchOrElse({ List: ({ items }): readonly Option.Option<Box>[] => items.map(boundLines), Table: ({ cells }) => cells.map(({ bounds }) => Option.some(bounds)) }, ({ lines }) => [boundLines(lines)]);
+
+const rankPicture = (blocks: TextLayout['blocks'], picture: Box): number => {
+    const isBeside = ({ bounds }: TextLayout['blocks'][number]) => bounds.minX < picture.maxX && picture.minX < bounds.maxX;
+    return Array.findFirstIndex(blocks, (block) => isBeside(block) && block.bounds.center.y > picture.center.y).pipe(
+        Option.map((index) => index - 0.5),
+        Option.orElse(() => Option.map(Array.findLastIndex(blocks, isBeside), (index) => index + 0.5)),
+        Option.getOrElse(() => blocks.length),
+    );
+};
+
+const tagTable = (cells: (typeof Recognition.Block.cases.Table.Type)['cells'], contents: readonly (readonly (typeof StructureElement.Content.Type)[])[]): StructureElement => {
+    const ordered = Array.sort(
+        Array.zipWith(cells, contents, (cell, kids) => ({ ...cell, kids })),
+        Order.Struct({ row: Order.Number, column: Order.Number }),
+    );
+    const rows = Map.groupBy(ordered, ({ row }) => row)
+        .values()
+        .map((row) =>
+            StructureElement.of(
+                'TR',
+                row.map(({ header, rowSpan, columnSpan, kids }) => {
+                    const values = Record.getSomes<string, (typeof StructureElement.Attribute.Type)['values'][string]>({
+                        Scope: header ? Option.some(StructureElement.Name.make({ name: 'Column' })) : Option.none(),
+                        RowSpan: Option.liftPredicate(rowSpan, (span) => span > 1),
+                        ColSpan: Option.liftPredicate(columnSpan, (span) => span > 1),
+                    });
+                    return StructureElement.of(header ? 'TH' : 'TD', kids, { attributes: Record.isEmptyRecord(values) ? [] : [StructureElement.Attribute.make({ owner: 'Table', values })] });
+                }),
+            ),
+        );
+    return StructureElement.of('Table', rows.toArray());
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -27,9 +27,8 @@ const types = {
     ic14: { points: 256, scale: 2 },
     ic10: { points: 512, scale: 2 },
 } as const satisfies Record<string, { readonly points: number; readonly scale: 1 | 2 }>;
-const CONTENTS = 'TOC ';
 
-const pixelWidth = (type: keyof typeof types): number => types[type].points * types[type].scale;
+const CONTENTS = 'TOC ';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,13 +37,16 @@ const Tag = transformCodec(
     (type: string) => Uint8Array.from(type, (character) => character.charCodeAt(0)),
     (bytes) => String.fromCharCode(...bytes),
 );
+
 const Dword = getU32Codec({ endian: Endian.Big });
 const HEADER = Tag.fixedSize + Dword.fixedSize;
+
 const ChunkLength = transformCodec(
     Dword,
     (payload: number) => payload + HEADER,
     (length: number) => length - HEADER,
 );
+
 const Chunks = getHiddenPrefixCodec(
     addCodecSizePrefix(
         getArrayCodec(
@@ -58,7 +60,9 @@ const Chunks = getHiddenPrefixCodec(
     ),
     [getConstantCodec(Tag.encode('icns'))],
 );
+
 const File = combineCodec(Chunks, createDecoderThatConsumesEntireByteArray(Chunks));
+
 const Contents = getArrayEncoder(
     getStructEncoder([
         ['type', Tag],
@@ -77,7 +81,6 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
     ),
 }) {
     static readonly types = types;
-    static readonly pixelWidth = pixelWidth;
 
     static readonly of = (images: Partial<Readonly<Record<keyof typeof types, Uint8Array>>>, subject: string = 'icns'): Result.Result<Icns, IconographyError> =>
         Result.gen(function* () {
@@ -112,6 +115,8 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
             catch: IconographyError.from({ _tag: 'Malformed', format: 'icns' }, subject),
         });
 
+    static readonly pixelWidth = (type: keyof typeof types): number => pixelWidth(type);
+
     images(): Partial<Record<keyof typeof types, Uint8Array>> {
         return Record.fromEntries(imagesOf(this.chunks));
     }
@@ -122,6 +127,8 @@ class Icns extends Schema.Class<Icns, { readonly brand: unique symbol }>('Icns')
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const pixelWidth = (type: keyof typeof types): number => types[type].points * types[type].scale;
 
 const isType = Schema.is(Schema.Literals(Struct.keys(types)));
 

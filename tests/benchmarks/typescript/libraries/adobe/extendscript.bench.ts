@@ -14,8 +14,8 @@ const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeJson = Schema.encodeSync(Json);
 const decodeJson = Schema.decodeUnknownSync(Json);
+const encodeJson = Schema.encodeSync(Json);
 
 const parseEs3 = (code: string) => parse(code, { ecmaVersion: 3, allowReserved: 'never', preserveParens: true }).body;
 
@@ -55,6 +55,7 @@ describe('@rasm/extendscript', () => {
             });
             const services = yield* Effect.context();
             const run = Effect.runPromiseWith(services);
+
             yield* Workload.effect(bench, inputs, (workload) => [
                 workload('ExtendScript.compile pages', {
                     work: ({ declaration }) => run(engine.compile(`${declaration}\nreturn ${SUMMARY}`)),
@@ -66,6 +67,7 @@ describe('@rasm/extendscript', () => {
                     digest: ({ source }) => [source.text],
                 }),
             ]);
+
             yield* Workload.effect(bench, [[1, fileURLToPath(import.meta.resolve('@rasm/extendscript/script-runtime.es5'))]], (workload) => [
                 workload('bundleScript runtime entries', {
                     work: (entry) => run(bundleScript([entry], 'runtime')),

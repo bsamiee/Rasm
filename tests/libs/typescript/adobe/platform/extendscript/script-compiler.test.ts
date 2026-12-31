@@ -22,18 +22,20 @@ const rank = Match.type<Expression>().pipe(
     Match.when({ op: '||' }, () => 2),
     Match.orElse(() => 3),
 );
+
 const parenthesize = (child: Expression, least: number): string => (rank(child) >= least ? print(child) : `(${print(child)})`);
+
 const print: (expression: Expression) => string = Match.type<Expression>().pipe(
     Match.when(Predicate.isString, (name) => name),
     Match.when({ test: Match.any }, ({ test, consequent, alternate }) => `${parenthesize(test, 2)} ? ${parenthesize(consequent, 1)} : ${parenthesize(alternate, 1)}`),
     Match.when({ op: Match.any }, (logical) => `${parenthesize(logical.left, rank(logical))} ${logical.op} ${parenthesize(logical.right, rank(logical) + 1)}`),
     Match.exhaustive,
 );
-const evaluateAll = (code: string) => Array.map(BINDINGS, (bound): unknown => runInNewContext(code, { ...bound }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const BOUND = { a: 'ink', b: 'paper', c: 'bleed', d: 'slug' } as const;
+
 const BINDINGS = Struct.keys(BOUND).reduce<readonly Readonly<Record<string, 0 | string>>[]>(
     (rows, key) =>
         rows.flatMap((row) => [
@@ -42,12 +44,16 @@ const BINDINGS = Struct.keys(BOUND).reduce<readonly Readonly<Record<string, 0 | 
         ]),
     [{}],
 );
+
+const evaluateAll = (code: string) => Array.map(BINDINGS, (bound): unknown => runInNewContext(code, { ...bound }));
+
 const MODERN = [
     { subject: 'reserved words as member names', code: 'const preferences = {default: {delete: (a,b) => a-b}}; const style = {class: 12, new: 5}; return preferences.default.delete(style.class, style.new);', expected: 7 },
     { subject: 'reserved member name after comment holding dot', code: 'const preset = {default: "high"}; return preset./* from a.b */default;', expected: 'high' },
     { subject: 'reserved words as property keys', code: 'var row = { default: 1, new: 2, in: 3 }; return row.default + 10 * row.new + 100 * row.in;', expected: 321 },
     { subject: 'reserved words ending a grouped operand', code: 'var override = false, preset = {default: "print"}; return override || preset && preset.default;', expected: 'print' },
 ] as const;
+
 const ES3 = { targets: { ie: '6' }, lineOffset: 0, program: (body: string) => `var body = ${body};`, wrap: (lowered: string) => `${lowered}\nbody();` };
 const COMPILED = new ScriptCompiler(ES3);
 

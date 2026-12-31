@@ -17,11 +17,13 @@ import { StackedBarCases } from '#/stacked-bar.cases';
 import { SunburstCases } from '#/sunburst.cases';
 import { TreemapCases } from '#/treemap.cases';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const NOWHERE = { x: 0, left: 0, right: 0, top: 0, bottom: 0 };
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const rising = { ticks: 4, rows: [0, 4].map((level) => ({ at: DateTime.toDateUtc(DateTime.makeUnsafe({ year: 2026, month: 3, day: 1 + level })), level })) };
-
-const NOWHERE = { x: 0, left: 0, right: 0, top: 0, bottom: 0 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

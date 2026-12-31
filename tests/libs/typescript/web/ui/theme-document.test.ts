@@ -5,7 +5,6 @@ import { Record, Result } from 'effect';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const paper = ThemeDocument.make({ id: 'paper', name: 'Paper', rules: { measure: 60, radius: { control: 0.25, popup: 0.25 } } });
-
 const childTheme = ThemeDocument.make({ id: 'ink', name: 'Ink', parent: 'paper', rules: { radius: { popup: 1 } } });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -17,7 +16,6 @@ it('gives a theme what its parents and the site state, field by field, and names
     const invalidTheme = ThemeDocument.make({ id: 'broken', name: 'Broken', rules: { measure: 'wide' } });
     const themes = ThemeDocument.resolveAll([paper, childTheme, lost, first, second, invalidTheme], { focusRing: 3, measure: 40 });
     const results = Record.fromEntries([...themes].map(([id, theme]) => [id, Result.match(theme, { onSuccess: ({ focusRing, measure, radius: { control, popup } }) => ({ focusRing, measure, control, popup }), onFailure: ({ reason }) => reason._tag })]));
-
     assert.deepStrictEqual(results, { paper: { focusRing: 3, measure: 60, control: 0.25, popup: 0.25 }, ink: { focusRing: 3, measure: 60, control: 0.25, popup: 1 }, lost: 'Missing', first: 'Circular', second: 'Circular', broken: 'Unreadable' });
 });
 
@@ -28,7 +26,6 @@ it('loses no theme: another under a taken id and one changed elsewhere become co
     const steps = [ThemeDocument.add(paper), ThemeDocument.replace(paper, elsewhere), ThemeDocument.replace(paper, editedTheme), ThemeDocument.add(paper)];
     const library = steps.reduce<typeof ThemeDocument.Library.Type>((themes, update) => update(themes), { newer });
     const { documents, unreadable } = ThemeDocument.read(library);
-
     assert.deepStrictEqual(
         documents.map(({ id, name, rules }) => [id, name, rules['measure']]),
         [

@@ -10,10 +10,11 @@ import type { Master } from '#/source/master';
 type Canvas = ReturnType<Master['canvas']>;
 type Layout = { readonly artwork: number; readonly place: <E>(canvas: Canvas, ink: () => Result.Result<Option.Option<typeof Ink.Metrics.Type>, E>) => Result.Result<Canvas, E> };
 
-const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
 const Padding = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThan(1 / 2)).pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)), Schema.withConstructorDefault(Effect.succeed(0)));
+const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
 const Surface = { background: Schema.optionalKey(Color.Input), snap: Schema.optionalKey(Schema.Struct({ minimumStemWidth: PixelFit.fields.minimumStemWidth })) };
 const Sized = { ...Surface, width: Pixels };
+
 const Frames = Schema.TaggedUnion({
     Intrinsic: Surface,
     PixelGrid: Sized,

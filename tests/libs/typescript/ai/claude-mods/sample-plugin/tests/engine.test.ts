@@ -7,9 +7,21 @@ import { Recorder } from '#/sample-plugin/tests/recorder';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const SHADE = { name: 'shades', description: 'Names a shade', prompt: 'Name a shade.' };
+const UNSET = { _id: 'Option', _tag: 'None' };
+
+const MEMORIES: readonly { readonly env: Readonly<Record<string, string>>; readonly settings: Readonly<Record<string, unknown>>; readonly isEnabled: boolean; readonly directory: object }[] = [
+    { env: { CLAUDE_CODE_SAFE_MODE: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '0' }, settings: { autoMemoryEnabled: true, autoMemoryDirectory: '/memories' }, isEnabled: false, directory: { ...UNSET, _tag: 'Some', value: '/memories' } },
+    { env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, settings: { autoMemoryEnabled: true }, isEnabled: false, directory: UNSET },
+    { env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '0' }, settings: { autoMemoryEnabled: false, autoMemoryDirectory: 42 }, isEnabled: true, directory: UNSET },
+    { env: {}, settings: { autoMemoryEnabled: false }, isEnabled: false, directory: UNSET },
+    { env: {}, settings: {}, isEnabled: true, directory: UNSET },
+];
+
 const denial = (event: string, detail: string) => ({ failure: { _tag: 'Denied', event, detail } });
 
-// --- [CALLS] ---------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [CALLS]
 
 it('fails a call the engine turns away in each form it says so, with the reason', async ($, on) => {
     const { promise, resolve } = Promise.withResolvers<string>();
@@ -63,7 +75,7 @@ it('takes a numeric exit first, recognizes a qualified signal and reports an unk
     expect([await run(), await run(), await run()]).toMatchObject([{ failure: { _tag: 'Exited', code: 7 } }, { failure: { _tag: 'Signaled', signal: 'SIGINT' } }, { failure: { _tag: 'InvalidData', method: 'exitStatus', pathOrDescriptor: 'paint', description: `unsupported exit signal ${signal}` } }]);
 });
 
-// --- [SESSION] -------------------------------------------------------------------------
+// --- [SESSION]
 
 it('tells which loops run, from the start of a turn to its end or to a cleared session', async ($, on) => {
     on('turn.start', (_, { turnId }) => ({ turnId }));
@@ -83,15 +95,6 @@ it('tells which loops run, from the start of a turn to its end or to a cleared s
         [{ value: false }, { value: false }],
     ]);
 });
-
-const UNSET = { _id: 'Option', _tag: 'None' };
-const MEMORIES: readonly { readonly env: Readonly<Record<string, string>>; readonly settings: Readonly<Record<string, unknown>>; readonly isEnabled: boolean; readonly directory: object }[] = [
-    { env: { CLAUDE_CODE_SAFE_MODE: '1', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '0' }, settings: { autoMemoryEnabled: true, autoMemoryDirectory: '/memories' }, isEnabled: false, directory: { ...UNSET, _tag: 'Some', value: '/memories' } },
-    { env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, settings: { autoMemoryEnabled: true }, isEnabled: false, directory: UNSET },
-    { env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '0' }, settings: { autoMemoryEnabled: false, autoMemoryDirectory: 42 }, isEnabled: true, directory: UNSET },
-    { env: {}, settings: { autoMemoryEnabled: false }, isEnabled: false, directory: UNSET },
-    { env: {}, settings: {}, isEnabled: true, directory: UNSET },
-];
 
 it('reads auto memory from the environment before the settings', async ($, on) => {
     const outcomes = new Recorder<unknown>();

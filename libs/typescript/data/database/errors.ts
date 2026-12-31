@@ -10,7 +10,6 @@ const Finding = Schema.Struct({
     target: Schema.optionalKey(Schema.String),
     detail: Schema.String,
 });
-const isFinding = Schema.is(Finding);
 
 class DatabaseError extends ReasonError.tagged<DatabaseError>()(
     'DatabaseError',
@@ -29,6 +28,10 @@ class DatabaseError extends ReasonError.tagged<DatabaseError>()(
         return { ...super[ErrorReporter.attributes], tables: Array.dedupe(this.reason.findings.map(Struct.get('table'))) };
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isFinding = Schema.is(Finding);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -55,9 +55,9 @@ const HeatmapChart = chart({
     value: ({ datum: { count } }, { format }) => (count === 0 ? 'No activity' : format.count(count, { one: 'commit', other: 'commits' })),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const quiet = { from: '2026-01-01', to: '2026-03-31', commits: { '2026-01-01': 3, '2026-01-09': 4, '2026-01-10': 12, '2026-02-02': 1, '2026-03-20': 8, '2026-03-31': 6 } };
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const HeatmapCases = Case.make(examplePage('Heatmap', Activity, HeatmapChart), {
     activity: { props: { data: quiet, label: 'Commits by day' } },

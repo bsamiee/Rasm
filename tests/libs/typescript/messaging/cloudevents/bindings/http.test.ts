@@ -16,17 +16,20 @@ const Json = Schema.fromJsonString(Schema.Json);
 
 const attributes = { id: 'evt-17', source: '/orders', type: 'com.example.order' };
 const binaryHeaders = { 'ce-id': attributes.id, 'ce-source': attributes.source, 'ce-type': attributes.type, 'ce-specversion': '1.0', 'content-type': 'application/json' };
-const data = { quantity: 12, sku: 'Piñón-😀' };
-const target = HttpClientRequest.post('https://example.org/events');
-const payload = new TextEncoder().encode('{"quantity":12,"sku":"Piñón-😀"}');
-const envelope = { ...attributes, specversion: '1.0', datacontenttype: 'application/json', data };
 const binding = new HttpBinding({ formats: [JsonFormat, ProtobufFormat] });
+const data = { quantity: 12, sku: 'Piñón-😀' };
+const envelope = { ...attributes, specversion: '1.0', datacontenttype: 'application/json', data };
 const event = CloudEvent.make({ ...attributes, datacontenttype: 'application/json', data: Option.some(data) });
+const payload = new TextEncoder().encode('{"quantity":12,"sku":"Piñón-😀"}');
+const limit = ByteSize.bytes(payload.byteLength - 1);
 const signal = CloudEvent.make({ id: 'evt-18', source: '/stock', type: 'com.example.stock' });
+const target = HttpClientRequest.post('https://example.org/events');
 
 const serve = (...routes: readonly HttpRouter.Route<CloudEventError | HttpServerError.HttpServerError>[]) => HttpRouter.serve(HttpRouter.addAll(routes), { disableLogger: true, disableListenLog: true }).pipe(Layer.build);
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [MESSAGES]
 
 it.effect(
     'writes a batch as ordered envelopes under no event header',
@@ -91,8 +94,6 @@ it.effect.each([
 );
 
 // --- [LIMITS]
-
-const limit = ByteSize.bytes(payload.byteLength - 1);
 
 it.effect.each([
     { label: 'of undeclared length one byte over', stream: Stream.make(payload.subarray(0, -1), payload.subarray(-1)), contentLength: undefined, size: Option.none() },

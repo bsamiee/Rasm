@@ -13,7 +13,6 @@ it('keeps the latest instance per PID and limits traversal to parents and childr
     const former = new ProcessTree({ processes: [row(40, 30), row(10, 99), row(20, 10, 'former'), row(30, 20), row(0, 0)] });
     const current = row(20, 30, 'current');
     const tree = new ProcessTree({ processes: [...former.processes, current] });
-
     assert.deepStrictEqual(tree.processes, [row(0, 0), row(10, 99), current, row(30, 20), row(40, 30)]);
     assertSome(tree.ancestor(40), row(30, 20));
     assertSome(

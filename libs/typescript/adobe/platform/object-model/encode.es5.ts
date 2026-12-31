@@ -10,6 +10,7 @@ const attempt = <A>(run: () => A): A | undefined => {
         return undefined;
     }
 };
+
 const read = (object: object, key: string): unknown => attempt(() => (object as Readonly<Record<string, unknown>>)[key]);
 const isObject = (value: unknown): value is object => typeof value === 'function' || (typeof value === 'object' && value !== null);
 const isScalar = (value: unknown): value is string | number | boolean | null | undefined => value === null || value === undefined || typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && isFinite(value));

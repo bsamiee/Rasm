@@ -5,6 +5,7 @@ import { Effect, Number, UndefinedOr } from 'effect';
 
 class FakeEventTarget extends EventTarget {
     readonly #events: ReadonlyMap<string, PromiseWithResolvers<void>>;
+
     readonly ready = Effect.promise(async () => {
         await Promise.all(this.#events.values().map(({ promise }) => promise));
     });
@@ -12,10 +13,6 @@ class FakeEventTarget extends EventTarget {
     constructor(events: readonly string[]) {
         super();
         this.#events = new Map(events.map((event) => [event, Promise.withResolvers<void>()]));
-    }
-
-    subscribeToEvent(event: string) {
-        return this.#events.has(event);
     }
 
     override addEventListener(...registration: Parameters<EventTarget['addEventListener']>) {
@@ -26,6 +23,10 @@ class FakeEventTarget extends EventTarget {
 
     listenerCount() {
         return Number.sumAll(this.#events.keys().map((event) => getEventListeners(this, event).length));
+    }
+
+    subscribeToEvent(event: string) {
+        return this.#events.has(event);
     }
 }
 

@@ -20,6 +20,13 @@ const authorize = Effect.fnUntraced(function* (credentials: Credentials) {
     return (request: HttpClientRequest.HttpClientRequest) => Effect.map(current, ({ sign }) => sign(request));
 });
 
+const grant = Match.typeTags<Credentials>()({
+    Basic: ({ username, password }) => Effect.succeed({ sign: HttpClientRequest.basicAuth(username, password), lifetime: Duration.infinity }),
+    Token: ({ token }) => Effect.succeed({ sign: HttpClientRequest.bearerToken(token), lifetime: Duration.infinity }),
+    OAuth: ({ issuer, clientId, clientSecret, scope }) => issue(HttpClientRequest.post(issuer).pipe(HttpClientRequest.basicAuth(clientId, clientSecret), HttpClientRequest.bodyUrlParams({ grant_type: 'client_credentials', scope }))),
+    AzureManagedIdentity: ({ issuer = new URL('http://169.254.169.254/metadata/identity/oauth2/token'), parameters }) => issue(HttpClientRequest.get(issuer, { headers: { metadata: 'true' }, urlParams: parameters })),
+});
+
 const issue = (request: HttpClientRequest.HttpClientRequest) =>
     HttpClient.HttpClient.use((client) => HttpClient.withScope(client).execute(request)).pipe(
         Effect.flatMap(HttpClientResponse.filterStatusOk),
@@ -30,13 +37,6 @@ const issue = (request: HttpClientRequest.HttpClientRequest) =>
             onFailure: (error) => (HttpClientError.isHttpClientError(error) && HttpClient.isTransientError(error) ? error : SchemaRegistryError.of({ _tag: HttpClientError.isHttpClientError(error) && error.reason._tag === 'StatusCodeError' ? 'AccessDenied' : 'Configuration' }, request.url, error)),
         }),
     );
-
-const grant = Match.typeTags<Credentials>()({
-    Basic: ({ username, password }) => Effect.succeed({ sign: HttpClientRequest.basicAuth(username, password), lifetime: Duration.infinity }),
-    Token: ({ token }) => Effect.succeed({ sign: HttpClientRequest.bearerToken(token), lifetime: Duration.infinity }),
-    OAuth: ({ issuer, clientId, clientSecret, scope }) => issue(HttpClientRequest.post(issuer).pipe(HttpClientRequest.basicAuth(clientId, clientSecret), HttpClientRequest.bodyUrlParams({ grant_type: 'client_credentials', scope }))),
-    AzureManagedIdentity: ({ issuer = new URL('http://169.254.169.254/metadata/identity/oauth2/token'), parameters }) => issue(HttpClientRequest.get(issuer, { headers: { metadata: 'true' }, urlParams: parameters })),
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

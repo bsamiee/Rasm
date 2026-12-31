@@ -3,6 +3,9 @@
   jq,
   runCommand,
 }:
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 runCommand "carapace-exports-${carapace.version}"
   {
     nativeBuildInputs = [

@@ -16,6 +16,8 @@ interface Handle {
 type Own = <H extends Handle>(handle: H) => H;
 
 class Mupdf {
+    static readonly load = Effect.tryPromise({ try: () => import('mupdf'), catch: PdfError.from({ _tag: 'Unavailable' }, 'mupdf') }).pipe(Effect.map(({ default: library }) => new Mupdf(library)));
+
     static readonly compose = (format: string, pages: readonly { readonly bounds: Rect; readonly draw: (device: Device) => void }[], options: Record.ReadonlyRecord<string, string | boolean>, library: Mupdf['library'], own: Own): Buffer => {
         const buffer = own(new library.Buffer());
         const writer = own(new library.DocumentWriter(buffer, format, options));
@@ -26,6 +28,7 @@ class Mupdf {
         writer.close();
         return buffer;
     };
+
     static readonly write = (format: string, contents: readonly (PDFPage | DisplayList)[], options: Record.ReadonlyRecord<string, string | boolean>, library: Mupdf['library'], own: Own): string =>
         Mupdf.compose(
             format,
@@ -34,9 +37,9 @@ class Mupdf {
             library,
             own,
         ).asString();
-    static readonly load = Effect.tryPromise({ try: () => import('mupdf'), catch: PdfError.from({ _tag: 'Unavailable' }, 'mupdf') }).pipe(Effect.map(({ default: library }) => new Mupdf(library)));
 
     readonly library;
+
     constructor(library: typeof mupdf) {
         this.library = library;
     }

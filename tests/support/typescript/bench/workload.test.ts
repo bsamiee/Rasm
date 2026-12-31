@@ -10,19 +10,17 @@ import { nodeProvider } from '#/node-provider';
 import { openInstructionCounter } from '#/open-instruction-counter';
 import { Workload } from '#/workload';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeBatches = Schema.decodeSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Finite)));
-
-const samplesOf = ({ task }: TestContext, name: string, metric: string) => Array.fromNullishOr(task.meta.benchmarks?.[name]?.metrics[metric]).flatMap((reading) => ('samples' in reading ? reading.samples : reading.rounds.flat()));
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const instructions = openInstructionCounter();
 
+const decodeBatches = Schema.decodeSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Finite)));
+
 const measuredBy =
     ({ task }: TestContext, provider = nodeProvider(instructions)) =>
     (name: string, fnOpts: BenchFnOptions, fn: () => unknown) => ({ run: async (options: BenchRunOptions = {}) => Array.getUnsafe(await provider.run({ test: task, registrations: [{ name, fn, fnOpts }], options }), 0) });
+
+const samplesOf = ({ task }: TestContext, name: string, metric: string) => Array.fromNullishOr(task.meta.benchmarks?.[name]?.metrics[metric]).flatMap((reading) => ('samples' in reading ? reading.samples : reading.rounds.flat()));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

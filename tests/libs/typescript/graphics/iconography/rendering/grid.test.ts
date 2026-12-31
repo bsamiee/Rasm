@@ -13,7 +13,9 @@ import { Option, Schema } from 'effect';
 const CANVAS = Box.make({ x: 0, y: 0, width: 24, height: 24 });
 const CURRENT = Ink.Paint.cases.Current.make({});
 const ROUND = { width: 2, cap: 'round', join: Path.Join.cases.Round.make({}) } as const;
+
 const OUTLINE = IconGrid.make({ canvas: CANVAS.size, padding: 2, stroke: Option.some(ROUND), subdivision: Option.some(0.5), style: IconGrid.Style.cases.Outline.make({}) });
+
 const SILHOUETTE = IconGrid.make({
     canvas: CANVAS.size,
     padding: 0,
@@ -22,8 +24,10 @@ const SILHOUETTE = IconGrid.make({
     style: IconGrid.Style.cases.Silhouette.make({ secondaryOpacity: Option.some(0.4) }),
     keylines: [IconGrid.Keyline.cases.Circle.make({ center: Point.of(12, 12), radius: 10 }), IconGrid.Keyline.cases.Rect.make({ box: Box.make({ x: 3, y: 3, width: 18, height: 18 }), radius: 2 })],
 });
+
 const strokeLayer = (d: string, stroke: Parameters<typeof Stroke.make>[0] = ROUND) => Ink.Layer.cases.Stroke.make({ path: Schema.decodeSync(Path.Svg)(d), stroke: Stroke.make(stroke), paint: CURRENT, opacity: 1 });
 const surface = (d: string, opacity = 1) => ({ region: Region.of(Schema.decodeSync(Path.Svg)(d)), paint: CURRENT, opacity });
+
 const rail = strokeLayer('M6 12H18');
 
 // --- [TESTS] ---------------------------------------------------------------------------

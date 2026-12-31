@@ -9,15 +9,6 @@ import { Localized } from '#/localized';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const texts = translate(
-    'en',
-    { earliest: (time: string) => `Choose ${time} or later`, latest: (time: string) => `Choose ${time} or earlier`, between: ({ start, end }: { readonly start: string; readonly end: string }) => `Choose a time from ${start} to ${end}` },
-    {
-        ar: { earliest: (time) => `اختر ${time} أو بعده`, latest: (time) => `اختر ${time} أو قبله`, between: ({ start, end }) => `اختر وقتًا من ${start} إلى ${end}` },
-        fa: { earliest: (time) => `${time} یا پس از آن را انتخاب کنید`, latest: (time) => `${time} یا پیش از آن را انتخاب کنید`, between: ({ start, end }) => `ساعتی از ${start} تا ${end} انتخاب کنید` },
-    },
-);
-
 const unitSeconds = { hour: Duration.toSeconds('1 hour'), minute: Duration.toSeconds('1 minute'), second: 1, dayPeriod: Duration.toSeconds('12 hours') };
 
 const directions = new Map<string, 1 | -1>([
@@ -25,11 +16,9 @@ const directions = new Map<string, 1 | -1>([
     ['ArrowDown', -1],
 ]);
 
+const TimeInput = Html.ref('InputTime', 'input');
+
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const Messages = UiSchema.TaggedEnum({ Stepped: { time: TimeOfDay, start: Schema.Int, end: Schema.Int }, Committed: { time: Schema.NullOr(TimeOfDay) } });
-
-const Events = UiSchema.TaggedEnum({ Stepped: { time: TimeOfDay }, Committed: { time: Schema.NullOr(TimeOfDay) } });
 
 interface TimeLimits {
     readonly minimum?: TimeOfDay | undefined;
@@ -47,7 +36,19 @@ interface Options<Msg, R> extends InputField<TimeOfDay, Msg, R>, TimeLimits {
     readonly presentation?: 'field' | 'wheels' | undefined;
 }
 
+const Events = UiSchema.TaggedEnum({ Stepped: { time: TimeOfDay }, Committed: { time: Schema.NullOr(TimeOfDay) } });
+const Messages = UiSchema.TaggedEnum({ Stepped: { time: TimeOfDay, start: Schema.Int, end: Schema.Int }, Committed: { time: Schema.NullOr(TimeOfDay) } });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate(
+    'en',
+    { earliest: (time: string) => `Choose ${time} or later`, latest: (time: string) => `Choose ${time} or earlier`, between: ({ start, end }: { readonly start: string; readonly end: string }) => `Choose a time from ${start} to ${end}` },
+    {
+        ar: { earliest: (time) => `اختر ${time} أو بعده`, latest: (time) => `اختر ${time} أو قبله`, between: ({ start, end }) => `اختر وقتًا من ${start} إلى ${end}` },
+        fa: { earliest: (time) => `${time} یا پس از آن را انتخاب کنید`, latest: (time) => `${time} یا پیش از آن را انتخاب کنید`, between: ({ start, end }) => `ساعتی از ${start} تا ${end} انتخاب کنید` },
+    },
+);
 
 const toSeconds = (time: TimeOfDay): number => {
     const { hour, minute, second } = timeOfDayParts(time);
@@ -84,8 +85,6 @@ const stepTime = (time: TimeOfDay, unit: keyof typeof unitSeconds, direction: 1 
     const next = unit === 'minute' || unit === 'second' ? nextMultiple * size : seconds + direction * size;
     return Option.liftPredicate(fromSeconds(next), (nextTime) => isWithinLimits(nextTime, limit));
 };
-
-const TimeInput = Html.ref('InputTime', 'input');
 
 const EditableTime = Html.component({
     name: 'InputTime',

@@ -2,13 +2,11 @@ import type { TransformField } from '@tanstack/charts/transform';
 import { ascending, bisector, descending, maxIndex, minIndex } from 'd3-array';
 import { Array, Function, Predicate } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const extremes: readonly ((levels: readonly number[]) => number)[] = [minIndex, maxIndex, (levels) => levels.findIndex(Number.isNaN)];
 
-const readerOf = <Row>(channel: keyof Row | ((row: Row) => unknown)) => (Predicate.isFunction(channel) ? channel : (row: Row) => row[channel]);
-
-const finiteOrNaN = (value: unknown) => (Predicate.isNumber(value) && Number.isFinite(value) ? value : Number.NaN);
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const downsample = <Row>(
     rows: readonly Row[],
@@ -51,6 +49,9 @@ const downsample = <Row>(
         return [...line.slice(Math.max(0, start - neighbors), start), ...thinnedRows, ...line.slice(end, end + neighbors)];
     });
 };
+
+const finiteOrNaN = (value: unknown) => (Predicate.isNumber(value) && Number.isFinite(value) ? value : Number.NaN);
+const readerOf = <Row>(channel: keyof Row | ((row: Row) => unknown)) => (Predicate.isFunction(channel) ? channel : (row: Row) => row[channel]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

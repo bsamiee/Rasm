@@ -11,6 +11,8 @@ const sides = { center: 'center', top: 'top', bottom: 'bottom', 'inline-start': 
 
 const containerTags = ['div', 'nav', 'section'] as const;
 
+const idle = { ids: [], destination: null };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Destination = Schema.TaggedUnion({ Strip: { pane: Schema.String, before: Schema.NullOr(Schema.String) }, Pane: { pane: Schema.String, side: Schema.Union([SplitTree.Side, Schema.Literal('center')]) } });
@@ -18,12 +20,9 @@ const Destination = Schema.TaggedUnion({ Strip: { pane: Schema.String, before: S
 const Props = Schema.Struct({ panes: Schema.Record(Schema.String, Schema.Struct({ tabs: Schema.Array(Schema.String), sides: Schema.Array(SplitTree.Side) })), accept: Schema.Array(Schema.String) });
 
 const Message = UiSchema.TaggedEnum({ Lifted: { ids: Schema.Array(Schema.String) }, Targeted: { destination: Schema.NullOr(Destination) }, Dropped: { ids: Schema.Array(Schema.String), isTab: Schema.Boolean, destination: Destination }, Ended: {} });
-
 const Events = UiSchema.TaggedEnum({ Dropped: { ids: Schema.Array(Schema.String), isTab: Schema.Boolean, destination: Destination } });
 
-const idle = { ids: [], destination: null };
-
-// --- [COMPONENT] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const TabDrag = Object.assign(
     Html.component({ name: 'TabDrag', props: Props, model: Schema.Struct({ ids: Schema.Array(Schema.String), destination: Schema.NullOr(Destination) }), message: Message, events: Events }).make({

@@ -49,7 +49,7 @@ const readNpmVersion = Effect.fnUntraced(function* (manifest: string, version: s
     );
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const releasePublishExecutor = executor(
     Schema.Struct({
@@ -72,6 +72,7 @@ const releasePublishExecutor = executor(
             Option.map(globalThis.String),
             Option.getOrElse(() => 'latest'),
         );
+
         const tree = new FsTree(root, false);
         const graph = yield* Option.isSome(released) && (project.data.release?.version?.versionActions !== undefined || tree.exists(join(project.data.root, 'package.json')))
             ? Effect.asSome(Effect.flatMap(readConfig(context), (nxReleaseConfig) => Effect.promise(() => createReleaseGraph({ tree, projectGraph, nxReleaseConfig, filters: { projects: [project.name] }, firstRelease: false, verbose: context.isVerbose, skipVersionResolution: true }))))
@@ -97,6 +98,7 @@ const releasePublishExecutor = executor(
         const published = readings.filter(({ registryVersion }) => registryVersion?.currentVersion === head.extractedVersion);
         yield* Effect.forEach(published, ({ file, registryVersion }) => Console.log(`skipped ${file ?? project.name}: registry already holds ${head.extractedVersion} (${registryVersion?.logText ?? ''})`), { discard: true });
         yield* published.length < readings.length || Array.isReadonlyArrayEmpty(readings) ? Effect.void : Cause.done(`skipped ${project.name}: all release files already published at ${head.extractedVersion}`);
+
         const unpublished = packed.filter((file) => !published.some((reading) => reading.file === file));
         const tokens = { '{args.version}': head.extractedVersion, '{args.tag}': head.tag, '{args.distTag}': distTag, '{args.scratch}': yield* fs.makeTempDirectoryScoped() };
         const readsFile = (template: typeof CommandTemplate.Type) => Array.ensure(template).some((word) => word.includes('{args.file}'));

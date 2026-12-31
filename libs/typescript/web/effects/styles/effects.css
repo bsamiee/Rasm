@@ -1,4 +1,4 @@
-/* --- [EFFECTS] ---------------------------------------------------------------------- */
+/* --- [PROPERTIES] ------------------------------------------------------------------- */
 
 @property --shader-ramp { inherits: false; initial-value: transparent; syntax: '<color>+'; }
 
@@ -13,6 +13,8 @@
 @property --scatter-translate-x { inherits: false; initial-value: 0; syntax: '<number>'; }
 
 @property --scatter-translate-y { inherits: false; initial-value: 0; syntax: '<number>'; }
+
+/* --- [RULES] ------------------------------------------------------------------------ */
 
 @layer effects {
     :where(:has(> [data-effect])) { position: relative; isolation: isolate; }

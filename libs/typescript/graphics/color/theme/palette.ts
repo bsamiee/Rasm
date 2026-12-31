@@ -9,7 +9,6 @@ const DEGREES = new Intl.NumberFormat('en', { style: 'unit', unit: 'degree', uni
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Spread = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 180, exclusiveMinimum: true, exclusiveMaximum: true }));
-
 const Harmony = Schema.TaggedUnion({ Complementary: {}, Triadic: {}, Analogous: { angle: Spread }, SplitComplementary: { angle: Spread } });
 
 const Swatch = Schema.Struct({

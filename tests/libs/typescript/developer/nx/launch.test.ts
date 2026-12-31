@@ -8,13 +8,16 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const RECORDING = [execPath, '--eval', "fs.writeFileSync('seen.json', JSON.stringify({ words: process.argv.slice(1), environment: process.env }))", '--'];
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Seen = Schema.fromJsonString(Schema.Struct({ words: Schema.Array(Schema.String), environment: Schema.Record(Schema.String, Schema.String) }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const RECORDING = [execPath, '--eval', "fs.writeFileSync('seen.json', JSON.stringify({ words: process.argv.slice(1), environment: process.env }))", '--'];
 const readSeen = (root: string) => Schema.decodeSync(Seen)(readFileSync(join(root, 'seen.json'), 'utf-8'));
 
 const test = Workspace.it.extend('launchTask', ({ workspace }) => async ({ launch = {}, metadata = {}, options = {}, overrides = {} }: { readonly launch?: object; readonly metadata?: object; readonly options?: object; readonly overrides?: object }) => {

@@ -4,6 +4,12 @@ import { ByteSize, Cause, Duration, Effect, ErrorReporter, Match, Option, Queue,
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+class CommandError extends ReasonError.tagged<CommandError>()('CommandError', { Exited: { code: Schema.Int } }, { fields: { output: Schema.String, folder: Schema.optional(Schema.String) } }) {}
+
+class StoreError extends ReasonError.tagged<StoreError>()('StoreError', { NotFound: {} }, { severity: { NotFound: 'Warn' }, fields: { key: Schema.optional(Schema.String) } }) {
+    static override readonly format = (_: StoreError['reason'], subject: string, { key = 'its root' }: Partial<Pick<StoreError, 'key'>> = {}) => `nothing to ${subject} at ${key}`;
+}
+
 class UploadError extends ReasonError.tagged<UploadError>()(
     'UploadError',
     { Cancelled: {}, SizeExceeded: { byteLimit: Schema.Int, partCount: Schema.Int }, Rejected: { detail: Schema.Unknown, hint: Schema.Unknown }, Refused: { subject: Schema.String, reason: Schema.String } },
@@ -18,12 +24,7 @@ class UploadError extends ReasonError.tagged<UploadError>()(
     },
 ) {}
 
-class CommandError extends ReasonError.tagged<CommandError>()('CommandError', { Exited: { code: Schema.Int } }, { fields: { output: Schema.String, folder: Schema.optional(Schema.String) } }) {}
-class StoreError extends ReasonError.tagged<StoreError>()('StoreError', { NotFound: {} }, { severity: { NotFound: 'Warn' }, fields: { key: Schema.optional(Schema.String) } }) {
-    static override readonly format = (_: StoreError['reason'], subject: string, { key = 'its root' }: Partial<Pick<StoreError, 'key'>> = {}) => `nothing to ${subject} at ${key}`;
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const report = Effect.fnUntraced(function* (error: ReasonError) {
     const reports = yield* Queue.unbounded<{ readonly severity: string; readonly attributes: Readonly<Record<string, unknown>> }>();

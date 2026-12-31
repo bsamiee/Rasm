@@ -6,17 +6,6 @@ import { type Html, HtmlMount } from 'effect/ui/html';
 import { FileX } from 'lucide';
 import type { MediaAsset } from '#/asset';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const localization = translate(
-    'en',
-    { image: 'Image failed to load', video: 'Video failed to play', audio: 'Audio failed to play', model: 'Model failed to load', retry: 'Try again', original: 'Open original file' },
-    {
-        fa: { image: 'بارگذاری تصویر انجام نشد', video: 'پخش ویدیو انجام نشد', audio: 'پخش صدا انجام نشد', model: 'بارگذاری مدل انجام نشد', retry: 'تلاش دوباره', original: 'باز کردن فایل اصلی' },
-        ar: { image: 'تعذّر تحميل الصورة', video: 'تعذّر تشغيل الفيديو', audio: 'تعذّر تشغيل الصوت', model: 'تعذّر تحميل النموذج', retry: 'إعادة المحاولة', original: 'فتح الملف الأصلي' },
-    },
-);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class LoadState extends Schema.Opaque<LoadState>()(Schema.Struct({ attempt: Schema.Int, status: Schema.Literals(['loading', 'loaded', 'error']) })) {
@@ -24,15 +13,19 @@ class LoadState extends Schema.Opaque<LoadState>()(Schema.Struct({ attempt: Sche
     static readonly cases = { Loaded: {}, FailedLoad: {}, Reloaded: {} };
     static readonly Message = UiSchema.TaggedEnum(LoadState.cases);
     static readonly initial: LoadState = { attempt: 0, status: 'loading' };
+
     static readonly next = ({ attempt, status }: LoadState, message: typeof LoadState.Message.Type, { retained = false }: { readonly retained?: boolean } = {}): LoadState =>
         LoadState.Message.match(message, { Loaded: () => ({ attempt, status: 'loaded' as const }), FailedLoad: () => ({ attempt, status: 'error' as const }), Reloaded: () => (retained && status === 'loaded' ? { attempt, status } : { attempt: attempt + 1, status: 'loading' as const }) });
+
     static readonly reload =
         <Props>(source: (props: Props) => unknown) =>
         (props: Props, previous: Props) =>
             Equal.equals(source(props), source(previous)) ? undefined : LoadState.Message.Reloaded();
-    static readonly firstReveal = (node: HTMLElement, visibility = HtmlMount.onScreen(node, {})) => visibility.pipe(Stream.filter(Function.identity), Stream.take(1));
+
     static readonly failed = (node: HTMLMediaElement) => Stream.fromEventListener(node, 'error', { capture: true }).pipe(Stream.take(1), Stream.as(LoadState.Message.FailedLoad()));
+    static readonly firstReveal = (node: HTMLElement, visibility = HtmlMount.onScreen(node, {})) => visibility.pipe(Stream.filter(Function.identity), Stream.take(1));
     static readonly reconnected = ({ status }: LoadState) => status === 'error' && Subscription.make('MediaReconnected', Stream.suspend(() => Stream.fromEventListener(globalThis.window, 'online')).pipe(Stream.as(LoadState.Message.Reloaded())));
+
     static readonly failure = <Msg>(
         h: Html.H<Msg | typeof LoadState.Message.Type>,
         {
@@ -63,6 +56,17 @@ class LoadState extends Schema.Opaque<LoadState>()(Schema.Struct({ attempt: Sche
               );
     };
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const localization = translate(
+    'en',
+    { image: 'Image failed to load', video: 'Video failed to play', audio: 'Audio failed to play', model: 'Model failed to load', retry: 'Try again', original: 'Open original file' },
+    {
+        fa: { image: 'بارگذاری تصویر انجام نشد', video: 'پخش ویدیو انجام نشد', audio: 'پخش صدا انجام نشد', model: 'بارگذاری مدل انجام نشد', retry: 'تلاش دوباره', original: 'باز کردن فایل اصلی' },
+        ar: { image: 'تعذّر تحميل الصورة', video: 'تعذّر تشغيل الفيديو', audio: 'تعذّر تشغيل الصوت', model: 'تعذّر تحميل النموذج', retry: 'إعادة المحاولة', original: 'فتح الملف الأصلي' },
+    },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -13,12 +13,14 @@ import { SampleServer } from '#/sample-server';
 
 const RETENTION = 10;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 const Count = Context.Reference<number>('test/mcp/count', { defaultValue: () => 0 });
 const Label = Context.Reference<string>(Count.key, { defaultValue: () => 'none' });
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
 const Delay = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: RETENTION + 2 }));
 const Step = Schema.TaggedUnion({ Call: { count: Schema.Int.check(Schema.isGreaterThan(0)) }, Wait: { seconds: Delay }, Restart: { stopped: Delay, reboots: Schema.Boolean } });
+
 const Jobs = Toolkit.make(
     Tool.make('work', { success: Schema.String }),
     Tool.make('set_count', { parameters: Schema.Struct({ count: Schema.Int }), success: Schema.Int, dependencies: [Handle] }),
@@ -27,6 +29,7 @@ const Jobs = Toolkit.make(
     Tool.make('get_id', { success: Schema.String, dependencies: [Handle] }),
     Tool.make('ask_input', { success: Schema.String, failure: McpSchema.InputRequired, dependencies: [McpSchema.McpRequestContext] }),
 );
+
 const Labels = Toolkit.make(Tool.make('set_label', { parameters: Schema.Struct({ value: Schema.String }), success: Schema.String, dependencies: [Handle] }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -53,6 +56,7 @@ const jobs = Effect.gen(function* () {
     );
     return { registrations, ended, started, finalized };
 });
+
 const opened = FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()).pipe(Effect.map((folder) => KeyValueStore.layerFileSystem(folder).pipe(Layer.provide(layer), Layer.orDie)));
 
 const sessions = Effect.fnUntraced(function* (settle: Effect.Effect<void>) {

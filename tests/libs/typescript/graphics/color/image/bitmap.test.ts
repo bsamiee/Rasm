@@ -5,7 +5,7 @@ import { spaces } from 'colorjs.io/fn';
 import { Array, Option, Result } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { Opaque, Straight, Premultiplied } = Bitmap.Channels.cases;
 
@@ -13,6 +13,7 @@ const { Opaque, Straight, Premultiplied } = Bitmap.Channels.cases;
 
 const RGB = Opaque.make({});
 const RGBA = Straight.make({});
+
 const pixel = (channels: Bitmap['channels'], data: Bitmap['data'], space: Bitmap['space'] = spaces.sRGB) => Bitmap.make({ width: 1, height: 1, space, channels, data });
 
 // --- [TESTS] ---------------------------------------------------------------------------

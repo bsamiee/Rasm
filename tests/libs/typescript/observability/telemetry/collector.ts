@@ -7,6 +7,7 @@ import { type Headers, HttpServer, HttpServerRequest, HttpServerResponse } from 
 
 const Attributes = Schema.Struct({ key: Schema.String, value: Schema.Record(Schema.String, Schema.Unknown) }).pipe(Schema.Array);
 const Resource = Schema.Struct({ attributes: Attributes });
+
 const Received = Schema.Union([
     Schema.Struct({
         resourceLogs: Schema.Struct({ resource: Resource, scopeLogs: Schema.Struct({ logRecords: Schema.Struct({ severityNumber: Schema.Int, severityText: Schema.String, body: Schema.Struct({ stringValue: Schema.optionalKey(Schema.String) }), attributes: Attributes }).pipe(Schema.Array) }).pipe(Schema.Array) }).pipe(

@@ -249,7 +249,7 @@
     @media (forced-colors: active) { .part-Chart-root svg { forced-color-adjust: none; } }
 }
 
-/* --- [KEYFRAMES] --------------------------------------------------------------------- */
+/* --- [KEYFRAMES] -------------------------------------------------------------------- */
 
 @keyframes chart-enter-x { 0% { clip-path: inset(0 calc((1 - var(--chart-from, 0)) * 100%) 0 calc(var(--chart-from, 0) * 100%)) view-box; } 100% { clip-path: inset(0) view-box; } }
 

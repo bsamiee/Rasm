@@ -10,9 +10,7 @@ import { track } from '#/track';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const item = 'data-roving-item';
-
 const widget = 'data-roving-widget';
-
 const area = 'data-roving';
 
 const arrowKeyElements = [
@@ -21,6 +19,10 @@ const arrowKeyElements = [
     'input:not([type=button], [type=checkbox], [type=color], [type=file], [type=image], [type=reset], [type=submit])',
     ...['combobox', 'grid', 'listbox', 'menu', 'menubar', 'radiogroup', 'separator', 'slider', 'spinbutton', 'tablist', 'toolbar', 'tree', 'treegrid'].map((role) => `[role=${role}]`),
 ].join(', ');
+
+const native = 'button, summary, a[href], input';
+
+const printable = /^(?:\P{C}|\P{ASCII}+)$/v;
 
 const steps: Record.ReadonlyRecord<string, ReturnType<typeof Box.findToward>> = {
     ...Record.map(arrowDirection, ({ x, y }) => Box.findToward(x === 0 ? 'block' : 'inline', x + y > 0 ? 1 : -1)),
@@ -50,6 +52,15 @@ interface Lane {
     readonly right: number;
 }
 
+interface Press {
+    readonly node: HTMLElement;
+    readonly row: HTMLElement;
+    readonly focused: HTMLElement;
+    readonly event: KeyboardEvent;
+    readonly key: string;
+    readonly args: typeof Args.Type;
+}
+
 interface State {
     readonly id?: string | undefined;
     readonly focusedItem?: { readonly focused: HTMLElement; readonly index: number } | undefined;
@@ -63,29 +74,15 @@ interface State {
     readonly typed: Typeahead.State;
 }
 
-interface Press {
-    readonly node: HTMLElement;
-    readonly row: HTMLElement;
-    readonly focused: HTMLElement;
-    readonly event: KeyboardEvent;
-    readonly key: string;
-    readonly args: typeof Args.Type;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ELEMENTS]
 
 const elementsWith = (root: Element, mark: string) => Array.fromIterable(root.querySelectorAll<HTMLElement>(`[${mark}]:not(:scope [${area}] *)`));
-
-const isReachable = (element: HTMLElement) => element.checkVisibility({ visibilityProperty: true }) && !element.matches(':disabled');
-
-const rowsOf = (node: Element) => elementsWith(node, item).filter(isReachable);
-
 const idOf = (row: Element) => row.getAttribute(item) ?? '';
-
+const isReachable = (element: HTMLElement) => element.checkVisibility({ visibilityProperty: true }) && !element.matches(':disabled');
+const rowsOf = (node: Element) => elementsWith(node, item).filter(isReachable);
 const widgets = (row: HTMLElement) => elementsWith(row, widget).filter(isReachable);
-
 const rowWidgets = (row: HTMLElement) => widgets(row).filter((element) => element.getAttribute(widget) !== 'inner');
 
 const focusTargetOf = (row: HTMLElement): HTMLElement => {
@@ -137,13 +134,6 @@ const reveal = (element: HTMLElement): void => {
 const textOf = (node: Node): string => {
     const visibleNodes = Array.fromIterable(node.childNodes).filter((child) => !(child instanceof Element && child.ariaHidden === 'true'));
     return node instanceof Text ? node.data : visibleNodes.map(textOf).join('');
-};
-
-const isKeyHandled = (field: HTMLElement, { key, shiftKey }: KeyboardEvent): boolean => {
-    const { selectionStart, selectionEnd, value } = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : { selectionStart: null, selectionEnd: null, value: '' };
-    const back = getComputedStyle(field).direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft';
-    const edge = key === back || key === 'ArrowUp' ? 0 : value.length;
-    return field.matches(arrowKeyElements) && (shiftKey || !key.startsWith('Arrow') || selectionStart !== selectionEnd || selectionStart !== edge);
 };
 
 // --- [MOVEMENT]
@@ -208,9 +198,12 @@ const findAdjacent = ({ node, row, event: { ctrlKey }, key, args: { wrap = false
 
 // --- [KEYS]
 
-const printable = /^(?:\P{C}|\P{ASCII}+)$/v;
-
-const native = 'button, summary, a[href], input';
+const isKeyHandled = (field: HTMLElement, { key, shiftKey }: KeyboardEvent): boolean => {
+    const { selectionStart, selectionEnd, value } = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : { selectionStart: null, selectionEnd: null, value: '' };
+    const back = getComputedStyle(field).direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft';
+    const edge = key === back || key === 'ArrowUp' ? 0 : value.length;
+    return field.matches(arrowKeyElements) && (shiftKey || !key.startsWith('Arrow') || selectionStart !== selectionEnd || selectionStart !== edge);
+};
 
 const keyActions: Record.ReadonlyRecord<string, (press: Press) => Option.Option<HTMLElement | typeof Event.Type>> = {
     Enter: ({ row, focused }) => (focused.matches(native) ? Option.none() : Option.orElseSome(Array.head(rowWidgets(row)), () => Event.Picked({ id: idOf(row) }))),
@@ -268,7 +261,7 @@ const answer = (node: HTMLElement, state: State, event: KeyboardEvent, args: typ
         return isTyping && typeahead !== false ? matchTypeahead(press, state, typeahead) : moveTo({ ...state, lane, pendingMove: { shift: shiftKey, keepSelection: altKey || ctrlKey } }, outcomeOf(press, state, lane ?? own), repeat);
     });
 
-// --- [FOCUS]
+// --- [LIFECYCLE]
 
 const settle = (state: State) => ({ state: { ...state, pressed: false, pendingMove: undefined } });
 

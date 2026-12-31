@@ -13,6 +13,38 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const BrowseButton = Html.ref('InputFileBrowse', 'button');
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Item = Schema.Struct({ id: Schema.String, name: Schema.String, type: Schema.optional(Schema.String), size: Schema.optional(Schema.Int), url: Schema.optional(Schema.String), file: Schema.optional(Schema.instanceOf(File)) });
+type Item = typeof Item.Type;
+
+const Reason = Schema.Literals(['type', 'large', 'surplus', 'unreadable']);
+const Rejection = Schema.Struct({ name: Schema.String, reason: Reason });
+
+const Messages = UiSchema.TaggedEnum({ Dragged: { event: ExternalDrop.Event }, RequestedPicker: {}, Selected: { files: Schema.Array(Schema.instanceOf(File)) }, Removed: { id: Schema.String } });
+const Events = UiSchema.TaggedEnum({ Updated: { value: Schema.Array(Item) } });
+
+const Props = Schema.Struct({ value: Schema.Array(Item), accept: Schema.Array(Schema.String), directories: Schema.Boolean, multiple: Schema.Boolean, maximumSize: Schema.optional(Schema.ByteSize), maximumCount: Schema.optional(Schema.Int), locked: Schema.Boolean });
+const Model = Schema.Struct({ isDraggedOver: Schema.Boolean, rejections: Schema.Array(Rejection) });
+
+interface Limits {
+    readonly accept?: readonly string[] | undefined;
+    readonly directories?: boolean | undefined;
+    readonly maximumSize?: ByteSize.Input | undefined;
+    readonly maximumCount?: number | undefined;
+}
+
+interface Options<Msg, R> extends Omit<InputField<readonly Item[], Msg, R>, 'onClear'>, Limits {
+    readonly multiple?: boolean | undefined;
+    readonly status?: ((item: Item) => { readonly progress?: number | undefined; readonly failed?: string | undefined } | undefined) | undefined;
+    readonly onRetry?: ((item: Item) => Msg) | undefined;
+    readonly renderItem?: ((item: Item) => View.Input<Msg, R>) | undefined;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const texts = translate(
     'en',
     {
@@ -58,42 +90,6 @@ const texts = translate(
     },
 );
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Item = Schema.Struct({ id: Schema.String, name: Schema.String, type: Schema.optional(Schema.String), size: Schema.optional(Schema.Int), url: Schema.optional(Schema.String), file: Schema.optional(Schema.instanceOf(File)) });
-
-type Item = typeof Item.Type;
-
-const Reason = Schema.Literals(['type', 'large', 'surplus', 'unreadable']);
-
-const Rejection = Schema.Struct({ name: Schema.String, reason: Reason });
-
-const Messages = UiSchema.TaggedEnum({ Dragged: { event: ExternalDrop.Event }, RequestedPicker: {}, Selected: { files: Schema.Array(Schema.instanceOf(File)) }, Removed: { id: Schema.String } });
-
-const Events = UiSchema.TaggedEnum({ Updated: { value: Schema.Array(Item) } });
-
-const Props = Schema.Struct({ value: Schema.Array(Item), accept: Schema.Array(Schema.String), directories: Schema.Boolean, multiple: Schema.Boolean, maximumSize: Schema.optional(Schema.ByteSize), maximumCount: Schema.optional(Schema.Int), locked: Schema.Boolean });
-
-const Model = Schema.Struct({ isDraggedOver: Schema.Boolean, rejections: Schema.Array(Rejection) });
-
-interface Limits {
-    readonly accept?: readonly string[] | undefined;
-    readonly directories?: boolean | undefined;
-    readonly maximumSize?: ByteSize.Input | undefined;
-    readonly maximumCount?: number | undefined;
-}
-
-interface Options<Msg, R> extends Omit<InputField<readonly Item[], Msg, R>, 'onClear'>, Limits {
-    readonly multiple?: boolean | undefined;
-    readonly status?: ((item: Item) => { readonly progress?: number | undefined; readonly failed?: string | undefined } | undefined) | undefined;
-    readonly onRetry?: ((item: Item) => Msg) | undefined;
-    readonly renderItem?: ((item: Item) => View.Input<Msg, R>) | undefined;
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const BrowseButton = Html.ref('InputFileBrowse', 'button');
-
 const Preview = Mount.makeStream('InputFilePreview', { args: { file: Schema.instanceOf(File) } }, (node: HTMLImageElement, { file }) =>
     Stream.callback<never>(() =>
         Effect.acquireRelease(
@@ -104,7 +100,6 @@ const Preview = Mount.makeStream('InputFilePreview', { args: { file: Schema.inst
 );
 
 const toItem = (file: File, path: string): Item => ({ id: `${path}:${file.size}:${file.lastModified}`, name: path, type: file.type, size: file.size, file });
-
 const toRejections = (names: readonly string[], reason: typeof Reason.Type): readonly (typeof Rejection.Type)[] => names.map((name) => ({ name, reason }));
 
 const addItems = ($: Component.Update<typeof Model.Type, typeof Messages.Type, typeof Events.Type, typeof Props.Type>, added: readonly Item[], rejections: readonly (typeof Rejection.Type)[]) => {
@@ -169,8 +164,6 @@ const FilePicker = Html.component({ name: 'InputFile', props: Props, model: Mode
     },
 });
 
-// --- [DRAWING] -------------------------------------------------------------------------
-
 const draw = <Msg, R = never>(h: Html.H<Msg>, { value, accept = [], directories = false, multiple = false, maximumSize, maximumCount, status, onRetry, renderItem, onUpdate, onCommit, ...frame }: Options<Msg, R>) =>
     FilePicker(h, {
         key: frame.key,
@@ -213,8 +206,6 @@ const draw = <Msg, R = never>(h: Html.H<Msg>, { value, accept = [], directories 
             );
         },
     });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const InputFile = Object.assign(draw, { Item });
 

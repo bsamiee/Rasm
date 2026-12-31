@@ -5,6 +5,7 @@ import { Option, Schema } from 'effect';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const POSITIONS = '0123456789';
+
 const Offset = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: POSITIONS.length }));
 const Bounds = Schema.Tuple([Offset, Offset]);
 
@@ -65,13 +66,13 @@ it.each([
     assert.deepStrictEqual(span.sliceRuns(runs), sliced);
 });
 
+it('keeps the style of the run an empty text holds', () => {
+    assert.deepStrictEqual(Span.of('').sliceRuns([{ text: '', style: 'bold' }]), [{ text: '', style: 'bold', span: Span.of('') }]);
+});
+
 it('decodes a stored span and refuses one that ends before it starts', () => {
     const decode = Schema.decodeUnknownOption(Span.Json);
     assert.deepStrictEqual([decode({ start: 2, end: 5 }), decode({ start: 2, end: 2 }), decode({ start: 5, end: 2 })], [Option.some(Span.between(2, 5)), Option.some(Span.between(2, 2)), Option.none()]);
-});
-
-it('keeps the style of the run an empty text holds', () => {
-    assert.deepStrictEqual(Span.of('').sliceRuns([{ text: '', style: 'bold' }]), [{ text: '', style: 'bold', span: Span.of('') }]);
 });
 
 it.prop('finds the first span holding an offset in entries of any order, as a search from their start does', { bounds: Schema.Array(Bounds).check(Schema.isMaxLength(6)), offset: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 12 })) }, ({ bounds, offset }) => {

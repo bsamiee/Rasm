@@ -6,7 +6,6 @@ import { SynchronousStream } from '#/synchronous-stream';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Args = Schema.Struct({ locked: Schema.Boolean, accelerated: Schema.optional(Schema.Boolean) });
-
 const Event = UiSchema.TaggedEnum({ Locked: {}, Moved: { ...Point.fields, time: Schema.Finite }, Released: { reason: Schema.Literals(['requested', 'browser', 'hidden']) }, Refused: { name: Schema.String } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -13,11 +13,7 @@ const SAMPLE_MAX = 0xff;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Plate = Schema.TaggedUnion({ Process: { ink: Schema.Literals(['Cyan', 'Magenta', 'Yellow', 'Black']) }, Spot: { name: Schema.String } });
-
-const isProcessInk = Schema.is(Plate.cases.Process.fields.ink);
-
 const Colorant = Schema.String.pipe(Schema.decodeTo(Plate, { decode: SchemaGetter.transform((name) => (isProcessInk(name) ? { _tag: 'Process' as const, ink: name } : { _tag: 'Spot' as const, name })), encode: SchemaGetter.transform(Plate.match({ Process: ({ ink }) => ink, Spot: ({ name }) => name })) }));
-
 const Options = Schema.Struct({ resolution: Raster.Options.fields.resolution, pages: Schema.optionalKey(Schema.Natural.pipe(Schema.NonEmptyArray)) });
 
 class Separation extends Schema.Class<Separation, { readonly brand: unique symbol }>('Separation')({ page: Schema.Natural, composite: Schema.Uint8Array, plates: Schema.Array(Schema.Struct({ plate: Plate, tiff: Schema.Uint8Array })) }) {
@@ -58,9 +54,10 @@ class Separation extends Schema.Class<Separation, { readonly brand: unique symbo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeOptions = Schema.decodeEffect(Schema.toType(Options));
 const decodeComposite = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([FILE.prefix, Schema.Int, FILE.suffix]));
+const decodeOptions = Schema.decodeEffect(Schema.toType(Options));
 const decodeSeparation = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([FILE.prefix, Schema.Int, '(', Colorant, `)${FILE.suffix}`]));
+const isProcessInk = Schema.is(Plate.cases.Process.fields.ink);
 
 const countLevels = (sheets: readonly Uint8ClampedArray[]) => {
     const levels = SAMPLE_MAX + 1;

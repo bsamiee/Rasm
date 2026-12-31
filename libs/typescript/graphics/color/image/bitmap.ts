@@ -19,22 +19,24 @@ const CANVAS = { srgb: spaces.sRGB, 'display-p3': spaces.P3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Permutation<U extends string, K extends U = U> = [U] extends [never] ? readonly [] : K extends K ? readonly [K, ...Permutation<Exclude<U, K>>] : never;
-
 type Coords = PlainColorObject['coords'];
 type Layout = { readonly channels?: Bitmap['channels'] | undefined; readonly samples?: keyof typeof SAMPLES | undefined };
+type Permutation<U extends string, K extends U = U> = [U] extends [never] ? readonly [] : K extends K ? readonly [K, ...Permutation<Exclude<U, K>>] : never;
 
+const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
 const Rgb = Schema.Literals(['r', 'g', 'b']);
 const Rgba = Schema.Literals([...Rgb.literals, 'a']);
-const Pixels = Schema.Int.check(Schema.isGreaterThan(0));
+
 const RgbOrder = Schema.TemplateLiteralParser([Rgb, Rgb, Rgb]).pipe(
     Schema.refine((order): order is Permutation<typeof Rgb.Type> => Array.dedupe(order).length === order.length, { expected: 'permutation of r, g and b' }),
     Schema.withConstructorDefault(Effect.succeed(Rgb.literals)),
 );
+
 const RgbaOrder = Schema.TemplateLiteralParser([Rgba, Rgba, Rgba, Rgba]).pipe(
     Schema.refine((order): order is Permutation<typeof Rgba.Type> => Array.dedupe(order).length === order.length, { expected: 'permutation of r, g, b and a' }),
     Schema.withConstructorDefault(Effect.succeed(Rgba.literals)),
 );
+
 const Channels = Schema.TaggedUnion({ Opaque: { order: RgbOrder }, Straight: { order: RgbaOrder }, Premultiplied: { order: RgbaOrder } });
 
 const STRAIGHT = Channels.cases.Straight.make({});
@@ -85,27 +87,6 @@ class Bitmap extends Schema.Class<Bitmap, { readonly brand: unique symbol }>('Bi
         return this.#write(space, layout, (pixel) => change(read(pixel)));
     }
 
-    #write(space: ColorSpace, { channels = this.channels, samples = this.data[Symbol.toStringTag] }: Layout, read?: (pixel: number) => PlainColorObject): Bitmap {
-        const { width, height } = this;
-        const { TypedArray, scale } = SAMPLES[samples];
-        const slots = channels.order.map((channel) => Rgba.literals.indexOf(channel));
-        const data = new TypedArray(width * height * slots.length);
-        const sample = read ?? pixelReader(this, channels);
-        const store = storeAt(scale);
-        const alphaFactor = alphaFactorBetween(read === undefined ? channels : STRAIGHT, channels);
-        data.keys()
-            .take(width * height)
-            .forEach((pixel) => {
-                const { coords, alpha } = sample(pixel);
-                const opacity = alpha ?? 0;
-                const factor = alphaFactor(opacity);
-                slots.forEach((slot, offset) => {
-                    data[pixel * slots.length + offset] = store(slot === Rgb.literals.length ? opacity : (coords[slot] ?? 0) * factor);
-                });
-            });
-        return Bitmap.make({ width, height, space, channels, data });
-    }
-
     to(space: RGBColorSpace, { channels, samples, ...mapping }: Parameters<typeof Color.gamutMapping>[0] & Layout = {}): Bitmap {
         const { scale, step } = SAMPLES[this.data[Symbol.toStringTag]];
         const target = mapping.gamut === undefined ? (mapping.space ?? space) : Color.gamuts[mapping.gamut].space;
@@ -127,6 +108,27 @@ class Bitmap extends Schema.Class<Bitmap, { readonly brand: unique symbol }>('Bi
 
     arrange({ channels = this.channels, samples = this.data[Symbol.toStringTag] }: Layout): Bitmap {
         return Equal.equals(channels, this.channels) && samples === this.data[Symbol.toStringTag] ? this : this.#write(this.space, { channels, samples });
+    }
+
+    #write(space: ColorSpace, { channels = this.channels, samples = this.data[Symbol.toStringTag] }: Layout, read?: (pixel: number) => PlainColorObject): Bitmap {
+        const { width, height } = this;
+        const { TypedArray, scale } = SAMPLES[samples];
+        const slots = channels.order.map((channel) => Rgba.literals.indexOf(channel));
+        const data = new TypedArray(width * height * slots.length);
+        const sample = read ?? pixelReader(this, channels);
+        const store = storeAt(scale);
+        const alphaFactor = alphaFactorBetween(read === undefined ? channels : STRAIGHT, channels);
+        data.keys()
+            .take(width * height)
+            .forEach((pixel) => {
+                const { coords, alpha } = sample(pixel);
+                const opacity = alpha ?? 0;
+                const factor = alphaFactor(opacity);
+                slots.forEach((slot, offset) => {
+                    data[pixel * slots.length + offset] = store(slot === Rgb.literals.length ? opacity : (coords[slot] ?? 0) * factor);
+                });
+            });
+        return Bitmap.make({ width, height, space, channels, data });
     }
 }
 
@@ -158,7 +160,6 @@ const pixelReader = ({ channels, data, space }: Bitmap, output: Bitmap['channels
 // --- [CONVERSIONS]
 
 const isRgb = (space: ColorSpace | null): space is RGBColorSpace => space instanceof RGBColorSpace;
-
 const isLinear = (space: ColorSpace | null): space is RGBColorSpace => isRgb(space) && Record.has(space.M, 'toXYZ');
 
 const transferOf = (space: ColorSpace) =>

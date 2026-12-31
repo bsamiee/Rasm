@@ -21,6 +21,7 @@ const LATIN_FACE = fonts.open(
         ],
     }),
 );
+
 const KEEP = ParagraphStyle.Keep.make({ lines: { _tag: 'None' } });
 const FREE = ParagraphStyle.make({ keep: KEEP });
 
@@ -30,7 +31,6 @@ const paragraphOf = ({ words, style = FREE }: { readonly words: number; readonly
 };
 
 const setting = ({ width = 30, height = 30, y = 0, gap = 0, ...options }: Partial<Pick<Box, 'width' | 'height' | 'y'>> & Omit<(typeof TextFrame.Options)['Encoded'], 'box'> = {}) => ({ box: Box.make({ x: 0, y, width, height }), gap, ...options });
-
 const column = (x: number, baselines: readonly number[], { paragraph = 0, index = 0 }: Partial<Pick<TextFrame['columns'][number]['lines'][number], 'paragraph' | 'index'>> = {}) => ({ x, lines: baselines.map((baseline, offset) => ({ paragraph, index: index + offset, baseline })) });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -39,6 +39,7 @@ fonts.suite('TextFrame', (methods) => {
     const twoColumns = setting({ width: 70, columns: 2, gap: 10 });
     const grid = setting({ height: 40, grid: { increment: 12, start: 10 } });
     const starts = [twoColumns, setting({ y: 100, width: 70, columns: 2, gap: 10 })] as const;
+
     methods.effect.each([
         {
             layout: 'threads overflow from a full frame into the next frame of the thread',

@@ -20,7 +20,6 @@ it('compiles the queries a site names for its baseline, and leaves a scheme to t
     const result = await build({ configFile: false, logLevel: 'silent', root: site.path, plugins: [uiVite()], build: { write: false, rolldownOptions: { input } } });
     assert('output' in result);
     const written = result.output.map(textOf).join('\n');
-
     assert.notInclude(written, '--narrow');
     assert.include(written, 'light-dark(');
 });
@@ -35,7 +34,6 @@ it("serves a site's theme as a stylesheet, and as text for a shadow root", async
     });
     assert('output' in result);
     const written = result.output.map((file) => ({ extension: extname(file.fileName), holds: textOf(file).includes('--focus-ring: 3.25px') }));
-
     assert.sameDeepMembers(written, [
         { extension: '.js', holds: true },
         { extension: '.css', holds: true },

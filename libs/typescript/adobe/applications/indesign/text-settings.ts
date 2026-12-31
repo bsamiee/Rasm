@@ -7,6 +7,42 @@ import { Array, Effect, Equal, flow, Number, Option, Predicate, Record, Schema, 
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+// --- [PARAGRAPH]
+
+const ALIGNMENTS = {
+    LEFT_ALIGN: { _tag: 'Aligned', edge: 'left' },
+    CENTER_ALIGN: { _tag: 'Aligned', edge: 'center' },
+    RIGHT_ALIGN: { _tag: 'Aligned', edge: 'right' },
+    LEFT_JUSTIFIED: { _tag: 'Justified', edge: 'left' },
+    CENTER_JUSTIFIED: { _tag: 'Justified', edge: 'center' },
+    RIGHT_JUSTIFIED: { _tag: 'Justified', edge: 'right' },
+    FULLY_JUSTIFIED: { _tag: 'Justified', edge: 'justified' },
+    TO_BINDING_SIDE: { _tag: 'Aligned', edge: 'spine' },
+    AWAY_FROM_BINDING_SIDE: { _tag: 'Aligned', edge: 'fore' },
+} as const satisfies Record<MemberName<typeof Justification>, { readonly _tag: ParagraphStyle['alignment']['_tag']; readonly edge: string }>;
+
+const SINGLE_WORD_ALIGNMENTS = { LEFT_ALIGN: 'left', CENTER_ALIGN: 'center', RIGHT_ALIGN: 'right', FULLY_JUSTIFIED: 'justified' } as const satisfies Record<MemberName<typeof SingleWordJustification>, string>;
+const SPINE_TO_FORE = { LEFT_HAND: 'RTL', RIGHT_HAND: 'LTR', SINGLE_SIDED: 'LTR' } as const satisfies Record<MemberName<typeof PageSideOptions>, TextDirection>;
+
+const KASHIDA_JUSTIFICATIONS = {
+    NASKH_TATWEEL_JUSTIFICATION: { _tag: 'Tatweel', fractional: false },
+    NASKH_TATWEEL_JUSTIFICATION_FRAC: { _tag: 'Tatweel', fractional: true },
+    NASKH_KASHIDA_JUSTIFICATION: { _tag: 'Stretched', fractional: false },
+    NASKH_KASHIDA_JUSTIFICATION_FRAC: { _tag: 'Stretched', fractional: true },
+    DEFAULT_JUSTIFICATION: { _tag: 'Stretched', fractional: false },
+    ARABIC_JUSTIFICATION: { _tag: 'Stretched', fractional: false },
+    NASKH_JUSTIFICATION: { _tag: 'Stretched', fractional: false },
+} as const satisfies Record<MemberName<typeof ParagraphJustificationOptions>, { readonly _tag: Exclude<ParagraphStyle['kashida']['_tag'], 'None'>; readonly fractional: boolean }>;
+
+const kashidaWidths = { None: 0, Short: 1, Medium: 2, Long: 3 } as const;
+
+const SPACING = Record.map({ word: 'WordSpacing', letter: 'LetterSpacing', glyph: 'GlyphScaling' } as const, (suffix) => Record.map({ min: 'minimum', desired: 'desired', max: 'maximum' } as const, (prefix) => `${prefix}${suffix}` as const)) satisfies Record.ReadonlyRecord<
+    string,
+    Record.ReadonlyRecord<string, keyof TextDefault>
+>;
+
+// --- [CHARACTER]
+
 const NUMBERING_SYSTEMS = {
     DEFAULT_DIGITS: null,
     NATIVE_DIGITS: null,
@@ -29,29 +65,7 @@ const NUMBERING_SYSTEMS = {
     KHMER_DIGITS: 'khmr',
     BURMESE_DIGITS: 'mymr',
 } as const satisfies Record<MemberName<typeof DigitsTypeOptions>, string | null>;
-const ALIGNMENTS = {
-    LEFT_ALIGN: { _tag: 'Aligned', edge: 'left' },
-    CENTER_ALIGN: { _tag: 'Aligned', edge: 'center' },
-    RIGHT_ALIGN: { _tag: 'Aligned', edge: 'right' },
-    LEFT_JUSTIFIED: { _tag: 'Justified', edge: 'left' },
-    CENTER_JUSTIFIED: { _tag: 'Justified', edge: 'center' },
-    RIGHT_JUSTIFIED: { _tag: 'Justified', edge: 'right' },
-    FULLY_JUSTIFIED: { _tag: 'Justified', edge: 'justified' },
-    TO_BINDING_SIDE: { _tag: 'Aligned', edge: 'spine' },
-    AWAY_FROM_BINDING_SIDE: { _tag: 'Aligned', edge: 'fore' },
-} as const satisfies Record<MemberName<typeof Justification>, { readonly _tag: ParagraphStyle['alignment']['_tag']; readonly edge: string }>;
-const SINGLE_WORD_ALIGNMENTS = { LEFT_ALIGN: 'left', CENTER_ALIGN: 'center', RIGHT_ALIGN: 'right', FULLY_JUSTIFIED: 'justified' } as const satisfies Record<MemberName<typeof SingleWordJustification>, string>;
-const SPINE_TO_FORE = { LEFT_HAND: 'RTL', RIGHT_HAND: 'LTR', SINGLE_SIDED: 'LTR' } as const satisfies Record<MemberName<typeof PageSideOptions>, TextDirection>;
-const KASHIDA_JUSTIFICATIONS = {
-    NASKH_TATWEEL_JUSTIFICATION: { _tag: 'Tatweel', fractional: false },
-    NASKH_TATWEEL_JUSTIFICATION_FRAC: { _tag: 'Tatweel', fractional: true },
-    NASKH_KASHIDA_JUSTIFICATION: { _tag: 'Stretched', fractional: false },
-    NASKH_KASHIDA_JUSTIFICATION_FRAC: { _tag: 'Stretched', fractional: true },
-    DEFAULT_JUSTIFICATION: { _tag: 'Stretched', fractional: false },
-    ARABIC_JUSTIFICATION: { _tag: 'Stretched', fractional: false },
-    NASKH_JUSTIFICATION: { _tag: 'Stretched', fractional: false },
-} as const satisfies Record<MemberName<typeof ParagraphJustificationOptions>, { readonly _tag: Exclude<ParagraphStyle['kashida']['_tag'], 'None'>; readonly fractional: boolean }>;
-const kashidaWidths = { None: 0, Short: 1, Medium: 2, Long: 3 } as const;
+
 const FEATURE_FLAGS = {
     otfTitling: 'titl',
     otfContextualAlternate: 'calt',
@@ -66,6 +80,7 @@ const FEATURE_FLAGS = {
     otfHistorical: 'hist',
     otfSlashedZero: 'zero',
 } as const satisfies { readonly [K in keyof TextDefault as TextDefault[K] extends boolean ? K : never]?: string };
+
 const CAPITALIZATIONS = {
     CAP_TO_SMALL_CAP: { caps: 'all-small-caps', case: 'none', tags: ['c2sc', 'smcp'] },
     SMALL_CAPS: { caps: 'small-caps', case: 'none', tags: ['smcp'] },
@@ -73,6 +88,9 @@ const CAPITALIZATIONS = {
     LOWER_CASE: { caps: 'normal', case: 'lowercase', tags: [] },
     NORMAL: { caps: 'normal', case: 'none', tags: [] },
 } as const satisfies Record<MemberName<typeof Capitalization>, Pick<CharacterStyle, 'caps'> & Pick<CharacterStyle['transform'], 'case'> & Tagged>;
+
+const CAPS = Record.values(CAPITALIZATIONS).filter(({ tags }) => tags.length > 0);
+
 const POSITIONS = {
     OT_SUPERSCRIPT: { position: 'normal', tags: ['sups'] },
     OT_SUBSCRIPT: { position: 'normal', tags: ['subs'] },
@@ -82,35 +100,28 @@ const POSITIONS = {
     SUBSCRIPT: { position: 'sub', tags: [] },
     NORMAL: { position: 'normal', tags: [] },
 } as const satisfies Record<MemberName<typeof Position>, Pick<CharacterStyle, 'position'> & Tagged>;
-const CAPS = Record.values(CAPITALIZATIONS).filter(({ tags }) => tags.length > 0);
+
 const FIGURE_STYLES = { TABULAR_LINING: ['tnum', 'lnum'], PROPORTIONAL_OLDSTYLE: ['pnum', 'onum'], PROPORTIONAL_LINING: ['pnum', 'lnum'], TABULAR_OLDSTYLE: ['tnum', 'onum'], DEFAULT_VALUE: [] } as const satisfies Record<MemberName<typeof OTFFigureStyle>, readonly string[]>;
-const SPACING = Record.map({ word: 'WordSpacing', letter: 'LetterSpacing', glyph: 'GlyphScaling' } as const, (suffix) => Record.map({ min: 'minimum', desired: 'desired', max: 'maximum' } as const, (prefix) => `${prefix}${suffix}` as const)) satisfies Record.ReadonlyRecord<
-    string,
-    Record.ReadonlyRecord<string, keyof TextDefault>
->;
 
 const stylisticSets = Array.makeBy(20, (index) => `ss${String(index + 1).padStart(2, '0')}`);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type MemberName<E> = Extract<keyof E, Uppercase<string>>;
-const Glyphs = Schema.Struct(Struct.pick(CharacterStyle.fields, ['caps', 'position', 'transform', 'features']));
-type Glyphs = typeof Glyphs.Type;
 
 interface Tagged {
     readonly tags: readonly string[];
 }
 
+const Glyphs = Schema.Struct(Struct.pick(CharacterStyle.fields, ['caps', 'position', 'transform', 'features']));
+type Glyphs = typeof Glyphs.Type;
+
 const { thousandths, percent } = Record.map({ thousandths: 1000, percent: 100 }, (factor) => Schema.Finite.pipe(Schema.decode(SchemaTransformation.transform({ decode: (value: number) => value / factor, encode: (value: number) => value * factor }))));
 const DirectionMember = Schema.Literals(['LEFT_TO_RIGHT_DIRECTION', 'RIGHT_TO_LEFT_DIRECTION'] as const satisfies readonly MemberName<typeof ParagraphDirectionOptions>[]).transform(['LTR', 'RTL']);
+
 const AlignmentContext = Schema.Struct({ paragraphDirection: DirectionMember, side: Schema.optionalKey(Schema.Literals(Struct.keys(SPINE_TO_FORE))) });
 const alignmentMembers = Schema.Struct({ justification: Schema.Literals(Struct.keys(ALIGNMENTS)), singleWordJustification: Schema.optionalKey(Schema.Literals(Struct.keys(SINGLE_WORD_ALIGNMENTS))) });
-const numberingSystem = Schema.Struct({ digitsType: Schema.Literals(Struct.keys(NUMBERING_SYSTEMS)) }).pipe(
-    Schema.decodeTo(Schema.toType(CharacterStyle.fields.numberingSystem), {
-        decode: SchemaGetter.transform(({ digitsType }) => Option.flatMap(Option.fromNullOr(NUMBERING_SYSTEMS[digitsType]), Digits.of)),
-        encode: SchemaGetter.transformEffect(flow(Option.map(Struct.get('system')), Option.getOrNull, (digits) => Effect.all({ digitsType: findMember(NUMBERING_SYSTEMS, Equal.equals(digits), `No digitsType member for ${digits}`) }))),
-    }),
-);
+
 const kashida = Schema.Struct({ kashidas: Schema.Literals(['DEFAULT_KASHIDAS', 'KASHIDAS_OFF'] satisfies MemberName<typeof KashidasOptions>[]), paragraphJustification: Schema.optionalKey(Schema.Literals(Struct.keys(KASHIDA_JUSTIFICATIONS))), paragraphKashidaWidth: Schema.Literals(Record.values(kashidaWidths)) }).pipe(
     Schema.decodeTo(Schema.toType(ParagraphStyle.fields.kashida), {
         decode: SchemaGetter.transform(({ kashidas, paragraphJustification = 'DEFAULT_JUSTIFICATION', paragraphKashidaWidth }) =>
@@ -129,7 +140,21 @@ const kashida = Schema.Struct({ kashidas: Schema.Literals(['DEFAULT_KASHIDAS', '
         ),
     }),
 );
-const marks = Schema.Struct(Struct.Record(['x', 'y'], thousandths)).pipe(Schema.encodeKeys({ x: 'xOffsetDiacritic', y: 'yOffsetDiacritic' } as const satisfies Record<'x' | 'y', keyof TextDefault>));
+
+const spacing = Schema.Struct(Struct.Record(Array.flatMap(Record.values(SPACING), Record.values), percent)).pipe(
+    Schema.decodeTo(Schema.toType(ParagraphStyle.fields.spacing), {
+        decode: SchemaGetter.transform((members) => Record.map(SPACING, (bounds) => Record.map(bounds, (member) => members[member]))),
+        encode: SchemaGetter.transform((values) => Record.collect(SPACING, (axis, bounds) => Struct.renameKeys(values[axis], bounds)).reduce((all, each) => Struct.assign(all, each))),
+    }),
+);
+
+const numberingSystem = Schema.Struct({ digitsType: Schema.Literals(Struct.keys(NUMBERING_SYSTEMS)) }).pipe(
+    Schema.decodeTo(Schema.toType(CharacterStyle.fields.numberingSystem), {
+        decode: SchemaGetter.transform(({ digitsType }) => Option.flatMap(Option.fromNullOr(NUMBERING_SYSTEMS[digitsType]), Digits.of)),
+        encode: SchemaGetter.transformEffect(flow(Option.map(Struct.get('system')), Option.getOrNull, (digits) => Effect.all({ digitsType: findMember(NUMBERING_SYSTEMS, Equal.equals(digits), `No digitsType member for ${digits}`) }))),
+    }),
+);
+
 const glyphs = Schema.Struct({
     otfStylisticSets: Schema.Int,
     ...Record.map(FEATURE_FLAGS, () => Schema.Boolean),
@@ -172,12 +197,9 @@ const glyphs = Schema.Struct({
         }),
     }),
 );
-const spacing = Schema.Struct(Struct.Record(Array.flatMap(Record.values(SPACING), Record.values), percent)).pipe(
-    Schema.decodeTo(Schema.toType(ParagraphStyle.fields.spacing), {
-        decode: SchemaGetter.transform((members) => Record.map(SPACING, (bounds) => Record.map(bounds, (member) => members[member]))),
-        encode: SchemaGetter.transform((values) => Record.collect(SPACING, (axis, bounds) => Struct.renameKeys(values[axis], bounds)).reduce((all, each) => Struct.assign(all, each))),
-    }),
-);
+
+const marks = Schema.Struct(Struct.Record(['x', 'y'], thousandths)).pipe(Schema.encodeKeys({ x: 'xOffsetDiacritic', y: 'yOffsetDiacritic' } as const satisfies Record<'x' | 'y', keyof TextDefault>));
+
 const hostSettings = {
     paragraph: Schema.Struct({
         direction: Schema.Struct({ paragraphDirection: Schema.optionalKey(DirectionMember) }).pipe(
@@ -224,6 +246,7 @@ const hostSettings = {
         ),
     }),
 };
+
 class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique symbol }>('TextSettings')({
     paragraph: Schema.Struct(Struct.pick(ParagraphStyle.fields, ['direction', 'alignment', 'spacing', 'kashida', 'space'])),
     character: Schema.Struct({
@@ -234,12 +257,16 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
         ...Struct.pick(CharacterStyle.fields, ['marks', 'leading']),
     }),
 }) {
+    static readonly AlignmentContext = AlignmentContext;
+
+    static readonly glyphs = Struct.keys(Glyphs.fields);
     static readonly kashidaWidths = kashidaWidths;
     static readonly stylisticSets = stylisticSets;
-    static readonly encodeDeltas = Schema.encodeEffect(Schema.Struct({ kerning: thousandths, tracking: thousandths, baselineShift: Schema.Finite, marks }));
+
+    static readonly codecFor = ({ paragraphDirection, side = 'SINGLE_SIDED' }: typeof AlignmentContext.Type) => codecs[paragraphDirection][SPINE_TO_FORE[side]];
     static readonly decodeIncrement = Schema.decodeEffect(thousandths);
-    static readonly AlignmentContext = AlignmentContext;
-    static readonly glyphs = Struct.keys(Glyphs.fields);
+    static readonly encodeDeltas = Schema.encodeEffect(Schema.Struct({ kerning: thousandths, tracking: thousandths, baselineShift: Schema.Finite, marks }));
+
     static readonly mergeGlyphs = (current: Glyphs, change: typeof CharacterStyle.Partial.Type, merged: Glyphs): Glyphs => {
         const mentioned = new Set(Struct.keys(change.features ?? {}));
         const caps = !('caps' in change) && CAPS.some(({ tags }) => tags.some((tag) => mentioned.has(tag))) ? (CAPS.find(({ tags }) => tags.every(isFlagged(merged.features)))?.caps ?? 'normal') : merged.caps;
@@ -247,7 +274,6 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
         const added = caps === current.caps ? [] : CAPS.filter((small) => small.caps === caps).flatMap(({ tags }) => tags);
         return { ...merged, caps, features: { ...Record.filter(merged.features, (_, tag) => !replaced.has(tag)), ...Record.fromIterableWith(added, (tag) => [tag, 1]) } };
     };
-    static readonly codecFor = ({ paragraphDirection, side = 'SINGLE_SIDED' }: typeof AlignmentContext.Type) => codecs[paragraphDirection][SPINE_TO_FORE[side]];
 
     toJSON() {
         return Option.getOrUndefined(encodeSettings(this));
@@ -256,13 +282,16 @@ class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique s
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isFlagged = (features: Glyphs['features']) => (tag: string) => (features[tag] ?? 0) > 0;
 const encodeSettings = Schema.encodeOption(Schema.toCodecJson(TextSettings));
+
+const isFlagged = (features: Glyphs['features']) => (tag: string) => (features[tag] ?? 0) > 0;
+
 const findMember = <K extends string, V>(table: Record.ReadonlyRecord<K, V>, matches: Predicate.Predicate<V>, message: string) =>
     Effect.fromOption(
         Option.map(Record.findFirst(table, matches), ([member]) => member),
         () => new SchemaIssue.InvalidValue({ message }),
     );
+
 const sections = (paragraphDirection: TextDirection, binding: TextDirection) => {
     const [left, right] = TextDirection.toVisual(paragraphDirection, 'start' as const, 'end' as const);
     const [spine, fore] = TextDirection.toVisual(binding, left, right);
@@ -289,6 +318,7 @@ const sections = (paragraphDirection: TextDirection, binding: TextDirection) => 
     const encode = Schema.encodeEffect(Schema.Struct({ paragraph: paragraph.mapFields(Struct.map(Schema.optionalKey)), character: character.mapFields(Struct.map(Schema.optionalKey)), preferences: preferences.mapFields(Struct.map(Schema.optionalKey)) }));
     return { equivalents, schema, encode, decode: Schema.decodeEffect(schema), stored: Schema.toEncoded(schema) };
 };
+
 const directions = Struct.Record(TextDirection.literals, undefined);
 const codecs = Record.map(directions, (_, paragraph) => Record.map(directions, (_direction, binding) => sections(paragraph, binding)));
 

@@ -26,8 +26,9 @@ const stranger = Redacted.make('whsec_plJ3nmyCDGBKInavdOK15jsl');
 const jsonBody = '{"test": 2432232314}';
 const bodySha256 = 'ae858931f67887e8150d6f96c9fe03062c1df36b4464c4ddc8e002c084d5d198';
 const signedAtMillis = 1_614_265_330_000;
-const post = (url: string | URL = 'https://hooks.test/in', body = jsonBody, contentType = 'application/json') => HttpClientRequest.post(url).pipe(HttpClientRequest.bodyText(body, contentType));
 const services = Layer.merge(layer, FetchHttpClient.layer);
+
+const post = (url: string | URL = 'https://hooks.test/in', body = jsonBody, contentType = 'application/json') => HttpClientRequest.post(url).pipe(HttpClientRequest.bodyText(body, contentType));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -216,6 +217,8 @@ it.effect(
         );
     }, Effect.provide(services)),
 );
+
+// --- [METRICS]
 
 it.effect(
     'counts each message sent and each handled, with the time its handler took, a failed one under its error type',

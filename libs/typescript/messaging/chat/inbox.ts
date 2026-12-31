@@ -7,10 +7,12 @@ import { PersistedQueue } from 'effect/persistence';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Handle<E, R> = (event: ChatEvent.ChatEvent) => Effect.Effect<unknown, E, R>;
+
 interface InboxOptions {
     readonly deliverSelf?: boolean | undefined;
     readonly boundaries?: OperationMetrics['boundaries'];
 }
+
 interface QueuedOptions extends InboxOptions {
     readonly name?: string | undefined;
     readonly concurrency?: number | undefined;

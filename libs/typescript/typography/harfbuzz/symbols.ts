@@ -97,8 +97,8 @@ const subset = [
     'hb_subset_preprocess',
 ] as const;
 
-// --- [EXPORTS] -------------------------------------------------------------------------
-
 const Symbols = { common, memory: ['free', 'malloc', ...common], face, font, subset, reactor: ['_initialize', ...subset] } as const;
+
+// --- [EXPORTS] -------------------------------------------------------------------------
 
 export { Symbols };

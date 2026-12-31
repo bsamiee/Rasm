@@ -20,15 +20,21 @@ const Tab = Schema.Struct({
     checks: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
     images: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ drop: Schema.String, many: Schema.Boolean, urls: Schema.Array(Schema.String) }))),
 });
+
 const DashboardItem = Schema.Struct({ status: Schema.String, blocked: Schema.optionalKey(Schema.String), listing: Tab, privacy: Tab });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeItem = Schema.decodeUnknownEffect(DashboardItem);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const ID = 'jpignaibiiemhngfjkcpokkamffknabf';
 const DASHBOARD = '/webstore/devconsole';
+const ID = 'jpignaibiiemhngfjkcpokkamffknabf';
 const IMAGES = 'https://chrome.google.com/images';
-const URLS = { homepage: 'https://drawings.test/tools', support: 'https://drawings.test/issues', privacy: 'https://drawings.test/PRIVACY.md' };
 const ITEM = WebStoreItem.make({ category: 'Developer Tools', description: 'Measures a drawing', purpose: 'Measure drawings', justifications: { storage: 'Keeps the last scale' }, dataUsage: ['Web history'] });
+const URLS = { homepage: 'https://drawings.test/tools', support: 'https://drawings.test/issues', privacy: 'https://drawings.test/PRIVACY.md' };
+
 const SHOWN: typeof DashboardItem.Type = {
     status: 'Draft',
     listing: {
@@ -39,8 +45,6 @@ const SHOWN: typeof DashboardItem.Type = {
     privacy: { fields: { 'Single purpose description*': 'Measure drawings', 'storage justification*': 'Keeps the last scale', 'Privacy policy URL*': '' }, checks: { Location: true, 'Web history': false, 'I certify that these disclosures are true': false } },
 };
 
-const decodeItem = Schema.decodeUnknownEffect(DashboardItem);
-
 const drawPng = (background: string, compressionLevel = 9) =>
     Effect.promise(() =>
         sharp({ create: { width: 128, height: 128, channels: 4, background } })
@@ -48,6 +52,8 @@ const drawPng = (background: string, compressionLevel = 9) =>
             .toBuffer()
             .then((bytes) => Uint8Array.from(bytes)),
     );
+
+const imageClient = (images: ReadonlyMap<string, Uint8Array<ArrayBuffer>>) => HttpClient.make((request, { href }) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response(images.get(href.slice(IMAGES.length + 1).replace('=s0', '')) ?? null))));
 
 const openDashboard = Effect.fnUntraced(function* (item: typeof DashboardItem.Type = SHOWN) {
     const fs = yield* FileSystem.FileSystem;
@@ -103,8 +109,6 @@ const openDashboard = Effect.fnUntraced(function* (item: typeof DashboardItem.Ty
     return { folder, items, images, archives, dashboard };
 });
 
-const imageClient = (images: ReadonlyMap<string, Uint8Array<ArrayBuffer>>) => HttpClient.make((request, { href }) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response(images.get(href.slice(IMAGES.length + 1).replace('=s0', '')) ?? null))));
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true })('WebStoreDashboard', (suite) => {
@@ -117,10 +121,8 @@ it.layer(layer, { excludeTestServices: true })('WebStoreDashboard', (suite) => {
             const pixels = { icon: yield* drawPng('#2458a4'), first: yield* drawPng('#aa3322'), second: yield* drawPng('#22aa33') };
             yield* Effect.all([fs.writeFile(imageFiles.icon, pixels.icon), fs.writeFile(imageFiles.first, pixels.first), fs.writeFile(imageFiles.second, pixels.second)]);
             const compare = dashboard.compare(ID, { item: ITEM, ...URLS, images: [imageFiles.first, imageFiles.second, imageFiles.icon] }).pipe(Effect.provideService(HttpClient.HttpClient, imageClient(images)));
-
             const { status, changes } = yield* compare;
             const descriptions = yield* Stream.runCollect(dashboard.save(ID, changes));
-
             assert.deepStrictEqual(status, Option.some('Draft'));
             assert.deepStrictEqual(descriptions, [
                 'set textbox "Description*" to "Measures a drawing"',

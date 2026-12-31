@@ -5,9 +5,11 @@ import { TuiKeymap } from '#/keymap';
 import { TuiScreen } from '#/screen';
 import { TuiTheme } from '#/theme';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Resized: { width: Schema.Int } });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const KeyHints = OpenTui.component({
     name: 'KeyHints',

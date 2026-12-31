@@ -28,15 +28,15 @@ const Mapping = Schema.Struct({ original: Schema.String, italic: Schema.String }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const render = (fragments: readonly Codegen.Fragment[]) => new Codegen.Module().add(Codegen.join(fragments, '\n\n')).print();
-
 const read = (...path: readonly [folder: string, ...names: readonly string[]]) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(...path)));
+
+const render = (fragments: readonly Codegen.Fragment[]) => new Codegen.Module().add(Codegen.join(fragments, '\n\n')).print();
 
 // --- [HYPHENATION]
 
-const words = (text: string) => text.split(/\s+/v).filter((word) => word.length > 0);
-
 const canonical = (tag: string) => Effect.try({ try: () => new Intl.Locale(tag).toString(), catch: (cause) => new Cause.UnknownError(cause, `${tag} is not a BCP 47 language tag`) });
+
+const words = (text: string) => text.split(/\s+/v).filter((word) => word.length > 0);
 
 const decodePatternFile = Schema.decodeUnknownResult(PatternFile);
 const decodeHeader = Schema.decodeUnknownEffect(Header);

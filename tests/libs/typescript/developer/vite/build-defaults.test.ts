@@ -5,14 +5,15 @@ import { test } from '#/project';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const CYCLE = { 'entry.js': "import { peer } from './peer.js'; export const head = 1; console.log(peer);", 'peer.js': "import { head } from './entry.js'; export const peer = head + 1;" };
+const EVAL = { 'entry.js': "console.log(eval('1'));" };
+const UNCHECKED = { rolldownOptions: { checks: { circularDependency: false } } };
+
 const OFFENCES = [
     { code: 'EVAL', library: (folder: string) => ({ [`${folder}/index.js`]: "console.log(eval('1'));" }) },
     { code: 'MODULE_LEVEL_DIRECTIVE', library: (folder: string) => ({ [`${folder}/index.js`]: "'use client'; console.log(1);" }) },
     { code: 'CIRCULAR_DEPENDENCY', library: (folder: string) => ({ [`${folder}/index.js`]: "import { peer } from './peer.js'; export const head = 1; console.log(peer);", [`${folder}/peer.js`]: "import { head } from './index.js'; export const peer = head + 1;" }) },
 ];
-const EVAL = { 'entry.js': "console.log(eval('1'));" };
-const CYCLE = { 'entry.js': "import { peer } from './peer.js'; export const head = 1; console.log(peer);", 'peer.js': "import { head } from './entry.js'; export const peer = head + 1;" };
-const UNCHECKED = { rolldownOptions: { checks: { circularDependency: false } } };
 
 const recorder = () => {
     const warned = new Set<string | undefined>();

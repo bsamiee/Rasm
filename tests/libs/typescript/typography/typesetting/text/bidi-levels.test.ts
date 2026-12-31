@@ -44,6 +44,14 @@ it.each([
     assert.deepStrictEqual({ levels: info.levels, order: info.visual(Span.of(text)) }, { levels, order });
 });
 
+it('overrides directions by spans stated in any order', () => {
+    const overrides = [
+        { span: Span.between(4, 6), direction: 'RTL' as const },
+        { span: Span.between(1, 2), direction: 'RTL' as const },
+    ];
+    assert.deepStrictEqual([BidiLevels.of('abcdef', { overrides }).levels, BidiLevels.of('abcdef', { overrides: overrides.toReversed() }).levels], Array.replicate([0, 1, 0, 0, 1, 1], 2));
+});
+
 it('resolves each paragraph after a paragraph separator to its own level (UAX #9 P1, P2, P3)', () => {
     assert.deepStrictEqual(
         BidiLevels.of('hello\u{2029}مرحبا').paragraphs.map(({ span: { start, end }, level }) => ({ start, end, level })),
@@ -95,12 +103,4 @@ it.prop('orders every UTF-16 code unit of mixed-direction text exactly once', { 
     const text = characters.join('');
     const info = BidiLevels.of(text);
     assert.deepStrictEqual({ units: info.levels.length, order: Array.sort(info.visual(Span.of(text)), Order.Number) }, { units: text.length, order: Array.makeBy(text.length, Function.identity) });
-});
-
-it('overrides directions by spans stated in any order', () => {
-    const overrides = [
-        { span: Span.between(4, 6), direction: 'RTL' as const },
-        { span: Span.between(1, 2), direction: 'RTL' as const },
-    ];
-    assert.deepStrictEqual([BidiLevels.of('abcdef', { overrides }).levels, BidiLevels.of('abcdef', { overrides: overrides.toReversed() }).levels], Array.replicate([0, 1, 0, 0, 1, 1], 2));
 });

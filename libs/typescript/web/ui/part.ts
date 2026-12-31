@@ -3,21 +3,6 @@ import { Array, Match, Predicate, type Record } from 'effect';
 import { View } from 'effect/ui';
 import type { Theme } from '#/theme';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const presenceParts: ReadonlySet<string> = new Set([
-    ...['AlertDialog', 'Autocomplete', 'Combobox', 'ContextMenu', 'Dialog', 'Drawer', 'Menu', 'NavigationMenu', 'Popover', 'PreviewCard', 'Select'].map((component) => `${component}-popup`),
-    ...['AccordionItem', 'Collapsible', 'Tabs'].map((component) => `${component}-panel`),
-    'DatePicker-positioner',
-    'RadioGroup-indicator',
-    'ToastProvider-root',
-    'Tooltip-positioner',
-]);
-
-const options = ['size', 'tone', 'variant', 'density', 'scheme'] as const satisfies readonly (keyof Style)[];
-
-const componentPart = /^[A-Z][^\-]*-(?<part>.+)$/v;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Rows<
@@ -44,16 +29,27 @@ interface Style {
 }
 
 type PartRow<Name extends string, Table = Rows<'parts'>> = Table extends Readonly<Record<Name, infer Row>> ? Row : never;
-
 type Choice<Row, Option extends string> = Row extends Readonly<Record<Option, readonly (infer Value)[]>> ? Value : never;
-
 type Part<Name extends string = never> = Style & { readonly [Option in Exclude<Names<PartRow<Name>>, keyof Style>]?: Choice<PartRow<Name>, Option> | undefined };
 
 type Builder = View.ElementBuilder<unknown, unknown, unknown, unknown>;
-
 type NonElement = { readonly attr?: never };
-
 type Component = NonElement & ((h: never, options: never) => unknown);
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const presenceParts: ReadonlySet<string> = new Set([
+    ...['AlertDialog', 'Autocomplete', 'Combobox', 'ContextMenu', 'Dialog', 'Drawer', 'Menu', 'NavigationMenu', 'Popover', 'PreviewCard', 'Select'].map((component) => `${component}-popup`),
+    ...['AccordionItem', 'Collapsible', 'Tabs'].map((component) => `${component}-panel`),
+    'DatePicker-positioner',
+    'RadioGroup-indicator',
+    'ToastProvider-root',
+    'Tooltip-positioner',
+]);
+
+const options = ['size', 'tone', 'variant', 'density', 'scheme'] as const satisfies readonly (keyof Style)[];
+
+const componentPart = /^[A-Z][^\-]*-(?<part>.+)$/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

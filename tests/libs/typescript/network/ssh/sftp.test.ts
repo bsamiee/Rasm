@@ -9,6 +9,10 @@ import { fakeControlMaster } from '@rasm/testing/fake-control-master';
 import { Array, Bytes, ByteSize, DateTime, Deferred, Effect, Exit, Fiber, FileSystem, Function, Option, Order, Queue, Schema, Scope, Stream, Struct } from 'effect';
 import { Sshd } from '#/sshd';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const KIB = 1024;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const digest = (bytes: Uint8Array) => hash('sha256', bytes);
@@ -16,7 +20,6 @@ const modified = (stat: FileSystem.File.Info) => Option.map(stat.mtime, (mtime) 
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const KIB = 1024;
 const large = Uint8Array.from({ length: 2 * KIB * KIB + 137 }, (_, index) => (index ^ (index >>> 8) ^ (index >>> 16)) & 0xff);
 const short = Uint8Array.from({ length: 2500 }, (_, index) => (index * 13 + 7) & 0xff);
 
@@ -31,6 +34,7 @@ const serveSftp = Effect.fnUntraced(function* (sftp: NonNullable<NonNullable<Par
     yield* Scope.provide(fakeControlMaster(control, { sftp }), peer ?? (yield* Effect.scope));
     return yield* SshConnection.attach(control, { name: 'master' }).sftp;
 });
+
 const shortReads: Parameters<typeof serveSftp>[0] = {
     init: (_, send) => send('version', 3, 'limits@openssh.com', '1'),
     extended: (request, send) => send('extendedReply', request.readUint32(), 4096n, 1000n, 1000n, 16n),

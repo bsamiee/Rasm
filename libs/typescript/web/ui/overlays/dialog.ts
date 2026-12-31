@@ -7,10 +7,6 @@ import { Localized } from '#/localized';
 import { Part } from '#/part';
 import { popup } from '#/popup';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const DialogPopup = Part(popup(Dialog, DialogProps.mapFields(Struct.assign(popup.fields))));
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type DialogParts = Component.Headless.Parts<typeof DialogPopup>;
@@ -30,6 +26,8 @@ interface OverlayDialog<Msg, R = never, Reason = DialogDismissReason, Parts = Di
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const DialogPopup = Part(popup(Dialog, DialogProps.mapFields(Struct.assign(popup.fields))));
 
 const KeyboardScroll = Mount.makeStream('OverlayKeyboardScroll', { args: { label: Schema.String } }, (node: HTMLElement, { label }) =>
     Stream.callback<never>(() =>
@@ -97,6 +95,8 @@ const drawWith = <Msg, R, Reason, Parts extends DialogParts>(
 
 const draw = <Msg, R = never>(h: Localized<Msg>, { placement = 'center', narrow = 'bottom', ...options }: OverlayDialog<Msg, R> & { readonly placement?: 'center' | 'top' | 'full' | undefined; readonly narrow?: 'bottom' | 'full' | undefined }) =>
     drawWith(h, options, { 'data-placement': placement, 'data-narrow': narrow }, (child) => DialogPopup(h, child));
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const OverlayDialog = Object.assign(draw, { drawWith });
 

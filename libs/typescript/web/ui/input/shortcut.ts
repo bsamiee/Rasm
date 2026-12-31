@@ -15,6 +15,23 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const Control = Html.ref('InputShortcutControl', 'button');
+
+const idle = { modifiers: [], steps: [], rejection: null } as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const { Options, Fields } = ShortcutRecording;
+
+interface InputShortcut<Msg, R = never> extends InputField<Hotkey, Msg, R>, Schema.Struct.Type<typeof Options> {
+    readonly assignments?: Record.ReadonlyRecord<string, AppHotkeyBinding> | undefined;
+}
+
+const Events = UiSchema.TaggedEnum({ Recorded: { keys: ShortcutRecording.Value }, Cleared: {} });
+const Message = UiSchema.TaggedEnum({ ToggledRecording: {}, ...Fields });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const texts = translate(
     'en',
     {
@@ -56,24 +73,6 @@ const texts = translate(
         },
     },
 );
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const { Options, Fields } = ShortcutRecording;
-
-const Events = UiSchema.TaggedEnum({ Recorded: { keys: ShortcutRecording.Value }, Cleared: {} });
-
-const Message = UiSchema.TaggedEnum({ ToggledRecording: {}, ...Fields });
-
-interface InputShortcut<Msg, R = never> extends InputField<Hotkey, Msg, R>, Schema.Struct.Type<typeof Options> {
-    readonly assignments?: Record.ReadonlyRecord<string, AppHotkeyBinding> | undefined;
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const Control = Html.ref('InputShortcutControl', 'button');
-
-const idle = { modifiers: [], steps: [], rejection: null } as const;
 
 const Recorder = Part(
     Html.component({

@@ -13,20 +13,22 @@ import { relationalCases } from '#/relational-cases';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const parents = Table.make('parents', { id: Schema.String, label: Schema.String });
-const children = Table.make('children', { id: Schema.String, parentId: Schema.String, rank: Schema.Int }, { references: [{ columns: ['parentId'], table: parents, onDelete: 'CASCADE' }] });
+class Postgres extends Context.Service<Postgres, { readonly container: StartedPostgreSqlContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/postgres/pg.test/Postgres') {}
+class TestDatabase extends Context.Service<TestDatabase, { readonly configFor: (username: string, password: string) => PgClient.PgClientConfig; readonly name: string }>()('@rasm/test-database/dialects/postgres/pg.test/TestDatabase') {}
+
+const ledgers = Table.make('ledgers', { id: Schema.String, tenant: Schema.String, amount: Schema.Int }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
+const books = Table.make('books', ledgers.schema.fields, { renamedFrom: 'ledgers', tenant: { column: 'tenant', setting: 'app.tenant' } });
 const lookups = Table.make('lookups', { id: Schema.String, label: Schema.String });
 const indexedLookups = Table.make('lookups', lookups.schema.fields, { indexes: [{ columns: ['label'] }] });
 const lookupsWithNote = Table.make('lookups', { ...lookups.schema.fields, note: Schema.NullOr(Schema.String) });
-const ledgers = Table.make('ledgers', { id: Schema.String, tenant: Schema.String, amount: Schema.Int }, { tenant: { column: 'tenant', setting: 'app.tenant' } });
-const books = Table.make('books', ledgers.schema.fields, { renamedFrom: 'ledgers', tenant: { column: 'tenant', setting: 'app.tenant' } });
+const parents = Table.make('parents', { id: Schema.String, label: Schema.String });
+const children = Table.make('children', { id: Schema.String, parentId: Schema.String, rank: Schema.Int }, { references: [{ columns: ['parentId'], table: parents, onDelete: 'CASCADE' }] });
 const tickets = Table.make('tickets', { id: Schema.String, state: Schema.Literals(['open', 'closed']) }, { previousNames: { state: 'status' } });
-class TestDatabase extends Context.Service<TestDatabase, { readonly configFor: (username: string, password: string) => PgClient.PgClientConfig; readonly name: string }>()('@rasm/test-database/dialects/postgres/pg.test/TestDatabase') {}
-class Postgres extends Context.Service<Postgres, { readonly container: StartedPostgreSqlContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/postgres/pg.test/Postgres') {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fault = (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'code') ? error.reason.cause.code : error);
+
 const waitUntil = (awaited: string, condition: Statement.Fragment) =>
     SqlClient.SqlClient.use((sql) => Effect.repeat(sql`SELECT 1 WHERE ${condition}`, { until: Array.isReadonlyArrayNonEmpty, schedule: Schedule.spaced('10 millis') })).pipe(
         Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, `${awaited} never came within 30 seconds`)) }),
@@ -34,12 +36,12 @@ const waitUntil = (awaited: string, condition: Statement.Fragment) =>
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const privileges = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] as const;
 const server = Effect.gen(function* () {
     const container = yield* Container.start(() => new PostgreSqlContainer(manifest.nx.metadata.docker.images.postgres).withCommand(['postgres', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }));
     const admin = Context.get(yield* Layer.build(PgClient.layer({ url: Redacted.make(container.getConnectionUri()) })), SqlClient.SqlClient);
     return { container, admin, created: yield* Ref.make(0) };
 }).pipe(Layer.effect(Postgres));
+
 const freshDatabase = Layer.unwrap(
     Effect.gen(function* () {
         const { container, admin, created } = yield* Postgres;
@@ -49,6 +51,7 @@ const freshDatabase = Layer.unwrap(
         return Layer.merge(Pg.layer(configFor(container.getUsername(), container.getPassword())), Layer.succeed(TestDatabase, { name, configFor }));
     }),
 );
+
 const createRole = Effect.fnUntraced(function* (label: string) {
     const [sql, { name, configFor }] = yield* Effect.all([SqlClient.SqlClient, TestDatabase]);
     const role = `${name}_${label}`;
@@ -66,7 +69,9 @@ const lockTable = Effect.fnUntraced(function* (relation: string) {
     yield* Deferred.await(locked);
     return released;
 });
+
 const unique = Effect.exit(SqlClient.SqlClient.use((sql) => sql`CREATE UNIQUE INDEX CONCURRENTLY lookups_label ON lookups (label)`));
+
 const builds = [
     { label: 'builds an index added to a stored table', labels: ['one', 'two'], arranged: Effect.void, before: [] },
     { label: 'replaces a valid index of another shape', labels: ['one', 'two'], arranged: unique, before: [{ valid: 'true', unique: 'true' }] },
@@ -78,6 +83,8 @@ const handWrittenChecks = [
     { label: 'replaces a check that lists another value', check: "status IN ('open', 'closed', 'held')", isReused: false },
     { label: 'replaces a check that compares by another operator', check: "status NOT IN ('open', 'closed')", isReused: false },
 ];
+
+const privileges = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'] as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

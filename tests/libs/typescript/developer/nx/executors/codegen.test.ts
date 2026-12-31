@@ -23,13 +23,16 @@ const test = Workspace.it.extend('runCodegen', ({ workspace }) => async (modules
         Record.mapKeys(modules, (name) => `libs/${name}/codegen.ts`),
         ({ module }) => module,
     );
+
     const manifests = Record.map(modules, ({ outputs, after }, name) =>
         Formatter.formatJson({ name, targets: { codegen: { executor: 'nx:noop', cache: true, options: { generators: [{ module: `./libs/${name}/codegen.ts` }] }, outputs: outputs.map((output) => `{projectRoot}/${output}`), ...(after !== undefined && { dependsOn: [{ projects: [after], target: 'codegen' }] }) } } }),
     );
+
     const graph = await workspace
         .install(import.meta.resolve('effect/package.json'))
         .write({ 'package.json': '{ "type": "module" }', ...files, ...sources, ...Record.mapKeys(manifests, (name) => `libs/${name}/project.json`) })
         .graph({});
+
     return workspace.batch(codegenExecutor, { graph, projects: Option.getOrThrow(Option.liftPredicate(Record.keys(modules), Array.isArrayNonEmpty)), target: 'codegen' });
 });
 
@@ -149,12 +152,12 @@ test('makes no more outputs at once than the run has slots, over every task of a
 
 test('gives a task behind a failed one no result of its own, and runs the task beside them', async ({ workspace, runCodegen }) => {
     const making = (body: string) => `import { Cause, Effect } from 'effect';\nexport default { 'made.txt': { make: () => ${body} } };\n`;
-
     const results = await runCodegen({
         first: { module: making("Effect.fail(new Cause.UnknownError(undefined, 'no layout of first'))"), outputs: ['made.txt'] },
         behind: { module: making("Effect.succeed('behind')"), outputs: ['made.txt'], after: 'first' },
         beside: { module: making("Effect.succeed('beside')"), outputs: ['made.txt'] },
     });
+
     const reported: unknown = expect.stringContaining('no layout of first');
 
     expect({ results, written: ['first', 'behind', 'beside'].filter((name) => existsSync(join(workspace.root, 'libs', name, 'made.txt'))) }).toStrictEqual({ results: { 'first:codegen': { success: false, terminalOutput: reported }, 'beside:codegen': { success: true, terminalOutput: '' } }, written: ['beside'] });

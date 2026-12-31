@@ -8,8 +8,8 @@ import { deviations } from '#/deviations';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const TARGETS = [{ WCAG21: 3 }, { WCAG21: 4.5 }, { WCAG21: 7 }] as const;
 const SEED = Color.of(spaces.OKLCH, [0.6, 0.16, 250]);
+const TARGETS = [{ WCAG21: 3 }, { WCAG21: 4.5 }, { WCAG21: 7 }] as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -29,8 +29,10 @@ const classify = ObjectStorageError.classify(
     },
     (cause) => (Predicate.isError(cause) ? { code: cause.name, ...(cause instanceof S3ServiceException && { status: cause.$metadata.httpStatusCode, headers: cause.$response?.headers }) } : { code: Predicate.hasProperty(cause, 'Code') && Predicate.isString(cause.Code) ? cause.Code : undefined }),
 );
+
 const encodeParameters = Schema.encodeSync(Parameters);
 const decodeParameters = Schema.decodeSync(Parameters);
+
 const toObjectInfo = (key: string, properties: HeadObjectOutput & Pick<_Object, 'Size'>, size = properties.ContentLength ?? properties.Size ?? 0) => ({
     ...decodeParameters(properties),
     key,
@@ -54,6 +56,7 @@ const S3 = ObjectStorage.driver(
         readonly client?: Omit<S3ClientConfig, 'region' | 'endpoint' | 'forcePathStyle'> | undefined;
     }) {
         const { bucket, region, forcePathStyle = endpoint !== undefined } = location;
+
         const client = yield* Effect.acquireRelease(
             Effect.sync(
                 () =>
@@ -68,6 +71,7 @@ const S3 = ObjectStorage.driver(
             ),
             (opened) => Effect.sync(() => opened.destroy()),
         );
+
         const signature = new SignatureV4({
             ...location,
             forcePathStyle,
@@ -79,13 +83,16 @@ const S3 = ObjectStorage.driver(
                     ({ accessKeyId, secretAccessKey, sessionToken }) => ({ accessKeyId: Redacted.make(accessKeyId), secretAccessKey: Redacted.make(secretAccessKey), sessionToken: UndefinedOr.map(sessionToken, Redacted.make) }),
                 ),
         });
+
         const read = (Key: string) => ({ Bucket: bucket, Key, ChecksumMode: 'ENABLED' as const });
+
         return {
             head: (key) =>
                 Effect.map(
                     classify.request((options) => client.send(new HeadObjectCommand(read(key)), options)),
                     (properties) => toObjectInfo(key, properties),
                 ),
+
             get: (Key, { range, ifMatch }) =>
                 Effect.map(
                     classify.request((options) => client.send(new GetObjectCommand({ ...read(Key), IfMatch: ifMatch, Range: UndefinedOr.map(range, ({ start, end = '' }) => `bytes=${start}-${end}`) }), options)),
@@ -98,6 +105,7 @@ const S3 = ObjectStorage.driver(
                         };
                     },
                 ),
+
             list: {
                 limit: MAX_KEYS,
                 entries: ({ prefix, delimiter }, pageSize) =>
@@ -108,6 +116,7 @@ const S3 = ObjectStorage.driver(
                             Stream.flattenIterable,
                         ),
             },
+
             put: Effect.fnUntraced(function* (Key, stream, { attributes, size, partSize, concurrency, condition }) {
                 const context = yield* Effect.context<never>();
                 const { ETag, ChecksumSHA256 } = yield* classify.request(({ abortSignal }) =>
@@ -130,6 +139,7 @@ const S3 = ObjectStorage.driver(
                 );
                 return { ...attributes, etag: ETag, digest: isSha256Base64(ChecksumSHA256) ? ChecksumSHA256 : undefined };
             }),
+
             copy: (source, Key, { attributes, replaces, condition }) =>
                 Effect.map(
                     classify.request((options) =>
@@ -137,6 +147,7 @@ const S3 = ObjectStorage.driver(
                     ),
                     ({ CopyObjectResult }) => ({ ...attributes, etag: CopyObjectResult?.ETag, digest: isSha256Base64(CopyObjectResult?.ChecksumSHA256) ? CopyObjectResult.ChecksumSHA256 : undefined, lastModified: CopyObjectResult?.LastModified }),
                 ),
+
             delete: {
                 limit: MAX_KEYS,
                 run: (keys) =>
@@ -147,6 +158,7 @@ const S3 = ObjectStorage.driver(
                               ({ Errors = [] }) => Effect.forEach(Errors, (failure) => Effect.fail({ ...classify(failure), key: failure.Key }), { discard: true }),
                           ),
             },
+
             abortUpload: (Key, UploadId) => classify.request((options) => client.send(new AbortMultipartUploadCommand({ Bucket: bucket, Key, UploadId }), options)),
             endpoint: signature.bucketUrl,
             sign: signature.sign,

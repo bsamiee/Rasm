@@ -2,7 +2,7 @@ import { type Options, resolveOptions } from 'unplugin-macros';
 import Macros from 'unplugin-macros/vite';
 import { withFilter } from 'vite';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const macros = (options: Options = {}) => {
     const resolved = resolveOptions(options);

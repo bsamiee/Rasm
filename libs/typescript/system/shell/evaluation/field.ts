@@ -60,17 +60,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[] }> {
         return (globbed ? compile : literal)();
     }
 
-    // --- [IDENTITY]
-
-    [Hash.symbol](): number {
-        return Hash.hash([this.pieces, this.#matching]);
-    }
-
-    [Equal.symbol](that: Equal.Equal): boolean {
-        return that instanceof Field && Equal.equals(this.pieces, that.pieces) && Equal.equals(this.#matching, that.#matching);
-    }
-
-    // --- [READING]
+    // --- [PROPERTIES]
 
     get text(): Option.Option<string> {
         return Option.map(plain(this.pieces), (pieces) => pieces.map(({ text }) => text).join(''));
@@ -100,23 +90,6 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[] }> {
         return Option.contains(this.unmatched, 'Failed') ? Option.some(Origin.Glob({ text: this.pieces.filter(isWritten).map(Struct.get('text')).join('') })) : Option.none();
     }
 
-    matches(candidate: string): Option.Option<boolean> {
-        const { text } = this;
-        const matching = this.#matching;
-        const compare = () => {
-            const path = matching?.unmatched !== undefined;
-            return !path && candidate.includes(SEPARATOR) ? Option.none<boolean>() : Option.map(matching?.glob ?? Option.none(), Glob.match(path ? candidate : stringSegment(candidate)));
-        };
-        return matching === undefined || Option.contains(text, candidate) ? Option.map(text, (value) => value === candidate) : compare();
-    }
-
-    override toString(): string {
-        const display = Piece.$match({ Text: ({ text }) => text, Glob: ({ text }) => text, Secret: ({ text }) => Formatter.format(text), Unknown: ({ origins }) => `<${Array.fromIterable(origins).map(Struct.get('_tag')).join('|')}>` });
-        return this.pieces.map(display).join('');
-    }
-
-    // --- [TREES]
-
     get treeRoot(): Option.Option<string> {
         const { prefix } = this;
         return (this.#matching?.unmatched === undefined ? Option.none<Glob.Glob>() : this.#matching.glob).pipe(
@@ -135,7 +108,32 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[] }> {
         );
     }
 
-    // --- [TRANSFORMING]
+    // --- [IDENTITY]
+
+    [Hash.symbol](): number {
+        return Hash.hash([this.pieces, this.#matching]);
+    }
+
+    [Equal.symbol](that: Equal.Equal): boolean {
+        return that instanceof Field && Equal.equals(this.pieces, that.pieces) && Equal.equals(this.#matching, that.#matching);
+    }
+
+    override toString(): string {
+        const display = Piece.$match({ Text: ({ text }) => text, Glob: ({ text }) => text, Secret: ({ text }) => Formatter.format(text), Unknown: ({ origins }) => `<${Array.fromIterable(origins).map(Struct.get('_tag')).join('|')}>` });
+        return this.pieces.map(display).join('');
+    }
+
+    // --- [OPERATIONS]
+
+    matches(candidate: string): Option.Option<boolean> {
+        const { text } = this;
+        const matching = this.#matching;
+        const compare = () => {
+            const path = matching?.unmatched !== undefined;
+            return !path && candidate.includes(SEPARATOR) ? Option.none<boolean>() : Option.map(matching?.glob ?? Option.none(), Glob.match(path ? candidate : stringSegment(candidate)));
+        };
+        return matching === undefined || Option.contains(text, candidate) ? Option.map(text, (value) => value === candidate) : compare();
+    }
 
     surround({ prefix = '', suffix = '' }: { readonly prefix?: string; readonly suffix?: string }): Field {
         const pieces = [...(prefix === '' ? [] : [Piece.Text({ text: prefix })]), ...this.pieces, ...(suffix === '' ? [] : [Piece.Text({ text: suffix })])];
@@ -163,12 +161,6 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[] }> {
         return count <= prefix.length ? this.#update(pieces.flat(), (pattern) => pattern.slice(Glob.escape(prefix.slice(0, count)).length)) : new Field(pieces.flat());
     }
 
-    #update(pieces: readonly Piece[], change: (pattern: string) => string): Field {
-        const matching = this.#matching;
-        const updated = (matcher: Matching) => Option.map(matcher.glob, ({ pattern, dot }) => Glob.make(matcher.unmatched === undefined ? stringSegment(change(pattern.slice(1))) : change(pattern), { dot }));
-        return new Field(pieces, matching === undefined ? undefined : { ...matching, glob: updated(matching) });
-    }
-
     resolve(directory: Field): Field {
         const [own] = lead(this.pieces);
         const rooted = this.prefix.startsWith('/');
@@ -182,11 +174,42 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[] }> {
             matching?.unmatched === undefined ? matching : { ...matching, glob: rooted || directory.pieces.every(Piece.$is('Text')) ? Option.map(matching.glob, (glob) => Glob.make(`${Glob.escape(text)}${glob.pattern.slice(own.map(compilePiece).join('').length)}`, { dot: glob.dot })) : Option.none<Glob.Glob>() };
         return Option.exists(Array.head(this.pieces), Predicate.not(isWritten)) || Option.contains(this.text, '') ? this : new Field(text === '' ? rest : [Piece.Text({ text }), ...rest], resolved);
     }
+
+    #update(pieces: readonly Piece[], change: (pattern: string) => string): Field {
+        const matching = this.#matching;
+        const updated = (matcher: Matching) => Option.map(matcher.glob, ({ pattern, dot }) => Glob.make(matcher.unmatched === undefined ? stringSegment(change(pattern.slice(1))) : change(pattern), { dot }));
+        return new Field(pieces, matching === undefined ? undefined : { ...matching, glob: updated(matching) });
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const plain = Option.liftPredicate(Array.every(Piece.$is('Text')));
+const isWritten = Predicate.or(Piece.$is('Text'), Piece.$is('Glob'));
+const isInert = (piece: Piece): piece is Written => isWritten(piece) && (piece._tag === 'Text' || !magic.test(piece.text));
+const compilePiece = ({ _tag, text }: Written) => (_tag === 'Text' ? Glob.escape(text) : text.replaceAll(/[\{\}]/gv, globalThis.String.raw`\$&`));
+const stringSegment = (text: string) => `_${text.replaceAll('/', SEPARATOR)}`;
+
+const edge = (pieces: readonly Piece[], cut: (parts: Array.NonEmptyReadonlyArray<string>) => string): readonly string[] => {
+    const leading = Array.takeWhile(pieces, isInert).map(Struct.get('text'));
+    const first = pieces[leading.length];
+    return first?._tag === 'Glob' ? [...leading, cut(String.split(first.text, magic))] : leading;
+};
+
+const lead = (pieces: readonly Piece[]): readonly [readonly Written[], readonly Piece[]] => {
+    const [inert, rest] = Array.span(pieces, isInert);
+    const first = pieces[inert.length];
+    const cut = first?._tag === 'Glob' ? Array.headNonEmpty(String.split(first.text, magic)).lastIndexOf('/') + 1 : 0;
+    return first?._tag === 'Glob'
+        ? [
+              [...inert, Piece.Glob({ text: first.text.slice(0, cut) })],
+              [Piece.Glob({ text: first.text.slice(cut) }), ...rest.slice(1)],
+          ]
+        : [inert, rest];
+};
+
 const globalPattern = Function.memoize((pattern: RegExp) => new RegExp(pattern, pattern.global ? pattern.flags : `${pattern.flags}g`));
+
 const matches = (text: string, patterns: readonly RegExp[]): Iterable<RegExpExecArray> => {
     const search = (pattern: RegExp, lastIndex = 0) => {
         const from = lastIndex === 0 ? pattern : Object.assign(new RegExp(pattern), { lastIndex });
@@ -211,27 +234,6 @@ const matches = (text: string, patterns: readonly RegExp[]): Iterable<RegExpExec
             },
         );
     return Array.match(patterns, { onEmpty: () => [], onNonEmpty: ([first]) => (patterns.length === 1 ? text.matchAll(first) : combine()) });
-};
-const stringSegment = (text: string) => `_${text.replaceAll('/', SEPARATOR)}`;
-const plain = Option.liftPredicate(Array.every(Piece.$is('Text')));
-const isWritten = Predicate.or(Piece.$is('Text'), Piece.$is('Glob'));
-const isInert = (piece: Piece): piece is Written => isWritten(piece) && (piece._tag === 'Text' || !magic.test(piece.text));
-const compilePiece = ({ _tag, text }: Written) => (_tag === 'Text' ? Glob.escape(text) : text.replaceAll(/[\{\}]/gv, globalThis.String.raw`\$&`));
-const edge = (pieces: readonly Piece[], cut: (parts: Array.NonEmptyReadonlyArray<string>) => string): readonly string[] => {
-    const leading = Array.takeWhile(pieces, isInert).map(Struct.get('text'));
-    const first = pieces[leading.length];
-    return first?._tag === 'Glob' ? [...leading, cut(String.split(first.text, magic))] : leading;
-};
-const lead = (pieces: readonly Piece[]): readonly [readonly Written[], readonly Piece[]] => {
-    const [inert, rest] = Array.span(pieces, isInert);
-    const first = pieces[inert.length];
-    const cut = first?._tag === 'Glob' ? Array.headNonEmpty(String.split(first.text, magic)).lastIndexOf('/') + 1 : 0;
-    return first?._tag === 'Glob'
-        ? [
-              [...inert, Piece.Glob({ text: first.text.slice(0, cut) })],
-              [Piece.Glob({ text: first.text.slice(cut) }), ...rest.slice(1)],
-          ]
-        : [inert, rest];
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

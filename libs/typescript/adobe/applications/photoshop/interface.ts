@@ -8,13 +8,16 @@ import { PhotoshopTool } from '#/tool';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isStrokeModifier = Schema.is(Schema.Literals(['option', 'shift']));
 const controlValue = Match.type<boolean | number | string>().pipe(
     Match.withReturnType<NonNullable<InterfaceDescription['containers'][number]['controls'][number]['value']>>(),
     Match.when(Match.boolean, (value) => ({ _tag: 'bool', value })),
     Match.when(Match.number, (value) => ({ _tag: 'real', value })),
     Match.orElse((value) => ({ _tag: 'text', value })),
 );
+
+const isStrokeModifier = Schema.is(Schema.Literals(['option', 'shift']));
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PhotoshopInterface = InterfaceSource.toolbar({
     activeTool: Effect.map(Photoshop.activeTool, Struct.pick(['id', 'label'])),

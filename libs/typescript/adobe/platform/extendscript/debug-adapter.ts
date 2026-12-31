@@ -15,6 +15,7 @@ import { lowerScript } from '#/lower-script';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CAUGHT = { filter: 'caught', label: 'Caught exceptions', default: false } satisfies DebugProtocol.ExceptionBreakpointsFilter;
+
 const CAPABILITIES = {
     ...Struct.Record(['supportsConditionalBreakpoints', 'supportsHitConditionalBreakpoints', 'supportsLogPoints', 'supportsBreakpointLocationsRequest', 'supportsExceptionInfoRequest'] satisfies readonly (keyof DebugProtocol.Capabilities)[], true),
     ...Struct.Record(['supportsCompletionsRequest', 'supportsSetVariable', 'supportsSetExpression', 'supportsEvaluateForHovers', 'supportsClipboardContext'] satisfies readonly (keyof DebugProtocol.Capabilities)[], true),
@@ -22,12 +23,21 @@ const CAPABILITIES = {
     supportTerminateDebuggee: true,
     exceptionBreakpointFilters: [CAUGHT],
 } satisfies DebugProtocol.Capabilities;
-const DECLARATIONS: ReadonlySet<string> = new Set(['BlockStatement', 'EmptyStatement', 'FunctionDeclaration']);
-const LEAF_TYPES: ReadonlySet<string> = new Set(['undefined', 'null', 'boolean', 'number', 'string', 'error', 'Function']);
-const INVALID_XML = /[^\t\n\r -\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gv;
+
 const THREAD = 1;
 
+const DECLARATIONS: ReadonlySet<string> = new Set(['BlockStatement', 'EmptyStatement', 'FunctionDeclaration']);
+const LEAF_TYPES: ReadonlySet<string> = new Set(['undefined', 'null', 'boolean', 'number', 'string', 'error', 'Function']);
+
+const INVALID_XML = /[^\t\n\r -\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gv;
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+type Attributes = Readonly<Record<string, string | number | boolean>>;
+
+interface Handler {
+    readonly handleDebugProtocolMessage: (reason: number, message: { readonly sender: string; readonly body: string }) => boolean;
+}
 
 interface Session {
     readonly host: Option.Option<{ readonly specifier: string; readonly engine: string; readonly program: Option.Option<string> }>;
@@ -40,12 +50,9 @@ interface Session {
     readonly stop: Option.Option<Xml.Element>;
     readonly frame: number;
 }
-interface Handler {
-    readonly handleDebugProtocolMessage: (reason: number, message: { readonly sender: string; readonly body: string }) => boolean;
-}
-type Attributes = Readonly<Record<string, string | number | boolean>>;
 
 const callable = <F extends (...args: never[]) => unknown>() => Schema.declare<F>((value): value is F => Predicate.isFunction(value));
+
 const Core = Schema.Struct({
     RegisterConnectionHandler: callable<(handler: Handler) => void>(),
     UnregisterConnectionHandler: callable<(handler: Handler) => void>(),
@@ -57,36 +64,15 @@ const Core = Schema.Struct({
     ConvertUriToPath: callable<(uri: string) => string>(),
     sendDebugRequest: callable<(specifier: string, body: string, timeout?: number) => Promise<{ readonly message: { readonly body: string } }>>(),
 });
-const Target = Schema.Struct({ specifier: Schema.String, engine: Schema.OptionFromOptionalKey(Schema.String) });
-const SourceBreakpoint = Schema.Struct({ line: Schema.Int, condition: Schema.optionalKey(Schema.String), hitCondition: Schema.optionalKey(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))), logMessage: Schema.optionalKey(Schema.String) });
-const DefaultFalse = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
-const FileSource = Schema.Struct({ path: Schema.String });
-const Frame = Schema.OptionFromOptionalKey(Schema.Int);
-const Expression = Schema.Struct({ expression: Schema.String, frameId: Frame });
-const Variables = Schema.Struct({ variablesReference: Schema.Int });
 
-const decodeArguments = <S extends Schema.Constraint & { readonly DecodingServices: never }>(schema: S) => {
-    const decode = Schema.decodeUnknownEffect(schema);
-    const handle = (answer: (args: S['Type']) => Effect.Effect<unknown, Error>) => flow(decode, Effect.flatMap(answer));
-    return Object.assign(handle, { gen: (answer: (args: S['Type']) => Effect.fn.Return<unknown, Error>) => handle(Effect.fnUntraced(answer)) });
-};
-const Handlers = {
-    stackTrace: decodeArguments(Schema.Struct(Struct.Record(['startFrame', 'levels'], Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)))))),
-    scopes: decodeArguments(Schema.Struct({ frameId: Schema.Int })),
-    variables: decodeArguments(Variables),
-    setVariable: decodeArguments(Variables.pipe(Schema.fieldsAssign({ name: Schema.String, value: Schema.String }))),
-    setExpression: decodeArguments(Expression.pipe(Schema.fieldsAssign({ value: Schema.String }))),
-    completions: decodeArguments(Schema.Struct({ text: Schema.String, column: Schema.Int, frameId: Frame })),
-    evaluate: decodeArguments(Expression),
-    initialize: decodeArguments(Schema.Struct({ linesStartAt1: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))), supportsInvalidatedEvent: DefaultFalse })),
-    attach: decodeArguments(Target),
-    launch: decodeArguments(Target.pipe(Schema.fieldsAssign({ program: Schema.String, stopOnEntry: DefaultFalse }))),
-    setBreakpoints: decodeArguments(Schema.Struct({ source: FileSource, breakpoints: Schema.Array(SourceBreakpoint).pipe(Schema.withDecodingDefaultKey(Effect.sync(Array.empty))) })),
-    breakpointLocations: decodeArguments(Schema.Struct({ source: FileSource, line: Schema.Int, endLine: Schema.optionalKey(Schema.Int) })),
-    setExceptionBreakpoints: decodeArguments(Schema.Struct({ filters: Schema.Array(Schema.String) })),
-    source: decodeArguments(Schema.Struct({ sourceReference: Schema.Int })),
-    disconnect: decodeArguments(Schema.Struct({ terminateDebuggee: DefaultFalse })),
-};
+const DefaultFalse = Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false)));
+const Frame = Schema.OptionFromOptionalKey(Schema.Int);
+
+const Expression = Schema.Struct({ expression: Schema.String, frameId: Frame });
+const FileSource = Schema.Struct({ path: Schema.String });
+const SourceBreakpoint = Schema.Struct({ line: Schema.Int, condition: Schema.optionalKey(Schema.String), hitCondition: Schema.optionalKey(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0))), logMessage: Schema.optionalKey(Schema.String) });
+const Target = Schema.Struct({ specifier: Schema.String, engine: Schema.OptionFromOptionalKey(Schema.String) });
+const Variables = Schema.Struct({ variablesReference: Schema.Int });
 
 class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/extendscript/debug-adapter/RequestDispatcher', {
     make: Effect.fnUntraced(function* (folder: string, emit: (...events: readonly DebugProtocol.Event[]) => Effect.Effect<void>) {
@@ -121,6 +107,10 @@ class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/exte
             const localPath = yield* Effect.try({ try: () => core.ConvertUriToPath(file), catch: ObjectModelError.refused(`path of ${file}`) });
             return (yield* files.exists(localPath)) ? { file: localPath, onDisk: true } : { file, onDisk: false };
         });
+        const tableOf = Effect.fnUntraced(function* (file: string) {
+            const { host: connection, lines } = yield* session;
+            return Option.exists(connection, ({ program }) => Option.contains(program, file)) ? Record.get(lines, file) : yield* Effect.option(Effect.map(files.readFileString(file), (code) => tabulate(code, Option.some)));
+        });
         const writeBreakpoints = (current: Session) =>
             Record.collect(current.breakpoints, (file, entries) =>
                 entries.flatMap(({ line, condition, hitCondition, logMessage }) => {
@@ -131,10 +121,6 @@ class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/exte
             )
                 .flat()
                 .join('');
-        const tableOf = Effect.fnUntraced(function* (file: string) {
-            const { host: connection, lines } = yield* session;
-            return Option.exists(connection, ({ program }) => Option.contains(program, file)) ? Record.get(lines, file) : yield* Effect.option(Effect.map(files.readFileString(file), (code) => tabulate(code, Option.some)));
-        });
         const sendBreakpoints = (current: Session) => sendCommand('breakpoints', { flags: flagsOf(current) }, writeBreakpoints(current));
 
         // --- [STOP]
@@ -163,7 +149,6 @@ class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/exte
                 onSome: (error) => ObjectModelError.thrown(`${expression}: ${Xml.text(error)}`, lineOf(error))(),
             });
         });
-
         const assign = Effect.fnUntraced(function* (frame: Option.Option<number>, target: string, value: string, object: string) {
             const { client } = yield* session;
             const result = yield* evaluate(frame, `${target} = (${value})`, object);
@@ -213,6 +198,7 @@ class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/exte
             );
         });
         const handler: Handler = { handleDebugProtocolMessage: (_, { sender, body }) => Queue.offerUnsafe(reports, receive(sender, body)) };
+
         yield* Effect.acquireRelease(Effect.try({ try: () => core.RegisterConnectionHandler(handler), catch: coreRefused }), () => Effect.try({ try: () => core.UnregisterConnectionHandler(handler), catch: coreRefused }).pipe(Effect.ignore({ log: true })));
         yield* Stream.fromQueue(reports).pipe(
             Stream.runForEach((each) => Effect.catchCause(each, Effect.logError)),
@@ -363,6 +349,7 @@ class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/exte
             }),
         };
         const alternatives = Record.toEntries(requests);
+
         return {
             dispatch: ({ command, arguments: args = {} }: DebugProtocol.Request) => Option.match(Record.get(requests, command), { onSome: (answer) => answer(args), onNone: () => Effect.flatMap(lookup(alternatives, { subject: 'debug request', name: command, names: ([name]) => [name] }), ([, answer]) => answer(args)) }),
         };
@@ -370,16 +357,8 @@ class RequestDispatcher extends Context.Service<RequestDispatcher>()('@rasm/exte
 }) {}
 
 class ExtendScriptDebugAdapter extends DebugSession {
-    static readonly start = (options: ConstructorParameters<typeof ExtendScriptDebugAdapter>[0]) => {
-        DebugSession.run(
-            class extends ExtendScriptDebugAdapter {
-                constructor() {
-                    super(options);
-                }
-            },
-        );
-    };
     readonly #runtime;
+
     constructor({ extensionFolder }: { readonly extensionFolder: string }) {
         super();
         const emit = (...events: readonly DebugProtocol.Event[]) =>
@@ -390,6 +369,17 @@ class ExtendScriptDebugAdapter extends DebugSession {
             });
         this.#runtime = Layer.effect(RequestDispatcher, RequestDispatcher.make(extensionFolder, emit)).pipe(Layer.provideMerge([layer, Layer.succeed(Logger.LogToStderr, true)]), ManagedRuntime.make);
     }
+
+    static readonly start = (options: ConstructorParameters<typeof ExtendScriptDebugAdapter>[0]) => {
+        DebugSession.run(
+            class extends ExtendScriptDebugAdapter {
+                constructor() {
+                    super(options);
+                }
+            },
+        );
+    };
+
     protected override dispatchRequest(request: DebugProtocol.Request): void {
         this.#runtime.runCallback(
             RequestDispatcher.use(({ dispatch }) => dispatch(request)),
@@ -403,6 +393,7 @@ class ExtendScriptDebugAdapter extends DebugSession {
             },
         );
     }
+
     override shutdown(): void {
         Effect.runFork(this.#runtime.disposeEffect);
         super.shutdown();
@@ -411,37 +402,47 @@ class ExtendScriptDebugAdapter extends DebugSession {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const explain = (error: unknown) => Array.unfold(error, (current) => Option.map(Option.liftPredicate(current, Predicate.isError), ({ message, cause }) => [message, cause] as const)).join(': ');
+// --- [HANDLERS]
 
-// --- [XML]
+const decodeArguments = <S extends Schema.Constraint & { readonly DecodingServices: never }>(schema: S) => {
+    const decode = Schema.decodeUnknownEffect(schema);
+    const handle = (answer: (args: S['Type']) => Effect.Effect<unknown, Error>) => flow(decode, Effect.flatMap(answer));
+    return Object.assign(handle, { gen: (answer: (args: S['Type']) => Effect.fn.Return<unknown, Error>) => handle(Effect.fnUntraced(answer)) });
+};
 
+const Handlers = {
+    stackTrace: decodeArguments(Schema.Struct(Struct.Record(['startFrame', 'levels'], Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0)))))),
+    scopes: decodeArguments(Schema.Struct({ frameId: Schema.Int })),
+    variables: decodeArguments(Variables),
+    setVariable: decodeArguments(Variables.pipe(Schema.fieldsAssign({ name: Schema.String, value: Schema.String }))),
+    setExpression: decodeArguments(Expression.pipe(Schema.fieldsAssign({ value: Schema.String }))),
+    completions: decodeArguments(Schema.Struct({ text: Schema.String, column: Schema.Int, frameId: Frame })),
+    evaluate: decodeArguments(Expression),
+    initialize: decodeArguments(Schema.Struct({ linesStartAt1: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))), supportsInvalidatedEvent: DefaultFalse })),
+    attach: decodeArguments(Target),
+    launch: decodeArguments(Target.pipe(Schema.fieldsAssign({ program: Schema.String, stopOnEntry: DefaultFalse }))),
+    setBreakpoints: decodeArguments(Schema.Struct({ source: FileSource, breakpoints: Schema.Array(SourceBreakpoint).pipe(Schema.withDecodingDefaultKey(Effect.sync(Array.empty))) })),
+    breakpointLocations: decodeArguments(Schema.Struct({ source: FileSource, line: Schema.Int, endLine: Schema.optionalKey(Schema.Int) })),
+    setExceptionBreakpoints: decodeArguments(Schema.Struct({ filters: Schema.Array(Schema.String) })),
+    source: decodeArguments(Schema.Struct({ sourceReference: Schema.Int })),
+    disconnect: decodeArguments(Schema.Struct({ terminateDebuggee: DefaultFalse })),
+};
+
+// --- [PROTOCOL]
+
+const readElement = (body: string) => Effect.fromResult(Xml.parse(body.replaceAll(INVALID_XML, (character) => (character < ' ' ? String.fromCodePoint(0x24_00 + character.charCodeAt(0)) : '\u{FFFD}'))));
 const writeElement = (name: string, attributes: Attributes = {}, content = '') => `<${name}${Record.collect(attributes, (key, value) => ` ${key}="${`${value}`.replaceAll(/[\t\n\r"&<]/gv, (character) => `&#${character.charCodeAt(0)};`)}"`).join('')}${content === '' ? '/>' : `>${content}</${name}>`}`;
 const writeText = (text: string) => `<![CDATA[${text.replaceAll(']]>', ']]]]><![CDATA[>')}]]>`;
-const readElement = (body: string) => Effect.fromResult(Xml.parse(body.replaceAll(INVALID_XML, (character) => (character < ' ' ? String.fromCodePoint(0x24_00 + character.charCodeAt(0)) : '\u{FFFD}'))));
-const decodeSyntaxError = Schema.decodeUnknownOption(Schema.Struct({ errorText: Schema.Union([Schema.String, Schema.Finite]), line: Schema.Finite }));
+
 const decodeLine = Schema.decodeUnknownOption(Schema.FiniteFromString.check(Schema.isInt()));
-const lineOf = ({ attributes }: Xml.Element) => decodeLine(attributes['line']);
-const valueOf = (element: Xml.Element) => ({ value: Xml.text(element), type: element.attributes['type'] ?? '' });
-const sourceOf = (frame: Xml.Element) => Option.match(Xml.child(frame, 'source'), { onNone: () => '', onSome: Xml.text });
+const flagsOf = ({ caught }: Session) => (caught ? 0 : 1024);
 const framesOf = (stop: Session['stop']) => Option.match(Option.flatMap(stop, Xml.child('stack')), { onNone: () => 0, onSome: (stack) => Xml.children(stack, 'frameinfo').length });
+const lineOf = ({ attributes }: Xml.Element) => decodeLine(attributes['line']);
+const sourceOf = (frame: Xml.Element) => Option.match(Xml.child(frame, 'source'), { onNone: () => '', onSome: Xml.text });
+const valueOf = (element: Xml.Element) => ({ value: Xml.text(element), type: element.attributes['type'] ?? '' });
 
 // --- [SOURCE]
 
-const flagsOf = ({ caught }: Session) => (caught ? 0 : 1024);
-const hostLine = ({ lines, client }: Session, file: string, line: number) => {
-    const sourceStart = line - client.firstLine + 1;
-    return Option.match(Record.get(lines, file), {
-        onNone: () => Option.some(sourceStart),
-        onSome: ({ stops }) =>
-            Option.map(
-                Array.findFirst(stops, ({ source }) => source >= sourceStart),
-                Struct.get('host'),
-            ),
-    });
-};
-const sourceLine = (table: Session['lines'][string] | undefined, line: number) => table?.sources.get(line) ?? line;
-const clientLine = ({ lines, client }: Session, file: string, line: number) => sourceLine(lines[file], line) - 1 + client.firstLine;
-const memberOf = (object: string, name: string) => (object === '' ? name : `${object}[${Formatter.formatJson(name)}]`);
 const tabulate = (code: string, origin: (line: number) => Option.Option<number>) => {
     const starts = new Set<number>();
     simple(parse(code, { ecmaVersion: 'latest', locations: true }), {
@@ -463,6 +464,22 @@ const tabulate = (code: string, origin: (line: number) => Option.Option<number>)
     );
     return { sources, stops };
 };
+
+const hostLine = ({ lines, client }: Session, file: string, line: number) => {
+    const sourceStart = line - client.firstLine + 1;
+    return Option.match(Record.get(lines, file), {
+        onNone: () => Option.some(sourceStart),
+        onSome: ({ stops }) =>
+            Option.map(
+                Array.findFirst(stops, ({ source }) => source >= sourceStart),
+                Struct.get('host'),
+            ),
+    });
+};
+
+const sourceLine = (table: Session['lines'][string] | undefined, line: number) => table?.sources.get(line) ?? line;
+const clientLine = ({ lines, client }: Session, file: string, line: number) => sourceLine(lines[file], line) - 1 + client.firstLine;
+
 const declaredNames = (source: string): ReadonlySet<string> => {
     const names = new Set<string>();
     const declare = (node: Pattern | null) => {
@@ -482,6 +499,13 @@ const declaredNames = (source: string): ReadonlySet<string> => {
     );
     return names;
 };
+
+const memberOf = (object: string, name: string) => (object === '' ? name : `${object}[${Formatter.formatJson(name)}]`);
+
+// --- [ERRORS]
+
+const decodeSyntaxError = Schema.decodeUnknownOption(Schema.Struct({ errorText: Schema.Union([Schema.String, Schema.Finite]), line: Schema.Finite }));
+const explain = (error: unknown) => Array.unfold(error, (current) => Option.map(Option.liftPredicate(current, Predicate.isError), ({ message, cause }) => [message, cause] as const)).join(': ');
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -12,20 +12,16 @@ import { Case } from 'effect/ui/testing';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Pressed: { id: Schema.String } });
-
 type H = Localized<typeof Message.Type>;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const errorMessage = 'Orders could not be loaded';
-
 const loaded = AsyncResult.success<readonly string[], string>(['Harbour Library', 'Timber Joints']);
-
+const retryAction = { id: 'retry', label: 'Retry', message: Message.Pressed({ id: 'retry' }) };
 const start = DateTime.makeUnsafe('2026-12-25T08:00:00Z');
 
 const timeAfter = (seconds: number) => DateTime.add(start, { seconds });
-
-const retryAction = { id: 'retry', label: 'Retry', message: Message.Pressed({ id: 'retry' }) };
 
 const views = {
     notice: (h: H) =>
@@ -120,14 +116,13 @@ const views = {
 };
 
 const ViewName = Schema.Literals(Struct.keys(views));
+const Props = Schema.Struct({ view: ViewName, language: Schema.optionalKey(Schema.String) });
 
 const Region = Html.component({ name: 'FeedbackRegion', props: Schema.Struct({ view: ViewName }), model: Schema.Struct({ pressed: Schema.String }), message: Message, reads: Localized.reads }).make({
     init: () => ({ pressed: '' }),
     update: { Pressed: ($, { id }) => $.set({ pressed: id }) },
     view: (h, { pressed }) => h.div.children(views[h.props.view](h), h.output.attr('aria-label', 'Pressed').children(pressed)),
 });
-
-const Props = Schema.Struct({ view: ViewName, language: Schema.optionalKey(Schema.String) });
 
 const Page = Html.component({ name: 'FeedbackPage', props: Props, model: Schema.Null, message: Schema.Never }).make({
     init: () => null,

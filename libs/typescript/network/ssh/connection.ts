@@ -29,9 +29,11 @@ const REPLY = { ok: 0x80_00_00_01, denied: 0x80_00_00_02, failure: 0x80_00_00_03
 const FORWARD = { remote: 2, dynamic: 3 } as const;
 const STREAMLOCAL = 0xff_ff_ff_fe;
 const MAX_REPLY_LENGTH = 256 * 1024;
-const localPaths = sep === posix.sep ? posix : win32;
 const ENDING_SIGNALS: ReadonlySet<ChildProcess.Signal> = new Set(['SIGHUP', 'SIGINT', 'SIGKILL', 'SIGQUIT', 'SIGTERM']);
+const encoder = new TextEncoder();
+const localPaths = sep === posix.sep ? posix : win32;
 const traceVariables: ReadonlySet<string> = new Set(Struct.keys(traceEnvironment()));
+
 const dialects = {
     posix: {
         shellPrefix: 'sh -c ',
@@ -62,24 +64,24 @@ const dialects = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Dialect = keyof typeof dialects;
-type Fields = Parameters<typeof Wire.pack>[0];
-
-type TerminalSize = { readonly cols?: number | undefined; readonly rows?: number | undefined; readonly widthPx?: number | undefined; readonly heightPx?: number | undefined };
-type Replies<A> = Readonly<Record<number, (reader: SshReader) => Effect.Effect<A, SshError>>>;
-type DialTarget = typeof Forward.cases.Local.fields.connect.Encoded;
-type ClientOptions = ChildProcess.CommandOptions & { readonly args?: readonly string[] | undefined };
 type Channel = Effect.Success<ReturnType<typeof openChannel>>;
+type ClientOptions = ChildProcess.CommandOptions & { readonly args?: readonly string[] | undefined };
+type Dialect = keyof typeof dialects;
+type DialTarget = typeof Forward.cases.Local.fields.connect.Encoded;
+type Fields = Parameters<typeof Wire.pack>[0];
+type Replies<A> = Readonly<Record<number, (reader: SshReader) => Effect.Effect<A, SshError>>>;
+type TerminalSize = { readonly cols?: number | undefined; readonly rows?: number | undefined; readonly widthPx?: number | undefined; readonly heightPx?: number | undefined };
+
 type SessionInput = readonly [
     target?: ChildProcess.Command | { readonly subsystem: string },
     options?: Pick<ChildProcess.CommandOptions, 'env' | 'stdin' | 'stdout' | 'stderr' | 'killSignal' | 'forceKillAfter'> & { readonly pty?: (TerminalSize & { readonly term?: string | undefined; readonly modes?: Uint8Array | undefined }) | undefined },
 ];
 
 class SshConnection extends Data.Class<{ readonly name: string; readonly controlPath: string; readonly args: Array.NonEmptyReadonlyArray<string>; readonly shell: Dialect; readonly refusedEnv: 'expose' | 'fail'; readonly timeout: Duration.Input; readonly establish: Effect.Effect<void, SshError> }> {
-    readonly #controlLock = Semaphore.makeUnsafe(1);
-
     static readonly attach = (controlPath: string, { name, shell = 'posix', refusedEnv = 'expose', timeout = 'Infinity' }: { readonly name: string; readonly shell?: Dialect | undefined; readonly refusedEnv?: 'expose' | 'fail' | undefined; readonly timeout?: Duration.Input | undefined }) =>
         new SshConnection({ name, controlPath, args: ['-F', 'none', '-S', controlPath], shell, refusedEnv, timeout, establish: Effect.void });
+
+    readonly #controlLock = Semaphore.makeUnsafe(1);
 
     // --- [CONTROL]
 
@@ -127,6 +129,10 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
             this.#controlLock.withPermit,
         );
 
+    get #proxy() {
+        return this.#withTimeout(this.#connect(MUX.proxy, [], { [REPLY.proxy]: () => Effect.void }));
+    }
+
     readonly #channel = <A, E>(kind: string, fields: Fields, prepare: (channel: Channel) => Effect.Effect<A, E, Scope.Scope>) =>
         Effect.gen({ self: this }, function* () {
             yield* this.start;
@@ -141,10 +147,6 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
 
     readonly #requireGrant = (channel: Channel, ...request: readonly ['subsystem' | 'exec', string] | readonly ['shell'] | readonly ['pty-req', string, ...Fields]) =>
         Effect.flatMap(channel.ask([request]), ([granted = false]) => (granted ? Effect.void : SshError.of({ _tag: 'Refused', detail: request[0] === 'subsystem' ? `${request[0]} ${request[1]}` : request[0] }, this.name)));
-
-    get #proxy() {
-        return this.#withTimeout(this.#connect(MUX.proxy, [], { [REPLY.proxy]: () => Effect.void }));
-    }
 
     readonly check = this.#request(MUX.check, [], { [REPLY.alive]: (reader) => Effect.succeedSome(reader.readUint32()) }).pipe(
         Effect.catchReason('SshError', 'Unreachable', () => Effect.succeed(Option.none<number>())),
@@ -235,7 +237,6 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
                 return openedChannel;
             }),
         );
-
         const mapPlatformError = (method: string) => Effect.mapError((error: SshError) => error.toPlatformError({ module: 'ChildProcessSpawner', method }));
         const isRunning = Effect.sync(() => !Deferred.isDoneUnsafe(channel.status));
         const signal = (name: ChildProcess.Signal) => channel.request('signal', encodeSignal(name)).pipe(Effect.when(isRunning), Effect.asVoid);
@@ -245,7 +246,6 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
                 Effect.andThen(forceKillAfter === undefined || killSignal === 'SIGKILL' ? Effect.void : channel.status.pipe(Deferred.await, Effect.exit, Effect.timeoutOrElse({ duration: forceKillAfter, orElse: () => signal('SIGKILL') }), Effect.asVoid)),
             );
         yield* Effect.addFinalizer(() => Effect.ignore(kill(ending)));
-
         const streamFailure = Deferred.makeUnsafe<never, PlatformError.PlatformError>();
         const sink = Sink.forEachArray((chunks: Array.NonEmptyReadonlyArray<Uint8Array>) => channel.send(chunks)).pipe(
             Sink.mapEffect(() => (input.endOnDone === false ? Effect.void : channel.eof)),
@@ -295,7 +295,6 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
     readonly session = (...input: SessionInput) => this.#open(undefined, ...input);
 
     readonly #spawner = (dispatch?: Latch.Latch) => ChildProcessSpawner.make((command) => Effect.catchTag(this.#open(dispatch, command), 'SshError', (error) => Effect.fail(error.toPlatformError({ module: 'ChildProcessSpawner', method: 'spawn' }))));
-
     readonly spawner = this.#spawner();
 
     readonly run = <E = never, R = never>(...[target, options]: Parameters<typeof runProcess<E, R>>) =>
@@ -310,9 +309,7 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
     readonly sftp = this.#channel('session', [], (channel) => Effect.andThen(this.#requireGrant(channel, 'subsystem', 'sftp'), Sftp.make(channel, this))).pipe(Effect.withSpan('SshConnection.sftp'));
 
     readonly #locations = Effect.all([FileSystem.FileSystem, this.sftp]).pipe(Effect.map(([fs, sftp]) => ({ local: { fs, paths: localPaths }, remote: { fs: sftp } })));
-
     readonly upload = Effect.fn('SshConnection.upload')((localPath: string, remotePath: string, options?: Parameters<typeof transfer>[2]) => Effect.flatMap(this.#locations, ({ local, remote }) => transfer({ ...local, path: localPath }, { ...remote, path: remotePath }, options)), Effect.scoped);
-
     readonly download = Effect.fn('SshConnection.download')((remotePath: string, localPath: string, options?: Parameters<typeof transfer>[2]) => Effect.flatMap(this.#locations, ({ local, remote }) => transfer({ ...remote, path: remotePath }, { ...local, path: localPath }, options)), Effect.scoped);
 
     get layer() {
@@ -388,17 +385,17 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encoder = new TextEncoder();
 const decodeForward = Schema.decodeEffect(Forward);
-const decodeTarget = Schema.decodeEffect(Forward.cases.Local.fields.connect);
 const decodeListener = Schema.decodeEffect(Schema.HostPortFromString);
+const decodeTarget = Schema.decodeEffect(Forward.cases.Local.fields.connect);
 const encodeSignal = Schema.encodeSync(Signal);
 const isSshError = Schema.is(SshError);
+
+const dimensions = ({ cols = 80, rows = 24, widthPx = 0, heightPx = 0 }: TerminalSize) => [cols, rows, widthPx, heightPx];
+const endpoint = (address: Host.HostPort | NetAddress.UnixPathAddress): Fields => (Host.isHostPort(address) ? [Host.formatHost(address.host), address.port] : [address.path, STREAMLOCAL]);
+const refuse = (description: string, cause?: unknown) => PlatformError.badArgument({ module: 'ChildProcessSpawner', method: 'spawn', description, cause });
 const streamOf = (output: ChildProcess.CommandOptions['stdout']) => (typeof output === 'object' && !Sink.isSink(output) ? output.stream : output);
 const toBytes = (chunk: Uint8Array | string) => (Predicate.isString(chunk) ? encoder.encode(chunk) : chunk);
-const endpoint = (address: Host.HostPort | NetAddress.UnixPathAddress): Fields => (Host.isHostPort(address) ? [Host.formatHost(address.host), address.port] : [address.path, STREAMLOCAL]);
-const dimensions = ({ cols = 80, rows = 24, widthPx = 0, heightPx = 0 }: TerminalSize) => [cols, rows, widthPx, heightPx];
-const refuse = (description: string, cause?: unknown) => PlatformError.badArgument({ module: 'ChildProcessSpawner', method: 'spawn', description, cause });
 
 const remoteLine = ({ commands, pipeOptions }: FlattenedPipeline, login: Dialect, overrides: NonNullable<ChildProcess.CommandOptions['env']>, granted: ReadonlySet<string>) => {
     const stages = commands.map(({ command, args, options: { shell = false, cwd, env = {}, additionalFds = {} } }) =>

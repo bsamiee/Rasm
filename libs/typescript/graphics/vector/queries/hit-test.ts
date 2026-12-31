@@ -14,21 +14,22 @@ type IndexedMark<Item> = { readonly order: number; readonly box: Box; readonly m
 const Mark = Schema.TaggedUnion({ Fill: { path: Path, fillRule: Path.FillRule.pipe(Schema.withConstructorDefault(Effect.succeed('nonzero' as const))) }, Stroke: { path: Path, width: Box.Extent }, Disk: { center: Point, radius: Box.Extent } });
 
 class HitTest<out Item> {
+    static readonly Mark = Mark;
+
+    static readonly of = <A>(items: readonly A[], mark: (item: A) => typeof Mark.Type): HitTest<A> => new HitTest(items.flatMap((item, order) => Option.toArray(measureMark(mark(item))).map(({ box, reach }) => ({ order, box, measure: (target) => ({ item, ...reach(target) }) }))));
+
     readonly #marks: SpatialIndex<IndexedMark<Item>>;
 
     private constructor(marks: readonly IndexedMark<Item>[]) {
         this.#marks = SpatialIndex.of(marks, Struct.get('box'));
     }
 
-    static readonly Mark = Mark;
-
-    static readonly of = <A>(items: readonly A[], mark: (item: A) => typeof Mark.Type): HitTest<A> => new HitTest(items.flatMap((item, order) => Option.toArray(measureMark(mark(item))).map(({ box, reach }) => ({ order, box, measure: (target) => ({ item, ...reach(target) }) }))));
-
     at(target: Point, tolerance = 0): readonly Hit<Item>[] {
         return Array.sortWith(this.#marks.nearest(target, { maxDistance: tolerance }), ({ order }) => -order, Number.Order)
             .map(({ measure }) => measure(target))
             .filter(({ distance }) => distance <= tolerance);
     }
+
     nearest(target: Point, maxDistance?: number): Option.Option<Hit<Item>> {
         return Option.orElse(Array.head(this.at(target)), () => this.#marks.closest(target, ({ measure }) => measure(target), maxDistance));
     }

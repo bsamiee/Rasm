@@ -5,6 +5,7 @@ import { Cause, PlatformError, Record, Schema } from 'effect';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const INVALID_PARAMETER = 23;
+
 const sftpTags = new Map<number, PlatformError.SystemErrorTag>(
     Record.toEntries({ AlreadyExists: [11], BadResource: [9, 19, 21, 24], Busy: [17, 25, 27], DirectoryNotEmpty: [18], InvalidData: [5, 20, 28, 29, 30], NotFound: [2, 10], PermissionDenied: [3, 12, 22, 26], UnexpectedEof: [1, 7] }).flatMap(([tag, codes]) => codes.map((code) => [code, tag] as const)),
 );

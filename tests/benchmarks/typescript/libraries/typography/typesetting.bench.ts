@@ -11,29 +11,13 @@ import { passage } from '#/passage';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const MEASURE = 280;
 const BREAKING = { firstFit: { _tag: 'FirstFit' }, totalFit: { _tag: 'TotalFit' } } as const;
+const MEASURE = 280;
+
 const ARABIC_LETTER = /[\p{Script=Arabic}&&\p{L}]/v;
 const LATIN_LETTER = /\p{Script=Latin}/v;
 const WHITE_SPACE = /\p{White_Space}/gv;
 const WORD = /(?<initial>\P{White_Space})(?<rest>\P{White_Space}*\p{White_Space}*)/gv;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const compose = (paragraphs: readonly Paragraph[]) => paragraphs.map((paragraph) => paragraph.compose(MEASURE));
-
-const layout = (paragraphs: readonly (readonly Line[])[]) => paragraphs.map((lines) => lines.map((line) => [line.advance(), line.hang.start, line.hang.end, line.runs.length]));
-
-const assertComposed = (paragraphs: readonly (readonly Line[])[], { texts }: { readonly texts: readonly string[] }) => {
-    assert.deepStrictEqual(
-        Array.zipWith(paragraphs, texts, (lines, text) => lines.flatMap(({ runs }) => runs.map(({ span }) => span.slice(text).replaceAll(WHITE_SPACE, ''))).join('')),
-        texts.map((text) => text.replaceAll(WHITE_SPACE, '')),
-    );
-    const lines = paragraphs.flat();
-    assert.isTrue(lines.every((line) => line.overfull || line.advance() - line.hang.start - line.hang.end <= MEASURE * 1.02));
-    assert.isTrue(lines.some(({ hang }) => hang.start > 0 || hang.end > 0));
-    assert.isTrue(lines.some(({ addedWidths }) => addedWidths.kashida > 0));
-};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -48,6 +32,20 @@ const FONTS = Record.map(
 );
 
 const FACES = Record.map(FONTS, (data) => FontLoader.use(({ open }) => open(data)));
+
+const compose = (paragraphs: readonly Paragraph[]) => paragraphs.map((paragraph) => paragraph.compose(MEASURE));
+const layout = (paragraphs: readonly (readonly Line[])[]) => paragraphs.map((lines) => lines.map((line) => [line.advance(), line.hang.start, line.hang.end, line.runs.length]));
+
+const assertComposed = (paragraphs: readonly (readonly Line[])[], { texts }: { readonly texts: readonly string[] }) => {
+    assert.deepStrictEqual(
+        Array.zipWith(paragraphs, texts, (lines, text) => lines.flatMap(({ runs }) => runs.map(({ span }) => span.slice(text).replaceAll(WHITE_SPACE, ''))).join('')),
+        texts.map((text) => text.replaceAll(WHITE_SPACE, '')),
+    );
+    const lines = paragraphs.flat();
+    assert.isTrue(lines.every((line) => line.overfull || line.advance() - line.hang.start - line.hang.end <= MEASURE * 1.02));
+    assert.isTrue(lines.some(({ hang }) => hang.start > 0 || hang.end > 0));
+    assert.isTrue(lines.some(({ addedWidths }) => addedWidths.kashida > 0));
+};
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

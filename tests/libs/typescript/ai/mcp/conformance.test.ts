@@ -10,8 +10,8 @@ import { SampleServer } from '#/sample-server';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RUN = Duration.minutes(2);
 const CONFORMANCE = fileURLToPath(new URL(conformance.bin.conformance, import.meta.resolve('@modelcontextprotocol/conformance/package.json')));
+const RUN = Duration.minutes(2);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

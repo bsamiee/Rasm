@@ -9,9 +9,9 @@ import { PaginationCases } from '#/collections/pagination.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
-
 const measureLeft = (name: string) => page.getByRole('button', { name, exact: true }).element().getBoundingClientRect().left;
+
+const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -30,7 +30,6 @@ it.effect(
         const { expectFocus } = yield* openCase(PaginationCases.middle);
         const nextLeft = measureLeft('Next page');
         yield* press('Page 7');
-
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Page 7' })).toHaveAttribute('aria-current', 'page'));
 
         expect(measureLeft('Next page')).toBe(nextLeft);

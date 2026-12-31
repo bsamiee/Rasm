@@ -64,9 +64,9 @@ const Drawings = Html.component({
     },
 });
 
-const layer = Layer.merge(AtomRegistry.layer, Layer.unwrap(Effect.sync(() => Router.memory({ routes: Page }))));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const layer = Layer.merge(AtomRegistry.layer, Layer.unwrap(Effect.sync(() => Router.memory({ routes: Page }))));
 
 const AppShellCases = Case.make(Drawings, {
     sidebar: { props: {}, layer },

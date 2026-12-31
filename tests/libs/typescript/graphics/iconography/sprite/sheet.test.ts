@@ -5,9 +5,11 @@ import { SpriteSheet } from '@rasm/iconography/sprite/sheet';
 import { Array, Effect, Option, Predicate, Record, Result, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
+const attributesOf = (elements: readonly Xml.Element[], name: string) => elements.filter(({ localName }) => localName === name).map(Struct.get('attributes'));
 const descendants = (element: Xml.Element): readonly Xml.Element[] => [element, ...element.children.flatMap((child) => (Predicate.isString(child) ? [] : descendants(child)))];
+const idsOf = (elements: readonly Xml.Element[]) => elements.flatMap(({ attributes }) => Option.toArray(Record.get(attributes, 'id')));
 
 const createSheet = Effect.fnUntraced(function* (drawings: Record.ReadonlyRecord<string, string>, options?: Parameters<typeof SpriteSheet.create>[1]) {
     const icons = yield* Effect.all(Record.map(drawings, (svg) => Effect.fromResult(IconFamily.parse(svg))));
@@ -15,14 +17,8 @@ const createSheet = Effect.fnUntraced(function* (drawings: Record.ReadonlyRecord
     return { ...sheet, elements: descendants(Result.getOrThrow(Xml.parse(sheet.svg, { namespaces: 'strict' }))) };
 });
 
-const attributesOf = (elements: readonly Xml.Element[], name: string) => elements.filter(({ localName }) => localName === name).map(Struct.get('attributes'));
-
-const idsOf = (elements: readonly Xml.Element[]) => elements.flatMap(({ attributes }) => Option.toArray(Record.get(attributes, 'id')));
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const RED = String.raw`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="48" viewBox="0 0 24 24" overflow="visible"><defs><linearGradient id="g"><stop stop-color="red"/></linearGradient></defs><title id="label">Red</title><desc id="details">Details</desc><rect aria-labelledby="label details" fill="url( '#\67' ) red"/><use xlink:href="#g"/></svg>`;
 const BLUE = '<svg:svg xmlns:svg="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><svg:defs><svg:linearGradient id="g"><svg:stop stop-color="blue"/></svg:linearGradient></svg:defs><svg:rect fill="url(#g)"/></svg:svg>';
+const RED = String.raw`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="48" viewBox="0 0 24 24" overflow="visible"><defs><linearGradient id="g"><stop stop-color="red"/></linearGradient></defs><title id="label">Red</title><desc id="details">Details</desc><rect aria-labelledby="label details" fill="url( '#\67' ) red"/><use xlink:href="#g"/></svg>`;
 const COLORS = createSheet({ red: RED, blue: BLUE }, { prefix: 'ic-' });
 
 // --- [TESTS] ---------------------------------------------------------------------------

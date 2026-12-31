@@ -13,19 +13,21 @@ import { Array, DateTime, Effect, Function, Number, Schema } from 'effect';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { assert, describe, it, vi } from 'vitest';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const locale = new Intl.Locale('en');
+
+const waitForRender = Effect.promise(() => scheduler.postTask(Function.constVoid, { priority: 'background' }));
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Samples = Schema.Array(Schema.Struct({ load: Schema.Finite, latency: Schema.Finite }));
-
 const Quotes = Schema.Array(Schema.Struct({ at: Schema.Date, price: Schema.Finite }));
+const Samples = Schema.Array(Schema.Struct({ load: Schema.Finite, latency: Schema.Finite }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const samples = (count: number, shift: number) => Array.makeBy(count, (index) => ({ load: (index * 61.8 + shift) % 100, latency: (index * 38.2 + shift) % 60 }));
-
 const quotes = (count: number, since: number) => Array.makeBy(count, (index) => ({ at: DateTime.toDateUtc(DateTime.makeUnsafe(since + (index * 10_000) / count)), price: 100 + Math.sin((since + index * 10_000) / count / 700) * 3 }));
-
-const Scatter = chart({ name: 'BenchScatter', data: Samples, definition: (rows) => defineChart({ marks: [dot(rows, { x: 'load', y: 'latency', r: 2 })], scales: { x: { scale: scaleLinear().domain([0, 100]) }, y: { scale: scaleLinear().domain([0, 60]) } } }) });
+const samples = (count: number, shift: number) => Array.makeBy(count, (index) => ({ load: (index * 61.8 + shift) % 100, latency: (index * 38.2 + shift) % 60 }));
 
 const Line = chart({
     name: 'BenchLine',
@@ -34,18 +36,18 @@ const Line = chart({
     definition: (_quotes, _environment, { x, y, rows }) => defineChart({ marks: [lineY(rows, { x: 'at', y: 'price' })], scales: { x: { scale: scaleUtc().domain(x) }, y: { scale: scaleLinear().domain(y) } }, clip: true }),
 });
 
-const locale = new Intl.Locale('en');
-
-const ScatterPage = Html.component({ name: 'ScatterPage', props: Schema.Struct({ rows: Samples, markBudget: Schema.Int }), model: Schema.Null, message: Schema.Never }).make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (h) => ChartProvider(h, { props: { locale, markBudget: h.props.markBudget }, view: () => Scatter(h, { props: { data: h.props.rows, label: 'Latency by load' }, view: (parts) => parts.figure(h) }) }),
-});
+const Scatter = chart({ name: 'BenchScatter', data: Samples, definition: (rows) => defineChart({ marks: [dot(rows, { x: 'load', y: 'latency', r: 2 })], scales: { x: { scale: scaleLinear().domain([0, 100]) }, y: { scale: scaleLinear().domain([0, 60]) } } }) });
 
 const LinePage = Html.component({ name: 'LinePage', props: Schema.Struct({ rows: Quotes }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) => ChartProvider(h, { props: { locale }, view: () => Line(h, { props: { data: h.props.rows, label: 'Price' }, view: (parts) => parts.figure(h) }) }),
+});
+
+const ScatterPage = Html.component({ name: 'ScatterPage', props: Schema.Struct({ rows: Samples, markBudget: Schema.Int }), model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => ChartProvider(h, { props: { locale, markBudget: h.props.markBudget }, view: () => Scatter(h, { props: { data: h.props.rows, label: 'Latency by load' }, view: (parts) => parts.figure(h) }) }),
 });
 
 const container = attachElement('div').pipe(Effect.tap((node) => Effect.sync(() => node.style.setProperty('inline-size', '720px'))));
@@ -54,10 +56,6 @@ const steppedFrames = Effect.acquireRelease(
     Effect.sync(() => vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })),
     () => Effect.sync(() => vi.useRealTimers()),
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const waitForRender = Effect.promise(() => scheduler.postTask(Function.constVoid, { priority: 'background' }));
 
 const waitForPlot = (node: HTMLElement, selector: string) =>
     Effect.promise(() =>

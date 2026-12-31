@@ -19,6 +19,7 @@ const DEPENDENCY_REASONS: ReadonlySet<string> = new Set(['DEPENDENCY_WAS_BUMPED'
 type Answer<A> = A | Effect.Effect<A, Error | readonly Error[], NxRuntime['Services']>;
 type Edit = { readonly file: string; readonly text: string };
 type Manifest<A> = Edit & { readonly manifest: A };
+
 type Release<O, A> = {
     readonly actions: VersionActions;
     readonly tree: Tree;
@@ -34,10 +35,12 @@ type Release<O, A> = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isNxError = Schema.is(NxError);
 const decodePacks = Schema.decodeUnknownSync(Schema.Struct({ packs: NxWorkspace.listOf(Schema.NonEmptyString) }));
-const settle = <A>(answer: Answer<A>) => (Effect.isEffect(answer) ? answer : Effect.succeed(answer));
+const isNxError = Schema.is(NxError);
+
 const parsesTo = (version: string | null, holds: (parsed: SemVer.SemVer) => boolean) => SemVer.parse(version ?? '').pipe(Result.getSuccess, Option.exists(holds));
+const settle = <A>(answer: Answer<A>) => (Effect.isEffect(answer) ? answer : Effect.succeed(answer));
+
 const commit = (tree: Tree, edits: readonly Edit[]) =>
     edits
         .filter(({ file, text }) => tree.read(file, 'utf-8') !== text)
@@ -70,6 +73,7 @@ const versionActions = <O, E, A>({
                   Effect.tap((read) => Effect.sync(() => parsed.set(edit.file, read))),
               );
     };
+
     return ({
         validate,
         readVersion,
@@ -117,6 +121,7 @@ const versionActions = <O, E, A>({
                     },
                 };
             }
+
             #edit(tree: Tree, change: (release: Manifest<A> & Release<O, A>) => Effect.Effect<readonly Edit[], Error | readonly Error[], NxRuntime['Services']>) {
                 const release = this.#release(tree);
                 const edits = Effect.forEach(this.manifestsToUpdate, ({ manifestPath }) => Effect.flatMap(open(release, manifestPath), change));
@@ -138,6 +143,7 @@ const versionActions = <O, E, A>({
                     ),
                 );
             }
+
             override validate(tree: Tree) {
                 return super.validate(tree).then(() => (validate === undefined ? undefined : NxRuntime(settle(validate(this.#release(tree))))));
             }
@@ -147,6 +153,7 @@ const versionActions = <O, E, A>({
             override readCurrentVersionFromSourceManifest(tree: Tree) {
                 return readVersion === undefined ? Promise.resolve(null) : NxRuntime(Effect.flatMap(open(this.#release(tree)), (release) => Effect.map(settle(readVersion(release)), (version) => (Predicate.isString(version) ? { currentVersion: version, manifestPath: release.file } : version))));
             }
+
             override readCurrentVersionFromRegistry(tree: Tree, metadata: Record<string, unknown> = {}) {
                 return NxRuntime(
                     Effect.map(settle(readRegistry?.(this.#release(tree), metadata) ?? null), (registryVersion) =>
@@ -154,9 +161,11 @@ const versionActions = <O, E, A>({
                     ),
                 );
             }
+
             override calculateNewVersion(currentVersion: string | null, newVersionInput: string, reason: string, reasonData: Record<string, unknown>, preid: string) {
                 return super.calculateNewVersion(currentVersion, DEPENDENCY_REASONS.has(reason) && parsesTo(currentVersion, SemVer.isPrerelease) ? 'prerelease' : newVersionInput, reason, reasonData, preid);
             }
+
             override updateProjectVersion(tree: Tree, version: string) {
                 return this.#edit(
                     tree,
@@ -182,6 +191,7 @@ const versionActions = <O, E, A>({
                 const listed = readDependency === undefined ? super.readDependencies(tree, graph) : NxRuntime(Effect.filter(edges, ({ target }) => Effect.match(settle(readDependency(release, graph, target)), { onFailure: Function.constTrue, onSuccess: Option.isSome }), { concurrency: 'unbounded' }));
                 return this.#packs.size === 0 ? listed : listed.then((dependencies) => Array.dedupeWith([...dependencies, ...edges.filter(({ target }) => this.#packs.has(target))], (left, right) => left.target === right.target));
             }
+
             override readCurrentVersionOfDependency(tree: Tree, graph: ProjectGraph, name: string) {
                 return NxRuntime(
                     Effect.map(
@@ -190,6 +200,7 @@ const versionActions = <O, E, A>({
                     ),
                 );
             }
+
             override updateProjectDependencies(tree: Tree, graph: ProjectGraph, versions: Record<string, string>, resolveVersion?: ResolveVersionForDependency) {
                 return updateDependencies === undefined || Record.isEmptyRecord(versions) ? Promise.resolve([]) : this.#edit(tree, (release) => settle(updateDependencies(release, { graph, versions, resolveVersion })));
             }

@@ -4,8 +4,8 @@ import { AudioSample, AudioSampleSource, BufferTarget, CanvasSource, getFirstEnc
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RATE = 48_000;
 const PIECES = 50;
+const RATE = 48_000;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

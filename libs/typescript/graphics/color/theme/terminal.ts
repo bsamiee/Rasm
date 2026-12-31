@@ -11,6 +11,7 @@ const ansi = (level: number) =>
     });
 
 const SYSTEM = [...ansi(205).with(4, [0, 0, 238]).with(7, [229, 229, 229]), ...ansi(255).with(0, [127, 127, 127]).with(4, [92, 92, 255])];
+
 const LEVELS = Array.prepend(
     Array.makeBy(5, (step) => 95 + 40 * step),
     0,

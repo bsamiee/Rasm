@@ -8,8 +8,6 @@ const UNDRAWN = new Set(['link', 'meta', 'script', 'style', 'template']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const pageOf = (document: DOMTree) => document.querySelector('body') ?? document.root;
-
 class ConditionalComment extends Rule {
     override setup() {
         this.on(
@@ -30,6 +28,10 @@ class EmptyDocument extends Rule {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const pageOf = (document: DOMTree) => document.querySelector('body') ?? document.root;
+
 const validator = new HtmlValidate({
     extends: ['html-validate:recommended'],
     plugins: [{ name: 'html-validation', rules: { 'html/no-conditional-comment': ConditionalComment, 'html/no-empty-document': EmptyDocument } }],
@@ -45,8 +47,6 @@ const validator = new HtmlValidate({
         'id-pattern': ['error', { pattern: /^(?:--|-?[\p{L}_])[\p{L}\p{N}\-_]*$/v }],
     },
 });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const validateHtml = (html: string) =>
     Effect.promise(() => validator.validateString(html)).pipe(

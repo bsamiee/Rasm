@@ -11,18 +11,23 @@ const Words = Schema.Array(Word);
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const nameField = { value: Function.identity<string> };
-const rankAliases = SearchMatcher.default.rank({ fields: { names: { value: ({ names }: { readonly names: readonly string[] }) => names } } });
-const rankNames = SearchMatcher.default.rank({ fields: { name: nameField } });
-const rankTabs = SearchMatcher.default.rank({
-    fields: { title: { value: ({ title }: (typeof tabs)[number]) => title, weight: 3 }, host: { aliases: ['site'], value: ({ host }) => host, weight: 2 }, tags: { value: ({ tags }) => tags } },
-    grammar: { scopes: { pinned: { tokens: ['/p'], matches: ({ pinned }) => pinned } }, flags: { muted: { key: 'is', values: ['muted', 'silent'], matches: ({ muted }) => muted } } },
-});
+
 const tabs = [
     { id: 'launch', title: 'cafe\u{301} 🚀 launch', host: 'github.com', tags: ['ﬁle', 'misc', '۴۲'], pinned: true, muted: true },
     { id: 'review', title: 'cafe\u{301} review', host: 'gitlab.com', tags: ['docs'], pinned: false, muted: false },
 ];
 
+const rankAliases = SearchMatcher.default.rank({ fields: { names: { value: ({ names }: { readonly names: readonly string[] }) => names } } });
+const rankNames = SearchMatcher.default.rank({ fields: { name: nameField } });
+
+const rankTabs = SearchMatcher.default.rank({
+    fields: { title: { value: ({ title }: (typeof tabs)[number]) => title, weight: 3 }, host: { aliases: ['site'], value: ({ host }) => host, weight: 2 }, tags: { value: ({ tags }) => tags } },
+    grammar: { scopes: { pinned: { tokens: ['/p'], matches: ({ pinned }) => pinned } }, flags: { muted: { key: 'is', values: ['muted', 'silent'], matches: ({ muted }) => muted } } },
+});
+
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [FOLDING]
 
 it.each([
     { options: {}, left: 'Café!', right: 'cafe', equal: true },
@@ -30,52 +35,6 @@ it.each([
     { options: { locales: 'tr' }, left: 'I', right: 'ı', equal: true },
 ])('holds $left equal to $right under $options: $equal', ({ options, left, right, equal }) => {
     assert.strictEqual(new SearchMatcher(options).equivalence(left, right), equal);
-});
-
-it.each([
-    { phrase: 'quick brown', text: 'The quick, brown fox', isMatch: true },
-    { phrase: 'quick fox', text: 'The quick brown fox', isMatch: false },
-    { phrase: 'brown quick', text: 'The quick brown fox', isMatch: false },
-    { phrase: 'row', text: 'brown', isMatch: false },
-    { phrase: '   !!!  ', text: 'anything', isMatch: false },
-    { phrase: 'café au lait', text: 'CAFE AU LAIT', isMatch: true },
-])('finds the whole words of $phrase side by side in $text: $isMatch', ({ phrase, text, isMatch }) => {
-    assert.strictEqual(SearchMatcher.default.containsWords(phrase)(text), isMatch);
-});
-
-it.each([
-    { query: 'file', ids: ['ligature'] },
-    { query: '--كتاب ٤٢', ids: ['arabic'] },
-    { query: '[USD]+(100)?', ids: ['regex'] },
-    { query: 'beta alpha', ids: ['multi'] },
-])('ranks $ids for $query, each item once however many of its names match', ({ query, ids }) => {
-    const items = [
-        { id: 'ligature', names: ['ﬁle manager', 'file tools'] },
-        { id: 'arabic', names: ['كِتَابٌ صفحه ۴۲'] },
-        { id: 'regex', names: ['price [USD]+(100)?'] },
-        { id: 'multi', names: ['alpha beta gamma delta'] },
-    ];
-    assert.deepStrictEqual(
-        rankAliases(items, query).map(Struct.get('item')),
-        items.filter(({ id }) => ids.includes(id)),
-    );
-});
-
-it.each([
-    { query: 'alpha beta gamma delta', names: ['gamma delta beta alpha', 'alpha beta gamma', 'alpha beta gamma delta'], ranked: ['alpha beta gamma delta', 'gamma delta beta alpha'], rule: 'words in the order asked before the same words in another order' },
-    { query: 'pubilsh', names: ['Polish', 'Republish', 'Publish'], ranked: ['Publish', 'Republish'], rule: 'one swapped, missing, added or changed letter in a word' },
-    { query: 'draft', names: ['Drift', 'Overdraft', 'Draft'], ranked: ['Draft', 'Overdraft', 'Drift'], rule: 'the word before a word holding it before a misspelling' },
-    { query: 'sd', names: ['Save draft', 'Undo', 'SD card'], ranked: ['SD card', 'Save draft'], rule: 'initials after every word match' },
-    { query: 'sdraft', names: ['Save draft'], ranked: [], rule: 'nothing for initials joined with a word' },
-])('ranks $names for $query as $ranked, $rule', ({ query, names, ranked }) => {
-    assert.deepStrictEqual(rankNames(names, query).map(Struct.get('item')), ranked);
-});
-
-it.prop('refuses any text repeated any number of times with an answer', { unit: Schema.NonEmptyArray(Schema.Literals(['e', 'x', 'ß', 'ک', '7', '-', ' ', '"', '\u0301', 'eexxaacctt'])).check(Schema.isMaxLength(3)), times: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5000 })) }, ({ unit, times }) => {
-    const query = unit.join('').repeat(times);
-    const sentence = 'Returns the element whose reference the reader selected, or every element between the references where the event started and ended';
-    assert.isAtMost(rankNames([sentence, 'exact'], query).length, 2);
-    assert.deepStrictEqual(rankNames([query], query).length, 1);
 });
 
 it.prop(
@@ -131,6 +90,45 @@ it.each([
 });
 
 it.each([
+    { locales: 'en', expected: ['Øst', 'Ångstrøm'] },
+    { locales: 'da', expected: ['Ångstrøm'] },
+])('keeps ø a letter of its own where $locales does', ({ locales, expected }) => {
+    const rank = new SearchMatcher({ locales }).rank({ fields: { name: nameField } });
+    assert.deepStrictEqual([...rank(['Øst'], 'ost'), ...rank(['Ångstrøm'], 'angstrøm')].map(Struct.get('item')), expected);
+});
+
+// --- [MATCHING]
+
+it.each([
+    { phrase: 'quick brown', text: 'The quick, brown fox', isMatch: true },
+    { phrase: 'quick fox', text: 'The quick brown fox', isMatch: false },
+    { phrase: 'brown quick', text: 'The quick brown fox', isMatch: false },
+    { phrase: 'row', text: 'brown', isMatch: false },
+    { phrase: '   !!!  ', text: 'anything', isMatch: false },
+    { phrase: 'café au lait', text: 'CAFE AU LAIT', isMatch: true },
+])('finds the whole words of $phrase side by side in $text: $isMatch', ({ phrase, text, isMatch }) => {
+    assert.strictEqual(SearchMatcher.default.containsWords(phrase)(text), isMatch);
+});
+
+it.each([
+    { query: 'file', ids: ['ligature'] },
+    { query: '--كتاب ٤٢', ids: ['arabic'] },
+    { query: '[USD]+(100)?', ids: ['regex'] },
+    { query: 'beta alpha', ids: ['multi'] },
+])('ranks $ids for $query, each item once however many of its names match', ({ query, ids }) => {
+    const items = [
+        { id: 'ligature', names: ['ﬁle manager', 'file tools'] },
+        { id: 'arabic', names: ['كِتَابٌ صفحه ۴۲'] },
+        { id: 'regex', names: ['price [USD]+(100)?'] },
+        { id: 'multi', names: ['alpha beta gamma delta'] },
+    ];
+    assert.deepStrictEqual(
+        rankAliases(items, query).map(Struct.get('item')),
+        items.filter(({ id }) => ids.includes(id)),
+    );
+});
+
+it.each([
     { query: 'getfilename', name: 'get_file-name', isMatch: true },
     { query: 'coop', name: 'Co-op', isMatch: true },
     { query: 'co-op', name: 'Coop', isMatch: true },
@@ -140,14 +138,6 @@ it.each([
     { query: 'st', name: 'drawings/thermal', isMatch: false },
 ])('finds $name by $query, written together or apart: $isMatch', ({ query, name, isMatch }) => {
     assert.strictEqual(rankNames([name], query).length, Number(isMatch));
-});
-
-it.each([
-    { locales: 'en', expected: ['Øst', 'Ångstrøm'] },
-    { locales: 'da', expected: ['Ångstrøm'] },
-])('keeps ø a letter of its own where $locales does', ({ locales, expected }) => {
-    const rank = new SearchMatcher({ locales }).rank({ fields: { name: nameField } });
-    assert.deepStrictEqual([...rank(['Øst'], 'ost'), ...rank(['Ångstrøm'], 'angstrøm')].map(Struct.get('item')), expected);
 });
 
 it.each([
@@ -187,48 +177,14 @@ it('reads no initials of a field that opts out', () => {
     assert.deepStrictEqual(rank(['/save/draft'], 'sd'), []);
 });
 
-it.each([
-    { query: 'fi', name: 'ﬁle', ranges: [[0, 1]] },
-    { query: 'f i', name: 'ﬃle', ranges: [[0, 1]] },
-    {
-        query: 'cafe launch',
-        name: 'cafe\u0301 🚀 launch',
-        ranges: [
-            [0, 5],
-            [9, 15],
-        ],
-    },
-    { query: 'ا', name: '𞸀ب', ranges: [[0, 2]] },
-    {
-        query: 'beta alpha',
-        name: 'alpha beta',
-        ranges: [
-            [0, 5],
-            [6, 10],
-        ],
-    },
-    {
-        query: 'éd',
-        name: 'e\u0301cran 🚀 doré',
-        ranges: [
-            [0, 2],
-            [10, 11],
-        ],
-    },
-    {
-        query: '保草',
-        name: '保存草稿',
-        ranges: [
-            [0, 1],
-            [2, 3],
-        ],
-    },
-] as const)('highlights $query in $name at UTF-16 ranges of whole graphemes', ({ query, name, ranges }) => {
-    assert.deepStrictEqual(
-        rankNames(['Zzz', name], query).map((match) => [match.item, match.ranges('name')]),
-        [[name, [...ranges]]],
-    );
+it.prop('refuses any text repeated any number of times with an answer', { unit: Schema.NonEmptyArray(Schema.Literals(['e', 'x', 'ß', 'ک', '7', '-', ' ', '"', '\u0301', 'eexxaacctt'])).check(Schema.isMaxLength(3)), times: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5000 })) }, ({ unit, times }) => {
+    const query = unit.join('').repeat(times);
+    const sentence = 'Returns the element whose reference the reader selected, or every element between the references where the event started and ended';
+    assert.isAtMost(rankNames([sentence, 'exact'], query).length, 2);
+    assert.deepStrictEqual(rankNames([query], query).length, 1);
 });
+
+// --- [RANKING]
 
 it.each(['', '   ', '--'])('returns every item in its given order for the blank query %j', (query) => {
     const items = [{ names: ['Zeta'] }, { names: [] }, { names: ['Alpha'] }];
@@ -239,46 +195,13 @@ it.each(['', '   ', '--'])('returns every item in its given order for the blank 
 });
 
 it.each([
-    { text: '', ranges: [[0, 2]] as const, expected: [] },
-    { text: 'hello', ranges: [] as const, expected: [{ text: 'hello', matched: false }] },
-    { text: 'hello', ranges: [[0, 5]] as const, expected: [{ text: 'hello', matched: true }] },
-    {
-        text: 'hello world',
-        ranges: [
-            [6, 11],
-            [-4, 5],
-        ] as const,
-        expected: [
-            { text: 'hello', matched: true },
-            { text: ' ', matched: false },
-            { text: 'world', matched: true },
-        ],
-    },
-    {
-        text: 'abcdef',
-        ranges: [
-            [1, 4],
-            [2, 5],
-            [5, 6],
-        ] as const,
-        expected: [
-            { text: 'a', matched: false },
-            { text: 'bcdef', matched: true },
-        ],
-    },
-])('splits $text at the ranges $ranges, clamped to the text and merged where they touch', ({ text, ranges, expected }) => {
-    assert.deepStrictEqual(SearchMatcher.segments(text, ranges), expected);
-});
-
-it.prop('marks exactly the code units some range covers, in alternating segments', { text: Schema.String, ranges: Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])) }, ({ text, ranges }) => {
-    const spans = ranges.map(([start, end]) => [start % (text.length + 2), end % (text.length + 2)] as const);
-    const segments = SearchMatcher.segments(text, spans);
-    assert.strictEqual(segments.map((segment) => segment.text).join(''), text);
-    assert.deepStrictEqual(
-        segments.flatMap((segment) => segment.text.split('').map(() => segment.matched)),
-        text.split('').map((_, offset) => spans.some(([start, end]) => start <= offset && offset < end)),
-    );
-    assert.deepStrictEqual(segments.map(Struct.get('matched')), Array.dedupeAdjacent(segments.filter((segment) => segment.text.length > 0).map(Struct.get('matched'))));
+    { query: 'alpha beta gamma delta', names: ['gamma delta beta alpha', 'alpha beta gamma', 'alpha beta gamma delta'], ranked: ['alpha beta gamma delta', 'gamma delta beta alpha'], rule: 'words in the order asked before the same words in another order' },
+    { query: 'pubilsh', names: ['Polish', 'Republish', 'Publish'], ranked: ['Publish', 'Republish'], rule: 'one swapped, missing, added or changed letter in a word' },
+    { query: 'draft', names: ['Drift', 'Overdraft', 'Draft'], ranked: ['Draft', 'Overdraft', 'Drift'], rule: 'the word before a word holding it before a misspelling' },
+    { query: 'sd', names: ['Save draft', 'Undo', 'SD card'], ranked: ['SD card', 'Save draft'], rule: 'initials after every word match' },
+    { query: 'sdraft', names: ['Save draft'], ranked: [], rule: 'nothing for initials joined with a word' },
+])('ranks $names for $query as $ranked, $rule', ({ query, names, ranked }) => {
+    assert.deepStrictEqual(rankNames(names, query).map(Struct.get('item')), ranked);
 });
 
 it.each([
@@ -356,21 +279,6 @@ it.each([
     );
 });
 
-it('highlights terms, phrases, and filter values in UTF-16 ranges of each field and each element of a list', () => {
-    assert.deepStrictEqual(
-        rankTabs(tabs, '/p site:github "cafe" file 42').map(({ ranges }) => [ranges('title'), ranges('host'), ...[0, 1, 2].map((position) => ranges('tags', position))]),
-        [[[[0, 5]], [[0, 6]], [[0, 3]], [], [[0, 2]]]],
-    );
-});
-
-it('ranks a list that changes between keystrokes by what it holds now', () => {
-    const items = ['Save draft', 'Open'];
-    assert.deepStrictEqual(
-        [items, ['Save', ...items], items].map((names) => rankNames(names, 'save').map(Struct.get('item'))),
-        [['Save draft'], ['Save', 'Save draft'], ['Save draft']],
-    );
-});
-
 it.prop('finds every item holding the word, best score first, with the word inside its ranges', { items: Schema.Array(Schema.Struct({ label: Words, tags: Schema.Array(Words) })), word: Word }, ({ items, word }) => {
     const rank = SearchMatcher.default.rank({ fields: { label: { value: ({ label }: (typeof items)[number]) => label.join(' '), weight: 3 }, tags: { value: ({ tags }) => tags.map((tag) => tag.join(' ')) } } });
     const results = rank(items, word);
@@ -387,6 +295,111 @@ it.prop('finds every item holding the word, best score first, with the word insi
     );
     assert.deepStrictEqual(scores, Array.sort(scores, Order.flip(Order.Number)));
     assert.deepStrictEqual(mismatches, []);
+});
+
+// --- [HIGHLIGHTING]
+
+it.each([
+    { query: 'fi', name: 'ﬁle', ranges: [[0, 1]] },
+    { query: 'f i', name: 'ﬃle', ranges: [[0, 1]] },
+    {
+        query: 'cafe launch',
+        name: 'cafe\u0301 🚀 launch',
+        ranges: [
+            [0, 5],
+            [9, 15],
+        ],
+    },
+    { query: 'ا', name: '𞸀ب', ranges: [[0, 2]] },
+    {
+        query: 'beta alpha',
+        name: 'alpha beta',
+        ranges: [
+            [0, 5],
+            [6, 10],
+        ],
+    },
+    {
+        query: 'éd',
+        name: 'e\u0301cran 🚀 doré',
+        ranges: [
+            [0, 2],
+            [10, 11],
+        ],
+    },
+    {
+        query: '保草',
+        name: '保存草稿',
+        ranges: [
+            [0, 1],
+            [2, 3],
+        ],
+    },
+] as const)('highlights $query in $name at UTF-16 ranges of whole graphemes', ({ query, name, ranges }) => {
+    assert.deepStrictEqual(
+        rankNames(['Zzz', name], query).map((match) => [match.item, match.ranges('name')]),
+        [[name, [...ranges]]],
+    );
+});
+
+it('highlights terms, phrases, and filter values in UTF-16 ranges of each field and each element of a list', () => {
+    assert.deepStrictEqual(
+        rankTabs(tabs, '/p site:github "cafe" file 42').map(({ ranges }) => [ranges('title'), ranges('host'), ...[0, 1, 2].map((position) => ranges('tags', position))]),
+        [[[[0, 5]], [[0, 6]], [[0, 3]], [], [[0, 2]]]],
+    );
+});
+
+it.each([
+    { text: '', ranges: [[0, 2]] as const, expected: [] },
+    { text: 'hello', ranges: [] as const, expected: [{ text: 'hello', matched: false }] },
+    { text: 'hello', ranges: [[0, 5]] as const, expected: [{ text: 'hello', matched: true }] },
+    {
+        text: 'hello world',
+        ranges: [
+            [6, 11],
+            [-4, 5],
+        ] as const,
+        expected: [
+            { text: 'hello', matched: true },
+            { text: ' ', matched: false },
+            { text: 'world', matched: true },
+        ],
+    },
+    {
+        text: 'abcdef',
+        ranges: [
+            [1, 4],
+            [2, 5],
+            [5, 6],
+        ] as const,
+        expected: [
+            { text: 'a', matched: false },
+            { text: 'bcdef', matched: true },
+        ],
+    },
+])('splits $text at the ranges $ranges, clamped to the text and merged where they touch', ({ text, ranges, expected }) => {
+    assert.deepStrictEqual(SearchMatcher.segments(text, ranges), expected);
+});
+
+it.prop('marks exactly the code units some range covers, in alternating segments', { text: Schema.String, ranges: Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])) }, ({ text, ranges }) => {
+    const spans = ranges.map(([start, end]) => [start % (text.length + 2), end % (text.length + 2)] as const);
+    const segments = SearchMatcher.segments(text, spans);
+    assert.strictEqual(segments.map((segment) => segment.text).join(''), text);
+    assert.deepStrictEqual(
+        segments.flatMap((segment) => segment.text.split('').map(() => segment.matched)),
+        text.split('').map((_, offset) => spans.some(([start, end]) => start <= offset && offset < end)),
+    );
+    assert.deepStrictEqual(segments.map(Struct.get('matched')), Array.dedupeAdjacent(segments.filter((segment) => segment.text.length > 0).map(Struct.get('matched'))));
+});
+
+// --- [CACHING]
+
+it('ranks a list that changes between keystrokes by what it holds now', () => {
+    const items = ['Save draft', 'Open'];
+    assert.deepStrictEqual(
+        [items, ['Save', ...items], items].map((names) => rankNames(names, 'save').map(Struct.get('item'))),
+        [['Save draft'], ['Save', 'Save draft'], ['Save draft']],
+    );
 });
 
 it('reads an item once for every list that holds it', () => {

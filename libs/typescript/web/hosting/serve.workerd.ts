@@ -10,12 +10,15 @@ import { WebHost } from '#/host';
 import { HtmlRenderer } from '#/html/renderer';
 import { ReservedNames } from '#/reserved-names';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Postgres = Schema.declare((value): value is Hyperdrive => Predicate.hasProperty(value, 'connectionString') && Predicate.isString(value.connectionString), { expected: 'Hyperdrive' });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const declareBinding = <T>(member: keyof T & string, expected: string) => Schema.declare((value): value is T => Predicate.hasProperty(value, member) && Predicate.isFunction(value[member]), { expected });
 
 const Assets = declareBinding<Fetcher>('fetch', 'Fetcher');
-const Postgres = Schema.declare((value): value is Hyperdrive => Predicate.hasProperty(value, 'connectionString') && Predicate.isString(value.connectionString), { expected: 'Hyperdrive' });
 
 const decodeClusterObjects = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(Record.values(ReservedNames.clusterObjects), declareBinding<DurableObjectNamespace>('getByName', 'DurableObjectNamespace'))));
 
@@ -24,6 +27,8 @@ const read = <S extends Schema.Decoder<unknown>>(schema: S) => {
     return ({ variable }: { readonly variable: string }) => decode(Reflect.get(env, variable)).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `env.${variable}`)));
 };
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 const openCluster = Effect.suspend(() => decodeClusterObjects(exports)).pipe(
     Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'exports')),
     Effect.zipWith(
@@ -31,8 +36,6 @@ const openCluster = Effect.suspend(() => decodeClusterObjects(exports)).pipe(
         (objects, { clusterBindings }) => clusterBindings(Record.map(ReservedNames.clusterObjects, (className) => objects[className])),
     ),
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const serveApp = Function.flow(
     WebHost.runtime(({ app, options }) =>

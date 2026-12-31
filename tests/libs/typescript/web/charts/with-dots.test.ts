@@ -26,7 +26,6 @@ it.prop(
             ({ count }) => count,
             Number.Order,
         );
-
         assert.lengthOf(marks, rows.length);
         assert.isAtLeast(places[0]?.ink ?? 0, alone * 0.99);
         Array.zip(places, places.slice(1)).forEach(([fewer, more]) => {

@@ -12,18 +12,15 @@ import { withDefault } from '#/with-default';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
+
 const signatureAlgorithms = { ed25519: Signature.ed25519, 'ecdsa-p256-sha256': Signature.ecdsaP256, 'ecdsa-p384-sha384': Signature.ecdsaP384, 'ml-dsa-44': Signature.mlDsa44, 'rsa-pss-sha512': Signature.rsaPssSha512, 'rsa-v1_5-sha256': Signature.rsaPkcs1v15Sha256 } as const;
 const digestAlgorithms = { 'sha-256': Digest.sha256, 'sha-512': Digest.sha512 } as const;
+
 const labelSuffix = /^(?:_[1-9]\d*)?$/v;
 const pemBlock = /-----BEGIN (?<label>[^\n\r\-]+)-----(?<der>[^\-]*)/v;
-const pemDecoders: Record.ReadonlyRecord<string, (spec: Signature.Algorithm, text: string) => Effect.Effect<Signature.PrivateKey | Signature.PublicKey, CryptoError.CryptoError>> = {
-    'PUBLIC KEY': (spec, text) => KeyFormat.decodePublic(KeyFormat.pem(KeyFormat.spki), spec, text),
-    'PRIVATE KEY': (spec, text) => KeyFormat.decodePrivate(KeyFormat.pem(KeyFormat.pkcs8), spec, text),
-    'RSA PRIVATE KEY': (spec, text) => KeyFormat.decodePrivate(KeyFormat.pem(KeyFormat.pkcs1), spec, text),
-    'EC PRIVATE KEY': (spec, text) => KeyFormat.decodePrivate(KeyFormat.pem(KeyFormat.sec1), spec, text),
-};
-const mismatchCodes: ReadonlySet<SignatureErrorCode> = new Set(['AlgorithmMismatch', 'VerificationFailed', 'ResolverFailed']);
+
 const failureStages: readonly HttpError['reason']['_tag'][] = ['Unsigned', 'Mismatch', 'Stale'];
+const mismatchCodes: ReadonlySet<SignatureErrorCode> = new Set(['AlgorithmMismatch', 'VerificationFailed', 'ResolverFailed']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,11 +31,13 @@ type VerifyingKey = SigningKey | KeyInput<Signature.PublicKey>;
 type LoadedKey = { readonly keyid: string | undefined; readonly sign?: (data: Uint8Array) => Effect.Effect<Uint8Array, CryptoError.CryptoError>; readonly verify: (signature: Uint8Array, data: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError> };
 type KeyDecoder = { readonly name: string; readonly decodeText: (text: string) => Effect.Effect<KeyMaterial, CryptoError.CryptoError>; readonly decodeJwk: (jwk: KeyFormat.JsonWebKey) => Effect.Effect<KeyMaterial, CryptoError.CryptoError> };
 type Services = Mac.Mac | Signature.Signature | Digest.Digest;
-interface Tolerance {
-    readonly tolerance?: Duration.Input | undefined;
-}
+
 interface Acceptance<E, R> {
     readonly accept?: ((signature: VerifiedSignature) => Effect.Effect<void, E, R>) | undefined;
+}
+
+interface Tolerance {
+    readonly tolerance?: Duration.Input | undefined;
 }
 
 class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: unique symbol }>('MessageSignature')({
@@ -49,13 +48,13 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
     tag: Schema.String.pipe(Schema.optionalKey),
     expires: Schema.DurationFromString.pipe(Schema.decodeTo(Schema.toType(DeltaSeconds)), Schema.optionalKey),
 }) {
+    static readonly verified = Context.Service<VerifiedSignature>('@rasm/http/message/signature');
+
     static readonly layerClient = ({ keys, ...policy }: ConstructorParameters<typeof MessageSignature>[0] & { readonly keys: Array.NonEmptyReadonlyArray<SigningKey> }): Layer.Layer<HttpClient.HttpClient, CryptoError.CryptoError, HttpClient.HttpClient | Services> =>
         Effect.all([HttpClient.HttpClient, MessageSignature.make(policy).loadSigner(keys)]).pipe(
             Effect.map(([http, { sign }]) => HttpClient.mapRequestEffect(http, (request) => Effect.mapError(sign(request), (cause) => new HttpClientError.HttpClientError({ reason: new HttpClientError.EncodeError({ request, cause, description: cause.message }) })))),
             Layer.effect(HttpClient.HttpClient),
         );
-
-    static readonly verified = Context.Service<VerifiedSignature>('@rasm/http/message/signature');
 
     static readonly layerMiddleware = <E = never, R = never>({
         keys,
@@ -212,11 +211,16 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const byFailureStage = Order.mapInput(Order.Number, (failure: CryptoError.CryptoError | HttpError) => (CryptoError.isCryptoError(failure) ? failureStages.length : failureStages.indexOf(failure.reason._tag)));
-
 // --- [KEYS]
 
 const invalidKey = (expected: string, actual: string) => Effect.fail(new CryptoError.CryptoError({ module: 'MessageSignature', method: 'load', reason: new CryptoError.InvalidKey({ description: `expected ${expected} key, received ${actual}` }) }));
+
+const pemDecoders: Record.ReadonlyRecord<string, (spec: Signature.Algorithm, text: string) => Effect.Effect<Signature.PrivateKey | Signature.PublicKey, CryptoError.CryptoError>> = {
+    'PUBLIC KEY': (spec, text) => KeyFormat.decodePublic(KeyFormat.pem(KeyFormat.spki), spec, text),
+    'PRIVATE KEY': (spec, text) => KeyFormat.decodePrivate(KeyFormat.pem(KeyFormat.pkcs8), spec, text),
+    'RSA PRIVATE KEY': (spec, text) => KeyFormat.decodePrivate(KeyFormat.pem(KeyFormat.pkcs1), spec, text),
+    'EC PRIVATE KEY': (spec, text) => KeyFormat.decodePrivate(KeyFormat.pem(KeyFormat.sec1), spec, text),
+};
 
 const isEd25519Key = (der: string) =>
     Base64.decode(der.replaceAll(/\s/gv, '')).pipe(
@@ -253,6 +257,8 @@ const loadKey = Effect.fnUntraced(function* (algorithm: MessageSignature['algori
 });
 
 // --- [MESSAGES]
+
+const byFailureStage = Order.mapInput(Order.Number, (failure: CryptoError.CryptoError | HttpError) => (CryptoError.isCryptoError(failure) ? failureStages.length : failureStages.indexOf(failure.reason._tag)));
 
 const fieldsOf = (headers: Headers.Headers) => Array.flatMap(Record.toEntries(headers), ([name, value]) => (Predicate.isString(value) ? [{ name, value }] : []));
 

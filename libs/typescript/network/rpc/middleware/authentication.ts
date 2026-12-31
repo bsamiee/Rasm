@@ -9,17 +9,19 @@ const CREDENTIAL = /^[\t ]*(?:(?<scheme>[\u{21}-\u{7E}]+)[\t ]+)?(?<token>[\u{21
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type AnyId<I> = RpcMiddleware.ServiceClass<never, string, I, typeof RpcError.JsonRpc, never, never, false> extends abstract new (_: never) => infer Id ? Id : never;
 type Request = Parameters<RpcMiddleware.RpcMiddleware<never, RpcError, never>>[1];
+
 interface AuthenticationOptions<I, S> {
     readonly provides: Context.Key<I, S>;
     readonly credential?: { readonly header?: string | undefined; readonly scheme?: string | undefined } | undefined;
 }
+
 interface AuthenticationClass<Self, Id extends string, I, S> extends RpcMiddleware.ServiceClass<Self, Id, I, typeof RpcError.JsonRpc, never, never, false> {
     readonly layer: <R = never>(verify: (credential: Redacted.Redacted, request: Request) => Effect.Effect<S, RpcError, R | Scope.Scope>) => Layer.Layer<Self, never, R>;
     readonly layerRequest: <R = never>(verify: (request: Request) => Effect.Effect<S, RpcError, R | Scope.Scope>) => Layer.Layer<Self, never, R>;
     readonly layerClient: <R = never>(credential: Redacted.Redacted | Effect.Effect<Redacted.Redacted, RpcError, R>) => Layer.Layer<RpcMiddleware.ForClient<Self>, never, R>;
 }
-type AnyId<I> = RpcMiddleware.ServiceClass<never, string, I, typeof RpcError.JsonRpc, never, never, false> extends abstract new (_: never) => infer Id ? Id : never;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

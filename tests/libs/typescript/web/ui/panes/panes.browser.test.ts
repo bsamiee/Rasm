@@ -11,9 +11,8 @@ import { PanesCases } from '#/panes/panes.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
-
 const focus = (name: string) => Effect.sync(() => page.getByRole('separator', { name }).element().focus());
+const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
 
 const measures = (name: string, width: number) => Effect.promise(() => expect.poll(() => Math.round(page.getByRole('region', { name, includeHidden: true }).element().getBoundingClientRect().width)).toBe(width));
 

@@ -8,16 +8,18 @@ import { GlyphClass, MathConstant } from '@rasm/harfbuzz/types';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { Array, Option, Record } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const ENCODER = new TextEncoder();
 
-const openFace = (font?: Parameters<typeof sampleFont>[0]) => new Face(new Blob(sampleFont(font)));
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const layoutTable = ({ required = 0xff_ff, features }: { readonly required?: number; readonly features: readonly { readonly tag: string; readonly params?: readonly number[] }[] }) => {
     const [, records] = Array.mapAccum(features, 2 + features.length * 6, (offset, { tag, params = [] }) => [offset + 4 + params.length * 2, [tag, offset]] as const);
     return [1, 0, 10, 28 + features.length * 2, 0, 1, 'DFLT', 8, 4, 0, 0, required, features.length, ...features.keys(), features.length, ...records.flat(), ...features.flatMap(({ params = [] }) => [params.length === 0 ? 0 : 4, 0, ...params])];
 };
+
+const openFace = (font?: Parameters<typeof sampleFont>[0]) => new Face(new Blob(sampleFont(font)));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

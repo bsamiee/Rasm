@@ -4,20 +4,37 @@ import type { Field } from '@rasm/shell/evaluation/field';
 import { Array, Cause, Config, Context, Effect, FileSystem, Function, Layer, Match, Option, Path, Result, Schema, String, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const shellFiles = Effect.gen(function* () {
+    const [fs, path, searched] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.String('PATH')]);
+    const directories = searched.split(delimiter);
+    const locate = (program: string) =>
+        Effect.findFirst(path.isAbsolute(program) ? [program] : directories.map((directory) => path.join(directory, program)), (candidate) => fs.exists(candidate)).pipe(
+            Effect.flatMap(Effect.fromOption),
+            Effect.mapError((cause) => new Cause.UnknownError(cause, `${program} was not found on PATH`)),
+        );
+    const write = (folder: string, name: string, body: string) => {
+        const file = path.join(folder, name);
+        return Effect.as(fs.writeFileString(file, body), file);
+    };
+    const startup = Effect.fnUntraced(function* (folder: string, program: string, lines: string, bin: string) {
+        const zsh = program.endsWith('zsh');
+        const file = yield* write(folder, zsh ? '.zshenv' : 'startup', zsh ? `${lines}\nPATH=${Result.getOrThrow(CommandLine.quote(bin))}\n` : lines);
+        return zsh ? { ZDOTDIR: folder } : { BASH_ENV: file };
+    });
+    return { fs, path, locate, write, startup };
+});
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class InstalledShell extends Context.Service<InstalledShell>()('@rasm/test-shell/installed-shell/InstalledShell', {
     make: Effect.fnUntraced(function* (environment: { readonly PATH: string } & Readonly<Record<string, string>>) {
         const [{ fs, path, locate, write, startup }, spawner] = yield* Effect.all([shellFiles, ChildProcessSpawner.ChildProcessSpawner]);
-
-        // --- [WORKSPACE]
-
         const home = yield* fs.makeTempDirectoryScoped();
         const workspace = path.join(home, 'workspace');
         yield* fs.makeDirectory(path.join(workspace, 'dir'), { recursive: true });
         yield* Effect.forEach(['a.txt', 'b.txt', '.dot.txt', 'dir/c.txt', 'space name.txt', 'ab'], (name) => write(workspace, name, ''), { concurrency: 'unbounded', discard: true });
-
-        // --- [RECORDING]
 
         const run = Effect.fnUntraced(function* ([binary, ...args]: readonly [string, ...CommandLine.Word[]], variables: Readonly<Record<string, string>> = {}, cwd?: string) {
             const scratch = yield* fs.makeTempDirectoryScoped();
@@ -39,8 +56,6 @@ class InstalledShell extends Context.Service<InstalledShell>()('@rasm/test-shell
             return { exit, records };
         }, Effect.scoped);
 
-        // --- [SSH]
-
         const ssh = yield* Effect.gen(function* () {
             const keys = path.join(home, 'keys');
             const [client, sshd, keygen] = yield* Effect.all([locate('ssh'), locate('sshd'), locate('ssh-keygen'), fs.makeDirectory(keys)], { concurrency: 'unbounded' });
@@ -56,8 +71,6 @@ class InstalledShell extends Context.Service<InstalledShell>()('@rasm/test-shell
             );
             return { PATH, ...(yield* startup(keys, 'zsh', '', PATH)) };
         }).pipe(Effect.cached);
-
-        // --- [SHELLS]
 
         return {
             environment,
@@ -120,8 +133,6 @@ class InstalledShell extends Context.Service<InstalledShell>()('@rasm/test-shell
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeCount = Schema.decodeSync(Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Natural)));
-
 const covers = (field: Field, value: string) =>
     Option.match(field.text, {
         onSome: (text) => text === value,
@@ -131,30 +142,11 @@ const covers = (field: Field, value: string) =>
             value.length >= field.prefix.length + field.suffix.length &&
             (Option.getOrElse(field.matches(value), Function.constTrue) || (Option.contains(field.unmatched, 'Kept') && field.pieces.map((piece) => (piece._tag === 'Text' || piece._tag === 'Glob' ? piece.text : '')).join('') === value)),
     });
+
 const fits = (words: readonly Pick<Invocation['words'][number], 'field' | 'exact'>[], args: readonly string[]): boolean =>
     Array.match(words, { onEmpty: () => args.length === 0, onNonEmpty: ([{ field, exact }, ...rest]) => (exact ? [1] : Array.range(0, args.length)).some((count) => count <= args.length && args.slice(0, count).every((arg) => covers(field, arg)) && fits(rest, args.slice(count))) });
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const shellFiles = Effect.gen(function* () {
-    const [fs, path, searched] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.String('PATH')]);
-    const directories = searched.split(delimiter);
-    const locate = (program: string) =>
-        Effect.findFirst(path.isAbsolute(program) ? [program] : directories.map((directory) => path.join(directory, program)), (candidate) => fs.exists(candidate)).pipe(
-            Effect.flatMap(Effect.fromOption),
-            Effect.mapError((cause) => new Cause.UnknownError(cause, `${program} was not found on PATH`)),
-        );
-    const write = (folder: string, name: string, body: string) => {
-        const file = path.join(folder, name);
-        return Effect.as(fs.writeFileString(file, body), file);
-    };
-    const startup = Effect.fnUntraced(function* (folder: string, program: string, lines: string, bin: string) {
-        const zsh = program.endsWith('zsh');
-        const file = yield* write(folder, zsh ? '.zshenv' : 'startup', zsh ? `${lines}\nPATH=${Result.getOrThrow(CommandLine.quote(bin))}\n` : lines);
-        return zsh ? { ZDOTDIR: folder } : { BASH_ENV: file };
-    });
-    return { fs, path, locate, write, startup };
-});
+const decodeCount = Schema.decodeSync(Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Natural)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

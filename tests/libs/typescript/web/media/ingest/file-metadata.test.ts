@@ -5,6 +5,17 @@ import { WebMediaMetadata } from '@rasm/web-media/metadata';
 import { type ExifTags, parseMetadata, writeMetadata } from '@uswriting/exiftool';
 import { Effect, Layer, Option, Record, Result, Schema } from 'effect';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeTags = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Tuple([Schema.Record(Schema.String, Schema.Unknown)])));
+const zoned = Schema.decodeSync(Schema.DateTimeZonedFromString);
+
+const readTags = Effect.fnUntraced(function* (file: File, names: readonly string[]) {
+    const { data } = yield* Effect.promise(() => parseMetadata(file, { args: ['-json', '-n', ...names.map((name) => `-${name}`)] }));
+    const [tags] = yield* decodeTags(data);
+    return Record.remove(tags, 'SourceFile');
+});
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const photograph = () => {
@@ -20,16 +31,6 @@ const writeSample = Effect.fnUntraced(function* (tags: ExifTags) {
     const written = yield* Effect.promise(() => writeMetadata(file, tags));
     return new File([yield* Effect.fromNullishOr(written.data)], file.name, { type: file.type, lastModified: file.lastModified });
 });
-
-const readTags = Effect.fnUntraced(function* (file: File, names: readonly string[]) {
-    const { data } = yield* Effect.promise(() => parseMetadata(file, { args: ['-json', '-n', ...names.map((name) => `-${name}`)] }));
-    const [tags] = yield* decodeTags(data);
-    return Record.remove(tags, 'SourceFile');
-});
-
-const decodeTags = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Tuple([Schema.Record(Schema.String, Schema.Unknown)])));
-
-const zoned = Schema.decodeSync(Schema.DateTimeZonedFromString);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -31,7 +31,6 @@ it.effect(
         frame.contentWindow?.location.assign(section);
         yield* shows('Section');
         const carried = (picture: 'old' | 'new') => (frame.contentDocument?.getAnimations() ?? []).some(({ effect }) => effect !== null && 'pseudoElement' in effect && effect.pseudoElement === `::view-transition-${picture}(root)`);
-
         yield* Effect.promise(() => expect.poll(() => [carried('old'), carried('new')]).toEqual([true, true]));
     }),
 );

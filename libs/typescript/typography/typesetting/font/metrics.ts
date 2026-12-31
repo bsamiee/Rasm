@@ -5,11 +5,12 @@ import { Data, Option, Record } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const IDEOGRAPHIC = { ascender: BaselineTag.IDEO_EMBOX_TOP_OR_RIGHT, descender: BaselineTag.IDEO_EMBOX_BOTTOM_OR_LEFT };
+
 const SCRIPTS = {
     superscript: { rise: 1, size: { x: MetricsTag.SUPERSCRIPT_EM_X_SIZE, y: MetricsTag.SUPERSCRIPT_EM_Y_SIZE }, offset: { x: MetricsTag.SUPERSCRIPT_EM_X_OFFSET, y: MetricsTag.SUPERSCRIPT_EM_Y_OFFSET } },
     subscript: { rise: -1, size: { x: MetricsTag.SUBSCRIPT_EM_X_SIZE, y: MetricsTag.SUBSCRIPT_EM_Y_SIZE }, offset: { x: MetricsTag.SUBSCRIPT_EM_X_OFFSET, y: MetricsTag.SUBSCRIPT_EM_Y_OFFSET } },
 };
-const IDEOGRAPHIC = { ascender: BaselineTag.IDEO_EMBOX_TOP_OR_RIGHT, descender: BaselineTag.IDEO_EMBOX_BOTTOM_OR_LEFT };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -64,10 +65,12 @@ class FontMetrics extends Data.Class<{
         );
         return { ascender: ascender / (ascender - descender), descender: descender / (ascender - descender) };
     }
+
     content(): Edges {
         const { ascender, descender } = this.emBox();
         return { ascender: Math.min(this.horizontal.ascender, ascender), descender: Math.max(this.horizontal.descender, descender) };
     }
+
     edges() {
         return { over: Option.match(this.capHeight, { onNone: () => 'text' as const, onSome: () => 'cap' as const }), under: 'alphabetic' as const };
     }

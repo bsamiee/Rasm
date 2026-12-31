@@ -8,12 +8,14 @@ import { SqlDialect } from '#/sql-dialect';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const aliases = { inserted: Statement.identifier('#inserted'), rank: Statement.identifier('#rank'), highlight: Statement.identifier('#highlight') } as const;
+const WritableDialect = SqlDialect.withCapabilities<'writes'>();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Scalar = string | number;
 type Comparison = Partial<Record.ReadonlyRecord<keyof typeof TableDefinition.comparisons, Scalar>> & { readonly not?: string; readonly between?: readonly [Scalar, Scalar] };
 type Conditions = Record.ReadonlyRecord<string, string | Comparison | undefined>;
+
 interface Selection {
     readonly where: Conditions;
     readonly order?: readonly (string | { readonly descending: string })[] | undefined;
@@ -24,7 +26,6 @@ interface Selection {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const WritableDialect = SqlDialect.withCapabilities<'writes'>();
 const tableStatements = (definition: TableDefinition, writable: readonly Column[], sql: SqlClient.SqlClient, rows: SqlDialect['Service']['rows']) => {
     const { name, key, columns } = definition;
     const table = sql`${sql(name)}`;

@@ -6,12 +6,9 @@ import type { Region } from '#/region';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LINE_BREAK = /\r\n|[\n\r]/v;
-
 const LEADING_ZERO = /^(?<sign>-?)0(?=\.)/v;
-
+const LINE_BREAK = /\r\n|[\n\r]/v;
 const NAME = /^(?!.*,)\S(?:.*\S)?$/v;
-
 const TEXT = /^\S(?:.*\S)?$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -44,6 +41,7 @@ const Pattern = Schema.Struct({ families: Schema.Array(Line), description: Schem
 
 class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatch')({ families: Schema.NonEmptyArray(Family), description: Schema.optionalKey(Schema.String) }) {
     static readonly Family = Family;
+
     static readonly Pat = Schema.String.pipe(
         Schema.decodeTo(
             Schema.Record(Schema.String.check(Schema.isPattern(NAME)), Pattern.pipe(Schema.decodeTo(Hatch, SchemaTransformation.passthroughSupertype()))),
@@ -78,8 +76,6 @@ class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatc
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const makeRange = <A>(low: number, high: number, make: (index: number) => A): readonly A[] => globalThis.Array.from({ length: Math.floor(high) - Math.ceil(low) + 1 }, (_, step) => make(Math.ceil(low) + step));
-
 const drawFamily = (region: Region, { offset, dashes }: typeof Family.Type): Path =>
     Option.match(region.bounds(), {
         onNone: () => Path.empty,
@@ -97,6 +93,8 @@ const drawFamily = (region: Region, { offset, dashes }: typeof Family.Type): Pat
             return Path.fromPolygons(dashes.length === 0 ? chords : chords.flatMap(dashesOn), { closed: false });
         },
     });
+
+const makeRange = <A>(low: number, high: number, make: (index: number) => A): readonly A[] => globalThis.Array.from({ length: Math.floor(high) - Math.ceil(low) + 1 }, (_, step) => make(Math.ceil(low) + step));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

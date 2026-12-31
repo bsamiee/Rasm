@@ -4,11 +4,16 @@ import { Transform } from '@rasm/vector/primitives/transform';
 import type { RubberBand } from '@rasm/web-motion/rubber-band';
 import { Effect, Number, Option, Schema } from 'effect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const EDGE = { minimum: 0, maximum: 0 };
+
+const SUBPIXEL = 2 ** -16;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Size = typeof Box.Size.Type;
-
 type Range = Required<typeof RubberBand.Limits.Type>;
+type Size = typeof Box.Size.Type;
 
 class PanZoomTransform extends Schema.Class<PanZoomTransform, { readonly brand: unique symbol }>('PanZoomTransform')({
     center: Point.pipe(Schema.withConstructorDefault(Effect.succeed(Point.zero))),
@@ -16,13 +21,13 @@ class PanZoomTransform extends Schema.Class<PanZoomTransform, { readonly brand: 
     angle: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
     isFitted: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))),
 }) {
-    static readonly fromAnchor = (point: Point, offset: Point, { scale, angle }: Pick<PanZoomTransform, 'scale' | 'angle'>): PanZoomTransform => PanZoomTransform.make({ center: Point.subtract(point, rotate(offset, -angle, 1 / scale)), scale, angle: normalizeAngle(angle) });
-
     static readonly fit = (content: Box, viewport: Size, { angle = 0, margin = 0, maximum = 1 }: { readonly angle?: number | undefined; readonly margin?: number | undefined; readonly maximum?: number | undefined } = {}): PanZoomTransform => {
         const { width, height } = content.transform(Transform.rotate(angle));
         const scale = Math.min((viewport.width - 2 * margin) / width, (viewport.height - 2 * margin) / height, maximum);
         return PanZoomTransform.make({ center: content.center, scale: scale > 0 ? scale : maximum, angle, isFitted: true });
     };
+
+    static readonly fromAnchor = (point: Point, offset: Point, { scale, angle }: Pick<PanZoomTransform, 'scale' | 'angle'>): PanZoomTransform => PanZoomTransform.make({ center: Point.subtract(point, rotate(offset, -angle, 1 / scale)), scale, angle: normalizeAngle(angle) });
 
     // --- [COORDINATES]
 
@@ -32,12 +37,15 @@ class PanZoomTransform extends Schema.Class<PanZoomTransform, { readonly brand: 
             .compose(Transform.scale(this.scale))
             .compose(Transform.translate(Point.of(width / 2, height / 2)));
     }
+
     toPlane(offset: Point): Point {
         return Point.add(this.center, rotate(offset, -this.angle, 1 / this.scale));
     }
+
     toOffset(point: Point): Point {
         return rotate(Point.subtract(point, this.center), this.angle, this.scale);
     }
+
     visibleBounds(viewport: Size, margin = 0): Box {
         return Box.around(Point.zero, viewport.width + 2 * margin, viewport.height + 2 * margin).transform(
             Transform.scale(1 / this.scale)
@@ -45,6 +53,7 @@ class PanZoomTransform extends Schema.Class<PanZoomTransform, { readonly brand: 
                 .compose(Transform.translate(this.center)),
         );
     }
+
     interval({ spacing, minimum }: { readonly spacing: number; readonly minimum: number }): number {
         return spacing * 2 ** Math.max(0, Math.ceil(Math.log2(minimum / (spacing * this.scale))));
     }
@@ -54,13 +63,16 @@ class PanZoomTransform extends Schema.Class<PanZoomTransform, { readonly brand: 
     pan(delta: Point): PanZoomTransform {
         return delta.x === 0 && delta.y === 0 ? this : PanZoomTransform.make({ ...this, center: Point.subtract(this.center, rotate(delta, -this.angle, 1 / this.scale)), isFitted: false });
     }
+
     zoom(scale: number, { origin = Point.zero, angle = this.angle }: { readonly origin?: Point | undefined; readonly angle?: number | undefined } = {}): PanZoomTransform {
         return scale === this.scale && angle === this.angle ? this : PanZoomTransform.fromAnchor(this.toPlane(origin), origin, { scale, angle });
     }
+
     reveal(box: Box, viewport: Size, margin = 0): PanZoomTransform {
         const shift = (start: number, end: number, length: number) => (start < margin ? margin - start : Number.clamp(length - margin - end, { minimum: margin - start, maximum: 0 }));
         return this.pan(Point.of(shift(box.minX, box.maxX, viewport.width), shift(box.minY, box.maxY, viewport.height)));
     }
+
     interpolate(target: PanZoomTransform, progress: number): PanZoomTransform {
         const scale = this.scale * (target.scale / this.scale) ** progress;
         const share = target.scale === this.scale ? progress : (1 / this.scale - 1 / scale) / (1 / this.scale - 1 / target.scale);
@@ -73,12 +85,15 @@ class PanZoomTransform extends Schema.Class<PanZoomTransform, { readonly brand: 
         const { minX, minY, maxX, maxY } = bounds.transform(this.toMatrix(viewport));
         return { x: getRange(minX, maxX, viewport.width), y: getRange(minY, maxY, viewport.height) };
     }
+
     clamp(bounds: Option.Option<Box>, viewport: Size, rubberBand?: RubberBand): PanZoomTransform {
         return this.#limit(bounds, viewport, (overscroll, length) => rubberBand?.clamp(overscroll, EDGE, length).value ?? 0);
     }
+
     withoutResistance(bounds: Option.Option<Box>, viewport: Size, rubberBand?: RubberBand): PanZoomTransform {
         return this.#limit(bounds, viewport, (offset, length) => rubberBand?.invert(offset, EDGE, length) ?? offset);
     }
+
     #limit(bounds: Option.Option<Box>, viewport: Size, overscroll: (distance: number, length: number) => number): PanZoomTransform {
         return Option.match(bounds, {
             onNone: () => this,
@@ -95,17 +110,10 @@ class PanZoomTransform extends Schema.Class<PanZoomTransform, { readonly brand: 
     }
 }
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const SUBPIXEL = 2 ** -16;
-
-const EDGE = { minimum: 0, maximum: 0 };
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rotate = (point: Point, angle: number, scale: number): Point => Point.scale(Transform.rotate(angle).apply(point), scale);
-
 const normalizeAngle = (angle: number): number => angle - 2 * Math.PI * Math.round(angle / (2 * Math.PI));
+const rotate = (point: Point, angle: number, scale: number): Point => Point.scale(Transform.rotate(angle).apply(point), scale);
 
 const getRange = (start: number, end: number, length: number): Range => {
     const gap = length - (end - start);

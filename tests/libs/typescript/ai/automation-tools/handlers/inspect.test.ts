@@ -19,8 +19,10 @@ const decodeTree = Schema.decodeUnknownEffect(Schema.Struct({ tree: Schema.Struc
 
 const { container, control, entry, frame, installation, instance, open, storedControl, window, withSupervisor } = FakeApplication;
 const opening = { action: 'open', application: instance.instance } as const;
-const swatches = (children: readonly ReturnType<typeof control>[]) => container(1, 'main', { title: 'Canvas', children: [control(5, 'palette', { text: 'Swatches', kind: 'collection', total: 29, children })] });
+
 const canvas = (...children: readonly InterfaceElement[]) => [container(1, 'main', { title: 'Canvas', children })];
+const swatches = (children: readonly ReturnType<typeof control>[]) => container(1, 'main', { title: 'Canvas', children: [control(5, 'palette', { text: 'Swatches', kind: 'collection', total: 29, children })] });
+
 const watched = Effect.fnUntraced(function* (first: InterfaceTree) {
     const [reads, readStarted, reread, armed] = yield* Effect.all([Ref.make(first), Deferred.make<void>(), Deferred.make<void>(), Ref.make(false)]);
     const application = yield* open({ read: (scope) => (scope._tag === 'application' ? Ref.get(reads).pipe(Effect.tap(({ sequence }) => Deferred.succeed(sequence === first.sequence ? readStarted : reread, undefined).pipe(Effect.when(Ref.get(armed))))) : Effect.succeed({ sequence: 0, elements: [] })) });
@@ -28,7 +30,7 @@ const watched = Effect.fnUntraced(function* (first: InterfaceTree) {
     return {
         reads,
         reread: Deferred.await(reread),
-        happen: (sequence: number, change: InstanceEvent['change']) => application.publish(InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change })),
+        happen: (sequence: number, change: InstanceEvent['change'], referenceScope?: string) => application.publish(InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change }), referenceScope),
         wait: Effect.fnUntraced(function* (wait: number) {
             yield* Ref.set(armed, true);
             const waiting = yield* Effect.forkChild(application.call('inspect', { wait }));
@@ -40,6 +42,8 @@ const watched = Effect.fnUntraced(function* (first: InterfaceTree) {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [READS]
+
 it.effect('transforms only screen points and preserves native inspection capabilities and results', () =>
     Effect.gen(function* () {
         const requests = yield* Ref.make<readonly InterfaceQuery[]>([]);
@@ -47,9 +51,16 @@ it.effect('transforms only screen points and preserves native inspection capabil
         const xml = '<?xml version="1.0" encoding="UTF-8"?><hierarchy root="0" visited="1"/>';
         const node = { reference, depth: 0, source: 'element', attributes: [], edges: [], limits: [] } as const;
         const writability = { AXValue: Result.succeed(false) };
-        const nodes = [{ ...node, attributeNames: Result.succeed(['AXValue']), writability }];
-        const rows = { name: 'AXRows', observation: { _tag: 'value', value: { _tag: 'list', values: [{ _tag: 'element', id: reference }, { _tag: 'unresolved' }] } }, offset: 9, truncated: true } as const;
-        const matches = [{ reference, attributes: [{ ...rows, referenceErrors: { 1: AutomationError.of({ _tag: 'notOpen' }, 'row') } }], writability, actions: Result.succeed([{ identifier: 'AXPress' }]) }];
+        const unresolved = { _tag: 'unresolved' } as const;
+        const rows = { name: 'AXRows', observation: { _tag: 'value', value: { _tag: 'list', values: [{ _tag: 'element', id: reference }, unresolved, { _tag: 'list', values: [unresolved, unresolved] }] } }, offset: 9, truncated: true } as const;
+        const children = { name: 'AXChildren', observation: { _tag: 'value', value: { _tag: 'list', values: [{ _tag: 'element', id: reference }, unresolved, unresolved] } }, offset: 2, nextOffset: 5 } as const;
+        const hidden = { name: 'AXValue', observation: { _tag: 'protected' } } as const;
+        const failure = AutomationError.of({ _tag: 'notOpen' }, 'row');
+        const refused = { _tag: 'AutomationError', reason: 'notOpen', values: [], message: 'row not open' };
+        const attributes = [{ ...rows, referenceErrors: { 3: failure } }, hidden];
+        const encoded = [{ ...rows, referenceErrors: { 3: refused } }, hidden];
+        const nodes = [{ ...node, attributes, edges: [{ ...children, referenceErrors: { 1: failure } }], attributeNames: Result.succeed(['AXValue']), writability }];
+        const matches = [{ reference, attributes, writability, actions: Result.succeed([{ identifier: 'AXPress' }]) }];
         const graph = { root: reference, unbound: 0, nodes, xml };
         const answer = { matches: [], visited: 1, limits: [] };
         const range = { _tag: 'value', value: { _tag: 'range', location: 5, length: 2 } } as const;
@@ -73,7 +84,7 @@ it.effect('transforms only screen points and preserves native inspection capabil
         const { value, content } = yield* call('inspect', { ...point, inspection });
         const query = { matching: { identifier: 'snapToGrid' }, attributes: [], details: ['actions'], checkingSettable: ['AXValue'] } as const;
         const selection = yield* call('inspect', { query });
-        assert.deepStrictEqual(selection.value['query'], { ...answer, matches: [{ reference, attributes: [{ ...rows, referenceErrors: { 1: { _tag: 'AutomationError', reason: 'notOpen', values: [], message: 'row not open' } } }], writability: { AXValue: false }, actions: [{ identifier: 'AXPress' }] }] });
+        assert.deepStrictEqual(selection.value['query'], { ...answer, matches: [{ reference, attributes: encoded, writability: { AXValue: false }, actions: [{ identifier: 'AXPress' }] }] });
         const text = yield* call('inspect', { in: { _tag: 'window', id: window.number }, at: [25, 22.5], parameterized: { _tag: 'rangeForPosition', at: [11.5, 62] } });
         const bound = yield* call('inspect', { in: reference, space: 'screen', parameterized: { _tag: 'rangeForPosition', at: [-23.5, 70] } });
         const converted = yield* call('inspect', { in: reference, parameterized: { _tag: 'layoutPointForScreenPoint', at: [11.5, 62] } });
@@ -105,7 +116,7 @@ it.effect('transforms only screen points and preserves native inspection capabil
         );
         const projected = { root: reference, unbound: 0, nodes: [], visited: 1, limits: [], window: window.number, at: point.at };
         assert.deepStrictEqual(omitted.value['inspection'], projected);
-        assert.deepStrictEqual(value['inspection'], { ...projected, nodes: [{ ...node, attributeNames: ['AXValue'], writability: { AXValue: false } }] });
+        assert.deepStrictEqual(value['inspection'], { ...projected, nodes: [{ ...node, attributes: encoded, edges: [{ ...children, referenceErrors: { 1: refused } }], attributeNames: ['AXValue'], writability: { AXValue: false } }] });
         assert.deepStrictEqual(
             content.filter(({ type }) => type === 'resource'),
             [{ type: 'resource', resource: { uri: `urn:uuid:${reference.session}#${reference.slot}`, mimeType: 'application/xml', text: xml } }],
@@ -148,7 +159,7 @@ it.effect('continues a collection after the rows actually read, and names no nex
     }),
 );
 
-// --- [WAITING]
+// --- [WAITS]
 
 it.effect('returns a read that already differs at once, whatever the wait asked for', () =>
     Effect.gen(function* () {
@@ -176,11 +187,14 @@ it.effect('returns the latest unchanged read without attributing it to a wake on
     }),
 );
 
-it.effect('reads again after an event of the target, and names the event that changed the interface', () =>
-    Effect.gen(function* () {
+it.effect('ignores a retired watch’s close and names the current event that changed the interface', () =>
+    withSupervisor(function* (settle) {
         const { reads, wait, happen } = yield* watched({ sequence: 1, elements: canvas() });
         const waiting = yield* wait(20_000);
         yield* Ref.set(reads, { sequence: 2, elements: canvas(control(2, 'fill', { text: 'Fill' })) });
+        yield* happen(90, { _tag: 'closed', container: 1, kind: 'window' }, '00000000-0000-4000-8000-000000000043');
+        yield* settle;
+        assertUndefined(waiting.pollUnsafe());
         const focused = { _tag: 'focused', control: 2, kind: 'action' } as const;
         yield* happen(2, focused);
         const { value } = yield* Fiber.join(waiting);
@@ -239,7 +253,7 @@ it.effect.each(['unanswered', 'unresponsive', 'circuitOpen'] as const)('coalesce
     }),
 );
 
-// --- [REMEMBERED]
+// --- [INTERFACE_MAP]
 
 it.effect('lists as unopened the controls marked to open something that no read has seen open', () =>
     Effect.gen(function* () {

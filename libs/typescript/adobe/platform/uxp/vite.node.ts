@@ -17,7 +17,7 @@ const ENCODINGS = { lite: import.meta.resolve('@exodus/bytes/encoding-lite.js'),
 const HOST_MODULE = /^adobe:/v;
 const NODE_BUILTIN = new RegExp(`^(?:node:.+|${builtinModules.map(RegExp.escape).join('|')})$`, 'u');
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const uxpVite = ({
     link,

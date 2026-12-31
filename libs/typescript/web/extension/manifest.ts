@@ -12,8 +12,8 @@ class ExtensionManifest extends Schema.Class<ExtensionManifest, { readonly brand
     version_name: Schema.optionalKey(Schema.String),
     icons: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 }) {
-    static readonly file = 'manifest.json';
     static readonly Json = Schema.fromJsonString(ExtensionManifest);
+    static readonly file = 'manifest.json';
     static readonly versionOrder = Order.mapInput(Array.makeOrder(Order.Number), (version: string) => Array.pad(version.split('.').map(Number), 4, 0));
 
     get displayVersion() {

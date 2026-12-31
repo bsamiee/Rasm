@@ -13,9 +13,8 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const unitScale = NumericScale.make({ minimum: 0, maximum: 1, step: 0.01 });
-
 const hueScale = NumericScale.make({ minimum: 0, maximum: 360, step: 1 });
+const unitScale = NumericScale.make({ minimum: 0, maximum: 1, step: 0.01 });
 
 const canvasSize = { width: 32, height: 24 };
 
@@ -23,24 +22,23 @@ const gamutNames = { sRGB: 'sRGB', P3: 'Display P3', A98RGB: 'Adobe RGB', REC_20
 
 const bareHex = /^(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/iv;
 
-const texts = translate(
-    'en',
-    { plane: 'Chroma and lightness', chroma: 'Chroma', lightness: 'Lightness', hue: 'Hue', opacity: 'Opacity', code: 'Color code', invalid: 'Enter a color, such as #2060c0', gamut: 'Color space', eyeDropper: 'Pick from the screen', contrast: 'Contrast', swatches: 'Swatches' },
-    {
-        ar: { plane: 'التشبع والإضاءة', chroma: 'التشبع', lightness: 'الإضاءة', hue: 'الصبغة', opacity: 'العتامة', code: 'رمز اللون', invalid: 'أدخل لونًا مثل ‎#2060c0', gamut: 'فضاء اللون', eyeDropper: 'اختيار من الشاشة', contrast: 'التباين', swatches: 'ألوان محفوظة' },
-        fa: { plane: 'خلوص و روشنایی', chroma: 'خلوص', lightness: 'روشنایی', hue: 'فام', opacity: 'کدری', code: 'کد رنگ', invalid: 'رنگی وارد کنید، مانند ‎#2060c0', gamut: 'فضای رنگ', eyeDropper: 'برداشتن از صفحه', contrast: 'کنتراست', swatches: 'رنگ‌های آماده' },
-    },
-);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 declare global {
     var EyeDropper: (new () => { open(options?: { readonly signal?: AbortSignal }): Promise<{ readonly sRGBHex: string }> }) | undefined;
 }
 
-const Swatch = Schema.Struct({ label: Schema.String, color: Color });
+interface InputColor<Msg, R = never> extends InputField<Color, Msg, R> {
+    readonly opacity?: boolean | undefined;
+    readonly gamuts?: Array.NonEmptyReadonlyArray<typeof Color.Gamut.Type> | undefined;
+    readonly backdrop?: Color | undefined;
+    readonly swatches?: readonly (typeof Swatch.Type)[] | undefined;
+}
 
+const Swatch = Schema.Struct({ label: Schema.String, color: Color });
 const Props = Schema.Struct({ value: Schema.NullOr(Color), opacity: Schema.Boolean, gamuts: Schema.NonEmptyArray(Color.Gamut), backdrop: Schema.optionalKey(Color), swatches: Schema.Array(Swatch), disabled: Schema.Boolean });
+
+const Events = UiSchema.TaggedEnum({ Updated: { color: Color }, Committed: { color: Color } });
 
 const Message = UiSchema.TaggedEnum({
     PlaneMoved: { x: Schema.Finite, y: Schema.Finite, isCommitted: Schema.Boolean },
@@ -57,16 +55,16 @@ const Message = UiSchema.TaggedEnum({
     PropsChanged: {},
 });
 
-const Events = UiSchema.TaggedEnum({ Updated: { color: Color }, Committed: { color: Color } });
-
-interface InputColor<Msg, R = never> extends InputField<Color, Msg, R> {
-    readonly opacity?: boolean | undefined;
-    readonly gamuts?: Array.NonEmptyReadonlyArray<typeof Color.Gamut.Type> | undefined;
-    readonly backdrop?: Color | undefined;
-    readonly swatches?: readonly (typeof Swatch.Type)[] | undefined;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate(
+    'en',
+    { plane: 'Chroma and lightness', chroma: 'Chroma', lightness: 'Lightness', hue: 'Hue', opacity: 'Opacity', code: 'Color code', invalid: 'Enter a color, such as #2060c0', gamut: 'Color space', eyeDropper: 'Pick from the screen', contrast: 'Contrast', swatches: 'Swatches' },
+    {
+        ar: { plane: 'التشبع والإضاءة', chroma: 'التشبع', lightness: 'الإضاءة', hue: 'الصبغة', opacity: 'العتامة', code: 'رمز اللون', invalid: 'أدخل لونًا مثل \u200E#2060c0', gamut: 'فضاء اللون', eyeDropper: 'اختيار من الشاشة', contrast: 'التباين', swatches: 'ألوان محفوظة' },
+        fa: { plane: 'خلوص و روشنایی', chroma: 'خلوص', lightness: 'روشنایی', hue: 'فام', opacity: 'کدری', code: 'کد رنگ', invalid: 'رنگی وارد کنید، مانند \u200E#2060c0', gamut: 'فضای رنگ', eyeDropper: 'برداشتن از صفحه', contrast: 'کنتراست', swatches: 'رنگ‌های آماده' },
+    },
+);
 
 const DetectEyeDropper = Command.make('InputColor.detectEyeDropper', {}, () => Effect.sync(() => Message.EyeDropperDetected({ isAvailable: globalThis.EyeDropper !== undefined })));
 
@@ -88,7 +86,6 @@ const Paint = Mount.make('InputColorPaint', { args: { plane: ColorPlane } }, (ca
 );
 
 const createHuePlane = (color: Color, gamut: typeof Color.Gamut.Type) => ColorPlane.make({ color, gamut, axes: ColorPlane.Axes.cases.Oklch.make({ x: 'hue' }) });
-
 const getHue = (color: Color, gamut: typeof Color.Gamut.Type) => createHuePlane(color, gamut).locate(color).x * hueScale.highest;
 
 const withHue = (color: Color, gamut: typeof Color.Gamut.Type, hue: number) =>
@@ -106,8 +103,6 @@ const parseCode = (code: string, { opacity }: typeof Props.Type, gamut: typeof C
         const gamutColor = color.inGamut(space) ? color : color.toGamut({ space });
         return opacity ? gamutColor : gamutColor.withAlpha(1);
     });
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Editor = Html.component({
     name: 'InputColor',

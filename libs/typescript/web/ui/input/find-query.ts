@@ -3,23 +3,20 @@ import { Array, Data, Formatter, Iterable, Number, Option, Predicate, Result, Sc
 // --- [VALUES] --------------------------------------------------------------------------
 
 const wordCharacter = String.raw`[\p{L}\p{N}\p{Pc}\p{Mn}\p{Mc}]`;
-
 const wordBoundary = String.raw`(?:(?<=${wordCharacter})(?!${wordCharacter})|(?<!${wordCharacter})(?=${wordCharacter}))`;
 
 const symbolCharacter = /^[^\s\p{L}\p{Mc}\p{Mn}\p{N}\p{Pc}]$/v;
-
 const templateReference = /\$(?:(?<dollar>\$)|(?<whole>&)|<(?<name>[^>]+)>|(?<index>\d{1,2}))/gv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const Span = Schema.Struct({ start: Schema.Natural, end: Schema.Natural });
-
-const SearchOption = Schema.Literals(['caseSensitive', 'wholeWord', 'regularExpression', 'matchDiacritics', 'wrapAround', 'inSelection']);
 
 interface Edit {
     readonly span: typeof Span.Type;
     readonly text: string;
 }
+
+const SearchOption = Schema.Literals(['caseSensitive', 'wholeWord', 'regularExpression', 'matchDiacritics', 'wrapAround', 'inSelection']);
+const Span = Schema.Struct({ start: Schema.Natural, end: Schema.Natural });
 
 class FindResult extends Data.Class<{ readonly matches: readonly RegExpExecArray[]; readonly ranges: readonly (typeof Span.Type)[]; readonly activeIndex: number | null }> {
     get spans(): readonly (typeof Span.Type)[] {
@@ -77,20 +74,27 @@ class FindQuery extends Schema.Class<FindQuery, { readonly brand: unique symbol 
     }
 }
 
-// --- [SEARCH] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const spanOf = ({ index, 0: match }: RegExpExecArray): typeof Span.Type => ({ start: index, end: index + match.length });
 
-const findActiveIndex = (query: FindQuery, matches: readonly RegExpExecArray[]): number | null =>
-    Option.fromNullOr(query.anchor).pipe(
-        Option.flatMap(({ offset, skipsEmptyMatch }) => {
-            const canActivate = (match: RegExpExecArray) => !(skipsEmptyMatch && match.index === offset && match[0] === '');
-            return Option.orElse(
-                Array.findFirstIndex(matches, (match) => match.index >= offset && canActivate(match)),
-                () => (query.has('wrapAround') ? Array.findFirstIndex(matches, canActivate) : Option.none()),
-            );
-        }),
-        Option.getOrNull,
+// --- [SEARCHING]
+
+const isInsideCharacter = (text: string, offset: number) => offset > 0 && offset < text.length && text.codePointAt(offset - 1) !== text.charCodeAt(offset - 1);
+
+const mergeSpans = (text: string, spans: readonly (typeof Span.Type)[]): readonly (typeof Span.Type)[] =>
+    Array.reduce(
+        Array.sortWith(
+            spans.filter(({ start, end }) => start < end && end <= text.length && !isInsideCharacter(text, start) && !isInsideCharacter(text, end)),
+            Struct.get('start'),
+            Number.Order,
+        ),
+        Array.empty<typeof Span.Type>(),
+        (merged, span) =>
+            Option.match(
+                Option.filter(Array.last(merged), ({ end }) => span.start <= end),
+                { onNone: () => [...merged, span], onSome: ({ start, end }) => [...merged.slice(0, -1), { start, end: Number.max(end, span.end) }] },
+            ),
     );
 
 const boundCharacter = (character: string | undefined, lookaround: '(?<!' | '(?!') => `${lookaround}${wordCharacter})${character !== undefined && symbolCharacter.test(character) ? `${lookaround}${RegExp.escape(character)})` : ''}`;
@@ -115,35 +119,24 @@ const matchRange = (pattern: RegExp, text: string, { start, end }: typeof Span.T
         ),
     );
 
-const isInsideCharacter = (text: string, offset: number) => offset > 0 && offset < text.length && text.codePointAt(offset - 1) !== text.charCodeAt(offset - 1);
-
-const mergeSpans = (text: string, spans: readonly (typeof Span.Type)[]): readonly (typeof Span.Type)[] =>
-    Array.reduce(
-        Array.sortWith(
-            spans.filter(({ start, end }) => start < end && end <= text.length && !isInsideCharacter(text, start) && !isInsideCharacter(text, end)),
-            Struct.get('start'),
-            Number.Order,
-        ),
-        Array.empty<typeof Span.Type>(),
-        (merged, span) =>
-            Option.match(
-                Option.filter(Array.last(merged), ({ end }) => span.start <= end),
-                { onNone: () => [...merged, span], onSome: ({ start, end }) => [...merged.slice(0, -1), { start, end: Number.max(end, span.end) }] },
-            ),
+const findActiveIndex = (query: FindQuery, matches: readonly RegExpExecArray[]): number | null =>
+    Option.fromNullOr(query.anchor).pipe(
+        Option.flatMap(({ offset, skipsEmptyMatch }) => {
+            const canActivate = (match: RegExpExecArray) => !(skipsEmptyMatch && match.index === offset && match[0] === '');
+            return Option.orElse(
+                Array.findFirstIndex(matches, (match) => match.index >= offset && canActivate(match)),
+                () => (query.has('wrapAround') ? Array.findFirstIndex(matches, canActivate) : Option.none()),
+            );
+        }),
+        Option.getOrNull,
     );
 
-// --- [REPLACE] -------------------------------------------------------------------------
+// --- [REPLACING]
 
 const applyEdits = (text: string, edits: Array.NonEmptyReadonlyArray<Edit>) => {
     const starts = [0, ...edits.map(({ span }) => span.end)];
     return [...Array.zipWith(edits, starts, (edit, start) => text.slice(start, edit.span.start) + edit.text), text.slice(starts.at(-1))].join('');
 };
-
-const expandTemplate = (match: RegExpExecArray, template: string): string =>
-    template.replaceAll(templateReference, (_, dollar: string | undefined, whole: string | undefined, name: string | undefined, index: string | undefined) => {
-        const capture = name === undefined ? match[globalThis.Number(index)] : match.groups?.[name];
-        return dollar ?? (whole === undefined ? (capture ?? '') : match[0]);
-    });
 
 const createOffsetMap =
     (edits: readonly Edit[]) =>
@@ -152,6 +145,12 @@ const createOffsetMap =
         const measureGrowth = (list: readonly Edit[]) => Number.sumAll(list.map(({ span, text }) => text.length - (span.end - span.start)));
         return Option.match(Array.last(precedingEdits), { onNone: () => offset, onSome: ({ span }) => (offset < span.end ? span.start + measureGrowth(precedingEdits.slice(0, -1)) : offset + measureGrowth(precedingEdits)) });
     };
+
+const expandTemplate = (match: RegExpExecArray, template: string): string =>
+    template.replaceAll(templateReference, (_, dollar: string | undefined, whole: string | undefined, name: string | undefined, index: string | undefined) => {
+        const capture = name === undefined ? match[globalThis.Number(index)] : match.groups?.[name];
+        return dollar ?? (whole === undefined ? (capture ?? '') : match[0]);
+    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -13,8 +13,8 @@ const System = Schema.Literals(Struct.keys(ZEROS));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeSystem = Schema.decodeUnknownSync(Digits.System);
 const decodeNumeral = Schema.decodeUnknownSync(Digits.Numeral);
+const decodeSystem = Schema.decodeUnknownSync(Digits.System);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

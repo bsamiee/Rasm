@@ -5,6 +5,15 @@ import { catalog } from '#/generated/catalog';
 import { Carapace } from '#/programs/carapace';
 import { Usage } from '#/programs/usage';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const paths = /\{(?:\/{1,2}|\/?\.)?\}/v;
+const replacements = /\{\d*(?:\/{1,2}|\/?\.)\}|\{\d+\}|\{[#%]\}|\{\d*=[\s\S]*?=\}/v;
+const parallelPlus = /\{\d*(?:\+\/|\+\.{1,3}|\.{2,3}|\/\.{2,3}|##|0[#%]|agrp|argument|argument-1|choose_k|hgrp|host|seq-1|sshlogin|uniq)\}|\{(?::-|:\d|[#%,\/^])[^\}]+\}/v;
+
+const findOperators = ['!', '(', ')', ','];
+const rsyncPreview = ['-n', '--dry-run', '--list-only'];
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Argument = NonNullable<(typeof Usage.Encoded)['input']>;
@@ -52,11 +61,7 @@ const inFolder: Argument = { ...stdout, isRecursive: true, count: 'optional', im
 
 // --- [PLACEHOLDERS]
 
-const paths = /\{(?:\/{1,2}|\/?\.)?\}/v;
-const replacements = /\{\d*(?:\/{1,2}|\/?\.)\}|\{\d+\}|\{[#%]\}|\{\d*=[\s\S]*?=\}/v;
-const parallelPlus = /\{\d*(?:\+\/|\+\.{1,3}|\.{2,3}|\/\.{2,3}|##|0[#%]|agrp|argument|argument-1|choose_k|hgrp|host|seq-1|sshlogin|uniq)\}|\{(?::-|:\d|[#%,\/^])[^\}]+\}/v;
 const findExec = { ...invocation, terminators: [';', '+'], placeholders: /\{\}/v };
-const findOperators = ['!', '(', ')', ','];
 const findOk = { ...findExec, terminators: [';'] };
 const fdExec = { ...findOk, placeholders: new RegExp(String.raw`(?<literal>${paths.source}(?=\})|\{(?=\{)|\}(?=\}))[\{\}]|${paths.source}`, 'v'), isInputAppended: true };
 
@@ -109,7 +114,7 @@ const cargoFmt = { '--manifest-path': file };
 const swiftLint = { flags: '--fix|--autocorrect', operands: toggle(trees, edits, '--fix') };
 const rsyncSource = { ...trees, remotes: true };
 const rsyncCopy = { ...folder, remotes: true, minimumOperands: 2 };
-const rsyncPreview = ['-n', '--dry-run', '--list-only'];
+
 const load = Effect.map(
     Effect.promise(() => import('#/generated/programs')),
     ({ programs }) => {

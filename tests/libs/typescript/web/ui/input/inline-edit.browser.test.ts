@@ -6,9 +6,11 @@ import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { InlineEditCases } from '#/input/inline-edit.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const input = page.getByRole('textbox', { name: 'Title' });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const text = (title: string) => page.getByRole('button', { name: `Title, ${title}` });
 

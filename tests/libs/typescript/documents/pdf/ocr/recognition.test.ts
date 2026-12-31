@@ -11,16 +11,17 @@ import { pageTexts } from '#/page-texts';
 import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const layout = (document: PdfDocument) => Effect.flatMap(document.page(0), (page) => TextLayout.of(page));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const recognitionOf = (resolution: number, blocks: Recognition['blocks'], { x = 0, y = 0 }: { readonly x?: number; readonly y?: number } = {}) => Recognition.make({ width: 1224, height: 1584, x, y, resolution: { x: resolution, y: resolution }, rotation: 0, blocks });
-
 const line = (...words: Array.NonEmptyReadonlyArray<string>) => Recognition.Line.make({ confidence: 1, words: Array.map(words, (text) => Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(Box.make({ x: 0, y: 0, width: 20, height: 10 })) })) });
+const recognitionOf = (resolution: number, blocks: Recognition['blocks'], { x = 0, y = 0 }: { readonly x?: number; readonly y?: number } = {}) => Recognition.make({ width: 1224, height: 1584, x, y, resolution: { x: resolution, y: resolution }, rotation: 0, blocks });
 
 const recognizedWords = (resolution: number, ...words: Array.NonEmptyReadonlyArray<{ readonly text: string; readonly box: Box }>) =>
     recognitionOf(resolution, [Recognition.Block.cases.Paragraph.make({ lines: [Recognition.Line.make({ confidence: 1, words: Array.map(words, ({ text, box }) => Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(box) })) })] })]);
-
-const layout = (document: PdfDocument) => Effect.flatMap(document.page(0), (page) => TextLayout.of(page));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

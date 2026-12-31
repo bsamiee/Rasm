@@ -2,13 +2,19 @@ import { Array, BigDecimal, BigInt, Chunk, Data, Effect, Function, HashSet, Matc
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Options = readonly { readonly value: string; readonly title: string }[];
+
 interface Limits {
     readonly minimum: { readonly value: unknown; readonly exclusive: boolean } | undefined;
     readonly maximum: { readonly value: unknown; readonly exclusive: boolean } | undefined;
     readonly step: number | undefined;
 }
 
-type Options = readonly { readonly value: string; readonly title: string }[];
+interface Texts {
+    readonly title?: string;
+    readonly description?: string;
+    readonly options?: Record.ReadonlyRecord<string, string>;
+}
 
 type Control = Data.TaggedEnum<{
     Text: { readonly secret: boolean; readonly limits: Limits };
@@ -37,12 +43,6 @@ type RecordFields<Row = Record.ReadonlyRecord<string, unknown>> = {
     };
 };
 
-interface Texts {
-    readonly title?: string;
-    readonly description?: string;
-    readonly options?: Record.ReadonlyRecord<string, string>;
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [NODES]
@@ -57,7 +57,6 @@ const isDeclaredAs =
     };
 
 const isOption = isDeclaredAs(SchemaRepresentation.OptionReviver);
-
 const isRecord = (node: SchemaAST.AST): node is SchemaAST.Objects => SchemaAST.isObjects(node) && node.indexSignatures.length === 0;
 
 const unwrapType = Function.memoize((ast: SchemaAST.AST): SchemaAST.AST =>
@@ -72,6 +71,8 @@ const unwrapType = Function.memoize((ast: SchemaAST.AST): SchemaAST.AST =>
         Match.orElse(Function.identity<SchemaAST.AST>),
     ),
 );
+
+const listFilters = (checks: readonly SchemaAST.Check<unknown>[] = []): readonly SchemaAST.Filter<unknown>[] => checks.flatMap((check) => Match.valueTags(check, { Filter: (filter) => [filter], FilterGroup: (group) => listFilters(group.checks) }));
 
 const readPropertyTypes = ({ propertySignatures }: SchemaAST.Objects): Record.ReadonlyRecord<string, SchemaAST.AST> => Record.fromEntries(propertySignatures.flatMap(({ name, type }) => (Predicate.isString(name) ? [[name, type] as const] : [])));
 
@@ -91,18 +92,7 @@ const formatTitle = String.noCase({
     },
 });
 
-const readOptions = (node: SchemaAST.AST): Option.Option<Options> =>
-    Match.value(node).pipe(
-        Match.withReturnType<Option.Option<Options>>(),
-        Match.tag('Literal', (literal) => Option.some([{ value: `${literal.literal}`, title: annotationsOf(literal).title ?? `${literal.literal}` }])),
-        Match.tag('Enum', ({ enums }) => Option.some(enums.map(([name, value]) => ({ value: `${value}`, title: formatTitle(name) })))),
-        Match.tag('Union', ({ types }) => Option.map(Option.all(types.map(readOptions)), Array.flatten)),
-        Match.orElse(() => Option.none()),
-    );
-
 // --- [LIMITS]
-
-const listFilters = (checks: readonly SchemaAST.Check<unknown>[] = []): readonly SchemaAST.Filter<unknown>[] => checks.flatMap((check) => Match.valueTags(check, { Filter: (filter) => [filter], FilterGroup: (group) => listFilters(group.checks) }));
 
 const readMultipleOf = Schema.decodeUnknownOption(SchemaRepresentation.isMultipleOfReviver.payloadSchema);
 
@@ -133,13 +123,28 @@ const readLimits = (node: SchemaAST.AST): Limits => {
 
 // --- [CONTROLS]
 
-const makeRecordText = (types: Record.ReadonlyRecord<string, SchemaAST.AST>): Schema.Codec<unknown, Schema.StringTree> => {
-    const omitted = Record.filter(types, SchemaAST.isOptional);
-    const texts = Record.map(types, (type) => (SchemaAST.isLiteral(type) && !SchemaAST.isOptional(type) ? Schema.toCodecStringTree(makeCodec(SchemaAST.toType(type))) : Schema.suspend(() => makeText(type)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('')))));
-    return Schema.Struct(texts).pipe(Schema.decodeTo(Schema.Record(Schema.String, Schema.Unknown), { decode: SchemaGetter.transform((row) => Record.filter(row, (value, name) => value !== undefined || !Record.has(omitted, name))), encode: SchemaGetter.transform((row) => Record.map(texts, (_, name) => row[name])) }));
-};
-
 const isTyped = Function.flow(SchemaAST.toEncoded, unwrapType, Predicate.or(SchemaAST.isString, SchemaAST.isTemplateLiteral));
+
+const readOptions = (node: SchemaAST.AST): Option.Option<Options> =>
+    Match.value(node).pipe(
+        Match.withReturnType<Option.Option<Options>>(),
+        Match.tag('Literal', (literal) => Option.some([{ value: `${literal.literal}`, title: annotationsOf(literal).title ?? `${literal.literal}` }])),
+        Match.tag('Enum', ({ enums }) => Option.some(enums.map(([name, value]) => ({ value: `${value}`, title: formatTitle(name) })))),
+        Match.tag('Union', ({ types }) => Option.map(Option.all(types.map(readOptions)), Array.flatten)),
+        Match.orElse(() => Option.none()),
+    );
+
+const readCases = (node: SchemaAST.AST) => {
+    const types = SchemaAST.isUnion(node) ? node.types : [];
+    const records = types.map(unwrapType).filter(isRecord).map(readPropertyTypes);
+    return Array.findFirst(Record.keys(records[0] ?? {}), (tag) => {
+        const literals = records.flatMap((record) => {
+            const type = record[tag];
+            return type !== undefined && SchemaAST.isLiteral(type) ? [`${type.literal}`] : [];
+        });
+        return new Set(literals).size === types.length ? Option.some({ control: Control.Union({ tag, cases: Record.fromEntries(Array.zipWith(literals, records, (literal, record) => [literal, describeFields(Record.remove(record, tag))] as const)) }), text: Schema.Union(records.map(makeRecordText)) }) : Option.none();
+    });
+};
 
 const readNode = Function.memoize((ast: SchemaAST.AST) => {
     const node = unwrapType(ast);
@@ -173,18 +178,6 @@ const readNode = Function.memoize((ast: SchemaAST.AST) => {
     );
 });
 
-const readCases = (node: SchemaAST.AST) => {
-    const types = SchemaAST.isUnion(node) ? node.types : [];
-    const records = types.map(unwrapType).filter(isRecord).map(readPropertyTypes);
-    return Array.findFirst(Record.keys(records[0] ?? {}), (tag) => {
-        const literals = records.flatMap((record) => {
-            const type = record[tag];
-            return type !== undefined && SchemaAST.isLiteral(type) ? [`${type.literal}`] : [];
-        });
-        return new Set(literals).size === types.length ? Option.some({ control: Control.Union({ tag, cases: Record.fromEntries(Array.zipWith(literals, records, (literal, record) => [literal, describeFields(Record.remove(record, tag))] as const)) }), text: Schema.Union(records.map(makeRecordText)) }) : Option.none();
-    });
-};
-
 // --- [TEXT]
 
 const readBlank = Function.memoize((ast: SchemaAST.AST): Result.Result<unknown, SchemaIssue.Issue> => {
@@ -207,6 +200,12 @@ const makeText = Function.memoize((ast: SchemaAST.AST): Schema.Codec<unknown, Sc
     );
     return makeCodec(answers.ast);
 });
+
+const makeRecordText = (types: Record.ReadonlyRecord<string, SchemaAST.AST>): Schema.Codec<unknown, Schema.StringTree> => {
+    const omitted = Record.filter(types, SchemaAST.isOptional);
+    const texts = Record.map(types, (type) => (SchemaAST.isLiteral(type) && !SchemaAST.isOptional(type) ? Schema.toCodecStringTree(makeCodec(SchemaAST.toType(type))) : Schema.suspend(() => makeText(type)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('')))));
+    return Schema.Struct(texts).pipe(Schema.decodeTo(Schema.Record(Schema.String, Schema.Unknown), { decode: SchemaGetter.transform((row) => Record.filter(row, (value, name) => value !== undefined || !Record.has(omitted, name))), encode: SchemaGetter.transform((row) => Record.map(texts, (_, name) => row[name])) }));
+};
 
 // --- [FIELDS]
 

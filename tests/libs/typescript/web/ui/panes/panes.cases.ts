@@ -9,6 +9,13 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const reads = { ...Localized.reads } as const;
+
+const defaultLayout = ['plan', 'section', 'detail'].reduce((layout, path) => layout.open(path), WorkbenchLayout.fromSizes({ files: 1, editor: 3 }, ['files']));
+const savedLayout = Array.makeBy(12, (index) => `sheet ${index + 1}`).reduce((layout, path) => layout.open(path), WorkbenchLayout.fromSizes({ files: 1, editor: 3 }, ['files']));
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Commit = Schema.Struct({ step: Schema.optional(Schema.Struct({ kind: Schema.String, time: Schema.Finite })) });
@@ -16,12 +23,6 @@ const Commit = Schema.Struct({ step: Schema.optional(Schema.Struct({ kind: Schem
 const Message = UiSchema.TaggedEnum({ Arranged: { layout: WorkbenchLayout, commit: Schema.UndefinedOr(Commit) }, Closing: { id: Schema.String }, Undone: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const reads = { ...Localized.reads } as const;
-
-const defaultLayout = ['plan', 'section', 'detail'].reduce((layout, path) => layout.open(path), WorkbenchLayout.fromSizes({ files: 1, editor: 3 }, ['files']));
-
-const savedLayout = Array.makeBy(12, (index) => `sheet ${index + 1}`).reduce((layout, path) => layout.open(path), WorkbenchLayout.fromSizes({ files: 1, editor: 3 }, ['files']));
 
 const Editor = Html.component({ name: 'Editor', props: Schema.Struct({ width: Schema.Finite, layout: Schema.optional(WorkbenchLayout) }), model: Schema.Struct({ history: UndoHistory.of(WorkbenchLayout) }), message: Message, reads }).make({
     init: ({ props: { layout = defaultLayout } }) => ({ history: UndoHistory.start(layout) }),

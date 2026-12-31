@@ -2,12 +2,15 @@ import { bisector } from 'd3-array';
 import { Array, Number, Option, Record, Schema, Struct } from 'effect';
 import { calculateClamp, calculateTypeScale, type UtopiaTypeConfig } from 'utopia-core';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const sizesByPoint = bisector((point: { readonly size: number }) => point.size);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 const Ratio = Schema.Finite.check(Schema.isGreaterThan(1));
 const Range = Schema.Struct(Struct.Record(['min', 'max'], Positive));
-const sizesByPoint = bisector((point: { readonly size: number }) => point.size);
 const ascending = Schema.makeFilter((points: readonly { readonly size: number }[]) => Array.window(points, 2).every(([below, above]) => below.size < above.size), { expected: 'point sizes in ascending order' });
 
 class TypeScale extends Schema.Class<TypeScale, { readonly brand: unique symbol }>('TypeScale')({

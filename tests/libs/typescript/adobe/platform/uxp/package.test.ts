@@ -18,6 +18,7 @@ const Json = Schema.fromJsonString(Schema.Json);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeNames = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ plugins: Schema.Array(Schema.Struct({ name: Schema.String })) })));
+
 const registryFile = (app: UxpManifest['host']['app']) => `${ADOBE}/UXP/PluginsInfo/v1/${app}.json`;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -26,11 +27,7 @@ const MANIFEST = '{"manifestVersion":4,"id":"app.rasm.fixture","name":"Fixture",
 const manifest = Schema.decodeSync(UxpManifest.Package)(MANIFEST);
 const LEGACY = `${ADOBE}/CEP/extensions/${manifest.id}`;
 const TARGET = `${manifest.id}_${SemVer.format(manifest.version)}`;
-const planInstall = Effect.fnUntraced(function* (home: Record.ReadonlyRecord<string, string>) {
-    const [path, root] = yield* Effect.all([Path.Path, temporaryFolder(home)]);
-    const plan = yield* UxpPackage.planInstall(manifest).pipe(Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home: root }));
-    return { plan, resolve: (relative: string) => path.join(root, relative) };
-});
+
 const listInstalled = (app: UxpManifest['host']['app'], user: string, system?: string) => {
     const machine = { platform: 'darwin', home: '/Users/fixture' } as const;
     const registry = registryFile(app);
@@ -38,6 +35,12 @@ const listInstalled = (app: UxpManifest['host']['app'], user: string, system?: s
     const missing = FileSystem.makeNoop({});
     return UxpPackage.listInstalled(app).pipe(Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({ readFileString: (file) => UndefinedOr.match(registries[file], { onDefined: Effect.succeed, onUndefined: () => missing.readFileString(file) }) })), Effect.provideService(UxpPackage.Machine, machine));
 };
+
+const planInstall = Effect.fnUntraced(function* (home: Record.ReadonlyRecord<string, string>) {
+    const [path, root] = yield* Effect.all([Path.Path, temporaryFolder(home)]);
+    const plan = yield* UxpPackage.planInstall(manifest).pipe(Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home: root }));
+    return { plan, resolve: (relative: string) => path.join(root, relative) };
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

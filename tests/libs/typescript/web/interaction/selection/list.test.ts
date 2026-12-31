@@ -2,23 +2,23 @@ import { assert, describe, it } from '@effect/vitest';
 import { ListSelection } from '@rasm/web-interaction/selection/list';
 import { Array, HashSet, Number, Schema } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const { Event } = ListSelection;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const mouse = { shift: false, ctrl: false, meta: false, pointerType: 'mouse' };
 const rules = { ids: ['plan', 'section', 'elevation', 'detail', 'schedule'], behavior: 'replace' } as const;
 
 const listed = ({ selected }: ListSelection, { ids }: Pick<Parameters<ListSelection['transition']>[1], 'ids'> = rules) => ids.filter((id) => HashSet.has(selected, id));
+const press = (id: string, held: Partial<Parameters<typeof ListSelection.ofPress>[1]> = {}, given: Parameters<ListSelection['transition']>[1] = rules) => ListSelection.ofPress(id, { ...mouse, ...held }, given);
 
 const selectedAfter = (events: readonly (typeof Event.Type)[], given: Parameters<ListSelection['transition']>[1] = rules) =>
     listed(
         Array.reduce(events, ListSelection.empty, (state, event) => state.transition(event, given)),
         given,
     );
-
-const mouse = { shift: false, ctrl: false, meta: false, pointerType: 'mouse' };
-
-const press = (id: string, held: Partial<Parameters<typeof ListSelection.ofPress>[1]> = {}, given: Parameters<ListSelection['transition']>[1] = rules) => ListSelection.ofPress(id, { ...mouse, ...held }, given);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -49,7 +49,6 @@ describe('extension', () => {
     it('starts at the pressed row where its anchor left the list', () => {
         const fewer = { ...rules, ids: ['plan', 'section', 'elevation'] };
         const state = ListSelection.empty.transition(press('detail'), rules).transition(Event.Reconciled({ previous: [] }), fewer);
-
         assert.deepStrictEqual(listed(state.transition(press('section', { shift: true }), fewer)), ['section']);
     });
 });
@@ -98,7 +97,6 @@ describe('box', () => {
 it('keeps a selected row a filter hides, and drops one that left', () => {
     const state = Array.reduce([press('schedule'), press('plan', { meta: true }), press('detail', { meta: true })], ListSelection.empty, (held, event) => held.transition(event, rules));
     const filtered = state.transition(Event.Reconciled({ previous: rules.ids }), { ...rules, ids: ['plan'], exists: (id) => id === 'detail' });
-
     assert.deepStrictEqual(listed(filtered), ['plan', 'detail']);
 });
 

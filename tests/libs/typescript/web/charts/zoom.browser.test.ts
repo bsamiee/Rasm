@@ -8,6 +8,8 @@ import { StackedBarCases } from '#/stacked-bar.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const weeks = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'].flatMap((month) => [1, 2, 3, 4].map((week) => `${month} ${week}`));
+
 const Gestures = Schema.Union([Schema.Struct({ wheel: Schema.Literals([-240, -60, 60, 240]), at: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })) }), Schema.Struct({ key: Schema.Literals(['+', '-', '_', '0', 'ArrowLeft', 'ArrowRight', 'Home', 'End']), shiftKey: Schema.Boolean })])
     .pipe(Schema.Array)
     .check(Schema.isMinLength(3), Schema.isMaxLength(6));
@@ -20,8 +22,6 @@ const gesture = ({ act, surface }: Pick<Effect.Success<ReturnType<typeof drawCha
             return act(() => Promise.resolve(surface.dispatchEvent(new WheelEvent('wheel', { deltaY: wheel, ctrlKey: true, bubbles: true, cancelable: true, clientX: left + at * width, clientY: top + 80 }))));
         }),
     );
-
-const weeks = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'].flatMap((month) => [1, 2, 3, 4].map((week) => `${month} ${week}`));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -122,7 +122,6 @@ it.live(
         yield* act(() => userEvent.click(surface, { position: position(held) }));
         assert.match(reported() ?? '', /^Picked /v);
         yield* keys('{Escape}');
-
         const off = (at: typeof held) => Number.ReducerMin.combineAll(centers().map(({ x, y }) => Math.hypot(x - at.x, y - at.y)));
         yield* act(() => Promise.resolve(surface.dispatchEvent(new WheelEvent('wheel', { deltaY: -240, ctrlKey: true, bubbles: true, cancelable: true, clientX: held.x, clientY: held.y }))));
         assert.match(reported() ?? '', /^Zoom/v);
@@ -162,7 +161,6 @@ it.live(
         const { keys, surface, reported, tooltips } = yield* drawChart(StackedBarCases.zoomed);
         surface.focus();
         const seen = yield* Effect.forEach(['{Home}{ArrowRight}{ArrowRight}', '{End}'], (walk) => Effect.map(keys(`0${walk}${'+'.repeat(10)}`), () => [tooltips()[0]?.split(' | ')[0], reported()]));
-
         assert.deepStrictEqual(
             seen,
             ['Jan 3', 'Jun 4'].map((week) => [week, `Zoomed ${week} to ${week}`]),

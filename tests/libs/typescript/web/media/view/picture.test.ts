@@ -20,6 +20,7 @@ const still = {
     ],
     alt: { _tag: 'Described', text: 'Courtyard' },
 } as const satisfies typeof Picture.Still.Type;
+
 const picture = { ...still, priority: 'critical', sizes: '60vw' } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------

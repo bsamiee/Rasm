@@ -3,8 +3,6 @@ import { Worker } from 'effect/workers';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isTerminable = (worker: unknown): worker is { readonly terminate: () => unknown } => Predicate.hasProperty(worker, 'terminate');
-
 const terminateWorkers = Effect.fnUntraced(function* <A, E, R>(start: Effect.Effect<A, E, R>) {
     const spawn = yield* Worker.Spawner;
     const spawned = yield* Effect.acquireRelease(
@@ -22,6 +20,8 @@ const terminateWorkers = Effect.fnUntraced(function* <A, E, R>(start: Effect.Eff
         return worker;
     });
 });
+
+const isTerminable = (worker: unknown): worker is { readonly terminate: () => unknown } => Predicate.hasProperty(worker, 'terminate');
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

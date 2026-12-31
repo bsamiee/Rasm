@@ -5,14 +5,10 @@ import { Array, Number, Option, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const opacity = NumericScale.make({ minimum: 0, maximum: 1, step: 0.1 });
-
-const offset = NumericScale.make({ step: 5 });
-
 const coarse = NumericScale.make({ minimum: 0, maximum: 10, step: 5 });
-
 const fine = NumericScale.make({ minimum: 0, maximum: 1e-6, step: 1e-7 });
-
+const offset = NumericScale.make({ step: 5 });
+const opacity = NumericScale.make({ minimum: 0, maximum: 1, step: 0.1 });
 const zoom = NumericScale.make({ minimum: 0.25, maximum: 4, detents: { values: [1, 2], tolerance: 0.05 } });
 
 // --- [TESTS] ---------------------------------------------------------------------------

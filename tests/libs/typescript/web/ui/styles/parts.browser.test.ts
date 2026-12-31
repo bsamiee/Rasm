@@ -45,7 +45,6 @@ it.effect.each(Array.cartesian(Object.entries(members), Array.cartesian(['inline
         const startRadii = { block: [radius, radius, 0, 0], ltr: [radius, 0, 0, radius], rtl: [0, radius, radius, 0] }[direction];
         const one = first.getBoundingClientRect();
         const two = second.getBoundingClientRect();
-
         assert.deepStrictEqual([first, second, third].map(getCornerRadii), [startRadii, [0, 0, 0, 0], startRadii.map((corner) => radius - corner)]);
         assert.approximately({ block: two.top - one.bottom, ltr: two.left - one.right, rtl: one.left - two.right }[direction], gap, 0.02);
     }),
@@ -62,7 +61,6 @@ it.effect.each(Array.cartesian(['xs', 's', 'm', 'l'], ['compact', 'regular', 'co
         const [own, outer, inner, free] = [single, field, nested, inside].map((element) => element.getBoundingClientRect());
         const inset = ((outer?.height ?? 0) - (inner?.height ?? 0)) / 2;
         const [radius = 0] = getCornerRadii(single);
-
         [outer, free].forEach((box) => assert.approximately(box?.height ?? 0, own?.height ?? 1, 0.02));
         assert.isAtLeast(inset, 1);
         assert.approximately((outer?.right ?? 0) - (inner?.right ?? 0), inset, 0.02);

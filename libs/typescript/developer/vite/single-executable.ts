@@ -8,7 +8,7 @@ import { CommandLine } from 'effect/process';
 import { mergeConfig, type Plugin } from 'vite';
 import { nxTask } from '#/nx-task';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const singleExecutable = ({
     entry,

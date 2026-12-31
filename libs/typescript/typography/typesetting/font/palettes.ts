@@ -6,8 +6,8 @@ import type { FontNames } from '#/font/names';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const USABLE = { light: ColorPaletteFlags.USABLE_WITH_LIGHT_BACKGROUND, dark: ColorPaletteFlags.USABLE_WITH_DARK_BACKGROUND } as const;
 const CHANNEL = 0xff;
+const USABLE = { light: ColorPaletteFlags.USABLE_WITH_LIGHT_BACKGROUND, dark: ColorPaletteFlags.USABLE_WITH_DARK_BACKGROUND } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -3,13 +3,8 @@ import { Jsonc } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const UTF8 = new TextDecoder();
 const ENTRY = /\s*(?:(?<close>\})|\/(?<name>(?:\\.|[^\s\/<>\[\\\]\{\}])*)(?![^\s\/<>\[\]\{\}])(?:\s*(?:(?<open>\{)|\[\s*\d+(?!\d)(?<bytes>[\s\da-f]*)\]|<\s*\d+(?!\d)(?<bytes>[\s\da-f]*)>|\((?<text>(?:\\.|[^\)\\])*)\)|(?<word>[^\s\(\)\/<>\[\]\{\}]+)))?)/gisvy;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const unescape = (escaped: string) =>
-    escaped.replaceAll(/(?<octals>(?:\\[0-7]{3})+)|\\(?<character>.)/gsv, (_escape, octals: string | undefined, character: string | undefined) => (octals === undefined ? (character ?? '') : UTF8.decode(Uint8Array.from(octals.slice(1).split('\\'), (octal) => Number.parseInt(octal, 8)))));
+const UTF8 = new TextDecoder();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,6 +26,11 @@ const Dictionary = Schema.String.pipe(
         encode: SchemaGetter.forbiddenEncoding,
     }),
 );
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const unescape = (escaped: string) =>
+    escaped.replaceAll(/(?<octals>(?:\\[0-7]{3})+)|\\(?<character>.)/gsv, (_escape, octals: string | undefined, character: string | undefined) => (octals === undefined ? (character ?? '') : UTF8.decode(Uint8Array.from(octals.slice(1).split('\\'), (octal) => Number.parseInt(octal, 8)))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

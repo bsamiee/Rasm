@@ -7,7 +7,6 @@ import { FocusScopeCases } from '#/focus/scope.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const button = (name: string) => page.getByRole('button', { name, exact: true });
-
 const textbox = (name: string) => page.getByRole('textbox', { name });
 
 // --- [TESTS] ---------------------------------------------------------------------------

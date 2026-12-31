@@ -14,10 +14,17 @@ import { popup } from '#/popup';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Entry<Msg, R> = (ActionButton<Msg, R> & { readonly part?: undefined }) | ActionMenu<Msg, R>;
+type Parts = Component.Headless.Parts<typeof ActionMenuState>;
 
 interface ActionMenu<Msg, R = never> extends ListItem<Msg, R>, Pick<ActionButton<Msg, R>, 'id' | 'tone' | 'collapse' | 'message' | 'href'> {
     readonly group?: string | undefined;
     readonly actions: readonly (Entry<Msg, R> | null)[];
+}
+
+interface MenubarOptions<Msg, R> extends Part {
+    readonly key?: string | undefined;
+    readonly label: string;
+    readonly menus: readonly ActionMenu<Msg, R>[];
 }
 
 interface PlacementOptions<Msg, R> extends Part, Pick<MenuProps, 'side' | 'align'> {
@@ -33,15 +40,11 @@ interface TriggerOptions<Msg, R> extends PlacementOptions<Msg, R> {
     readonly contextMenuArea?: View.Input<Msg, R>;
 }
 
-interface MenubarOptions<Msg, R> extends Part {
-    readonly key?: string | undefined;
-    readonly label: string;
-    readonly menus: readonly ActionMenu<Msg, R>[];
-}
-
 const MenuOptions = MenuProps.mapFields(Struct.assign(popup.fields));
 
-// --- [STATE] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [STATE]
 
 const MenuPopup = popup(Menu, MenuOptions);
 
@@ -60,32 +63,21 @@ const ActionMenuState = Part(
     }),
 );
 
-type Parts = Component.Headless.Parts<typeof ActionMenuState>;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const getId = ({ id, label }: Pick<ActionButton<unknown>, 'id' | 'label'>) => id ?? label;
-
-const isDisabled = ({ disabled = false }: Pick<ListItem<unknown>, 'disabled'>) => disabled !== false;
+// --- [ENTRIES]
 
 const getGroupLabel = ({ group = '' }: Pick<ActionButton<unknown>, 'group'>) => (Predicate.isString(group) ? group : group.label);
-
-const toMenuItem = <Msg, R>(entry: Entry<Msg, R>) => ({ value: getId(entry), label: entry.label, disabled: isDisabled(entry), checked: 'actions' in entry ? undefined : entry.checked });
-
-const toEffectEntry = <Msg, R>(entry: Entry<Msg, R>) => ('actions' in entry || entry.effect === undefined || entry.hold !== undefined ? [] : [[getId(entry), entry.effect] as const]);
-
+const getId = ({ id, label }: Pick<ActionButton<unknown>, 'id' | 'label'>) => id ?? label;
 const getMessage = <Msg, R>(entry: Entry<Msg, R>) => ('actions' in entry ? entry.message : (entry.hold?.instead ?? entry.message));
+const isDisabled = ({ disabled = false }: Pick<ListItem<unknown>, 'disabled'>) => disabled !== false;
+const toEffectEntry = <Msg, R>(entry: Entry<Msg, R>) => ('actions' in entry || entry.effect === undefined || entry.hold !== undefined ? [] : [[getId(entry), entry.effect] as const]);
+const toMenuItem = <Msg, R>(entry: Entry<Msg, R>) => ({ value: getId(entry), label: entry.label, disabled: isDisabled(entry), checked: 'actions' in entry ? undefined : entry.checked });
 
 const listEntries = <Msg, R>({ actions, message, href, ...self }: ActionMenu<Msg, R>): readonly (Entry<Msg, R> | null)[] => {
     const primaryAction = href === undefined ? { ...self, message } : { ...self, href };
     return message === undefined && href === undefined ? actions : [primaryAction, ...actions];
 };
 
-const drawSubmenu = <Msg, R>(h: Html.H<Msg>, parts: Parts, menu: ActionMenu<Msg, R>) => {
-    const value = getId(menu);
-    const trailing = h.span.attrs({ class: 'part-submenuIndicator', 'aria-hidden': 'true' });
-    return drawMenu(h, menu, {}, value, (submenu) => ListItem(h, { ...menu, trailing }, Part(parts.item({ element: submenu.submenuTrigger(h.div), value }), 'item', { tone: menu.tone })));
-};
+// --- [RENDERING]
 
 const drawAction = <Msg, R>(h: Html.H<Msg>, parts: Parts, entry: Exclude<Entry<Msg, R>, ActionMenu<Msg, R>>) => {
     const { checked, shortcut, href, effect, result, tone, leading, trailing } = entry;
@@ -103,6 +95,12 @@ const drawAction = <Msg, R>(h: Html.H<Msg>, parts: Parts, entry: Exclude<Entry<M
     return ListItem(h, item, Part(element, 'item', { tone }))
         .attrs(attributes)
         .children(outcomes);
+};
+
+const drawSubmenu = <Msg, R>(h: Html.H<Msg>, parts: Parts, menu: ActionMenu<Msg, R>) => {
+    const value = getId(menu);
+    const trailing = h.span.attrs({ class: 'part-submenuIndicator', 'aria-hidden': 'true' });
+    return drawMenu(h, menu, {}, value, (submenu) => ListItem(h, { ...menu, trailing }, Part(parts.item({ element: submenu.submenuTrigger(h.div), value }), 'item', { tone: menu.tone })));
 };
 
 const drawEntry = <Msg, R>(h: Html.H<Msg>, parts: Parts, entry: Entry<Msg, R>): View.Content<Msg, R | AtomRegistry.AtomRegistry> => ('actions' in entry ? drawSubmenu(h, parts, entry) : drawAction(h, parts, entry));

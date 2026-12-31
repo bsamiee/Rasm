@@ -4,12 +4,13 @@ import { Number, Schema } from 'effect';
 import { HtmlScene } from 'effect/ui/html/testing';
 import { Locator, Story } from 'effect/ui/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TURN = 2 * Math.PI;
 
-const limits = { azimuth: { minimum: -4, maximum: 4 }, polar: { minimum: 1, maximum: 2 }, scale: { minimum: 0.5, maximum: 3 } };
+// --- [FIXTURES] ------------------------------------------------------------------------
 
+const limits = { azimuth: { minimum: -4, maximum: 4 }, polar: { minimum: 1, maximum: 2 }, scale: { minimum: 0.5, maximum: 3 } };
 const limited = SceneViewport.View.make({ azimuth: 0.5, limits });
 
 const props = (view: typeof SceneViewport.View.Type) => ({ source: SceneViewport.Source.cases.Model.make({ src: '/model.glb' }), alt: 'Museum', view });

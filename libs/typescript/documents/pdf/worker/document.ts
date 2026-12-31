@@ -16,21 +16,19 @@ import { terminateWorkers } from '#/worker/terminate-workers';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type WorkerFailure = PdfError | RpcClientError.RpcClientError;
-
 type Opener<Source> = (source: Source, options?: { readonly password?: string }) => Effect.Effect<PdfDocument, PdfError, Scope.Scope>;
 
 const Id = { id: Schema.String.check(Schema.isUUID(7)) };
-
 const PageLocation = { ...Id, page: Schema.Natural };
 const BufferSource = Schema.instanceOf<abstract new () => Uint8Array>(Uint8Array);
 const Bytes = BufferSource.pipe(Transferable.schema(({ buffer }) => (buffer instanceof ArrayBuffer ? [buffer] : [])));
-
 const OpenRequest = Schema.Struct({ source: Schema.Union([BufferSource.pipe(Transferable.schema(Array.empty)), Schema.instanceOf(Blob).pipe(Transferable.schema(Array.empty)), Schema.String]), password: Schema.optional(Schema.String) });
 
 class DocumentKey extends Data.Class<{ readonly id: string; readonly opening: Option.Option<typeof OpenRequest.Type> }> implements Equal.Equal {
     [Equal.symbol](that: Equal.Equal): boolean {
         return that instanceof DocumentKey && that.id === this.id;
     }
+
     [Hash.symbol](): number {
         return Hash.string(this.id);
     }

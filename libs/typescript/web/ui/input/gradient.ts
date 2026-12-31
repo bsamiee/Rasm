@@ -13,8 +13,6 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const positionScale = NumericScale.make({ minimum: 0, maximum: 1, step: 0.01 });
-
 const defaultStops = GradientStops.make({
     stops: [
         { color: Color.black, position: 0 },
@@ -22,33 +20,32 @@ const defaultStops = GradientStops.make({
     ],
 });
 
-const texts = translate(
-    'en',
-    { stop: (order: { readonly position: string }) => `Stop ${order.position}`, color: 'Color of the stop', add: 'Add stop', remove: 'Remove stop', distribute: 'Space evenly' },
-    { ar: { stop: ({ position }) => `نقطة ${position}`, color: 'لون النقطة', add: 'إضافة نقطة', remove: 'إزالة النقطة', distribute: 'توزيع متساوٍ' }, fa: { stop: ({ position }) => `ایست ${position}`, color: 'رنگ ایست', add: 'افزودن ایست', remove: 'حذف ایست', distribute: 'فاصلهٔ برابر' } },
-);
+const positionScale = NumericScale.make({ minimum: 0, maximum: 1, step: 0.01 });
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const Props = Schema.Struct({ value: Schema.NullOr(GradientStops), opacity: Schema.Boolean, gamuts: Schema.NonEmptyArray(Color.Gamut), disabled: Schema.Boolean });
-
-const Message = UiSchema.TaggedEnum({ StopAdded: {}, StopRemoved: {}, StopsDistributed: {}, ColorChanged: { color: Color, isCommitted: Schema.Boolean } });
-
-const Events = UiSchema.TaggedEnum({ Updated: { value: GradientStops }, Committed: { value: GradientStops } });
 
 interface InputGradient<Msg, R = never> extends InputField<GradientStops, Msg, R> {
     readonly opacity?: boolean | undefined;
     readonly gamuts?: Array.NonEmptyReadonlyArray<typeof Color.Gamut.Type> | undefined;
 }
 
+const Props = Schema.Struct({ value: Schema.NullOr(GradientStops), opacity: Schema.Boolean, gamuts: Schema.NonEmptyArray(Color.Gamut), disabled: Schema.Boolean });
+
+const Message = UiSchema.TaggedEnum({ StopAdded: {}, StopRemoved: {}, StopsDistributed: {}, ColorChanged: { color: Color, isCommitted: Schema.Boolean } });
+const Events = UiSchema.TaggedEnum({ Updated: { value: GradientStops }, Committed: { value: GradientStops } });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate(
+    'en',
+    { stop: (order: { readonly position: string }) => `Stop ${order.position}`, color: 'Color of the stop', add: 'Add stop', remove: 'Remove stop', distribute: 'Space evenly' },
+    { ar: { stop: ({ position }) => `نقطة ${position}`, color: 'لون النقطة', add: 'إضافة نقطة', remove: 'إزالة النقطة', distribute: 'توزيع متساوٍ' }, fa: { stop: ({ position }) => `ایست ${position}`, color: 'رنگ ایست', add: 'افزودن ایست', remove: 'حذف ایست', distribute: 'فاصلهٔ برابر' } },
+);
 
 const sortedIndex = ({ stops }: GradientStops, index: number) => {
     const { position = 0 } = stops[index] ?? {};
     return stops.filter((stop, candidate) => stop.position < position || (stop.position === position && candidate < index)).length;
 };
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Editor = Html.component({ name: 'InputGradient', props: Props, model: Schema.Struct({ selectedIndex: Schema.Int, draftStops: Schema.Option(GradientStops) }), message: Schema.Union([Message, Handles.events]), events: Events, reads: Localized.reads, restore: false }).make({
     init: () => ({ selectedIndex: 0, draftStops: Option.none() }),

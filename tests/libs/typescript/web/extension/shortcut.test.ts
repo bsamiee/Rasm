@@ -3,7 +3,7 @@ import { Effect } from 'effect';
 import { expect } from 'vitest';
 import { it } from '#/unpacked-extension';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const listShortcutPages = (page: Page) =>
     Effect.promise(() =>

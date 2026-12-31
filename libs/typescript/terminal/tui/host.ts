@@ -27,34 +27,6 @@ type Options = Omit<Parameters<typeof Keyboard.make>[0], 'keymap'> & {
     readonly toasts?: Parameters<typeof TuiToasts.layer>[0];
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const serviceLayers = <T extends object, E extends KeymapEvent>(keymap: Keymap<T, E>, { palette, quit = { title: 'Quit' }, toasts, ...keys }: Options, { size, focused }: { readonly size: Parameters<typeof TuiScreen.layer>[0]; readonly focused: () => Renderable | null }) =>
-    Layer.mergeAll(
-        new TuiCommands({ prefix: 'application', table: { quit: { ...quit, shortcuts: ['ctrl+c'], recorded: false } } }).layer({ quit: { run: OpenTui.Host.useSync((host) => host.quit()) } }).pipe(Layer.provide(Layer.succeed(Keyboard.Scope, Infinity))),
-        ...Array.fromNullishOr(palette).map(({ key, ...texts }) => new TuiCommands({ prefix: 'command-palette', table: { open: { title: texts.title, shortcuts: [key], recorded: false, searchable: false } } }).layer({ open: { run: openCommandPalette(texts) } })),
-    ).pipe(Layer.provideMerge(TuiToasts.layer(toasts)), Layer.provideMerge(TuiOverlay.layer(focused)), Layer.provideMerge(TuiScreen.layer(size)), Layer.provideMerge(Layer.effect(TuiKeymap, Keyboard.make({ ...keys, keymap }))));
-
-const copySelection = (renderer: CliRenderer) =>
-    Layer.effectDiscard(
-        Effect.gen(function* () {
-            const { register } = yield* TuiKeymap;
-            const fork = yield* FiberSet.makeRuntime<OpenTui.Host>();
-            const copy = () => {
-                const text = renderer.getSelection()?.getSelectedText() ?? '';
-                Array.filter([text], String.isNonEmpty).forEach((selected) => {
-                    renderer.clearSelection();
-                    fork(OpenTuiCommand.WriteClipboardText.make({ text: selected }).effect);
-                });
-                return text !== '';
-            };
-            yield* Effect.acquireRelease(
-                Effect.sync(() => register({ scope: Infinity, priority: 'override', shortcuts: [{ on: { key: 'ctrl+c' }, run: copy }] })),
-                (detach) => Effect.sync(detach),
-            );
-        }),
-    );
-
 class TuiHost extends Context.Service<TuiHost, { readonly renderer: CliRenderer; readonly setTheme: Effect.Success<ReturnType<typeof TuiTheme.attach>>['setTheme'] }>()('@rasm/tui/host/TuiHost') {
     static readonly layerRenderer = (
         renderer: CliRenderer,
@@ -143,6 +115,34 @@ class TuiHost extends Context.Service<TuiHost, { readonly renderer: CliRenderer;
         yield* Effect.promise(() => renderer.closed);
     }, Effect.scoped);
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const serviceLayers = <T extends object, E extends KeymapEvent>(keymap: Keymap<T, E>, { palette, quit = { title: 'Quit' }, toasts, ...keys }: Options, { size, focused }: { readonly size: Parameters<typeof TuiScreen.layer>[0]; readonly focused: () => Renderable | null }) =>
+    Layer.mergeAll(
+        new TuiCommands({ prefix: 'application', table: { quit: { ...quit, shortcuts: ['ctrl+c'], recorded: false } } }).layer({ quit: { run: OpenTui.Host.useSync((host) => host.quit()) } }).pipe(Layer.provide(Layer.succeed(Keyboard.Scope, Infinity))),
+        ...Array.fromNullishOr(palette).map(({ key, ...texts }) => new TuiCommands({ prefix: 'command-palette', table: { open: { title: texts.title, shortcuts: [key], recorded: false, searchable: false } } }).layer({ open: { run: openCommandPalette(texts) } })),
+    ).pipe(Layer.provideMerge(TuiToasts.layer(toasts)), Layer.provideMerge(TuiOverlay.layer(focused)), Layer.provideMerge(TuiScreen.layer(size)), Layer.provideMerge(Layer.effect(TuiKeymap, Keyboard.make({ ...keys, keymap }))));
+
+const copySelection = (renderer: CliRenderer) =>
+    Layer.effectDiscard(
+        Effect.gen(function* () {
+            const { register } = yield* TuiKeymap;
+            const fork = yield* FiberSet.makeRuntime<OpenTui.Host>();
+            const copy = () => {
+                const text = renderer.getSelection()?.getSelectedText() ?? '';
+                Array.filter([text], String.isNonEmpty).forEach((selected) => {
+                    renderer.clearSelection();
+                    fork(OpenTuiCommand.WriteClipboardText.make({ text: selected }).effect);
+                });
+                return text !== '';
+            };
+            yield* Effect.acquireRelease(
+                Effect.sync(() => register({ scope: Infinity, priority: 'override', shortcuts: [{ on: { key: 'ctrl+c' }, run: copy }] })),
+                (detach) => Effect.sync(detach),
+            );
+        }),
+    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

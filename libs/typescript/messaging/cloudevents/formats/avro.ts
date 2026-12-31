@@ -17,6 +17,7 @@ const definition = avsc.Type.forSchema(
 interface JsonRecord {
     readonly [name: string]: Schema.Json | JsonRecord | readonly JsonRecord[];
 }
+
 const Text = Schema.String.check(Schema.makeFilter((text) => text.isWellFormed(), { expected: 'string that UTF-8 can hold' }));
 const map = <Value extends Schema.Top>(value: Value) => Schema.Record(Schema.String, value).check(Schema.isPropertyNames(Text));
 const Scalars = [Schema.Null, Schema.Boolean, Schema.Finite, Text] as const;
@@ -24,6 +25,7 @@ const Nested = Schema.suspend((): Schema.Codec<JsonRecord, unknown> => JsonRecor
 const Entries = map(Schema.Union([...Scalars, Schema.Array(Nested), map(Nested)]));
 const JsonRecord = Schema.Struct({ value: Entries }).pipe(Schema.decodeTo(Schema.toType(Entries), SchemaTransformation.transform({ decode: ({ value }) => value, encode: (value) => ({ value }) })));
 const EventData = Schema.Union([Schema.Uint8Array, ...Scalars, Schema.Array(JsonRecord), map(Schema.Union([...Scalars, JsonRecord]))]);
+
 const EventRecord = EventFormat.record(
     Schema.Struct({ attribute: Schema.Record(Schema.String, Schema.Unknown), data: Schema.Unknown }),
     ({ attribute, data }) =>

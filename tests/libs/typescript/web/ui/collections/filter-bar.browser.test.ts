@@ -8,11 +8,11 @@ import { FilterBarCases } from '#/collections/filter-bar.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const requests = (text: string) => Effect.promise(() => expect.element(page.getByLabelText('Request')).toHaveTextContent(text));
-
 const box = (name: string) => page.getByRole('textbox', { name, exact: true });
 
 const choose = (name: string, option: string) => Effect.promise(() => page.getByRole('combobox', { name }).click()).pipe(Effect.andThen(Effect.promise(() => page.getByRole('option', { name: option, exact: true }).click())));
+
+const requests = (text: string) => Effect.promise(() => expect.element(page.getByLabelText('Request')).toHaveTextContent(text));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -5,18 +5,12 @@ import { acrobatContract } from '@rasm/testing-adobe/contracts/acrobat';
 import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
 import { Array, Effect, Layer, Option, Schema } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const HOST = {
-    app: { alert: () => 'shown', execMenuItem: () => 'shown' },
-    documentFileName: 'spec.pdf',
-    getField: (name: string) => {
-        throw Object.assign(new Error(`no field ${name}`), { stack: undefined });
-    },
-    visit: (callback: () => unknown) => callback(),
-};
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TITLE = 'Lot schedule';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const DOCUMENT = {
     dirty: true,
     info: { Title: TITLE },
@@ -28,7 +22,14 @@ const DOCUMENT = {
     closeDoc: () => undefined,
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const HOST = {
+    app: { alert: () => 'shown', execMenuItem: () => 'shown' },
+    documentFileName: 'spec.pdf',
+    getField: (name: string) => {
+        throw Object.assign(new Error(`no field ${name}`), { stack: undefined });
+    },
+    visit: (callback: () => unknown) => callback(),
+};
 
 const complete = Effect.fnUntraced(function* (body: string, host: object = HOST) {
     const script = yield* AcrobatProduct.script.compiler.compile(body);
@@ -67,7 +68,5 @@ describe('AcrobatProduct', () => {
         }),
     );
 });
-
-// --- [CONTRACT]
 
 acrobatContract.onFake(Layer.empty, { execute: (code) => complete(`return (${code}).call(this);`, { ...DOCUMENT, app: { alert: () => 'shown', activeDocs: [DOCUMENT] } }), state: Effect.succeed({ title: TITLE }) });

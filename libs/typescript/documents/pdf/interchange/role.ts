@@ -2,12 +2,9 @@ import { Option, Schema, Tuple } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Role = typeof Role.Type;
-
 const Level = Schema.Int.check(Schema.isGreaterThan(0));
 
-const decodeHeading = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['H', Level]));
-
+type Role = typeof Role.Type;
 const Role = Object.assign(
     Schema.Union([
         Schema.Literals([
@@ -67,6 +64,10 @@ const Role = Object.assign(
     ]),
     { level: (role: string): Option.Option<number> => Option.map(decodeHeading(role), Tuple.get(1)) },
 );
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeHeading = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['H', Level]));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

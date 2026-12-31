@@ -17,7 +17,6 @@ it.effect(
             .getByRole('heading')
             .elements()
             .map(({ localName, id }) => [localName, id]);
-
         assert.deepStrictEqual(headings, [
             ['h1', ''],
             ['h2', 'foundations'],
@@ -38,7 +37,6 @@ it.effect(
         yield* Effect.promise(() => expect.element(page.getByRole('checkbox', { name: 'Pile test' })).toBeChecked());
         yield* Effect.promise(() => expect.element(page.getByRole('checkbox', { name: 'Settlement' })).not.toBeChecked());
         const scrollers = [...container.querySelectorAll<HTMLElement>('.part-scroller')].map(({ localName, tabIndex, ariaLabel }) => ({ localName, tabIndex, ariaLabel }));
-
         assert.deepStrictEqual(scrollers, [
             { localName: 'div', tabIndex: 0, ariaLabel: 'Pile, Load' },
             { localName: 'pre', tabIndex: 0, ariaLabel: null },
@@ -52,7 +50,6 @@ it.effect(
     'keeps the addresses of headings apart that count by themselves, and names no table without titles',
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(ProseCases.untitled);
-
         assert.deepStrictEqual(
             [...container.querySelectorAll('h2')].map(({ id }) => id),
             ['step', 'step-2', 'step-2-2'],

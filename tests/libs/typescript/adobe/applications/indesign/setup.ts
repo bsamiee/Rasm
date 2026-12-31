@@ -20,7 +20,9 @@ vi.mock<unknown>(import('adobe:indesign'), () => {
             return this.name;
         }
     }
+
     return { default: new Proxy({ Enumerator }, { get: (target, owner): unknown => Reflect.get(target, owner) ?? (typeof owner === 'string' && /^\p{Lu}/v.test(owner) ? new Proxy({}, { get: (_members, name) => (typeof name === 'string' ? new Enumerator(owner, name) : undefined) }) : undefined) }) };
 });
-vi.mock<unknown>(import('adobe:uxp'), () => ({ default: {} }));
+
 vi.mock<unknown>(import('adobe:fs'), () => ({ default: {} }));
+vi.mock<unknown>(import('adobe:uxp'), () => ({ default: {} }));

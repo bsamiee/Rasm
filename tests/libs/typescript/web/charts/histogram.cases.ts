@@ -7,9 +7,11 @@ import { Schema } from 'effect';
 import { Case } from 'effect/ui/testing';
 import { examplePage } from '#/fixtures/example-page.browser';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Durations = Schema.Array(Schema.Finite);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const HistogramChart = chart({
     name: 'HistogramChart',

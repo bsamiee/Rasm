@@ -28,8 +28,6 @@ const Step = Schema.TaggedUnion({
     Turned: { direction: Schema.Literals(['up', 'down']) },
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const followRow = Effect.fnUntraced(function* ({ steps }: { readonly steps: readonly (typeof Step.Type)[] }) {
     const { root, rows, setup, act, press, type, emitted } = yield* TestApp.rendered(TuiList, { items: STOCK.slice(0, 18), filter: {} }, { width: 40, height: 9, theme: {} });
     const filterItems = ({ items, query }: { readonly items: readonly (typeof STOCK)[number][]; readonly query: string }) => items.filter(({ label }) => query.split(' ').every((word) => label.toLowerCase().includes(word)));

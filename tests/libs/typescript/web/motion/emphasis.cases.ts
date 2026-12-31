@@ -7,7 +7,6 @@ import { Case } from 'effect/ui/testing';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Props = Schema.Struct({ ...Struct.omit(Emphasis.Args.fields, ['trigger']), endless: Schema.optionalKey(Schema.Boolean) });
-
 const Message = UiSchema.TaggedEnum({ Pressed: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------

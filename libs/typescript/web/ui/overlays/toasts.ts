@@ -16,9 +16,8 @@ import { Part } from '#/part';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const READING_TIME = { minimum: Duration.seconds(4), perCharacter: Duration.millis(60) };
-
 const HISTORY_LIMIT = 100;
+const READING_TIME = { minimum: Duration.seconds(4), perCharacter: Duration.millis(60) };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,10 +33,6 @@ interface ToastOptions extends Toast<unknown> {
     readonly retryable?: boolean | undefined;
 }
 
-type ToastContent = Omit<Toast, 'id' | 'actions'>;
-
-const Dismissal = Schema.Union([Schema.Struct({ reason: Schema.Literal('action'), index: Schema.Int }), Schema.Struct({ reason: Schema.Literal('swipe'), direction: Point }), Schema.Struct({ reason: Schema.Literals(['close', 'escape', 'timeout', 'programmatic']) })]);
-
 interface Entry extends ToastOptions {
     readonly id: string;
     readonly key: number;
@@ -45,6 +40,12 @@ interface Entry extends ToastOptions {
     readonly elapsed: Duration.Duration;
     readonly dismissal?: typeof Dismissal.Type | undefined;
 }
+
+type ToastContent = Omit<Toast, 'id' | 'actions'>;
+
+const Dismissal = Schema.Union([Schema.Struct({ reason: Schema.Literal('action'), index: Schema.Int }), Schema.Struct({ reason: Schema.Literal('swipe'), direction: Point }), Schema.Struct({ reason: Schema.Literals(['close', 'escape', 'timeout', 'programmatic']) })]);
+const Message = UiSchema.TaggedEnum({ Dismissed: { key: Schema.Int, dismissal: Dismissal }, Dragged: { key: Schema.Int, event: Drag.Event }, ChangedWindowFocus: { isFocused: Schema.Boolean }, ChangedVisibility: { visible: Schema.Boolean } });
+const Props = Schema.Struct({ position: Schema.optionalKey(Schema.Struct({ block: Schema.optionalKey(Schema.Literals(['start', 'end'])), inline: Schema.optionalKey(Schema.Literals(['start', 'center', 'end'])) })), limit: Schema.optionalKey(Schema.Int), swipeThreshold: Schema.optionalKey(Schema.Finite) });
 
 type Change = Data.TaggedEnum<{
     Posted: { readonly toast: ToastOptions & { readonly id: string }; readonly existingOnly: boolean };
@@ -54,16 +55,11 @@ type Change = Data.TaggedEnum<{
 
 const Change = Data.taggedEnum<Change>();
 
-const Props = Schema.Struct({ position: Schema.optionalKey(Schema.Struct({ block: Schema.optionalKey(Schema.Literals(['start', 'end'])), inline: Schema.optionalKey(Schema.Literals(['start', 'center', 'end'])) })), limit: Schema.optionalKey(Schema.Int), swipeThreshold: Schema.optionalKey(Schema.Finite) });
-
-const Message = UiSchema.TaggedEnum({ Dismissed: { key: Schema.Int, dismissal: Dismissal }, Dragged: { key: Schema.Int, event: Drag.Event }, ChangedWindowFocus: { isFocused: Schema.Boolean }, ChangedVisibility: { visible: Schema.Boolean } });
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const texts = translate('en', { toasts: 'Notifications' }, { ar: { toasts: 'الإشعارات' }, fa: { toasts: 'اعلان‌ها' } });
 
 const isOpen = ({ dismissal, retryable = false }: Entry) => dismissal === undefined || (retryable && dismissal.reason === 'action');
-
 const toTimerId = ({ key, revision }: Entry) => `${key}.${revision}`;
 
 const resolveDuration = (entry: Entry) => {
@@ -105,7 +101,6 @@ const post = (toast: ToastOptions, { existingOnly = false }: { readonly existing
     );
 
 const add = (toast: Toast) => post(toast);
-
 const close = (id?: string) => AtomRegistry.AtomRegistry.useSync((registry) => registry.set(entries.atom, Change.Dismissed({ target: id === undefined ? {} : { id }, dismissal: { reason: 'programmatic' } })));
 
 const awaitDismissal = (id: string) =>

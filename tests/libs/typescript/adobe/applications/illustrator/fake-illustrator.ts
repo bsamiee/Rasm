@@ -8,23 +8,16 @@ import { vi } from 'vitest';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Document {
-    readonly fullName: string;
     readonly artboards: readonly { readonly artboardRect: readonly number[] }[];
+    readonly fullName: string;
+
     readonly layers = [
         { typename: 'Layer', name: 'Background' },
         { typename: 'Layer', name: 'Ink' },
     ];
+
     readonly pageItems: readonly { readonly uuid: string; readonly visibleBounds: readonly number[]; readonly parentDocument: Document }[];
     readonly visibleBounds: readonly number[];
-    readonly imageCapture = vi.fn((file: object, [left = 0, top = 0, right = 0, bottom = 0]: readonly number[], { resolution, matteColor: { red = 0, green = 0, blue = 0 } = {} }: { readonly resolution: number; readonly matteColor?: Partial<Record<'red' | 'green' | 'blue', number>> }) => {
-        const picture = new DataView(new ArrayBuffer(27));
-        picture.setUint32(16, ((right - left) * resolution) / 72);
-        picture.setUint32(20, ((top - bottom) * resolution) / 72);
-        [red, green, blue].forEach((channel, index) => {
-            picture.setUint8(24 + index, channel);
-        });
-        Object.assign(file, { read: () => Promise.resolve(picture.buffer) });
-    });
 
     constructor(fullName: string, artboardRect: readonly number[], item: Pick<Document['pageItems'][number], 'uuid' | 'visibleBounds'>) {
         this.fullName = fullName;
@@ -36,6 +29,16 @@ class Document {
     getPageItemFromUuid(uuid: string) {
         return this.pageItems.find((item) => item.uuid === uuid);
     }
+
+    readonly imageCapture = vi.fn((file: object, [left = 0, top = 0, right = 0, bottom = 0]: readonly number[], { resolution, matteColor: { red = 0, green = 0, blue = 0 } = {} }: { readonly resolution: number; readonly matteColor?: Partial<Record<'red' | 'green' | 'blue', number>> }) => {
+        const picture = new DataView(new ArrayBuffer(27));
+        picture.setUint32(16, ((right - left) * resolution) / 72);
+        picture.setUint32(20, ((top - bottom) * resolution) / 72);
+        [red, green, blue].forEach((channel, index) => {
+            picture.setUint8(24 + index, channel);
+        });
+        Object.assign(file, { read: () => Promise.resolve(picture.buffer) });
+    });
 }
 
 class FakeIllustrator extends Context.Service<FakeIllustrator>()('@rasm/test-illustrator/fake-illustrator/FakeIllustrator', {

@@ -11,17 +11,19 @@ import { Array, Context, Duration, Effect, Function, flow, Option, Predicate, Qu
 // --- [VALUES] --------------------------------------------------------------------------
 
 const JOB_EVENTS = ['RENDER_QUEUE_STATUS_CHANGED', 'NEXT_JOB_ENCODING_EVENT', 'MEDIA_ITEM_CREATED_EVENT', 'ENCODE_COMPLETE_EVENT'] as const;
-const WORK_AREAS = ['DEFAULT', 'ENTIRE_SEQUENCE', 'IN_TO_OUT_POINTS', 'WORKAREA'] as const;
-const STATUS_ENDS = { STATUS_WAITING: false, STATUS_ENCODING: false, STATUS_PAUSED: false, STATUS_DONE: true, STATUS_DONE_WARNING: true } as const;
 const PRESET_READERS = { id: 'getID', name: 'getDisplayName', type: 'getPresetType', folder: 'getFolderDisplayPath', path: 'getFilePath', summary: 'getSummaryJSON' } as const;
+const STATUS_ENDS = { STATUS_WAITING: false, STATUS_ENCODING: false, STATUS_PAUSED: false, STATUS_DONE: true, STATUS_DONE_WARNING: true } as const;
+const WORK_AREAS = ['DEFAULT', 'ENTIRE_SEQUENCE', 'IN_TO_OUT_POINTS', 'WORKAREA'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Media = Pick<File, 'nativePath'>;
+
 interface Destination {
     readonly preset: string;
     readonly started?: boolean | undefined;
 }
+
 interface Rendering {
     readonly projectItem?: string | undefined;
     readonly workArea?: (typeof WORK_AREAS)[number] | readonly [start: Duration.Input, end: Duration.Input] | undefined;
@@ -30,6 +32,7 @@ interface Rendering {
     readonly overwriteOutputFile?: boolean | undefined;
     readonly importSequencesNatively?: boolean | undefined;
 }
+
 interface NamedEvent {
     readonly name: string;
     readonly event: Event;
@@ -58,8 +61,9 @@ const Module = Schema.Struct({
     ProgressItem: HostObject({ EVENT_PROGRESS_ITEM_VALUE_CHANGED: Schema.String }, Predicate.isFunction),
     PresetManager: HostObject(Struct.Record(['getFormatNameList', 'getPresetsForFormat', 'findPresetByID'], HostObject.Callable), Predicate.isFunction),
 });
-const Job = HostObject(Struct.Record(['getStatus', 'getEncodeProgress', 'getEncodeProgressMessage', 'getErrorText'], HostObject.Callable));
+
 const Category = HostObject({ id: Schema.String, ...Struct.Record(['getProgressItems', 'getProgressItemFromReferenceID'], HostObject.Callable) });
+const Job = HostObject(Struct.Record(['getStatus', 'getEncodeProgress', 'getEncodeProgressMessage', 'getErrorText'], HostObject.Callable));
 const Preset = HostObject(Struct.Record(Record.values(PRESET_READERS), HostObject.Callable));
 
 class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/application/MediaEncoder', {
@@ -85,6 +89,8 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
         };
     }),
 }) {
+    // --- [EXECUTION]
+
     static readonly execute = (code: string) => MediaEncoder.use(({ containment }) => containment.evaluate(code));
 
     // --- [ENCODING]
@@ -93,7 +99,9 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
         MediaEncoder.use(({ PresetManager }) =>
             Effect.try({ try: () => readPresets(PresetManager, format === undefined ? undefined : [format]).map(({ preset, ...row }) => ({ ...row, ...Record.map(PRESET_READERS, (reader) => preset[reader]()) })), catch: ObjectModelError.refused(`presets of ${format ?? 'every format'}`) }),
         ).pipe(Effect.flatMap(decodePresetRows));
+
     static readonly listProjectItems = ({ nativePath }: Media) => MediaEncoder.use(({ RenderQueue }) => Effect.tryPromise({ try: () => Promise.resolve(RenderQueue.getProjectItems(nativePath)), catch: ObjectModelError.refused(`project items of ${nativePath}`) })).pipe(Effect.flatMap(decodeProjectItems));
+
     static readonly encode = Effect.fnUntraced(function* (
         ...[source, output, { preset, started = true, projectItem, ...rendering }]: [source: Media, output: Media, options: Destination & Rendering] | [sources: readonly Media[], output: Media, options: Destination & Partial<Record.ReadonlyRecord<keyof Rendering, undefined>>]
     ) {
@@ -116,6 +124,7 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
         yield* started ? start : Effect.void;
         return { job: Specifier.root.child('renderJobGroup', { id: jobGroupId }).child('renderJob', { batchItemID: jobId }), outputPath };
     });
+
     static readonly progress: (target: Specifier) => Stream.Stream<{ readonly status: keyof typeof STATUS_ENDS; readonly message: string; readonly completed: number }, ObjectModelError | Schema.SchemaError | SearchError, MediaEncoder> = flow(
         Effect.fnUntraced(function* (target: Specifier) {
             const { containment, ProgressCategoryContainer, ProgressItem, statuses, jobEvents, RenderQueue } = yield* MediaEncoder;
@@ -149,6 +158,7 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
         }),
         Stream.unwrap,
     );
+
     static readonly events = MediaEncoder.useSync(({ RenderQueue, WatchFolder, containment, jobEvents }) =>
         Stream.merge(MediaEncoder.listen('RenderQueue', jobEvents), MediaEncoder.listen('WatchFolder', [WatchFolder.WATCH_FOLDER_ENCODER_STATUS_CHANGED])).pipe(
             Stream.mapEffect(({ name, event }) =>
@@ -173,26 +183,28 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isJobGroup = Schema.is(Schema.Struct({ id: Schema.String, getOutputCount: HostObject.Callable }));
 const isJob = Schema.is(Schema.Struct({ batchItemID: Schema.String, groupID: Schema.String, getGroup: HostObject.Callable }));
+const isJobGroup = Schema.is(Schema.Struct({ id: Schema.String, getOutputCount: HostObject.Callable }));
 const isProgressItem = Schema.is(Schema.Struct({ referenceId: Schema.Unknown, getProgressState: HostObject.Callable }));
+
+const decodeCategories = Schema.decodeUnknownSync(Schema.Array(Category));
 const decodeCollection = Schema.decodeUnknownSync(HostObject.Collection);
 const decodeContainer = Schema.decodeUnknownSync(HostObject(Struct.Record(['getAllProgressCategories', 'getOrCreateProgressCategory'], HostObject.Callable)));
-const decodeCategories = Schema.decodeUnknownSync(Schema.Array(Category));
-const decodeQueueCategory = Schema.decodeUnknownSync(HostObject({ getOverallProgressItem: HostObject.Callable }));
 const decodeEmitter = Schema.decodeUnknownSync(HostObject(Struct.Record(['subscribeToEvent', 'addEventListener', 'removeEventListener'], HostObject.Callable)));
-const decodeQueue = Schema.decodeUnknownSync(HostObject({ getStatus: HostObject.Callable }));
-const decodeRenderOptions = Schema.decodeUnknownSync(HostObject(Struct.Record(['setRotation', 'setIncludeSourceXMP', 'setOverwriteOutputFile', 'setImportSequencesNatively', 'setWorkAreaType', 'setCustomInAndOutPoints'], HostObject.Callable)));
 const decodeFormats = Schema.decodeUnknownSync(Schema.Array(Schema.String));
-const decodePresets = Schema.decodeUnknownSync(Schema.Array(Preset));
 const decodeJobState = Schema.decodeUnknownSync(Schema.Struct({ status: Schema.Int, percent: Schema.Finite, message: Schema.String, error: Schema.Unknown }));
+const decodePresets = Schema.decodeUnknownSync(Schema.Array(Preset));
+const decodeQueue = Schema.decodeUnknownSync(HostObject({ getStatus: HostObject.Callable }));
+const decodeQueueCategory = Schema.decodeUnknownSync(HostObject({ getOverallProgressItem: HostObject.Callable }));
+const decodeRenderOptions = Schema.decodeUnknownSync(HostObject(Struct.Record(['setRotation', 'setIncludeSourceXMP', 'setOverwriteOutputFile', 'setImportSequencesNatively', 'setWorkAreaType', 'setCustomInAndOutPoints'], HostObject.Callable)));
 const decodeJob = Schema.decodeUnknownEffect(Job);
+const decodePayload = Schema.decodeUnknownEffect(Schema.Struct({ jobId: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Int), isOkToMoveFile: Schema.optionalKey(Schema.Boolean) }));
 const decodePresetRows = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ ...Struct.Record(['id', 'name', 'format', 'folder', 'path'], Schema.String), type: Schema.Literals(['system', 'custom']), summary: Schema.fromJsonString(Schema.Json) })));
 const decodeProjectItems = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String, type: Schema.Literals(['sequence', 'composition']) })));
 const decodeReply = Schema.decodeUnknownEffect(Schema.Struct({ ...Struct.Record(['jobGroupId', 'jobId', 'message', 'outputPath'], Schema.String), result: Schema.Int }));
-const decodePayload = Schema.decodeUnknownEffect(Schema.Struct({ jobId: Schema.optionalKey(Schema.String), status: Schema.optionalKey(Schema.Int), isOkToMoveFile: Schema.optionalKey(Schema.Boolean) }));
 
 const readPresets = (manager: (typeof Module.Type)['PresetManager'], formats: readonly string[] = decodeFormats(manager.getFormatNameList())) => formats.flatMap((format) => decodePresets(manager.getPresetsForFormat(format)).map((preset) => ({ format, preset })));
+
 const makeRenderOptions = ({ RenderOptions, TickTime }: Pick<typeof Module.Type, 'RenderOptions' | 'TickTime'>, { workArea, ...settings }: Omit<Rendering, 'projectItem'>) => {
     const options = decodeRenderOptions(new RenderOptions());
     Struct.keys(settings)
@@ -203,6 +215,7 @@ const makeRenderOptions = ({ RenderOptions, TickTime }: Pick<typeof Module.Type,
     UndefinedOr.map(workArea, (area) => (Predicate.isString(area) ? options.setWorkAreaType(RenderOptions[`WORKAREATYPE_${area}`]) : options.setCustomInAndOutPoints(...area.map((time) => TickTime.createWithSeconds(Duration.toSeconds(time))))));
     return options;
 };
+
 const attach = Effect.fnUntraced(function* (events: Queue.Queue<NamedEvent>, locate: () => unknown, names: readonly string[]) {
     const emitter = yield* Effect.try({ try: () => decodeEmitter(locate()), catch: ObjectModelError.refused(`source of ${names.join(', ')}`) });
     yield* Effect.forEach(

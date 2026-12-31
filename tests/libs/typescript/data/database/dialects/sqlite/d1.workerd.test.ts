@@ -15,7 +15,11 @@ import { relationalCases } from '#/relational-cases';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const { DB } = env;
+const { name, arbitraries, run } = reconciliationCases.releases;
 const constraintFailure = /(?<kind>CHECK|FOREIGN KEY|UNIQUE) constraint failed/v;
+
+const schema = SqlClient.SqlClient.use((sql) => sql`SELECT type, name, sql FROM sqlite_schema ORDER BY name`);
+const tableNames = SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' ORDER BY name`, Array.map(Struct.get('name'))));
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,31 +31,29 @@ declare global {
     }
 }
 
+const entries = Table.make('entries', { id: Schema.String });
 const people = Table.make('people', { id: Schema.String, label: Schema.String });
 const persons = Table.make('persons', { id: Schema.String, title: Schema.String }, { renamedFrom: 'people', previousNames: { title: 'label' } });
 const ranked = Table.make('people', { id: Schema.String, label: Schema.Literals(['Parent', 'Guardian']) }, { retype: ['label'] });
-const entries = Table.make('entries', { id: Schema.String });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fault = (error: unknown) => (SqlError.isSqlError(error) && Predicate.hasProperty(error.reason.cause, 'message') && Predicate.isString(error.reason.cause.message) ? constraintFailure.exec(error.reason.cause.message)?.groups?.['kind'] : error);
-const tableNames = SqlClient.SqlClient.use((sql) => Effect.map(sql`SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*' ORDER BY name`, Array.map(Struct.get('name'))));
-const schema = SqlClient.SqlClient.use((sql) => sql`SELECT type, name, sql FROM sqlite_schema ORDER BY name`);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const interrupted = SqlError.SqlError.make({ reason: SqlError.UnknownError.make({ cause: new Error('interrupted DDL') }) });
 
 const parent = { id: 'p', label: 'Parent' };
 const second = { id: 'q', label: 'Second' };
 const rows = Array.make(parent, second);
-const interrupted = SqlError.SqlError.make({ reason: SqlError.UnknownError.make({ cause: new Error('interrupted DDL') }) });
+
 const seeded = Effect.andThen(Database.make({ tables: [people] }).reconcile(), people.insert(rows));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(D1.layer({ db: DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(reset)))), { buildPerTest: true, excludeTestServices: true })('D1', (it) => {
     relationalCases.register(it, { fault, unique: 'UNIQUE', reference: 'FOREIGN KEY', isolated: 1 });
-
-    const { name, arbitraries, run } = reconciliationCases.releases;
 
     it.effect.prop(name, arbitraries, run, { arbitrary: { runs: 12, concurrency: 1 } });
 

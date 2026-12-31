@@ -10,10 +10,6 @@ import { PdfError } from '#/errors';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodePdfStandard = Function.memoize((standards: typeof PdfStandard) => Schema.decodeUnknownOption(Schema.Enum(standards)));
-
-const buffer = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-
 const typeset = Effect.fn('typeset')(
     function* (
         source: { readonly main: string; readonly inputs?: Readonly<Record<string, string>>; readonly files?: Readonly<Record<string, Uint8Array>>; readonly fonts?: readonly Uint8Array[] },
@@ -49,6 +45,9 @@ const typeset = Effect.fn('typeset')(
     Effect.scoped,
     Effect.flatMap((bytes) => PdfDocument.open(bytes)),
 );
+
+const buffer = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+const decodePdfStandard = Function.memoize((standards: typeof PdfStandard) => Schema.decodeUnknownOption(Schema.Enum(standards)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -10,7 +10,6 @@ import { HoverCases } from '#/pointer/hover.cases';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Part = Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 0.95 }));
-
 const Point = Schema.Struct({ x: Part, y: Part });
 
 const Journey = Schema.Struct({
@@ -23,6 +22,16 @@ const Journey = Schema.Struct({
     pace: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 39 })),
 });
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const inside = (box: DOMRect, { x, y }: typeof Point.Type) => ({ x: box.left + box.width * x, y: box.top + box.height * y });
+const center = (box: DOMRect) => inside(box, { x: 0.5, y: 0.5 });
+
+const pathOf = (from: typeof Point.Type, to: typeof Point.Type, stride: number) => {
+    const moves = Number.max(1, Math.floor(Math.hypot(to.x - from.x, to.y - from.y) / stride));
+    return Array.makeBy(moves + 1, (at) => ({ x: Math.floor(from.x + ((to.x - from.x) * at) / moves), y: Math.floor(from.y + ((to.y - from.y) * at) / moves) }));
+};
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const list = page.getByRole('list', { name: 'Layers' });
@@ -34,15 +43,6 @@ const press = (name: string) =>
     });
 
 const marks = (row: number) => Effect.promise(() => expect.element(list.getByRole('listitem').nth(row - 1)).toHaveAttribute('aria-current', 'true'));
-
-const inside = (box: DOMRect, { x, y }: typeof Point.Type) => ({ x: box.left + box.width * x, y: box.top + box.height * y });
-
-const center = (box: DOMRect) => inside(box, { x: 0.5, y: 0.5 });
-
-const pathOf = (from: typeof Point.Type, to: typeof Point.Type, stride: number) => {
-    const moves = Number.max(1, Math.floor(Math.hypot(to.x - from.x, to.y - from.y) / stride));
-    return Array.makeBy(moves + 1, (at) => ({ x: Math.floor(from.x + ((to.x - from.x) * at) / moves), y: Math.floor(from.y + ((to.y - from.y) * at) / moves) }));
-};
 
 const openPopup = Effect.fnUntraced(function* ({ side, align, row }: Pick<typeof Journey.Type, 'side' | 'align' | 'row'>) {
     yield* Effect.promise(() => page.viewport(900, 700));

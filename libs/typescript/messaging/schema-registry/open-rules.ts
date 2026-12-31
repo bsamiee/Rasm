@@ -4,8 +4,6 @@ import { SchemaRegistryError } from '#/errors';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toConfigurationError = SchemaRegistryError.from({ _tag: 'Configuration' }, RuleRegistry.name);
-
 const openRules = Effect.fnUntraced(function* ({
     executors = [],
     encryption = [],
@@ -30,6 +28,8 @@ const openRules = Effect.fnUntraced(function* ({
     overrides.forEach((override) => registry.registerOverride(override));
     return registry;
 });
+
+const toConfigurationError = SchemaRegistryError.from({ _tag: 'Configuration' }, RuleRegistry.name);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

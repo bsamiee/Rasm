@@ -16,7 +16,7 @@ import { Ssr } from 'effect/ui/html/testing';
 import { TestHost } from 'effect/ui/testing';
 import { type Locator, page, userEvent } from 'vitest/browser';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Requested: { open: Schema.Boolean, reason: Schema.String } });
 
@@ -31,6 +31,8 @@ const Props = Schema.Struct({
     hasFooter: Schema.optional(Schema.Boolean),
     sizes: Schema.optional(Schema.Array(Schema.String)),
 });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Region = Html.component({ name: 'Region', props: Props, model: Schema.Array(Schema.String), message: Message, reads: Localized.reads }).make({
     init: () => [],
@@ -106,7 +108,6 @@ it.live(
             document.head.append(link);
             button.click();
         });
-
         yield* Effect.promise(() => expect.element(page.getByRole('dialog').getByRole('group', { name: 'Export drawing' })).toHaveAttribute('tabindex', '0'));
 
         expect(reports).not.toHaveBeenCalled();
@@ -121,7 +122,6 @@ it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
         const { bottom } = yield* measure(popup);
         const body = popup.getByRole('group', { name: 'Export drawing' }).element();
         body.scrollTo(0, body.scrollHeight);
-
         assert.closeTo(body.getBoundingClientRect().bottom, bottom, 2);
         assert.isAbove(bottom - popup.getByText('Format 79').element().getBoundingClientRect().bottom, 16);
     }),
@@ -162,13 +162,11 @@ it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
         yield* Effect.promise(() => expect.element(popup).toHaveAccessibleDescription('Choose output format'));
         yield* Effect.promise(() => expect.element(popup.getByRole('heading', { level: 3 })).toHaveTextContent('Export drawing'));
         yield* measure(popup);
-
         const findings = yield* Effect.promise(() => scanAccessibility(container));
         assert.deepStrictEqual(
             findings.filter(({ rule, outcome }) => rule !== 'aria-hidden-focus' || outcome !== 'incomplete'),
             [],
         );
-
         yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
         yield* Effect.promise(() => expect.element(popup).not.toBeInTheDocument());
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Open export' })).toHaveFocus());
@@ -189,7 +187,6 @@ it.live.each([
         yield* openPopup({ ...props, width, lines: 80 });
         const popup = yield* measure(page.getByRole('dialog', { name: 'Export drawing' }));
         const parts = yield* Effect.forEach([page.getByRole('heading', { name: 'Export drawing' }), page.getByRole('button', { name: 'Export', exact: true }), page.getByRole('button', { name: 'Close' })], measure);
-
         assert.deepStrictEqual({ fillsWidth: Math.round(popup.width) === width, fillsHeight: Math.round(popup.height) === 600 }, edges);
         assert.isTrue(popup.top >= 0 && popup.bottom <= 600.5, `${popup.top} to ${popup.bottom}`);
         assert.isTrue(parts.every(({ top, bottom, height }) => height > 0 && top >= popup.top && bottom <= popup.bottom + 0.5));
@@ -205,7 +202,6 @@ it.live(
         const text = popup.getByText('Choose output format');
         const { width } = text.element().getBoundingClientRect();
         yield* Effect.promise(() => userEvent.dragAndDrop(text, text, { sourcePosition: { x: 1, y: 8 }, targetPosition: { x: width - 1, y: 8 }, steps: 6 }));
-
         assert.include(getSelection()?.toString(), 'Choose output format');
         assert.strictEqual(popup.element().getBoundingClientRect().left, left);
         assert.strictEqual(page.getByLabelText('Requests').element().textContent, 'open trigger-press');

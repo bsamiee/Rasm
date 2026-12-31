@@ -5,11 +5,6 @@ import type { Box } from '#/primitives/box';
 import { Point } from '#/primitives/point';
 import { SpatialIndex } from '#/queries/spatial-index';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const SELF_ACCURACY = 4 * globalThis.Number.EPSILON;
-const KINDS = { 1: 'Crossing', 4: 'Endpoint', 5: 'Overlap', 6: 'Degenerate' } as const satisfies Record<X['kind'], string>;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Curve = ReturnType<Path['curves']>[number];
@@ -18,24 +13,23 @@ type Sides = readonly [Side, Side];
 type Meeting = { readonly kind: (typeof KINDS)[X['kind']]; readonly point: Point; readonly sides: Sides };
 
 const Location = Schema.Struct({ contour: Schema.Int, segment: Schema.Int, t: Schema.Finite });
-
 const Place = Location.mapFields(Struct.assign({ point: Point }));
-
 const Hit = Schema.Struct({ point: Point, first: Location, second: Location });
-
 const IntersectionUnion = Schema.TaggedUnion({ Crossing: Hit.fields, Endpoint: Hit.fields, Overlap: { start: Hit, end: Hit }, Degenerate: Hit.fields });
 
 type Intersection = typeof IntersectionUnion.Type;
-
 const Intersection = Object.assign(IntersectionUnion, {
     Location,
     Hit,
+
     between: (a: Path, b: Path) => intersections(curvesOf(a), curvesOf(b)),
     selfIntersections: (path: Path) => intersections(curvesOf(path)),
+
     withCircle: ({ center, radius }: { readonly center: Point; readonly radius: typeof Box.Extent.Type }, path: Path): readonly (typeof Place.Type)[] => {
         const meetings = curvesOf(path).flatMap((curve) => circleBezierIntersection({ center: Point.toTuple(center), radius }, curve.points).map(({ p, ri }) => ({ point: Point.fromTuple(p), side: continueToNext({ ...ri, curve }) })));
         return Array.dedupeWith(meetings, (one, other) => coincides(one.side, other.side)).map(({ point, side }) => ({ point, ...locationOf(side) }));
     },
+
     clearance: (a: Path, b: Path): Option.Option<{ readonly distance: number; readonly first: typeof Place.Type; readonly second: typeof Place.Type }> => {
         const lefts = a.curves();
         const rights = b.curves();
@@ -47,9 +41,39 @@ const Intersection = Object.assign(IntersectionUnion, {
     },
 } as const);
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const KINDS = { 1: 'Crossing', 4: 'Endpoint', 5: 'Overlap', 6: 'Degenerate' } as const satisfies Record<X['kind'], string>;
+const SELF_ACCURACY = 4 * globalThis.Number.EPSILON;
+
+const BY_DISTANCE = Order.Struct({ distance: Number.Order });
+const BY_FIRST_LOCATION = Order.mapInput(
+    Order.Struct({ contour: Number.Order, segment: Number.Order, t: Number.Order }),
+    IntersectionUnion.matchOrElse({ Overlap: ({ start }) => start.first }, ({ first }) => first),
+);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const curvesOf = (path: Path): readonly Curve[] => path.curves().filter((curve) => curve.next() !== undefined || path.contours[curve.contour]?.segments.length !== 0);
+
+const intersections = (lefts: readonly Curve[], rights = lefts): readonly Intersection[] => {
+    const index = SpatialIndex.of(rights, Struct.get('box'));
+    const pairs = lefts.flatMap((a) => index.search(a.box, (b) => lefts !== rights || b.index >= a.index).map((b) => meet(a, b)));
+    const places = pairs.flat().map(({ kind, point, sides }): Meeting => {
+        const a = continueToNext(sides[0]);
+        const b = continueToNext(sides[1]);
+        return { kind, point, sides: lefts === rights && b.curve.index < a.curve.index ? [b, a] : [a, b] };
+    });
+    const points = [...Map.groupBy(places, ({ sides }) => sides[0].curve).values()]
+        .flatMap((group) => [...Map.groupBy(group, ({ sides }) => sides[1].curve).values()])
+        .flatMap((group) => Array.dedupeWith([...group.filter(isShared), ...group], (one, other) => coincides(one.sides[0], other.sides[0]) && coincides(one.sides[1], other.sides[1])))
+        .filter(({ kind, sides: [a, b] }) => kind === 'Degenerate' || !coincides(a, b));
+    const hits: readonly Intersection[] = [
+        ...points.flatMap((meeting) => (meeting.kind === 'Overlap' ? [] : [{ _tag: meeting.kind, ...hit(meeting) }])),
+        ...pairs.flatMap((pair) => Array.chunksOf(pair.filter(isShared), 2).map((ends) => IntersectionUnion.cases.Overlap.make({ start: hit(Array.headNonEmpty(ends)), end: hit(Array.lastNonEmpty(ends)) }))),
+    ];
+    return Array.sort(hits, BY_FIRST_LOCATION);
+};
 
 const meet = (a: Curve, b: Curve): readonly Meeting[] => {
     const meetings = (a === b ? loop(a) : bezierBezierIntersection(a.points, b.points)).map(({ p, kind, ri1, ri2 }): Meeting => ({
@@ -71,44 +95,16 @@ const loop = ({ points }: Curve): readonly Pick<X, 'p' | 'kind' | 'ri1' | 'ri2'>
     return t1 <= t2 ? [{ p: evalDeCasteljau(points, t1), kind: t1 === t2 ? 6 : kind, ri1: root(t1), ri2: root(t2) }] : [];
 };
 
-const intersections = (lefts: readonly Curve[], rights = lefts): readonly Intersection[] => {
-    const index = SpatialIndex.of(rights, Struct.get('box'));
-    const pairs = lefts.flatMap((a) => index.search(a.box, (b) => lefts !== rights || b.index >= a.index).map((b) => meet(a, b)));
-    const places = pairs.flat().map(({ kind, point, sides }): Meeting => {
-        const a = continueToNext(sides[0]);
-        const b = continueToNext(sides[1]);
-        return { kind, point, sides: lefts === rights && b.curve.index < a.curve.index ? [b, a] : [a, b] };
-    });
-    const points = [...Map.groupBy(places, ({ sides }) => sides[0].curve).values()]
-        .flatMap((group) => [...Map.groupBy(group, ({ sides }) => sides[1].curve).values()])
-        .flatMap((group) => Array.dedupeWith([...group.filter(isShared), ...group], (one, other) => coincides(one.sides[0], other.sides[0]) && coincides(one.sides[1], other.sides[1])))
-        .filter(({ kind, sides: [a, b] }) => kind === 'Degenerate' || !coincides(a, b));
-    const hits: readonly Intersection[] = [
-        ...points.flatMap((meeting) => (meeting.kind === 'Overlap' ? [] : [{ _tag: meeting.kind, ...hit(meeting) }])),
-        ...pairs.flatMap((pair) => Array.chunksOf(pair.filter(isShared), 2).map((ends) => IntersectionUnion.cases.Overlap.make({ start: hit(Array.headNonEmpty(ends)), end: hit(Array.lastNonEmpty(ends)) }))),
-    ];
-    return Array.sort(hits, BY_FIRST_LOCATION);
-};
-
-const isShared = ({ kind }: Meeting): boolean => kind === 'Overlap';
-
 const continueToNext = (side: Side): Side => {
     const next = side.tE >= 1 ? side.curve.next() : undefined;
     return next === undefined ? side : { curve: next, t: 0, tS: 0, tE: 0 };
 };
 
 const coincides = (a: Side, b: Side): boolean => a.curve === b.curve && a.tS <= b.tE && b.tS <= a.tE;
+const isShared = ({ kind }: Meeting): boolean => kind === 'Overlap';
 
 const locationOf = ({ curve: { contour, segment }, t }: Pick<Side, 'curve' | 't'>): typeof Location.Type => ({ contour, segment, t });
-
 const hit = ({ point, sides: [a, b] }: Meeting): typeof Hit.Type => ({ point, first: locationOf(a), second: locationOf(b) });
-
-const BY_DISTANCE = Order.Struct({ distance: Number.Order });
-
-const BY_FIRST_LOCATION = Order.mapInput(
-    Order.Struct({ contour: Number.Order, segment: Number.Order, t: Number.Order }),
-    IntersectionUnion.matchOrElse({ Overlap: ({ start }) => start.first }, ({ first }) => first),
-);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

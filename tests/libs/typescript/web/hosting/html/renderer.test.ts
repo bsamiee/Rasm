@@ -7,19 +7,35 @@ import { validateHtml } from '@rasm/testing/web/validate-html';
 import { HostingError } from '@rasm/web-hosting/errors';
 import { HtmlRenderer } from '@rasm/web-hosting/html/renderer';
 import { htmlRoutes } from '@rasm/web-hosting/html/routes';
-import { Array, Deferred, Duration, Effect, Layer, Number, Logger, Option, pipe, Record, Ref, Schema, String, UndefinedOr } from 'effect';
+import { Array, Deferred, Duration, Effect, Layer, Logger, Number, Option, pipe, Record, Ref, Schema, String, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Cookies, HttpRouter, HttpServerResponse } from 'effect/http';
 import { AsyncResult } from 'effect/reactivity';
 import { Head, Query, Route } from 'effect/ui';
 import { Html, HtmlHead, HtmlHydrate } from 'effect/ui/html';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const NONCE_PLACEHOLDER = '__CSP_NONCE__';
 const SHELL = `<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="icon" href="/favicon.ico"><script type="module" src="/assets/main-4f2a.js" nonce="${NONCE_PLACEHOLDER}"></script></head><body><div id="app"><!--app-html--></div></body></html>`;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+class CountRooms extends Query.Service<CountRooms>()('test/CountRooms', { success: Schema.String, staleTime: '1 minute' }) {}
+
 class DrawingsProps extends Schema.Opaque<DrawingsProps>()(Schema.Struct({ title: Schema.String, sheet: Schema.String })) {}
+
+const SiteRoute = Route.union({ Home: Route.make('/'), Plan: Route.make('/plan', { search: { level: Schema.optionalKey(Schema.FiniteFromString) } }), NotFound: Route.make('/*') });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const BrokenSheet = Html.component({ name: 'BrokenSheet', model: Schema.Struct({}), message: Schema.Never }).make({ init: () => ({}), update: ($) => $.model, view: () => assert.fail('Lost its sheet') });
+
+const BrokenPage = Html.component({ name: 'BrokenPage', props: Schema.Struct({ broken: Schema.Literals(['child', 'root']) }), model: Schema.Struct({}), message: Schema.Never }).make({
+    init: () => ({}),
+    update: ($) => $.model,
+    view: (h) => (h.props.broken === 'root' ? assert.fail('Lost its page') : h.main(BrokenSheet(h, { key: 'sheet', props: {} }))),
+});
 
 const DrawingsPage = Html.component({ name: 'DrawingsPage', props: DrawingsProps, model: Schema.Struct({}), message: Schema.Never }).make({
     init: () => ({}),
@@ -28,28 +44,16 @@ const DrawingsPage = Html.component({ name: 'DrawingsPage', props: DrawingsProps
     view: (h) => h.main(h.h1(h.props.title), h.p(h.props.sheet)),
 });
 
-class CountRooms extends Query.Service<CountRooms>()('test/CountRooms', { success: Schema.String, staleTime: '1 minute' }) {}
-
 const SchedulePage = Html.component({ name: 'SchedulePage', model: Schema.Struct({}), message: Schema.Never, queries: { rooms: { query: CountRooms, args: () => ({}) } } }).make({
     init: () => ({}),
     update: ($) => $.model,
     view: (h) => h.p(AsyncResult.match(h.queries.rooms, { onInitial: () => 'Counting rooms', onFailure: () => 'Unknown', onSuccess: ({ value }) => value })),
 });
 
-const SiteRoute = Route.union({ Home: Route.make('/'), Plan: Route.make('/plan', { search: { level: Schema.optionalKey(Schema.FiniteFromString) } }), NotFound: Route.make('/*') });
-
 const SitePage = Html.component({ name: 'SitePage', props: Schema.Struct({ route: SiteRoute }), model: Schema.Struct({}), message: Schema.Never }).make({
     init: () => ({}),
     update: ($) => $.model,
     view: (h) => h.h1(SiteRoute.match(h.props.route, { Home: () => 'Drawings', Plan: ({ search: { level } }) => `Level ${level}`, NotFound: () => 'Page not found' })),
-});
-
-const BrokenSheet = Html.component({ name: 'BrokenSheet', model: Schema.Struct({}), message: Schema.Never }).make({ init: () => ({}), update: ($) => $.model, view: () => assert.fail('Lost its sheet') });
-
-const BrokenPage = Html.component({ name: 'BrokenPage', props: Schema.Struct({ broken: Schema.Literals(['child', 'root']) }), model: Schema.Struct({}), message: Schema.Never }).make({
-    init: () => ({}),
-    update: ($) => $.model,
-    view: (h) => (h.props.broken === 'root' ? assert.fail('Lost its page') : h.main(BrokenSheet(h, { key: 'sheet', props: {} }))),
 });
 
 const renderer = (options?: Parameters<typeof HtmlRenderer.make>[1]) => HtmlRenderer.layer(() => Effect.succeed(SHELL), { noncePlaceholder: NONCE_PLACEHOLDER, ...options }).pipe(Layer.merge(SecureRandom.layerWebCrypto));

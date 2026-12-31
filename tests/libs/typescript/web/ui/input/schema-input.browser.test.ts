@@ -9,9 +9,8 @@ import { SchemaInputCases } from '#/input/schema-input.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const textbox = (name: string | RegExp) => page.getByRole('textbox', { name });
-
 const button = (name: string | RegExp) => page.getByRole('button', { name });
+const textbox = (name: string | RegExp) => page.getByRole('textbox', { name });
 
 const press = (target: { readonly element: () => Element }) => Effect.promise(() => userEvent.click(target.element()));
 

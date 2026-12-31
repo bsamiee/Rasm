@@ -14,6 +14,7 @@ const AREA = [
 ] as const;
 
 const bind = (id: string, keys: string, context: string = 'DefaultContext') => `<shortcut><action-id value="${id}"></action-id><context>${context}</context><string>${keys}</string></shortcut>`;
+
 const installMenu = Effect.fnUntraced(function* (actions: readonly { readonly id: number; readonly name: string; readonly enabled: boolean; readonly checked: boolean }[], keyboardShortcutSet: string, sets: Parameters<typeof temporaryFolder>[0]) {
     const [{ app }, path, root] = yield* Effect.all([FakeInDesign, Path.Path, temporaryFolder(sets)]);
     const actionObjects = Array.map(actions, (action, index) => FakeInDesign.domObject('MenuAction', `/menuAction[${index}]`, Object.assign(action, { invoke: () => undefined })));

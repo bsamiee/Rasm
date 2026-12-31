@@ -9,9 +9,10 @@ import { vi } from 'vitest';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FILES = new Set(['/media/film.mov', '/media/titles.mov', '/media/cut.prproj']);
-const QUEUE_EVENTS = { RENDER_QUEUE_STATUS_CHANGED: 'RenderQueueEvent', AUDIO_PREPROGRESS_VALUE_CHANGED: 'RenderQueueAudioPreProgressValueChangedEvent', NEXT_JOB_ENCODING_EVENT: 'RenderNextJobEvent', MEDIA_ITEM_CREATED_EVENT: 'RenderMediaInfoCreatedEvent', ENCODE_COMPLETE_EVENT: 'RenderQueueEncodeCompleteEvent' };
+
 const FOLDER_EVENTS = { WATCH_FOLDER_ENCODER_STATUS_CHANGED: 'WatchFolderStatusEvent' };
 const ITEM_EVENTS = { EVENT_PROGRESS_ITEM_VALUE_CHANGED: 'ProgressItemValueChangedEvent' };
+const QUEUE_EVENTS = { RENDER_QUEUE_STATUS_CHANGED: 'RenderQueueEvent', AUDIO_PREPROGRESS_VALUE_CHANGED: 'RenderQueueAudioPreProgressValueChangedEvent', NEXT_JOB_ENCODING_EVENT: 'RenderNextJobEvent', MEDIA_ITEM_CREATED_EVENT: 'RenderMediaInfoCreatedEvent', ENCODE_COMPLETE_EVENT: 'RenderQueueEncodeCompleteEvent' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,10 +21,15 @@ class RenderOptions {
     static readonly WORKAREATYPE_ENTIRE_SEQUENCE = 0;
     static readonly WORKAREATYPE_IN_TO_OUT_POINTS = 1;
     static readonly WORKAREATYPE_WORKAREA = 2;
+
     readonly set: Record<string, unknown> = {};
 
-    setRotation(rotation: number) {
-        return this.#write({ rotation });
+    setCustomInAndOutPoints({ seconds }: { readonly seconds: number }, { seconds: customOutPoint }: { readonly seconds: number }) {
+        return this.#write({ customInPoint: seconds, customOutPoint });
+    }
+
+    setImportSequencesNatively(importSequencesNatively: boolean) {
+        return this.#write({ importSequencesNatively });
     }
 
     setIncludeSourceXMP(includeSourceXMP: boolean) {
@@ -34,16 +40,12 @@ class RenderOptions {
         return this.#write({ overwriteOutputFile });
     }
 
-    setImportSequencesNatively(importSequencesNatively: boolean) {
-        return this.#write({ importSequencesNatively });
+    setRotation(rotation: number) {
+        return this.#write({ rotation });
     }
 
     setWorkAreaType(workAreaType: number) {
         return this.#write({ workAreaType });
-    }
-
-    setCustomInAndOutPoints({ seconds }: { readonly seconds: number }, { seconds: customOutPoint }: { readonly seconds: number }) {
-        return this.#write({ customInPoint: seconds, customOutPoint });
     }
 
     #write(fields: object) {
@@ -53,12 +55,13 @@ class RenderOptions {
 }
 
 class RenderJob {
-    static readonly STATUS_WAITING = 0;
-    static readonly STATUS_ENCODING = 4;
     static readonly STATUS_DONE = 1;
     static readonly STATUS_DONE_WARNING = 9;
+    static readonly STATUS_ENCODING = 4;
     static readonly STATUS_FAILED = 2;
     static readonly STATUS_PAUSED = 5;
+    static readonly STATUS_WAITING = 0;
+
     readonly batchItemID: string;
     readonly groupID: string;
     readonly request: { readonly source: string | readonly string[]; readonly preset: string; readonly output: string; readonly projectItem?: string; readonly options?: RenderOptions['set'] };
@@ -77,14 +80,6 @@ class RenderJob {
         this.#overall.dispatchEvent(Object.assign(new Event(ITEM_EVENTS.EVENT_PROGRESS_ITEM_VALUE_CHANGED), { value: `${this.state.percent}` }));
     }
 
-    getGroup() {
-        return { id: this.groupID, getOutputCount: () => 1 };
-    }
-
-    getStatus() {
-        return this.state.status;
-    }
-
     getEncodeProgress() {
         return this.state.percent;
     }
@@ -95,6 +90,14 @@ class RenderJob {
 
     getErrorText() {
         return this.state.error;
+    }
+
+    getGroup() {
+        return { id: this.groupID, getOutputCount: () => 1 };
+    }
+
+    getStatus() {
+        return this.state.status;
     }
 }
 
@@ -107,10 +110,6 @@ class RenderQueueInstance extends FakeEventTarget {
         super(Object.values(QUEUE_EVENTS));
     }
 
-    getStatus() {
-        return this.status;
-    }
-
     enqueue(request: RenderJob['request']) {
         const missing = Array.findFirst(Array.ensure(request.source), (source) => !FILES.has(source));
         return Option.match(missing, {
@@ -121,6 +120,10 @@ class RenderQueueInstance extends FakeEventTarget {
             },
             onSome: (source) => refuse(`File does not exist: ${source}`),
         });
+    }
+
+    getStatus() {
+        return this.status;
     }
 
     start() {

@@ -13,19 +13,23 @@ import { TestClock } from 'effect/testing';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const crypto = Layer.mergeAll(Digest.layerWebCrypto, Signature.layerWebCrypto).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
-const review = ChatInteraction.command('review', { description: 'Review a document', argument: { name: 'title', description: 'Document title' } });
+
 const resume = ChatInteraction.button('resume', { label: 'Resume' });
-const component = (data: object) => ({ id: '201', type: 3, token: 'token', application_id: '300', channel_id: '400', user: { id: '500' }, message: { id: '600', channel_id: '400' }, data });
+const review = ChatInteraction.command('review', { description: 'Review a document', argument: { name: 'title', description: 'Document title' } });
+
 const command = (name: string, options: readonly object[] = []) => ({ id: '200', type: 2, token: 'token', application_id: '300', channel_id: '400', user: { id: '500' }, data: { type: 1, name, options } });
+const component = (data: object) => ({ id: '201', type: 3, token: 'token', application_id: '300', channel_id: '400', user: { id: '500' }, message: { id: '600', channel_id: '400' }, data });
 
 const openBot = Effect.gen(function* () {
     const generate = Signature.Signature.use((signer) => signer.generateKeyPair(Signature.ed25519));
     const [keys, stranger] = yield* Effect.all([generate, generate]);
     const callbacks = yield* Ref.make(Array.empty<readonly [string, unknown]>());
     const [handlerStart, hasResumed] = yield* Effect.all([Deferred.make<void>(), Ref.make(false)]);
+
     const handlers = ChatInteraction.group(review, resume)
         .toLayer({ review: ({ text }) => Effect.succeed(ChatInteraction.respond({ markdown: text, visibility: 'public' })), resume: () => Deferred.succeed(handlerStart, undefined).pipe(Effect.andThen(Effect.sleep('10 seconds')), Effect.andThen(Ref.set(hasResumed, true)), Effect.as(ChatInteraction.ack)) })
         .pipe(Layer.provideMerge(ChatInteraction.layer()));
+
     const rest = HttpClient.make((request) =>
         HttpClientRequest.toWeb(request).pipe(
             Effect.flatMap((web) => Effect.promise(() => web.json())),
@@ -34,10 +38,12 @@ const openBot = Effect.gen(function* () {
             Effect.as(HttpClientResponse.fromWeb(request, new Response(null, { status: 204 }))),
         ),
     );
+
     const discord = DiscordChat.layer.pipe(Layer.provide(DiscordRESTMemoryLive), Layer.provide(DiscordConfig.layer({ token: Redacted.make('bot') })), Layer.provide(Layer.succeed(HttpClient.HttpClient, rest)), Layer.provide(Chat.layer));
     const routes = DiscordInteractions.layerConfig(Config.succeed({ path: '/discord', publicKey: keys.publicKey })).pipe(Layer.provideMerge(Layer.mergeAll(crypto, discord, handlers)), Layer.provideMerge(Logger.layer([])));
     const handler = yield* webHandler(routes);
     const clock = Context.make(Clock.Clock, yield* Clock.Clock);
+
     const send = Effect.fnUntraced(function* (payload: unknown, { privateKey }: { readonly privateKey: Signature.PrivateKey<Signature.Ed25519> } = keys) {
         const { sign } = yield* Discord.scheme.loadSigner([privateKey]);
         const signedRequest = yield* HttpClientRequest.post('https://bot.example/discord').pipe(HttpClientRequest.bodyJsonUnsafe(payload), (request) => sign(request, { nonce: 'interaction' }), Effect.flatMap(HttpClientRequest.toWeb));
@@ -46,6 +52,7 @@ const openBot = Effect.gen(function* () {
             return [response.status, await response.text()] as const;
         });
     });
+
     return { send, stranger, callbacks, handlerStart, hasResumed };
 });
 

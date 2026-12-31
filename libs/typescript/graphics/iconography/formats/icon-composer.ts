@@ -20,6 +20,7 @@ const SHAPES = { circles: ['watchOS'], squares: ['iOS', 'macOS'] } as const;
 
 const Weight = Schema.Finite.check(Schema.isGreaterThan(0));
 const Options = Schema.Struct({ extent: Weight, stroke: Weight, theme: Schema.optionalKey(IconTheme.Input), background: Schema.optionalKey(AdaptiveColor.Input) });
+
 const DocumentColor = Schema.Union([
     Schema.TemplateLiteralParser([Schema.Literals(Struct.keys(SPACES)), ':', Schema.Finite, ',', Schema.Finite, ',', Schema.Finite, ',', Color.UnitInterval]).pipe(
         Schema.decodeTo(
@@ -36,26 +37,33 @@ const DocumentColor = Schema.Union([
     ),
     Schema.TemplateLiteralParser([Schema.Literals(['gray', 'extended-gray']), ':', Schema.Finite, ',', Color.UnitInterval]).pipe(Schema.decodeTo(Schema.toType(Color), { decode: SchemaGetter.transform((parts) => Color.of(SPACES.srgb, [parts[2], parts[2], parts[2]], parts[4])), encode: SchemaGetter.forbiddenEncoding })),
 ]);
+
 const Appearance = Schema.Literals(['light', 'dark', 'tinted']);
 const Idiom = Schema.Literals(['square', ...Record.values(SHAPES).flat()]);
+
 const Fill = Schema.Union([
     Schema.Literals(['automatic', 'none', 'system-light', 'system-dark']),
     Schema.Struct({ solid: DocumentColor }),
     Schema.Struct({ 'automatic-gradient': DocumentColor }),
     Schema.Struct({ 'linear-gradient': Schema.Tuple([DocumentColor, DocumentColor]), orientation: Schema.optionalKey(Schema.Struct({ start: Point, stop: Point })) }),
 ]);
+
 const Position = Schema.Struct({ scale: Schema.Finite, 'translation-in-points': Schema.Tuple([Schema.Finite, Schema.Finite]) });
+
 const withSpecializations = <const Key extends string, Value extends Schema.Constraint>(key: Key, value: Value) => ({
     ...Struct.Record([key], Schema.optionalKey(value)),
     ...Struct.Record([`${key}-specializations` as const], Schema.Struct({ appearance: Schema.optionalKey(Appearance), idiom: Schema.optionalKey(Idiom), value }).pipe(Schema.Array, Schema.optionalKey)),
 });
+
 const Compositing = {
     ...withSpecializations('hidden', Schema.Boolean),
     ...withSpecializations('opacity', Schema.Finite),
     ...withSpecializations('blend-mode', Schema.Literals(['normal', 'plus-lighter', 'plus-darker', 'overlay', 'multiply', 'soft-light', 'hard-light', 'darken', 'lighten', 'screen'])),
     ...withSpecializations('position', Position),
 };
+
 const Layer = Schema.Struct({ name: Schema.optionalKey(Schema.String), ...withSpecializations('image-name', Schema.NonEmptyString), ...withSpecializations('glass', Schema.Boolean), ...withSpecializations('fill', Fill), ...Compositing });
+
 const Group = Schema.Struct({
     name: Schema.optionalKey(Schema.String),
     layers: Schema.Array(Layer),
@@ -66,12 +74,14 @@ const Group = Schema.Struct({
     ...withSpecializations('lighting', Schema.Literals(['individual', 'combined'])),
     ...withSpecializations('blur-material', Schema.NullOr(Schema.Finite)),
 });
+
 const Document = Schema.Struct({
     ...withSpecializations('fill', Fill),
     groups: Schema.Array(Group),
     'supported-platforms': Schema.optionalKey(Schema.Struct(Record.map(SHAPES, (platforms) => Schema.optionalKey(Schema.Union([Schema.Literal('shared'), Schema.Array(Schema.Literals(platforms))]))))),
     'color-space-for-untagged-svg-colors': Schema.optionalKey(Schema.Literals(['display-p3'])),
 });
+
 const Json = Schema.fromJsonString(Document, { space: 2 });
 const AssetPath = Schema.TemplateLiteralParser(['Assets/', Schema.NonEmptyString]);
 

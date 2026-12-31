@@ -10,7 +10,6 @@ import { TuiTheme } from '#/theme';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Dismissal = Schema.declare((value): value is Effect.Effect<void> => Effect.isEffect(value));
-
 const Toast = Schema.Struct({ dismissal: Dismissal, id: Schema.String, title: Schema.String, description: Schema.optional(Schema.String), tone: Schema.optional(ColorScheme.Tone) });
 
 type Added = Omit<typeof Toast.Type, 'id' | 'dismissal'> & { readonly id?: string | undefined; readonly duration?: Duration.Input | undefined };

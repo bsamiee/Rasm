@@ -15,8 +15,6 @@ const ask = (options?: ModelOptions, prompt = 'Choose a color.') => LanguageMode
 
 const languageModel = {
     colors: (options: ModelOptions) => LanguageModel.generateObject({ prompt: 'Choose colors.', schema: Colors }).pipe(Effect.map(Struct.get('value')), Effect.provide(EngineLanguageModel.layer(options))),
-    text: (options?: ModelOptions) => Effect.map(ask(options), ({ text, usage }) => ({ text, tokens: usage.outputTokens.total })),
-    textWithin: (limit: Duration.Input, options: ModelOptions, prompt: string) => ask(options, prompt).pipe(Effect.map(Struct.get('text')), Effect.timeoutOption(limit)),
     converse: (options: ModelOptions, prompt: Prompt.RawInput, toolChoice: 'auto' | 'none' | 'required' | { readonly oneOf: readonly 'swatch'[]; readonly mode?: 'required' }, steps = 1) =>
         Chat.fromPrompt(prompt).pipe(
             Effect.flatMap((chat) => Effect.forEach(Array.range(1, steps), () => chat.generateText({ prompt: [], toolkit: swatches.toolkit, toolChoice }))),
@@ -29,6 +27,8 @@ const languageModel = {
             Stream.runCollect,
             Effect.provide(EngineLanguageModel.layer(options)),
         ),
+    text: (options?: ModelOptions) => Effect.map(ask(options), ({ text, usage }) => ({ text, tokens: usage.outputTokens.total })),
+    textWithin: (limit: Duration.Input, options: ModelOptions, prompt: string) => ask(options, prompt).pipe(Effect.map(Struct.get('text')), Effect.timeoutOption(limit)),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

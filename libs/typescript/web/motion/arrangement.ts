@@ -22,9 +22,7 @@ const TERMS = {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const ItemStyle = Schema.Struct({ ...Struct.Record([...AXES, 'rotateX', 'rotateY', 'rotateZ', 'blur'], Schema.optionalKey(Schema.String)), ...Struct.Record(['scale', 'opacity', 'brightness', 'saturate'], Schema.optionalKey(Schema.Finite)) });
-
 const SideStyle = Schema.Struct({ ...ItemStyle.fields, ...Struct.Record(['translateLimit', 'rotateLimit', 'falloff'], Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0)))) });
-
 const Options = Schema.Struct({ front: Schema.optionalKey(ItemStyle), next: Schema.optionalKey(SideStyle), previous: Schema.optionalKey(SideStyle), origin: Schema.optionalKey(Schema.Struct(Struct.pick(ItemStyle.fields, AXES))), upright: Schema.optionalKey(Schema.Boolean) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -4,18 +4,16 @@ import { ListNavigation } from 'effect/ui/kit';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Side = Schema.Literals(['start', 'end', 'top', 'bottom']);
+type Frame = Readonly<Record<'x' | 'y' | 'width' | 'height', number>>;
+type Range = ReturnType<Panes['limits']>;
 
+const Axis = Schema.Literals(['inline', 'block']);
 const Branch = Schema.Literals(['first', 'second']);
-
+const Side = Schema.Literals(['start', 'end', 'top', 'bottom']);
 const Limit = Schema.Struct({ minimum: Schema.optionalKey(Schema.Finite), maximum: Schema.optionalKey(Schema.Finite), collapsible: Schema.optionalKey(Schema.Boolean), priority: Schema.optionalKey(Schema.Finite) });
-
 const Change = Schema.Struct({ divider: Schema.String, ratio: Schema.optionalKey(Schema.Finite), extent: Schema.optionalKey(Schema.Finite), collapsed: Schema.optionalKey(Branch) });
 
 const PaneNode = Schema.TaggedStruct('Pane', { pane: Schema.String });
-
-const Axis = Schema.Literals(['inline', 'block']);
-
 const SplitFields = Schema.Struct({ axis: Axis, ratio: Schema.Finite, ...Struct.pick(Change.fields, ['extent', 'collapsed']) });
 
 interface Split extends Schema.Struct.Type<typeof SplitFields.fields> {
@@ -36,10 +34,6 @@ const Node: Schema.Codec<Node> = Schema.Union([
         ),
     }),
 ]);
-
-type Frame = Readonly<Record<'x' | 'y' | 'width' | 'height', number>>;
-
-type Range = ReturnType<Panes['limits']>;
 
 interface Row {
     readonly axis: Split['axis'];
@@ -62,100 +56,6 @@ interface Plan {
     readonly place: (frame: Frame) => Placement;
 }
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const dimensions = { inline: { position: 'x', size: 'width', crossSize: 'height' }, block: { position: 'y', size: 'height', crossSize: 'width' } } as const;
-
-const sides = {
-    start: { axis: 'inline', isBefore: true, cross: ['y', 'height'], gap: (origin: Frame, other: Frame) => origin.x - (other.x + other.width) },
-    end: { axis: 'inline', isBefore: false, cross: ['y', 'height'], gap: (origin: Frame, other: Frame) => other.x - (origin.x + origin.width) },
-    top: { axis: 'block', isBefore: true, cross: ['x', 'width'], gap: (origin: Frame, other: Frame) => origin.y - (other.y + other.height) },
-    bottom: { axis: 'block', isBefore: false, cross: ['x', 'width'], gap: (origin: Frame, other: Frame) => other.y - (origin.y + origin.height) },
-} as const satisfies Record<typeof Side.Type, unknown>;
-
-const unlimitedRange: Range = { minimum: 0, maximum: Infinity };
-
-const zero: Range = { minimum: 0, maximum: 0 };
-
-const emptyPlacement: Placement = { frames: [], rows: [], openRow: undefined };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const createPane = (pane: string): Node => ({ _tag: 'Pane', pane });
-
-const clampRatio = (ratio: number): number => Number.clamp(ratio, { minimum: globalThis.Number.EPSILON, maximum: 1 - globalThis.Number.EPSILON });
-
-const fold = <B>(node: Node, onPane: (pane: string) => B, onSplit: (split: Split, first: B, second: B) => B): B => (node._tag === 'Pane' ? onPane(node.pane) : onSplit(node, fold(node.first, onPane, onSplit), fold(node.second, onPane, onSplit)));
-
-const listPanes = (node: Node): readonly string[] => fold<readonly string[]>(node, Array.of, (_, first, second) => [...first, ...second]);
-
-const firstPane = (node: Node): string => (node._tag === 'Pane' ? node.pane : firstPane(node.first));
-
-const getDivider = ({ second }: Split): string => firstPane(second);
-
-const rebuildSplit =
-    (change: (split: Split) => { readonly ratio?: number; readonly extent?: number | undefined; readonly collapsed?: typeof Branch.Type | undefined } = () => ({})) =>
-    (split: Split, first: Node | null, second: Node | null): Node | null => {
-        const branches = first === null || second === null ? undefined : { first, second };
-        const { ratio, extent, collapsed } = { ...split, ...change({ ...split, ...branches }) };
-        const canCollapse = collapsed !== undefined && branches?.[collapsed]._tag === 'Pane';
-        return branches === undefined ? (first ?? second) : { _tag: 'Split', axis: split.axis, ratio: clampRatio(ratio), ...(extent !== undefined && { extent }), ...(canCollapse && { collapsed }), ...branches };
-    };
-
-const clampSize = (size: number, { minimum, maximum }: Range, available: number): number => Number.clamp(size, minimum <= maximum ? { minimum, maximum } : { minimum: 0, maximum: available });
-
-const preferredSize = ({ ratio, extent }: Split, available: number, priority: number): number => {
-    const previousExtent = priority === 0 ? available : (extent ?? available);
-    return priority < 0 ? available - (1 - ratio) * previousExtent : ratio * previousExtent;
-};
-
-const byPosition = (coordinate: 'x' | 'y') => Order.mapInput(Order.Number, ({ frame }: { readonly frame: Frame }) => frame[coordinate]);
-
-const byDistance = Order.Struct({ misalignment: Order.Number, distance: Order.Number, offset: Order.Number });
-
-const planPane =
-    (limits: Readonly<Record<string, typeof Limit.Type>>) =>
-    (pane: string): Plan => {
-        const { minimum = 0, maximum = Infinity, collapsible = false, priority = 0 } = limits[pane] ?? {};
-        const range = { minimum, maximum };
-        return { panes: [pane], limits: { width: range, height: range }, crossLimits: { width: unlimitedRange, height: unlimitedRange }, priority, collapsible, place: (frame) => ({ ...emptyPlacement, frames: [[pane, frame]] }) };
-    };
-
-const planSplit =
-    (thickness: number) =>
-    (split: Split, first: Plan, second: Plan): Plan => {
-        const { axis, collapsed } = split;
-        const { position, size, crossSize } = dimensions[axis];
-        const getLimits = (plan: Plan, branch: typeof Branch.Type) => (collapsed === branch ? { main: zero, cross: unlimitedRange } : { main: plan.limits[size], cross: plan.crossLimits[crossSize] });
-        const firstLimits = getLimits(first, 'first');
-        const secondLimits = getLimits(second, 'second');
-        const mainRange = { minimum: firstLimits.main.minimum + thickness + secondLimits.main.minimum, maximum: firstLimits.main.maximum + thickness + secondLimits.main.maximum };
-        const crossRange = { minimum: Number.max(firstLimits.cross.minimum, secondLimits.cross.minimum), maximum: Number.min(firstLimits.cross.maximum, secondLimits.cross.maximum) };
-        const limits = axis === 'inline' ? { width: mainRange, height: crossRange } : { width: crossRange, height: mainRange };
-        const place = (frame: Frame): Placement => {
-            const available = Number.max(0, frame[size] - thickness);
-            const range = { minimum: Number.max(first.limits[size].minimum, available - second.limits[size].maximum), maximum: Number.min(first.limits[size].maximum, available - second.limits[size].minimum) };
-            const firstSize = { first: 0, second: available, open: clampSize(preferredSize(split, available, first.priority - second.priority), range, available) }[collapsed ?? 'open'];
-            const firstPlacement = first.place({ ...frame, [size]: firstSize });
-            const secondPlacement = second.place({ ...frame, [position]: frame[position] + firstSize + thickness, [size]: available - firstSize });
-            const getRow = (plan: Plan, { openRow }: Placement, memberSize: number): Row => {
-                const { minimum, maximum } = plan.limits[size];
-                const member = { panes: plan.panes, size: memberSize, limits: { minimum, maximum: Number.min(maximum, available), ...(plan.collapsible && { collapsedSize: 0 }) } };
-                return openRow?.axis === axis ? openRow : { axis, splits: [], members: [member] };
-            };
-            const firstRow = getRow(first, firstPlacement, firstSize);
-            const secondRow = getRow(second, secondPlacement, available - firstSize);
-            const count = firstRow.members.length;
-            const ownSplit = { divider: getDivider(split), first: 0, index: count - 1, last: count + secondRow.members.length - 1, frame: { ...frame, [position]: frame[position] + firstSize, [size]: thickness }, collapsed };
-            const secondSplits = secondRow.splits.map((entry) => ({ ...entry, first: entry.first + count, index: entry.index + count, last: entry.last + count }));
-            const crossRows = [firstPlacement.openRow, secondPlacement.openRow].flatMap((row) => (row === undefined || row.axis === axis ? [] : [row]));
-            return { frames: [...firstPlacement.frames, ...secondPlacement.frames], rows: [...firstPlacement.rows, ...secondPlacement.rows, ...crossRows], openRow: { axis, members: [...firstRow.members, ...secondRow.members], splits: [...firstRow.splits, ownSplit, ...secondSplits] } };
-        };
-        return { panes: [...first.panes, ...second.panes], limits, crossLimits: limits, priority: 0, collapsible: false, place };
-    };
-
-const rowPanes = (members: Row['members']) => Panes.make({ sizes: members.map(Struct.get('size')), panes: members.map(Struct.get('limits')) });
-
 class Arrangement extends Data.Class<{ readonly frames: ReadonlyMap<string, Frame>; readonly rows: readonly Row[]; readonly thickness: number }> {
     get dividers() {
         const dividers = this.rows.flatMap(({ axis, members, splits }) => {
@@ -169,8 +69,6 @@ class Arrangement extends Data.Class<{ readonly frames: ReadonlyMap<string, Fram
         });
         return dividers.toSorted(Order.combine(byPosition('y'), byPosition('x')));
     }
-
-    // --- [RESIZING]
 
     resize({ divider, ...change }: Pick<typeof Change.Type, 'divider'> & ({ readonly delta: number } | { readonly fraction: number } | { readonly toggle: true })): readonly (typeof Change.Type)[] {
         const found = Array.findFirst(this.rows, ({ members, splits }) =>
@@ -216,8 +114,6 @@ class Arrangement extends Data.Class<{ readonly frames: ReadonlyMap<string, Fram
         return Option.match(split, { onNone: () => [], onSome: ({ divider }) => this.resize({ divider, delta: isBefore ? -delta : delta }) });
     }
 
-    // --- [GEOMETRY]
-
     neighbor(pane: string, side: typeof Side.Type): Option.Option<string> {
         const { cross, gap } = sides[side];
         const [coordinate, size] = cross;
@@ -248,9 +144,9 @@ class SplitTree extends Schema.Class<SplitTree, { readonly SplitTree: unique sym
     ),
 ) {
     static readonly Axis = Axis;
-    static readonly Side = Side;
-    static readonly Limit = Limit;
     static readonly Change = Change;
+    static readonly Limit = Limit;
+    static readonly Side = Side;
 
     static readonly fromSizes = (sizes: readonly (readonly [pane: string, size: number])[], axis: Split['axis'] = 'inline'): SplitTree => {
         const root = Array.reduceRight(sizes, { node: null, total: 0 }, (rest: { readonly node: Node | null; readonly total: number }, [pane, size]): typeof rest => {
@@ -265,11 +161,6 @@ class SplitTree extends Schema.Class<SplitTree, { readonly SplitTree: unique sym
         return this.root === null ? [] : listPanes(this.root);
     }
 
-    get visible(): readonly string[] {
-        const expanded = this.root === null ? [] : fold<readonly string[]>(this.root, Array.of, ({ collapsed }, first, second) => [...(collapsed === 'first' ? [] : first), ...(collapsed === 'second' ? [] : second)]);
-        return this.zoomedPane === null ? expanded : [this.zoomedPane];
-    }
-
     get sizes(): Readonly<Record<string, number>> {
         const scale = (sizes: readonly (readonly [string, number])[], factor: number) => sizes.map(([pane, size]) => [pane, size * factor] as const);
         const getSizes = (root: Node) =>
@@ -279,6 +170,11 @@ class SplitTree extends Schema.Class<SplitTree, { readonly SplitTree: unique sym
                 ({ ratio, collapsed }, first, second) => [...scale(first, { first: 0, second: 1, open: ratio }[collapsed ?? 'open']), ...scale(second, { first: 1, second: 0, open: 1 - ratio }[collapsed ?? 'open'])],
             );
         return this.root === null ? {} : Object.fromEntries(getSizes(this.root));
+    }
+
+    get visible(): readonly string[] {
+        const expanded = this.root === null ? [] : fold<readonly string[]>(this.root, Array.of, ({ collapsed }, first, second) => [...(collapsed === 'first' ? [] : first), ...(collapsed === 'second' ? [] : second)]);
+        return this.zoomedPane === null ? expanded : [this.zoomedPane];
     }
 
     hasSameLayout(other: SplitTree): boolean {
@@ -291,13 +187,6 @@ class SplitTree extends Schema.Class<SplitTree, { readonly SplitTree: unique sym
         const frame = { x: 0, y: 0, width: Number.max(width, plan?.crossLimits.width.minimum ?? 0), height: Number.max(height, plan?.crossLimits.height.minimum ?? 0) };
         const placement = this.zoomedPane === null ? (plan?.place(frame) ?? emptyPlacement) : { ...emptyPlacement, frames: [[this.zoomedPane, { x: 0, y: 0, width, height }] as const] };
         return new Arrangement({ frames: new Map(placement.frames), rows: [...placement.rows, ...Array.fromNullishOr(placement.openRow)], thickness: divider });
-    }
-
-    // --- [EDITS]
-
-    #rebuild(onPane: (pane: string) => Node | null, onSplit = rebuildSplit(), zoomedPane = this.zoomedPane): SplitTree {
-        const root = this.root === null ? null : fold<Node | null>(this.root, onPane, onSplit);
-        return SplitTree.make({ root, zoomedPane: root !== null && zoomedPane !== null && listPanes(root).includes(zoomedPane) ? zoomedPane : null });
     }
 
     insert(pane: string, { referencePane, side, ratio = 0.5 }: { readonly referencePane: string; readonly side: typeof Side.Type; readonly ratio?: number }): SplitTree {
@@ -373,7 +262,100 @@ class SplitTree extends Schema.Class<SplitTree, { readonly SplitTree: unique sym
         const index = pane === null ? -1 : visible.indexOf(pane);
         return visible[ListNavigation.step(index, visible.length - 1, offset)];
     }
+
+    #rebuild(onPane: (pane: string) => Node | null, onSplit = rebuildSplit(), zoomedPane = this.zoomedPane): SplitTree {
+        const root = this.root === null ? null : fold<Node | null>(this.root, onPane, onSplit);
+        return SplitTree.make({ root, zoomedPane: root !== null && zoomedPane !== null && listPanes(root).includes(zoomedPane) ? zoomedPane : null });
+    }
 }
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const dimensions = { inline: { position: 'x', size: 'width', crossSize: 'height' }, block: { position: 'y', size: 'height', crossSize: 'width' } } as const;
+
+const sides = {
+    start: { axis: 'inline', isBefore: true, cross: ['y', 'height'], gap: (origin: Frame, other: Frame) => origin.x - (other.x + other.width) },
+    end: { axis: 'inline', isBefore: false, cross: ['y', 'height'], gap: (origin: Frame, other: Frame) => other.x - (origin.x + origin.width) },
+    top: { axis: 'block', isBefore: true, cross: ['x', 'width'], gap: (origin: Frame, other: Frame) => origin.y - (other.y + other.height) },
+    bottom: { axis: 'block', isBefore: false, cross: ['x', 'width'], gap: (origin: Frame, other: Frame) => other.y - (origin.y + origin.height) },
+} as const satisfies Record<typeof Side.Type, unknown>;
+
+const unlimitedRange: Range = { minimum: 0, maximum: Infinity };
+const zero: Range = { minimum: 0, maximum: 0 };
+
+const emptyPlacement: Placement = { frames: [], rows: [], openRow: undefined };
+
+const byDistance = Order.Struct({ misalignment: Order.Number, distance: Order.Number, offset: Order.Number });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const createPane = (pane: string): Node => ({ _tag: 'Pane', pane });
+const clampRatio = (ratio: number): number => Number.clamp(ratio, { minimum: globalThis.Number.EPSILON, maximum: 1 - globalThis.Number.EPSILON });
+const fold = <B>(node: Node, onPane: (pane: string) => B, onSplit: (split: Split, first: B, second: B) => B): B => (node._tag === 'Pane' ? onPane(node.pane) : onSplit(node, fold(node.first, onPane, onSplit), fold(node.second, onPane, onSplit)));
+const listPanes = (node: Node): readonly string[] => fold<readonly string[]>(node, Array.of, (_, first, second) => [...first, ...second]);
+const firstPane = (node: Node): string => (node._tag === 'Pane' ? node.pane : firstPane(node.first));
+const getDivider = ({ second }: Split): string => firstPane(second);
+
+const rebuildSplit =
+    (change: (split: Split) => { readonly ratio?: number; readonly extent?: number | undefined; readonly collapsed?: typeof Branch.Type | undefined } = () => ({})) =>
+    (split: Split, first: Node | null, second: Node | null): Node | null => {
+        const branches = first === null || second === null ? undefined : { first, second };
+        const { ratio, extent, collapsed } = { ...split, ...change({ ...split, ...branches }) };
+        const canCollapse = collapsed !== undefined && branches?.[collapsed]._tag === 'Pane';
+        return branches === undefined ? (first ?? second) : { _tag: 'Split', axis: split.axis, ratio: clampRatio(ratio), ...(extent !== undefined && { extent }), ...(canCollapse && { collapsed }), ...branches };
+    };
+
+const clampSize = (size: number, { minimum, maximum }: Range, available: number): number => Number.clamp(size, minimum <= maximum ? { minimum, maximum } : { minimum: 0, maximum: available });
+
+const preferredSize = ({ ratio, extent }: Split, available: number, priority: number): number => {
+    const previousExtent = priority === 0 ? available : (extent ?? available);
+    return priority < 0 ? available - (1 - ratio) * previousExtent : ratio * previousExtent;
+};
+
+const byPosition = (coordinate: 'x' | 'y') => Order.mapInput(Order.Number, ({ frame }: { readonly frame: Frame }) => frame[coordinate]);
+
+const planPane =
+    (limits: Readonly<Record<string, typeof Limit.Type>>) =>
+    (pane: string): Plan => {
+        const { minimum = 0, maximum = Infinity, collapsible = false, priority = 0 } = limits[pane] ?? {};
+        const range = { minimum, maximum };
+        return { panes: [pane], limits: { width: range, height: range }, crossLimits: { width: unlimitedRange, height: unlimitedRange }, priority, collapsible, place: (frame) => ({ ...emptyPlacement, frames: [[pane, frame]] }) };
+    };
+
+const planSplit =
+    (thickness: number) =>
+    (split: Split, first: Plan, second: Plan): Plan => {
+        const { axis, collapsed } = split;
+        const { position, size, crossSize } = dimensions[axis];
+        const getLimits = (plan: Plan, branch: typeof Branch.Type) => (collapsed === branch ? { main: zero, cross: unlimitedRange } : { main: plan.limits[size], cross: plan.crossLimits[crossSize] });
+        const firstLimits = getLimits(first, 'first');
+        const secondLimits = getLimits(second, 'second');
+        const mainRange = { minimum: firstLimits.main.minimum + thickness + secondLimits.main.minimum, maximum: firstLimits.main.maximum + thickness + secondLimits.main.maximum };
+        const crossRange = { minimum: Number.max(firstLimits.cross.minimum, secondLimits.cross.minimum), maximum: Number.min(firstLimits.cross.maximum, secondLimits.cross.maximum) };
+        const limits = axis === 'inline' ? { width: mainRange, height: crossRange } : { width: crossRange, height: mainRange };
+        const place = (frame: Frame): Placement => {
+            const available = Number.max(0, frame[size] - thickness);
+            const range = { minimum: Number.max(first.limits[size].minimum, available - second.limits[size].maximum), maximum: Number.min(first.limits[size].maximum, available - second.limits[size].minimum) };
+            const firstSize = { first: 0, second: available, open: clampSize(preferredSize(split, available, first.priority - second.priority), range, available) }[collapsed ?? 'open'];
+            const firstPlacement = first.place({ ...frame, [size]: firstSize });
+            const secondPlacement = second.place({ ...frame, [position]: frame[position] + firstSize + thickness, [size]: available - firstSize });
+            const getRow = (plan: Plan, { openRow }: Placement, memberSize: number): Row => {
+                const { minimum, maximum } = plan.limits[size];
+                const member = { panes: plan.panes, size: memberSize, limits: { minimum, maximum: Number.min(maximum, available), ...(plan.collapsible && { collapsedSize: 0 }) } };
+                return openRow?.axis === axis ? openRow : { axis, splits: [], members: [member] };
+            };
+            const firstRow = getRow(first, firstPlacement, firstSize);
+            const secondRow = getRow(second, secondPlacement, available - firstSize);
+            const count = firstRow.members.length;
+            const ownSplit = { divider: getDivider(split), first: 0, index: count - 1, last: count + secondRow.members.length - 1, frame: { ...frame, [position]: frame[position] + firstSize, [size]: thickness }, collapsed };
+            const secondSplits = secondRow.splits.map((entry) => ({ ...entry, first: entry.first + count, index: entry.index + count, last: entry.last + count }));
+            const crossRows = [firstPlacement.openRow, secondPlacement.openRow].flatMap((row) => (row === undefined || row.axis === axis ? [] : [row]));
+            return { frames: [...firstPlacement.frames, ...secondPlacement.frames], rows: [...firstPlacement.rows, ...secondPlacement.rows, ...crossRows], openRow: { axis, members: [...firstRow.members, ...secondRow.members], splits: [...firstRow.splits, ownSplit, ...secondSplits] } };
+        };
+        return { panes: [...first.panes, ...second.panes], limits, crossLimits: limits, priority: 0, collapsible: false, place };
+    };
+
+const rowPanes = (members: Row['members']) => Panes.make({ sizes: members.map(Struct.get('size')), panes: members.map(Struct.get('limits')) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

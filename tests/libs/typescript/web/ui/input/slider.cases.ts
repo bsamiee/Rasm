@@ -9,7 +9,6 @@ import { Case } from 'effect/ui/testing';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Span = Schema.Tuple([Schema.Finite, Schema.Finite]);
-
 const Message = UiSchema.TaggedEnum({ Moved: { value: Schema.Finite }, Saved: { value: Schema.Finite }, Spread: { value: Span }, SavedSpread: { value: Span } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------

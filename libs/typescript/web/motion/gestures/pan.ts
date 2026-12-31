@@ -5,11 +5,20 @@ import { Array, Chunk, Effect, Function, MutableRef, Record, Result, Schema, Str
 import { Renderer } from 'effect/ui';
 import { distance2D, type PanInfo, PanSession } from 'motion-dom';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Pointer = Schema.Literals(['mouse', 'pen', 'touch']);
+// --- [VALUES] --------------------------------------------------------------------------
 
 const axes = { x: 'inline', y: 'block', dominant: 'dominant' } as const;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Press {
+    readonly onStart?: (slack: Point) => void;
+    readonly onMove: (pan: PanInfo) => void;
+    readonly onRelease: (pan: PanInfo) => void;
+    readonly onCancel: (hasMoved: boolean) => void;
+}
+
+const Pointer = Schema.Literals(['mouse', 'pen', 'touch']);
 
 const Args = Schema.Struct({
     axis: Schema.optionalKey(Schema.Literals(Struct.keys(axes))),
@@ -19,13 +28,6 @@ const Args = Schema.Struct({
     threshold: Schema.optionalKey(Schema.Finite),
     disabled: Schema.optionalKey(Schema.Boolean),
 });
-
-interface Press {
-    readonly onStart?: (slack: Point) => void;
-    readonly onMove: (pan: PanInfo) => void;
-    readonly onRelease: (pan: PanInfo) => void;
-    readonly onCancel: (hasMoved: boolean) => void;
-}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

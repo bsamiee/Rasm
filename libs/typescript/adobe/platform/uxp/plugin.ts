@@ -20,18 +20,13 @@ interface MenuEntry<E, R> extends Readonly<Required<Pick<MenuItem, 'id' | 'label
     readonly run?: Effect.Effect<void, E, R> | undefined;
     readonly submenu?: readonly MenuEntry<E, R>[] | undefined;
 }
+
 interface Panel<E, R> {
     readonly show: (root: HTMLElement) => Effect.Effect<void, E, R | Scope.Scope>;
     readonly menu?: readonly (MenuEntry<E, R> | '-')[] | undefined;
 }
 
-const logFailure = <A, X, R>(effect: Effect.Effect<A, X, R>) => Effect.tapCauseIf(effect, Predicate.not(Cause.hasInterruptsOnly<X>), Effect.logError);
-
 class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.Type>()('@rasm/uxp/plugin/UxpPlugin') {
-    static readonly layer = FileSystem.FileSystem.use((files) => files.readFileString(`plugin:/${UxpManifest.file}`)).pipe(
-        Effect.flatMap((text) => decodeIdentity(text)),
-        Layer.effect(UxpPlugin),
-    );
     static readonly theme = Stream.unwrap(
         Effect.gen(function* () {
             const { theme } = yield* decodeThemeDocument(document);
@@ -40,7 +35,9 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
             return current.pipe(Stream.fromEffect, Stream.concat(updates));
         }),
     ).pipe(Stream.mapEffect((theme) => decodeTheme(theme)));
+
     static readonly visible = Stream.merge(Stream.succeed(true), Stream.suspend(() => Stream.fromEventListener<UxpCommandEvent>(document, 'uxpcommand')).pipe(Stream.filterMap(Filter.fromPredicateOption(({ commandId }: UxpCommandEvent) => Record.get<string, boolean>(VISIBILITY, commandId))))).pipe(Stream.changes);
+
     static readonly installed = UxpHost.use(({ uxp }) => decodePluginManager(uxp)).pipe(
         Effect.flatMap(({ pluginManager }) => Effect.forEach(pluginManager.plugins, (plugin) => decodeInstalled(plugin))),
         Effect.map(
@@ -58,10 +55,12 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
             }),
         ),
     );
+
     static readonly makeRuntime = <R = never>() =>
         Effect.map(FiberSet.makeRuntime<R>(), (run) => <A, E>(work: Effect.Effect<A, E, R>): void => {
             run(Effect.ignoreCause(logFailure(work)));
         });
+
     static readonly serve = Effect.fnUntraced(
         function* <S, E, F = never>(
             layer: Layer.Layer<S, E, Host>,
@@ -122,21 +121,29 @@ class UxpPlugin extends Context.Service<UxpPlugin, typeof UxpManifest.Identity.T
             return yield* Effect.never;
         },
         Effect.scoped,
-        logFailure,
+        <A, X, R>(effect: Effect.Effect<A, X, R>) => logFailure(effect),
         Effect.provide(UxpHost.layer),
+    );
+
+    static readonly layer = FileSystem.FileSystem.use((files) => files.readFileString(`plugin:/${UxpManifest.file}`)).pipe(
+        Effect.flatMap((text) => decodeIdentity(text)),
+        Layer.effect(UxpPlugin),
     );
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const listWork = <E, R>({ id, run, submenu = [] }: MenuEntry<E, R>): readonly (readonly [string, Effect.Effect<void, E, R>])[] => [...Array.map(Array.fromNullishOr(run), (work) => [id, work] as const), ...submenu.flatMap((item) => listWork(item))];
+const logFailure = <A, X, R>(effect: Effect.Effect<A, X, R>) => Effect.tapCauseIf(effect, Predicate.not(Cause.hasInterruptsOnly<X>), Effect.logError);
+
 const describeItem = <E, R>({ run: _, submenu, enabled = true, checked = false, ...item }: MenuEntry<E, R>): MenuItem => ({ ...item, enabled, checked, ...(submenu !== undefined && { submenu: submenu.map((nested) => describeItem(nested)) }) });
-const decodeThemeDocument = Schema.decodeUnknownEffect(Schema.Struct({ theme: HostObject({ getCurrent: HostObject.Callable, onUpdated: HostObject(Struct.Record(['addListener', 'removeListener'], HostObject.Callable)) }) }));
-const decodePluginManager = Schema.decodeUnknownEffect(HostObject({ pluginManager: HostObject({ plugins: Schema.declare((value): value is Iterable<unknown> => Predicate.isIterable(value)) }) }));
-const decodeInstalled = Schema.decodeUnknownEffect(HostObject({ id: Schema.String, name: Schema.String, version: Schema.String, enabled: Schema.Boolean, manifest: Schema.Unknown, showPanel: HostObject.Callable, invokeCommand: HostObject.Callable }));
+const listWork = <E, R>({ id, run, submenu = [] }: MenuEntry<E, R>): readonly (readonly [string, Effect.Effect<void, E, R>])[] => [...Array.map(Array.fromNullishOr(run), (work) => [id, work] as const), ...submenu.flatMap((item) => listWork(item))];
+
 const decodeElement = Schema.decodeUnknownEffect(Schema.declare((value): value is HTMLElement => value instanceof HTMLElement));
-const decodeTheme = Schema.decodeUnknownEffect(UxpManifest.Theme);
 const decodeIdentity = Schema.decodeEffect(UxpManifest.Identity);
+const decodeInstalled = Schema.decodeUnknownEffect(HostObject({ id: Schema.String, name: Schema.String, version: Schema.String, enabled: Schema.Boolean, manifest: Schema.Unknown, showPanel: HostObject.Callable, invokeCommand: HostObject.Callable }));
+const decodePluginManager = Schema.decodeUnknownEffect(HostObject({ pluginManager: HostObject({ plugins: Schema.declare((value): value is Iterable<unknown> => Predicate.isIterable(value)) }) }));
+const decodeTheme = Schema.decodeUnknownEffect(UxpManifest.Theme);
+const decodeThemeDocument = Schema.decodeUnknownEffect(Schema.Struct({ theme: HostObject({ getCurrent: HostObject.Callable, onUpdated: HostObject(Struct.Record(['addListener', 'removeListener'], HostObject.Callable)) }) }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -2,11 +2,6 @@ import { Predicate, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isAggregate = Schema.is(Schema.Struct({ errors: Schema.Array(Schema.Unknown) }));
-const isFiled = Schema.is(Schema.Tuple([Schema.NullOr(Schema.String), Schema.Unknown]));
-const isCaused = Schema.is(Schema.Struct({ cause: Schema.Unknown }));
-const isStated = Schema.is(Schema.Struct({ message: Schema.String }));
-
 const causes = (error: unknown): readonly object[] => {
     const visited = new WeakSet<object>();
     const visit = (value: object): readonly object[] => {
@@ -25,6 +20,11 @@ const matchError = Object.assign(
     },
     { causes },
 );
+
+const isAggregate = Schema.is(Schema.Struct({ errors: Schema.Array(Schema.Unknown) }));
+const isCaused = Schema.is(Schema.Struct({ cause: Schema.Unknown }));
+const isFiled = Schema.is(Schema.Tuple([Schema.NullOr(Schema.String), Schema.Unknown]));
+const isStated = Schema.is(Schema.Struct({ message: Schema.String }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

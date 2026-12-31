@@ -13,12 +13,15 @@ const decodeSteps = Schema.decodeUnknownEffect(Schema.Struct({ steps: Schema.Str
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { instance, open } = FakeApplication;
+const { container, control, instance, open } = FakeApplication;
+
 const pasteboard = Action.Pasteboard.make({ locator: 'clipboard', types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'ultramarine' } });
+
 const listed = Effect.fnUntraced(function* (toolkit?: NonNullable<Parameters<typeof AutomationToolkit.layerNoDeps>[0]>) {
     const { client } = yield* open({ toolkit });
     return Record.fromIterableBy((yield* client.listTools()).tools, Struct.get('name'));
 });
+
 const targeted = Effect.fnUntraced(function* (options: NonNullable<Parameters<typeof open>[0]>) {
     const application = yield* open(options);
     yield* application.call('applications', { action: 'open', application: instance.instance });
@@ -142,7 +145,8 @@ it.effect.each([
     Effect.gen(function* () {
         const replacement = Instance.Watched.make(Struct.assign(instance, { referenceScope: '00000000-0000-4000-8000-000000000043' }));
         const [session, contents, requests] = yield* Effect.all([Ref.make({ watched: instance, ref: 44, locator: pasteboard.locator }), Ref.make<readonly boolean[]>([]), Ref.make<readonly unknown[]>([])]);
-        const { call, list } = yield* targeted({
+        const { call, list, run } = yield* targeted({
+            read: () => Effect.map(Ref.get(session), ({ watched }) => ({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: watched === instance ? [] : [control(44, 'edit', { text: 'Edit' })] })] })),
             client: {
                 watch: () => Effect.map(Ref.get(session), Struct.get('watched')),
                 pasteboard: ({ content }) =>
@@ -157,6 +161,7 @@ it.effect.each([
         yield* call('clipboard');
         yield* Ref.set(session, { watched: replacement, ref: 51, locator });
         yield* list([replacement]);
+        yield* run(FakeApplication.target((selected) => selected.read()));
         const { value } = yield* call('act', { steps: [{ at: 44, to: 'cobalt' }] });
         assert.deepStrictEqual<unknown>([value['steps'], yield* Ref.get(requests), yield* Ref.get(contents)], [[{ index: 0, outcome }], sent, [true, false]]);
     }),

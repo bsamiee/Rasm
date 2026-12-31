@@ -4,8 +4,8 @@ import { Predicate, Result, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const INHERITING_TEXT: unknown = Object.create({ toString: () => 'inherited' });
 const INHERITING_ACTIVE: unknown = Object.create({ active: true });
+const INHERITING_TEXT: unknown = Object.create({ toString: () => 'inherited' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

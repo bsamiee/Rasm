@@ -51,7 +51,6 @@ it.prop(
             const after = sizes(long);
             const whole = Number.sumAll(before);
             const floor = before.length === 1 ? least : Math.min(least, whole / Math.max(1, before.length));
-
             assert.lengthOf(after, before.length);
             assert.approximately(Number.sumAll(after), before.length === 1 ? Math.max(whole, least) : whole, 1e-6);
             after.forEach((size) => assert.isAtLeast(size, floor - 1e-6));
@@ -64,13 +63,11 @@ it.prop(
 it('lengthens each range by itself where bars of one column leave gaps', () => {
     const [low = 0, high = 0] = rangesOf((mark) => mark);
     const unit = (low - high) / (90 - 11);
-
     assert.deepStrictEqual(rangesOf((mark) => withMinimumLength(mark, { least: 20 })).map(Math.round), [low + unit - 20, high].map(Math.round));
 });
 
 it('draws a zero as a line on its foot, thinner than the least value', () => {
     const settings = { isLying: false, reverse: false, least: 4 };
-
     assert.deepStrictEqual(
         [[0], [1], [-1]].map((values) => endsOf(values, settings).map(({ end }) => Math.round(end))),
         [[1], [4], [-4]],

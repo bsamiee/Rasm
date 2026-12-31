@@ -8,9 +8,11 @@ import { Case } from 'effect/ui/testing';
 
 const Message = UiSchema.TaggedEnum({ Reported: { event: InteractionClipboard.Event } });
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const describe = InteractionClipboard.Event.match({ Copied: () => 'copied', Cut: () => 'cut', Pasted: ({ items }) => items.map((item) => `${item['text/plain']}${'text/uri-list' in item ? ` at ${item['text/uri-list']}` : ''}`).join(', ') });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const SheetRows = Html.component({ name: 'SheetRows', props: Schema.Struct(InteractionClipboard.Args.fields), model: Schema.Struct({ log: Schema.Array(Schema.String) }), message: Message }).make({
     init: () => ({ log: [] }),

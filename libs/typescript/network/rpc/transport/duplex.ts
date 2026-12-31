@@ -9,14 +9,15 @@ const SERVER = -1;
 
 const responses: Record.ReadonlyRecord<string, Predicate.Predicate<object>> = {
     Chunk: (message) => Predicate.hasProperty(message, 'values') && (Array.isArray(message.values) || ArrayBuffer.isView(message.values)),
-    Exit: (message) => Predicate.hasProperty(message, 'exit') && Predicate.isObject(message.exit),
     Defect: Function.constTrue,
+    Exit: (message) => Predicate.hasProperty(message, 'exit') && Predicate.isObject(message.exit),
     Pong: Function.constTrue,
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type ProtocolOptions = NonNullable<Parameters<typeof RpcClient.makeProtocolSocket>[0]>;
+
 interface DuplexOptions<Local extends Rpc.Any, Remote extends Rpc.Any> extends Pick<ProtocolOptions, 'pingInterval' | 'pingTimeout' | 'onPingTimeout'> {
     readonly local: RpcGroup.RpcGroup<Local>;
     readonly remote: RpcGroup.RpcGroup<Remote>;
@@ -95,8 +96,6 @@ class Duplex<Rpcs extends Rpc.Any> extends Data.Class<{ readonly client: RpcClie
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isResponse = (message: unknown) => Predicate.hasProperty(message, '_tag') && Predicate.isString(message._tag) && Option.exists(Record.get(responses, message._tag), (shape) => shape(message));
-
 const splitParser = (serialization: RpcSerialization.RpcSerialization['Service']): RpcSerialization.Parser => {
     const decodeErrors = MutableRef.make<readonly unknown[]>([]);
     const parser = serialization.makeUnsafe({
@@ -114,6 +113,8 @@ const splitParser = (serialization: RpcSerialization.RpcSerialization['Service']
             : (frame) => Result.try({ try: () => split(frame), catch: Function.identity }).pipe(Result.getOrElse((cause) => [{ _tag: 'ClientProtocolError', error: RpcClientError.RpcClientError.make({ reason: RpcClientError.RpcClientDefect.make({ message: 'Error decoding message', cause }) }) }, refuse(cause)])),
     };
 };
+
+const isResponse = (message: unknown) => Predicate.hasProperty(message, '_tag') && Predicate.isString(message._tag) && Option.exists(Record.get(responses, message._tag), (shape) => shape(message));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -11,6 +11,7 @@ import { InDesign } from '#/application';
 
 type Fields<Host, Computed extends string = never> = Partial<Record.ReadonlyRecord<Extract<keyof Host, string> | Computed, unknown>>;
 type Compute<E, R> = (object: InDesignDOMObject<unknown>) => Record.ReadonlyRecord<string, Effect.Effect<unknown, E, R>>;
+
 interface Node {
     readonly ast: SchemaAST.AST;
     readonly value: unknown;
@@ -18,16 +19,29 @@ interface Node {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isObjectModelError = Schema.is(ObjectModelError);
-const isStruct = (ast: SchemaAST.AST): ast is SchemaAST.Objects => SchemaAST.isObjects(ast) && Array.isReadonlyArrayNonEmpty(ast.propertySignatures);
-const isReadable = (value: unknown): value is object => Predicate.isObjectOrArray(value) && (InDesign.is.Object(value) || !Predicate.hasProperty(value, 'toJSON'));
-const tagOf = (value: object): unknown => (InDesign.is.Object(value) ? value.constructorName : Reflect.get(value, '_tag'));
 const reference = (object: InDesignDOMObject<unknown>) => {
     const valid = object.isValid;
     const name: unknown = valid && InDesign.is.Named(object) ? object.name : undefined;
     return Specifier.Reference.make({ type: object.constructorName, specifier: object.toSpecifier(), name: Option.liftPredicate(name, Predicate.isString), valid });
 };
+
 const collectionReference = (items: Predicate.Refinement.Out<typeof InDesign.is.Collection>) => ({ type: items.constructorName, length: items.length, specifier: Option.map(Option.fromNullishOr(items.everyItem()), (every) => every.toSpecifier()) });
+
+const Fields = {
+    reference,
+    collectionReference,
+    isRecord: (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(value) && isRecord(value),
+    encode: (value: unknown) => encode(value, encoding),
+    read: <S extends Schema.Top, E = never, R = never>(schema: S, subject: string, value: () => unknown, compute: Compute<E, R> = Record.empty) => {
+        const refusal = (cause: unknown) => (isObjectModelError(cause) ? cause : ObjectModelError.refused(subject)(cause));
+        return Effect.try({ try: value, catch: refusal }).pipe(
+            Effect.flatMap((native) => pickBy(compute)({ ast: SchemaAST.toEncoded(schema.ast), value: native })),
+            Effect.flatMap((fields) => Effect.try({ try: () => Fields.encode(fields), catch: refusal })),
+            Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.toCodecJson(schema)), Effect.orDie)),
+        );
+    },
+} as const;
+
 const encoding: Parameters<typeof encode>[1] = {
     describe: Match.type<object>().pipe(
         Match.when(InDesign.is.Enumerator, String),
@@ -54,6 +68,9 @@ const encoding: Parameters<typeof encode>[1] = {
         Match.orElse(identity),
     ),
 };
+
+const isObjectModelError = Schema.is(ObjectModelError);
+
 const pickBy = <E, R>(compute: Compute<E, R>) => {
     const pick: (node: Node) => Effect.Effect<unknown, E, R> = Match.type<Node>().pipe(
         Match.withReturnType<Effect.Effect<unknown, E, R>>(),
@@ -89,20 +106,9 @@ const pickBy = <E, R>(compute: Compute<E, R>) => {
     return pick;
 };
 
-const Fields = {
-    reference,
-    collectionReference,
-    isRecord: (value: unknown): value is Record.ReadonlyRecord<string, unknown> => Predicate.isObject(value) && isRecord(value),
-    encode: (value: unknown) => encode(value, encoding),
-    read: <S extends Schema.Top, E = never, R = never>(schema: S, subject: string, value: () => unknown, compute: Compute<E, R> = Record.empty) => {
-        const refusal = (cause: unknown) => (isObjectModelError(cause) ? cause : ObjectModelError.refused(subject)(cause));
-        return Effect.try({ try: value, catch: refusal }).pipe(
-            Effect.flatMap((native) => pickBy(compute)({ ast: SchemaAST.toEncoded(schema.ast), value: native })),
-            Effect.flatMap((fields) => Effect.try({ try: () => Fields.encode(fields), catch: refusal })),
-            Effect.flatMap(flow(Schema.decodeUnknownEffect(Schema.toCodecJson(schema)), Effect.orDie)),
-        );
-    },
-} as const;
+const isReadable = (value: unknown): value is object => Predicate.isObjectOrArray(value) && (InDesign.is.Object(value) || !Predicate.hasProperty(value, 'toJSON'));
+const isStruct = (ast: SchemaAST.AST): ast is SchemaAST.Objects => SchemaAST.isObjects(ast) && Array.isReadonlyArrayNonEmpty(ast.propertySignatures);
+const tagOf = (value: object): unknown => (InDesign.is.Object(value) ? value.constructorName : Reflect.get(value, '_tag'));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

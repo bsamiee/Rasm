@@ -16,9 +16,13 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
     get reference() {
         return Effect.try({ try: () => Fields.reference(this.object), catch: ObjectModelError.refused('object reference') });
     }
+
     get document() {
         return Array.findFirst([this.object, ...this.ancestors()], InDesign.is.Document);
     }
+
+    // --- [READS]
+
     ancestors(link: 'basedOn' | 'parent' = 'parent'): readonly InDesignDOMObject<unknown>[] {
         return Array.unfold(Reflect.get(this.object, link), (ancestor: unknown) =>
             Option.map(
@@ -28,18 +32,19 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
         );
     }
 
-    // --- [READS]
-
     crashReason(field: string, access: 'read' | 'write') {
         return findCrash({ object: this.object, field, access });
     }
+
     read<S extends Schema.Top, E = never, R = never>(schema: S, compute?: (object: InDesignDOMObject<unknown>) => Record.ReadonlyRecord<string, Effect.Effect<unknown, E, R>>) {
         return Fields.read(schema, this.object.toSpecifier(), () => this.object, compute);
     }
+
     property(field: string) {
         const refusal = (cause: unknown) => ObjectModelError.refused(`${this.object.toSpecifier()} ${field}`)(cause);
         return Option.match(this.crashReason(field, 'read'), { onSome: (reason) => Effect.fail(refusal(reason)), onNone: () => Effect.try({ try: (): unknown => Reflect.get(this.object, field), catch: refusal }) });
     }
+
     properties() {
         const { object } = this;
         const specifier = object.toSpecifier();
@@ -51,6 +56,7 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
                 ),
         });
     }
+
     snapshot() {
         return Effect.map(
             InDesign.declaration(this.object.constructorName),
@@ -60,6 +66,7 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
             ),
         );
     }
+
     filePath(field: string) {
         const specifier = this.object.toSpecifier();
         return InDesign.use(({ app, ScriptLanguage }) => Effect.try({ try: (): unknown => app.doScript('var value = resolve(arguments[0])[arguments[1]]; value === null ? null : value.fsName', ScriptLanguage.JAVASCRIPT, [specifier, field]), catch: ObjectModelError.refused(`${specifier} ${field}`) })).pipe(
@@ -72,9 +79,11 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
     prepare(values: Record.ReadonlyRecord<string, unknown>) {
         return Effect.map(planWrites(this, values), (writes) => validateAll(writes, ([name, write]) => Effect.as(write, name)));
     }
+
     write(values: Record.ReadonlyRecord<string, unknown>) {
         return Effect.flatten(this.prepare(values));
     }
+
     prepareCall(method: string, args: readonly unknown[] = [], { collection, properties }: { readonly collection?: string | undefined; readonly properties?: Record.ReadonlyRecord<string, unknown> | undefined } = {}) {
         const preparation = Effect.gen({ self: this }, function* () {
             const receiver = collection === undefined ? this.object : yield* this.#collection(collection);
@@ -101,6 +110,7 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
                   );
         });
     }
+
     decode(value: unknown, classes: readonly string[]): Effect.Effect<unknown, SearchError, InDesign> {
         return Match.value(value).pipe(
             Match.when(
@@ -123,6 +133,7 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
             Effect.flatMap(InDesign.declaration(object.constructorName), ({ fields }) => SearchError.from({ _tag: 'Missing' }, `collection of ${specifier}`, { query: field, candidates: Record.keys(Record.filter(fields, ({ collection }) => Option.isSome(collection))) })()),
         );
     }
+
     #resolveName(kind: string, text: string): Effect.Effect<unknown, SearchError, InDesign> {
         const document = Option.match(this.document, { onNone: () => Effect.option(InDesign.currentDocument), onSome: Effect.succeedSome });
         const lookupNamed = (items: readonly unknown[]) => lookup(items.filter(InDesign.is.Named), { subject: kind, name: text, names: (each) => [each.toSpecifier(), each.name] });
@@ -160,8 +171,11 @@ const findCrash = Match.type<{ readonly object: InDesignDOMObject<unknown>; read
     ),
     Match.option,
 );
+
 const decodeOptionalString = Schema.decodeUnknownEffect(Schema.OptionFromNullOr(Schema.String));
+
 const validateAll = <A, B, E, R>(items: Iterable<A>, run: (item: A) => Effect.Effect<B, E, R>) => Effect.validate(items, flow(run, Effect.sandbox)).pipe(Effect.catch((error) => Effect.failCause(Cause.fromReasons(error.flatMap(Struct.get('reasons'))))));
+
 const planWrites = Effect.fnUntraced(function* (target: InDesignObject, values: Record.ReadonlyRecord<string, unknown>): Effect.fn.Return<readonly (readonly [string, Effect.Effect<unknown, ObjectModelError>])[], ObjectModelError | SearchError, InDesign> {
     const { object } = target;
     const { fields } = yield* InDesign.declaration(object.constructorName);

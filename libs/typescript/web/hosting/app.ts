@@ -29,12 +29,12 @@ type Binding = Data.TaggedEnum<{
     RateLimit: RateLimitBindingOptions['simple'];
 }>;
 
-const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));
-const BucketAges = Schema.Record(Schema.String, PositiveDuration);
-const Access = Schema.Struct({ allowedEmails: Schema.NonEmptyArray(Schema.NonEmptyString) });
-
 type Options<E = App['env'], A = App['access'], S = Record.ReadonlyRecord<string, string>> = Pick<App, 'name'> &
     Partial<Pick<App, 'domains' | 'responses' | 'limits'>> & { readonly env?: E; readonly access?: A; readonly schedules?: S; readonly cache?: Partial<App['cache']>; readonly gracefulShutdownTimeout?: Duration.Input };
+
+const Access = Schema.Struct({ allowedEmails: Schema.NonEmptyArray(Schema.NonEmptyString) });
+const PositiveDuration = Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMinimum: true, exclusiveMaximum: true }));
+const BucketAges = Schema.Record(Schema.String, PositiveDuration);
 
 class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.ReadonlyRecord<string, Binding>, const A extends typeof Access.Type | undefined = typeof Access.Type | undefined, const S extends Record.ReadonlyRecord<string, Cron.Cron> = Record.ReadonlyRecord<string, Cron.Cron>> extends Data.Class<{
     readonly name: string;
@@ -48,7 +48,11 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
     readonly gracefulShutdownTimeout: Duration.Duration;
 }> {
     static readonly Binding = Data.taggedEnum<Binding>();
+
+    static readonly bundle = { environment: 'node', entry: 'index', assets: 'assets', chunks: 'chunks' } as const;
     static readonly environments = { production: { suffix: '', protect: true }, preview: { suffix: '-preview', protect: false } } as const;
+    static readonly probes = { liveness: '/livez', readiness: '/readyz' } as const;
+
     static readonly Bucket = Schema.Struct({
         abortMultipartUpload: PositiveDuration,
         expire: Schema.optionalKey(Schema.Struct(Record.map(App.environments, () => Schema.optionalKey(BucketAges)))),
@@ -70,12 +74,11 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
             maxAge: Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.days(1) })),
         }).pipe(Schema.Array, Schema.optionalKey),
     });
-    static readonly bundle = { environment: 'node', entry: 'index', assets: 'assets', chunks: 'chunks' } as const;
-    static readonly probes = { liveness: '/livez', readiness: '/readyz' } as const;
 
-    static readonly #decodeBucket = Schema.decodeResult(App.Bucket, { errors: 'all' });
-    static readonly #decodeAccess = Schema.decodeResult(Schema.UndefinedOr(Access), { errors: 'all' });
     static readonly #reservedVariables: ReadonlySet<string> = new Set(Record.values(ReservedNames.variables));
+
+    static readonly #decodeAccess = Schema.decodeResult(Schema.UndefinedOr(Access), { errors: 'all' });
+    static readonly #decodeBucket = Schema.decodeResult(App.Bucket, { errors: 'all' });
 
     private constructor(props: Pick<App<E, A, S>, 'name' | 'env' | 'access' | 'schedules' | 'domains' | 'cache' | 'responses' | 'limits' | 'gracefulShutdownTimeout'>) {
         super(props);

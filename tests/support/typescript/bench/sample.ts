@@ -7,9 +7,9 @@ import { Workload } from '#/workload';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const COUNTED = { time: 0, iterations: 9, warmupTime: 0, warmupIterations: 3 } as const;
 const ONCE = { time: 0, iterations: 1, warmup: false } as const;
 const TIMED = { time: 250, iterations: 3, warmupTime: 100, warmupIterations: 1 } as const;
-const COUNTED = { time: 0, iterations: 9, warmupTime: 0, warmupIterations: 3 } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,23 +21,6 @@ declare module 'vitest' {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isColdStart = Schema.is(Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)) }));
-
-const repeatSync = (run: () => unknown, ops: number, sink: { readonly output: unknown }) => {
-    for (let done = 1; done < ops; done += 1) {
-        run();
-    }
-    return sink.output;
-};
-
-const repeatAsync = async (run: () => unknown, ops: number, sink: { readonly output: unknown }) => {
-    await sink.output;
-    for (let done = 1; done < ops; done += 1) {
-        await run();
-    }
-    return sink.output;
-};
 
 const sample = async <Cost extends string>(
     { test, registrations, options }: Omit<BenchmarkGroup, 'config'>,
@@ -146,6 +129,23 @@ const sample = async <Cost extends string>(
     });
     Object.assign(test.meta, { host, benchmarks: { ...test.meta.benchmarks, ...Record.fromIterableWith(measured, ({ result, digest, metrics }) => [result.name, { digest, metrics }]) } });
     return { results: measured.map(Struct.get('result')), batches: Record.fromIterableWith(measured, ({ key, batch }) => [key, batch]) };
+};
+
+const isColdStart = Schema.is(Schema.Struct({ overriddenDuration: Schema.Finite.check(Schema.isGreaterThan(0)) }));
+
+const repeatAsync = async (run: () => unknown, ops: number, sink: { readonly output: unknown }) => {
+    await sink.output;
+    for (let done = 1; done < ops; done += 1) {
+        await run();
+    }
+    return sink.output;
+};
+
+const repeatSync = (run: () => unknown, ops: number, sink: { readonly output: unknown }) => {
+    for (let done = 1; done < ops; done += 1) {
+        run();
+    }
+    return sink.output;
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

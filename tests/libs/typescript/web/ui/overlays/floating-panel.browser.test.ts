@@ -9,7 +9,6 @@ import { FloatingPanelCases } from '#/overlays/floating-panel.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const button = (name: string) => page.getByRole('button', { name, exact: true });
-
 const panel = page.getByRole('dialog', { name: 'Layers' });
 
 const expectOpen = () => Effect.promise(() => expect.element(panel).toBeVisible());
@@ -101,7 +100,6 @@ it.live(
         findButton()?.click();
         yield* expectStatus('Count', '1');
         yield* Effect.promise(() => expect.poll(() => findButton()?.textContent).toBe('Pressed 1'));
-
         const inner = MutableRef.get(panelWindow)?.document;
         ['keydown', 'keyup'].forEach((type) => {
             inner?.body.dispatchEvent(new KeyboardEvent(type, { key: 'k', code: 'KeyK', altKey: true, bubbles: true, cancelable: true, composed: true }));

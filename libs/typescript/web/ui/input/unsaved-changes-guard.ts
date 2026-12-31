@@ -6,12 +6,14 @@ import { Command, Router, Subscription, UiAtom, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Localized } from '#/localized';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const idle = { attempt: null, phase: 'idle' } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Status = Schema.Literals(['saved', 'edited', 'saving', 'failed']);
-
 const Request = Schema.Literals(['save', 'discard']);
-
+const Status = Schema.Literals(['saved', 'edited', 'saving', 'failed']);
 const Answer = Schema.Literals([...Request.literals, 'stay']);
 
 interface Draft {
@@ -25,17 +27,13 @@ const Message = UiSchema.TaggedEnum({ Blocked: { attempt: Router.Attempt }, Answ
 
 const Model = Schema.Struct({ language: Schema.String, attempt: Schema.NullOr(Router.Attempt), phase: Schema.Literals(['idle', 'asking', 'waiting', 'saving']), hasUnsavedChanges: Schema.Boolean });
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const text = translate(
     'en',
     { title: 'Leave without saving?', save: 'Save and leave', discard: 'Leave without saving', stay: 'Stay' },
     { ar: { title: 'المغادرة دون حفظ؟', save: 'حفظ ومغادرة', discard: 'مغادرة دون حفظ', stay: 'البقاء' }, fa: { title: 'بدون ذخیره می‌روید؟', save: 'ذخیره و خروج', discard: 'خروج بدون ذخیره', stay: 'ماندن' } },
 );
-
-const idle = { attempt: null, phase: 'idle' } as const;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const drafts: Atom.Writable<readonly Draft[], (current: readonly Draft[]) => readonly Draft[]> = Atom.writable(
     (): readonly Draft[] => [],

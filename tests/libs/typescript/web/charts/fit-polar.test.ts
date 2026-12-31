@@ -4,11 +4,12 @@ import { nestedSunburst } from '@rasm/web-charts/nested-sunburst';
 import { Array, Number, Schema } from 'effect';
 import { compileScene } from '#/fixtures/compile-scene';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const Slice = Schema.Struct({ letters: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 24 })), value: Schema.Int.check(Schema.isBetween({ minimum: -400, maximum: 400 })) });
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Side = Schema.Int.check(Schema.isBetween({ minimum: 180, maximum: 900 }));
+const Slice = Schema.Struct({ letters: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 24 })), value: Schema.Int.check(Schema.isBetween({ minimum: -400, maximum: 400 })) });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const slices = (rows: readonly (typeof Slice.Type)[], { hole = 0, sweep: [startAngle, endAngle] = [0, 2 * Math.PI] }: { readonly hole?: number; readonly sweep?: readonly [number, number] } = {}) =>
     nestedSunburst(
@@ -19,26 +20,22 @@ const slices = (rows: readonly (typeof Slice.Type)[], { hole = 0, sweep: [startA
         { innerRadius: ({ radius }) => radius * hole, startAngle, endAngle },
     );
 
-const isWithin = (length: number, position: number) => Number.between(position, { minimum: -1, maximum: length + 1 });
-
 const circleOf = ({ leaves }: ReturnType<typeof compileScene>) => {
     const arcs = leaves.flatMap(({ node, dx, dy }) => (node.kind === 'area' ? node.points.map(([x, y]) => ({ x: x + dx, y: y + dy, radius: Math.hypot(x, y), centerX: dx, centerY: dy })) : []));
     return { arcs, centerX: arcs[0]?.centerX ?? 0, centerY: arcs[0]?.centerY ?? 0, radius: Number.ReducerMax.combineAll(arcs.map(({ radius }) => radius)) };
 };
-
-const arcsOf = ({ leaves }: ReturnType<typeof compileScene>) => leaves.flatMap(({ node }) => (node.kind === 'area' ? [node] : []));
 
 const sweepOf = (points: readonly (readonly [number, number])[]) => {
     const angles = points.map(([x, y]) => (Math.atan2(x, -y) + 2 * Math.PI) % (2 * Math.PI));
     return Number.ReducerMax.combineAll(angles) - Number.ReducerMin.combineAll(angles);
 };
 
+const arcsOf = ({ leaves }: ReturnType<typeof compileScene>) => leaves.flatMap(({ node }) => (node.kind === 'area' ? [node] : []));
 const colorsOf = (mark: ReturnType<typeof nestedSunburst<{ readonly path: string; readonly people: number }>>) => new Map(compileScene(mark, { width: 400, height: 300 }).scene.points.map(({ datum, color }) => [datum.data.id, color]));
-
 const leadersOf = ({ leaves }: ReturnType<typeof compileScene>) => leaves.flatMap(({ node }) => (node.kind === 'polyline' && node.key.endsWith(':leader') ? [Array.zip(node.points, node.points.slice(1))] : []));
 
+const isWithin = (length: number, position: number) => Number.between(position, { minimum: -1, maximum: length + 1 });
 const side = ([ax, ay]: readonly [number, number], [bx, by]: readonly [number, number], [cx, cy]: readonly [number, number]) => Math.sign(Number.round((bx - ax) * (cy - ay) - (by - ay) * (cx - ax), 6));
-
 const meet = ([a, b]: readonly [readonly [number, number], readonly [number, number]], [c, d]: readonly [readonly [number, number], readonly [number, number]]) => side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
 
 // --- [TESTS] ---------------------------------------------------------------------------

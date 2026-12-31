@@ -11,11 +11,8 @@ import { type Play, TestHost } from 'effect/ui/testing';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const STAGE = { width: 100, height: 24, theme: { depth: 24 } } as const;
-
 const SEQUENCES: Record.ReadonlyRecord<string, string> = { up: 'ARROW_UP', down: 'ARROW_DOWN', left: 'ARROW_LEFT', right: 'ARROW_RIGHT', space: ' ', pageup: '\u001B[5~', pagedown: '\u001B[6~', kpenter: '\u001B[57414u' };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const STAGE = { width: 100, height: 24, theme: { depth: 24 } } as const;
 
 const strokes = Effect.acquireRelease(
     Effect.sync(() => createTestKeymap({ defaultKeys: true })),
@@ -27,6 +24,8 @@ const strokes = Effect.acquireRelease(
                 keys.split(' ').flatMap((key) => keymap.parseKeySequence(key).map(({ stroke }) => stroke)),
     ),
 );
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const actions = <R>(context: Context.Context<R>) => {
     const provide = Effect.provideContext(context);

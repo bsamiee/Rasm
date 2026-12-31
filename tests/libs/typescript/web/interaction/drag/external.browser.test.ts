@@ -81,7 +81,6 @@ it.live(
     Effect.fnUntraced(function* () {
         const { expectStatus } = yield* openCase(ExternalDropCases.disabled);
         const drag = files(['plan.pdf', 'application/pdf']);
-
         assert.isTrue(yield* drag('dragenter'));
         assert.isTrue(yield* drag('drop'));
         assert.isTrue(yield* drag('dragover', document.body));

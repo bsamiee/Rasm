@@ -46,38 +46,14 @@ const LMS = new ColorSpace({
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Cone = keyof typeof CONES;
-
 const Cone = Schema.Literals(Struct.keys(CONES));
 
 const Severity = Schema.Literals([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]);
 
 const Condition = Schema.TaggedUnion({ Dichromacy: { cone: Cone }, Anomaly: { cone: Cone, severity: Severity }, Monochromacy: {} });
-
 type Deficiency = (typeof Condition)['Type'];
 
-const simulate = <A extends Color | Bitmap>(deficiency: Deficiency, input: A) => {
-    const { space, map } = operator(deficiency);
-    return Bitmap.transform((coords, original) => {
-        const [first = 0, second = 0, third = 0] = map(Color.convert(coords, original, space));
-        return space.to(original, [first, second, third]);
-    })(input);
-};
-
-const Deficiency = Object.assign(Condition, {
-    Severity,
-    simulate,
-    daltonize: (deficiency: Deficiency, color: Color): Color => {
-        const linear = color.components(spaces.sRGB_Linear);
-        const lostSignal = Array.zipWith(linear, simulate(deficiency, color).components(spaces.sRGB_Linear), Number.subtract);
-        return Color.fromPlain({ space: spaces.sRGB_Linear, coords: Array.zipWith(linear, multiplyMatrices(REDISTRIBUTION, lostSignal), Number.sum), alpha: color.alpha }).to(color.space);
-    },
-    isConfusable: (a: Color, b: Color, { deficiencies = DICHROMACIES, distance = { method: 'OK', minimum: Color.jnd } }: { readonly deficiencies?: readonly Deficiency[]; readonly distance?: { readonly method: Methods; readonly minimum: number } } = {}): boolean =>
-        deficiencies.some((deficiency) => simulate(deficiency, a).deltaE(simulate(deficiency, b), distance.method) < distance.minimum),
-});
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const DICHROMACIES = Cone.literals.map((cone) => Condition.cases.Dichromacy.make({ cone }));
 
 const removeCone =
     (cone: Cone, severity: number) =>
@@ -107,6 +83,28 @@ const operator = Condition.match({
             },
         }),
     Monochromacy: () => ({ space: spaces.XYZ_D65, map: ([, luminance = 0]: number[]) => spaces.XYZ_D65.white.map((channel) => channel * luminance) }),
+});
+
+const simulate = <A extends Color | Bitmap>(deficiency: Deficiency, input: A) => {
+    const { space, map } = operator(deficiency);
+    return Bitmap.transform((coords, original) => {
+        const [first = 0, second = 0, third = 0] = map(Color.convert(coords, original, space));
+        return space.to(original, [first, second, third]);
+    })(input);
+};
+
+const DICHROMACIES = Cone.literals.map((cone) => Condition.cases.Dichromacy.make({ cone }));
+
+const Deficiency = Object.assign(Condition, {
+    Severity,
+    simulate,
+    daltonize: (deficiency: Deficiency, color: Color): Color => {
+        const linear = color.components(spaces.sRGB_Linear);
+        const lostSignal = Array.zipWith(linear, simulate(deficiency, color).components(spaces.sRGB_Linear), Number.subtract);
+        return Color.fromPlain({ space: spaces.sRGB_Linear, coords: Array.zipWith(linear, multiplyMatrices(REDISTRIBUTION, lostSignal), Number.sum), alpha: color.alpha }).to(color.space);
+    },
+    isConfusable: (a: Color, b: Color, { deficiencies = DICHROMACIES, distance = { method: 'OK', minimum: Color.jnd } }: { readonly deficiencies?: readonly Deficiency[]; readonly distance?: { readonly method: Methods; readonly minimum: number } } = {}): boolean =>
+        deficiencies.some((deficiency) => simulate(deficiency, a).deltaE(simulate(deficiency, b), distance.method) < distance.minimum),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

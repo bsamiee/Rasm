@@ -5,18 +5,17 @@ import { Array, ConfigProvider, Effect, Layer, Logger, type LogLevel, Metric, Or
 import { OtlpExporter } from 'effect/observability';
 import { collector } from '#/collector';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const sender = { loggers: [], resource: { serviceName: 'sender' } } as const;
+
+const flush = OtlpExporter.Flusher.use((flusher) => flusher.flush);
+const work = Effect.logWarning('disk full').pipe(Effect.andThen(Metric.update(Metric.counter('jobs.completed'), 1)), Effect.withSpan('job'));
 
 const withOwnMetrics = Effect.provide(
     Layer.sync(Metric.MetricRegistry, () => new Map()),
     { local: true },
 );
-
-const sender = { loggers: [], resource: { serviceName: 'sender' } } as const;
-
-const work = Effect.logWarning('disk full').pipe(Effect.andThen(Metric.update(Metric.counter('jobs.completed'), 1)), Effect.withSpan('job'));
-
-const flush = OtlpExporter.Flusher.use((flusher) => flusher.flush);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

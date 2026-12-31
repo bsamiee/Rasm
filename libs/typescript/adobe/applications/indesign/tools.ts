@@ -13,22 +13,24 @@ import { InDesignText } from '#/text';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Value<Leaf = typeof EnumeratorValue.Type | typeof ObjectValue.Type> = Leaf | string | number | boolean | null | readonly Value<Leaf>[] | { readonly [field: string]: Value<Leaf> };
-
 // --- [NATIVE_VALUES]
+
+type Value<Leaf = typeof EnumeratorValue.Type | typeof ObjectValue.Type> = Leaf | string | number | boolean | null | readonly Value<Leaf>[] | { readonly [field: string]: Value<Leaf> };
 
 const EnumeratorValue = Schema.Struct({ type: Schema.String, member: Schema.String });
 const ObjectValue = Schema.Struct({ specifier: Specifier.FromString });
 const Nested = Schema.suspend(() => Value);
+
 const Value: Schema.Codec<Value, Value<typeof EnumeratorValue.Encoded | typeof ObjectValue.Encoded>> = Schema.Union([EnumeratorValue, ObjectValue, Schema.String, Schema.Finite, Schema.Boolean, Schema.Null, Schema.Array(Nested), Schema.Record(Schema.String, Nested)]).annotate({
     description: 'Enumerator or object name, {type, member} enumerator, {specifier} object, points or unit string, nested preference record',
 });
+
 const Values = Schema.Record(Schema.String, Value);
 
-// --- [REQUESTS]
+// --- [TOOLKIT]
 
-const slice = Schema.Struct({ offset: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))), limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const Failure = Schema.Union([SearchError, ObjectModelError, Schema.ErrorInstance()]);
+const slice = Schema.Struct({ offset: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))), limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})));
 const WriteResult = Specifier.Reference.mapFields(Struct.assign({ written: Schema.Array(Schema.String) }));
 
 class InDesignTools extends Toolkit.make(
@@ -101,17 +103,7 @@ class InDesignTools extends Toolkit.make(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isSpecifier = Schema.is(Specifier);
-const resolveValue = (value: Tool.Parameters<typeof InDesignTools.tools.call>['arguments'][number]): Effect.Effect<unknown, SearchError, InDesign> =>
-    Match.value(value).pipe(
-        Match.when({ specifier: isSpecifier }, ({ specifier }) => Effect.map(InDesign.resolveAll(specifier), (objects): unknown => (objects.length === 1 && !specifier.isCollection ? objects[0] : objects))),
-        Match.when({ type: Predicate.isString, member: Predicate.isString }, ({ type, member }) => InDesign.enumerator(type, member)),
-        Match.when(Array.isArray, Effect.forEach(resolveValue)),
-        Match.when(Predicate.isObject, resolveFields),
-        Match.orElse(Effect.succeed),
-    );
-const resolveFields = (values: Tool.Parameters<typeof InDesignTools.tools.change>['values']) => Effect.all(Record.map(values, resolveValue));
-const resolveOptional = (values: Option.Option<Tool.Parameters<typeof InDesignTools.tools.change>['values']>) => values.pipe(Option.map(resolveFields), Effect.transposeOption, Effect.map(Option.getOrUndefined));
+// --- [HANDLERS]
 
 const change = Effect.fn('InDesignTools.change')(function* (request: Tool.Parameters<typeof InDesignTools.tools.change>) {
     const [target, values] = yield* Effect.all([InDesign.resolve(request.target), resolveFields(request.values)]);
@@ -119,6 +111,7 @@ const change = Effect.fn('InDesignTools.change')(function* (request: Tool.Parame
     const fieldPaths = yield* InDesign.commit(`Change ${Record.keys(request.values).join(', ')} of ${request.target.leaf}`, yield* object.prepare(values));
     return InDesignTools.tools.change.successSchema.make({ ...(yield* object.reference), written: fieldPaths });
 });
+
 const call = Effect.fn('InDesignTools.call')(function* (request: Tool.Parameters<typeof InDesignTools.tools.call>) {
     const target = yield* InDesign.resolve(request.target);
     const object = new InDesignObject({ object: target });
@@ -131,25 +124,45 @@ const call = Effect.fn('InDesignTools.call')(function* (request: Tool.Parameters
         Effect.flatMap(work, (returned) => Fields.read(InDesignTools.tools.call.successSchema, label, () => ({ ...before, result: Option.fromUndefinedOr(returned), valid: target.isValid }))),
     );
 });
+
 const handleFindChange = Effect.fn('InDesignTools.find_change')(function* (request: Tool.Parameters<typeof InDesignTools.tools.find_change>) {
     const query = yield* Effect.all(Record.map(Struct.pick(request, ['find', 'change', 'options']), resolveOptional));
     const scopes = yield* request.scope.pipe(Option.map(InDesign.resolveAll), Effect.transposeOption);
     const { matchCount, changeCount, matches } = yield* findChange(request.mode, { ...query, ...request.slice, targets: Option.getOrUndefined(scopes) });
     return { count: { matches: matchCount, changes: changeCount }, matches };
 });
+
 const adjustText = Effect.fn('InDesignTools.adjust_text')(function* ({ target, adjustment }: Tool.Parameters<typeof InDesignTools.tools.adjust_text>) {
     const text = yield* target.isRoot ? InDesign.useSync(({ app }) => new InDesignText({ text: app.textDefaults })) : Effect.flatMap(InDesign.resolve(target), InDesignText.of);
     const fieldPaths = yield* text.adjust(adjustment);
     return InDesignTools.tools.adjust_text.successSchema.make({ ...(yield* new InDesignObject({ object: text.text }).reference), written: fieldPaths });
 });
+
 const proofread = Effect.fn('InDesignTools.proofread')(function* ({ target, corrections }: Tool.Parameters<typeof InDesignTools.tools.proofread>) {
     const text = yield* Effect.flatMap(InDesign.resolve(target), InDesignText.of);
     return { issues: yield* text.grammar(corrections) };
 });
+
 const preflight = Effect.fn('InDesignTools.preflight')(function* ({ document, profile }: Tool.Parameters<typeof InDesignTools.tools.preflight>) {
     const target = yield* document.pipe(Option.map(InDesign.document), Effect.transposeOption);
     return yield* PreflightProcess.run({ document: Option.getOrUndefined(target), profile: Option.getOrUndefined(profile) });
 });
+
+// --- [RESOLUTION]
+
+const isSpecifier = Schema.is(Specifier);
+
+const resolveValue = (value: Tool.Parameters<typeof InDesignTools.tools.call>['arguments'][number]): Effect.Effect<unknown, SearchError, InDesign> =>
+    Match.value(value).pipe(
+        Match.when({ specifier: isSpecifier }, ({ specifier }) => Effect.map(InDesign.resolveAll(specifier), (objects): unknown => (objects.length === 1 && !specifier.isCollection ? objects[0] : objects))),
+        Match.when({ type: Predicate.isString, member: Predicate.isString }, ({ type, member }) => InDesign.enumerator(type, member)),
+        Match.when(Array.isArray, Effect.forEach(resolveValue)),
+        Match.when(Predicate.isObject, resolveFields),
+        Match.orElse(Effect.succeed),
+    );
+
+const resolveFields = (values: Tool.Parameters<typeof InDesignTools.tools.change>['values']) => Effect.all(Record.map(values, resolveValue));
+const resolveOptional = (values: Option.Option<Tool.Parameters<typeof InDesignTools.tools.change>['values']>) => values.pipe(Option.map(resolveFields), Effect.transposeOption, Effect.map(Option.getOrUndefined));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

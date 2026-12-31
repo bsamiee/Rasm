@@ -12,16 +12,19 @@ import type { SignatureScheme } from '#/signing/signature-scheme';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const textEncoding: ByteEncoding = { encode: (bytes) => decoder.decode(bytes), decode: (text) => Result.succeed(encoder.encode(text)) };
+
 const KEY_PREFIXES = { shared: 'whsec_', private: 'whsk_', public: 'whpk_' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Secret = Redacted.Redacted<string>;
 type Ed25519Key = Signature.PrivateKey<Signature.Ed25519> | Signature.PublicKey<Signature.Ed25519>;
+
 interface ByteEncoding {
     readonly encode: (bytes: Uint8Array) => string;
     readonly decode: (text: string) => Result.Result<Uint8Array, EncodingError.EncodingError>;
 }
+
 interface Layout {
     readonly signatureHeader: string;
     readonly entries?: { readonly separator?: string | undefined; readonly valueSeparator: string } | undefined;
@@ -31,6 +34,7 @@ interface Layout {
     readonly encoding: ByteEncoding;
     readonly queryParam?: string | undefined;
 }
+
 interface SignatureOptions extends Pick<Layout, 'id' | 'timestamp' | 'content'> {
     readonly label?: string | undefined;
     readonly separator?: string | undefined;
@@ -38,6 +42,8 @@ interface SignatureOptions extends Pick<Layout, 'id' | 'timestamp' | 'content'> 
 }
 
 class HeaderScheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: (secret: K) => Effect.Effect<SigningKey, CryptoError.CryptoError, R> }> {
+    static readonly EpochSeconds = Schema.Natural.pipe(Schema.decodeTo(Schema.DateTimeUtcFromMillis, SchemaTransformation.transform({ decode: (seconds) => seconds * 1000, encode: (millis) => Math.floor(millis / 1000) })));
+
     // --- [CONVENTIONS]
 
     static readonly standardWithPrefix = (prefix: string) =>
@@ -114,9 +120,7 @@ class HeaderScheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: 
         return { privateKey: Redacted.make(`${KEY_PREFIXES.private}${Base64.encode(seed)}`), publicKey: `${KEY_PREFIXES.public}${Base64.encode(point)}` };
     });
 
-    // --- [SIGNING]
-
-    static readonly EpochSeconds = Schema.Natural.pipe(Schema.decodeTo(Schema.DateTimeUtcFromMillis, SchemaTransformation.transform({ decode: (seconds) => seconds * 1000, encode: (millis) => Math.floor(millis / 1000) })));
+    // --- [SIGNATURES]
 
     loadSigner(secrets: Array.NonEmptyReadonlyArray<K | SigningKey>) {
         return Effect.gen({ self: this }, function* () {
@@ -173,7 +177,7 @@ class HeaderScheme<in K, out R> extends Data.Class<Layout & { readonly loadKey: 
         return secret instanceof SigningKey ? Effect.succeed(secret) : this.loadKey(secret);
     }
 
-    // --- [HEADERS]
+    // --- [CODEC]
 
     #signedContent(id: string, stamp: string, body: Uint8Array): Uint8Array {
         const { separator = '.', prefix } = this.content ?? {};

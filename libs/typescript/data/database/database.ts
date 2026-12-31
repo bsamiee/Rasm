@@ -32,18 +32,22 @@ class Database extends Data.Class<{ readonly tables: Array.NonEmptyReadonlyArray
             }),
         ).pipe(Layer.provideMerge(driver));
     }
+
     plan({ applicationRole }: { readonly applicationRole?: string | undefined } = {}) {
         return reconcile(this, applicationRole, () => Effect.void).pipe(
             Effect.map((planned) => Struct.evolve(Struct.omit(planned, ['runConcurrent']), { preamble: statementSql, statements: statementSql, concurrent: statementSql })),
             Effect.withSpan('Database.plan'),
         );
     }
+
     reconcile({ applicationRole }: { readonly applicationRole?: string | undefined } = {}) {
         return reconcile(this, applicationRole, ({ execute }, client, statements) => execute?.(statements) ?? client.batch(statements)).pipe(Effect.tap(Struct.get('runConcurrent')), Effect.map(Struct.get('undeclared')), Effect.withSpan('Database.reconcile'));
     }
+
     define(rename?: (name: string) => string): Pick<Database, 'retired' | 'readerRole' | 'timeouts'> & { readonly tables: Array.NonEmptyReadonlyArray<TableDefinition> } {
         return { ...Struct.pick(this, ['readerRole', 'timeouts']), tables: Array.map(this.tables, (table) => table.define(rename)), retired: rename === undefined ? this.retired : this.retired.map(rename) };
     }
+
     digest() {
         const { tables, retired, readerRole } = this.define();
         const conditions = (where: (typeof tables)[number]['indexes'][number]['where']) => unordered(where.map(Struct.evolve({ values: Option.map(unordered) })));

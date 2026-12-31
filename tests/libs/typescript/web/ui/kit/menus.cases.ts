@@ -6,16 +6,14 @@ import { Case } from 'effect/ui/testing';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ROW = { boxSizing: 'border-box', inlineSize: '140px', blockSize: '28px' } as const;
-
 const LAYER = { margin: '0', border: '0', padding: '0' } as const;
+const ROW = { boxSizing: 'border-box', inlineSize: '140px', blockSize: '28px' } as const;
 
 const SHARES = ['Mail', 'Link', 'Print', 'Fax'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const EditMessage = UiSchema.TaggedEnum({ Toggled: { open: Schema.Boolean }, Shared: { open: Schema.Boolean }, Picked: { value: Schema.String }, Typed: { query: Schema.String } });
-
 const SiteMessage = UiSchema.TaggedEnum({ Changed: { value: Schema.NullOr(Schema.String) } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -94,9 +92,9 @@ const SiteMenu = Html.component({ name: 'SiteMenu', model: Schema.Struct({ value
         }),
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const commands = ['Copy', 'Paste', 'Delete'] as const;
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const MenusCases = {
     ...Case.make(EditMenu, {

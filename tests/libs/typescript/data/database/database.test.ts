@@ -18,9 +18,9 @@ const slugs = Table.make('slugs', { body: Schema.fromJsonString(Schema.Struct({ 
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const sqlite: Layer.Layer<SqlDialect | SqlClient.SqlClient, SqlError.SqlError> = SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer));
-const postgres: Layer.Layer<SqlDialect | SqlClient.SqlClient, SqlError.SqlError> = Pg.layer({ url: Redacted.make('postgres://127.0.0.1:1/unreachable') });
 const clickhouse: Layer.Layer<SqlDialect | SqlClient.SqlClient, SqlError.SqlError> = Clickhouse.layer({ url: 'http://127.0.0.1:1', disableInitialPing: true });
+const postgres: Layer.Layer<SqlDialect | SqlClient.SqlClient, SqlError.SqlError> = Pg.layer({ url: Redacted.make('postgres://127.0.0.1:1/unreachable') });
+const sqlite: Layer.Layer<SqlDialect | SqlClient.SqlClient, SqlError.SqlError> = SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

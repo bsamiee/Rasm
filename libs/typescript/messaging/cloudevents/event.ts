@@ -14,26 +14,34 @@ const ESCAPED = String.raw`%[\dA-Fa-f]{2}`;
 const PCHAR = String.raw`(?:[${URIC}--[\/?]]|${ESCAPED})`;
 const SEGMENTS = `(?:/${PCHAR}*)*`;
 const QUERY = `(?:${URIC}|${ESCAPED})`;
+
 const URI_REFERENCE = new RegExp(
     String.raw`^(?:(?<scheme>[A-Za-z][\d+\-.A-Za-z]*):)?(?://(?:(?:[${URIC}--[\/?@]]|${ESCAPED})*@)?(?:\[(?:(?<ipv6>[\d.:A-Fa-f]+)|[Vv][\dA-Fa-f]+\.[${URIC}--[\/?@]]+)\]|(?:[${URIC}--[\/:?@]]|${ESCAPED})*)(?::\d*)?${SEGMENTS}|/(?:${PCHAR}+${SEGMENTS})?|(?<=:)${PCHAR}+${SEGMENTS}|(?<!:)(?:[${URIC}--[\/:?]]|${ESCAPED})+${SEGMENTS})?(?:\?${QUERY}*)?(?:#${QUERY}*)?$`,
     'v',
 );
+
 const TIMESTAMP = /^(?<date>\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))T(?:[01]\d|2[0-3]):[0-5]\d:(?:[0-5]\d|(?<leap>60))(?:\.\d+)?(?:Z|[+\-](?:[01]\d|2[0-3]):[0-5]\d)$/v;
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder(encoder.encoding, { fatal: true, ignoreBOM: true });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const parseUri = (text: string) => Option.fromNullOr(URI_REFERENCE.exec(text)).pipe(Option.filter(({ groups }) => groups?.['ipv6'] === undefined || Result.isSuccess(NetAddress.ipv6FromString(groups['ipv6']))));
+type Payload = Data.TaggedEnum<{ Binary: { readonly bytes: Uint8Array }; Json: { readonly value: unknown }; Text: { readonly text: string } }>;
+const Payload = Data.taggedEnum<Payload>();
+
 const JsonText = Schema.fromJsonString(Schema.Unknown);
 const Text = Schema.String.check(Schema.isPattern(/^[^\p{Cc}\p{Cs}\p{Noncharacter_Code_Point}]*$/v, { expected: 'CloudEvents String without control characters, surrogates, or noncharacters' }));
 const NonEmptyText = Text.check(Schema.isNonEmpty());
 const Int32 = Schema.Finite.check(Schema.isInt32());
+
 const UriReference = Schema.String.check(
     Schema.isNonEmpty(),
     Schema.makeFilter((value) => Option.isSome(parseUri(value)), { expected: 'RFC 3986 URI-reference' }),
 );
+
 const Uri = Schema.String.check(Schema.makeFilter((value) => Option.exists(parseUri(value), ({ groups }) => groups?.['scheme'] !== undefined), { expected: 'RFC 3986 absolute URI' }));
+
 const Timestamp = Schema.Union([
     Schema.DateTimeUtc,
     Schema.String.pipe(
@@ -58,7 +66,9 @@ const Timestamp = Schema.Union([
         ),
     ),
 ]);
+
 const AttributeValue = Schema.Union([Schema.Boolean, Int32, Text, Schema.Uint8Array, Schema.DateTimeUtc]);
+
 const attributes = {
     specversion: Schema.tag('1.0'),
     id: NonEmptyText,
@@ -69,11 +79,9 @@ const attributes = {
     subject: Schema.optionalKey(NonEmptyText),
     time: Schema.optionalKey(Timestamp),
 };
+
 const attributeNames = Struct.keys(attributes);
 const AttributeName = Schema.String.check(Schema.isPattern(/^[\da-z]+$/v), Schema.makeFilter(Schema.Literals(['data', ...attributeNames]).pipe(Schema.is, Predicate.not), { expected: 'extension attribute name' }));
-
-type Payload = Data.TaggedEnum<{ Binary: { readonly bytes: Uint8Array }; Json: { readonly value: unknown }; Text: { readonly text: string } }>;
-const Payload = Data.taggedEnum<Payload>();
 
 class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand: unique symbol }>('CloudEvent')({
     ...attributes,
@@ -83,28 +91,6 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
     data: Schema.Option(Schema.Unknown).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
 }) {
     declare readonly data: Option.Option<T>;
-
-    // --- [ATTRIBUTES]
-
-    static readonly AttributeName = AttributeName;
-    static readonly RecommendedAttributeName = AttributeName.check(Schema.isPattern(/^[a-z]/v), Schema.isMaxLength(20));
-    static readonly AttributeValue = AttributeValue;
-    static readonly Boolean = Schema.Union([Schema.Boolean, Schema.Literals(['true', 'false']).transform([true, false])]);
-    static readonly Integer = Schema.Union([Int32, Schema.String.check(Schema.isPattern(/^(?:0|-?[1-9]\d*)$/v, { expected: 'canonical integer' })).pipe(Schema.decodeTo(Int32, SchemaTransformation.numberFromString))]);
-    static readonly String = Text;
-    static readonly NonEmptyString = NonEmptyText;
-    static readonly Binary = Schema.Union([Schema.Uint8Array, Schema.Uint8ArrayFromBase64]);
-    static readonly Uri = Uri;
-    static readonly UriReference = UriReference;
-    static readonly Timestamp = Timestamp;
-
-    attributes(): Record.ReadonlyRecord<string, typeof AttributeValue.Type> {
-        return { ...Struct.pick<CloudEvent, typeof attributeNames>(this, attributeNames), ...this.extensions };
-    }
-
-    static readonly canonicalValue: (value: typeof AttributeValue.Type) => string | number | boolean = Match.type<typeof AttributeValue.Type>().pipe(Match.when(Predicate.isUint8Array, Base64.encode), Match.when(DateTime.isDateTime, DateTime.formatIso), Match.orElse(Function.identity<string | number | boolean>));
-
-    // --- [CONSTRUCTION]
 
     static readonly #decode = Schema.decodeUnknownResult(CloudEvent);
 
@@ -125,7 +111,29 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
         return CloudEvent.of<D>({ ...this, ...patch });
     }
 
+    // --- [ATTRIBUTES]
+
+    static readonly AttributeName = AttributeName;
+    static readonly RecommendedAttributeName = AttributeName.check(Schema.isPattern(/^[a-z]/v), Schema.isMaxLength(20));
+    static readonly AttributeValue = AttributeValue;
+    static readonly Boolean = Schema.Union([Schema.Boolean, Schema.Literals(['true', 'false']).transform([true, false])]);
+    static readonly Integer = Schema.Union([Int32, Schema.String.check(Schema.isPattern(/^(?:0|-?[1-9]\d*)$/v, { expected: 'canonical integer' })).pipe(Schema.decodeTo(Int32, SchemaTransformation.numberFromString))]);
+    static readonly String = Text;
+    static readonly NonEmptyString = NonEmptyText;
+    static readonly Binary = Schema.Union([Schema.Uint8Array, Schema.Uint8ArrayFromBase64]);
+    static readonly Uri = Uri;
+    static readonly UriReference = UriReference;
+    static readonly Timestamp = Timestamp;
+
+    static readonly canonicalValue: (value: typeof AttributeValue.Type) => string | number | boolean = Match.type<typeof AttributeValue.Type>().pipe(Match.when(Predicate.isUint8Array, Base64.encode), Match.when(DateTime.isDateTime, DateTime.formatIso), Match.orElse(Function.identity<string | number | boolean>));
+
+    attributes(): Record.ReadonlyRecord<string, typeof AttributeValue.Type> {
+        return { ...Struct.pick<CloudEvent, typeof attributeNames>(this, attributeNames), ...this.extensions };
+    }
+
     // --- [DATA]
+
+    static readonly recommendedWireSize = ByteSize.kibibytes(64);
 
     static readonly decodeText = (content: Uint8Array | string, charset?: string): Result.Result<string, CloudEventError> =>
         Predicate.isString(content) ? Result.succeed(content) : Result.try({ try: () => (charset === undefined ? decoder : new TextDecoder(charset, { fatal: true, ignoreBOM: true })).decode(content), catch: malformedData });
@@ -152,8 +160,6 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
             ),
         );
     }
-
-    static readonly recommendedWireSize = ByteSize.kibibytes(64);
 
     wireSize(): Result.Result<ByteSize.ByteSize, CloudEventError> {
         return Result.map(this.body(), (body) => ByteSize.bytes(Number.sumAll([...Record.collect(this.attributes(), (name, value) => name.length + encoder.encode(`${CloudEvent.canonicalValue(value)}`).byteLength), ...Option.toArray(body).map(({ bytes }) => bytes.byteLength)])));
@@ -214,6 +220,7 @@ const encodeJson = Schema.encodeUnknownResult(JsonText);
 const parseJson = Schema.decodeResult(JsonText);
 const isNonEmptyText = Schema.is(NonEmptyText);
 
+const parseUri = (text: string) => Option.fromNullOr(URI_REFERENCE.exec(text)).pipe(Option.filter(({ groups }) => groups?.['ipv6'] === undefined || Result.isSuccess(NetAddress.ipv6FromString(groups['ipv6']))));
 const parseMediaType = (contentType: string | undefined) => (contentType === undefined ? undefined : MIMEType.parse(contentType));
 
 const encodeText = (text: string, contentType: string) => ({

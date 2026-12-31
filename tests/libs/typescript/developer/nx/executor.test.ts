@@ -9,9 +9,11 @@ import { describe, expect, vi } from 'vitest';
 
 const test = Workspace.it.extend('decode', ({ workspace }) => async (raw: object) => {
     const optionsRef = MutableRef.make(Option.none<{ readonly dryRun: boolean; readonly __unparsed__: readonly string[]; readonly outputMode?: string; readonly strictMode?: boolean }>());
+
     const read = executor(Schema.Struct({ dryRun: executor.dryRun, outputMode: Schema.optionalKey(Schema.String), strictMode: Schema.optionalKey(Schema.Boolean) }), function* (options) {
         yield* Effect.sync(() => MutableRef.set(optionsRef, Option.some(options)));
     });
+
     const graph = await workspace.write({ 'app/project.json': '{ "name": "app", "targets": { "check": { "executor": "nx:noop" } } }' }).graph({});
     await read(raw, workspace.context({ graph, project: 'app', target: 'check' }));
     return optionsRef.pipe(MutableRef.get, Option.getOrThrow);

@@ -18,7 +18,10 @@ import { Socket } from 'effect/socket';
 import { SecondClientRequest } from '#/second-client';
 import { Sshd } from '#/sshd';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const socks = { greeting: Uint8Array.fromHex('050100'), accepted: '\u0005\u0000' };
+const succeeded = { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) } as const;
 
 const connectSocket = Effect.fnUntraced(function* (options: NetConnectOpts, greeting: Uint8Array = new Uint8Array()) {
     const first = yield* Deferred.make<Option.Option<string>>();
@@ -33,13 +36,9 @@ const connectSocket = Effect.fnUntraced(function* (options: NetConnectOpts, gree
     const closed = yield* read.pipe(Effect.matchEffect({ onSuccess: () => Deferred.succeed(first, Option.some('')), onFailure: () => Deferred.succeed(first, Option.none()) }), Effect.forkScoped);
     return { first: yield* Deferred.await(first), closed: Fiber.join(closed) };
 });
-const readFirst = (options: NetConnectOpts, greeting?: Uint8Array) => Effect.map(connectSocket(options, greeting), Struct.get('first')).pipe(Effect.scoped);
+
 const hasBanner = (banner: Option.Option<string>) => Option.exists(banner, (line) => line.startsWith('SSH-2.0-'));
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const socks = { greeting: Uint8Array.fromHex('050100'), accepted: '\u0005\u0000' };
-const succeeded = { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(0) } as const;
+const readFirst = (options: NetConnectOpts, greeting?: Uint8Array) => Effect.map(connectSocket(options, greeting), Struct.get('first')).pipe(Effect.scoped);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -267,8 +266,6 @@ Sshd.describe('SshConnection', (it) => {
             assert.deepStrictEqual(greetings.map(hasBanner), [true, true]);
         }),
     );
-
-    // --- [FORWARDS]
 
     it.effect(
         'forwards a local port this system chooses to an address the server dials, and stops listening on it with its scope',

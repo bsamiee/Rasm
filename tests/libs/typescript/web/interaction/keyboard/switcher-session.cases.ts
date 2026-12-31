@@ -13,9 +13,9 @@ const Message = UiSchema.TaggedEnum({ Stepped: {}, Happened: { event: Event } })
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const reveal = Command.make('Reveal', { args: {} }, () => Effect.as(Effect.sleep('120 millis'), Message.Happened({ event: Event.Revealed() })));
-
 const matching = (sheets: readonly string[], session: typeof State.Type) => (State.guards.Latched(session) ? sheets.filter((sheet) => sheet.toLowerCase().includes(session.query)) : sheets);
+
+const reveal = Command.make('Reveal', { args: {} }, () => Effect.as(Effect.sleep('120 millis'), Message.Happened({ event: Event.Revealed() })));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

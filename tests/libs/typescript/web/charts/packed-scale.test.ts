@@ -15,7 +15,6 @@ it.prop('stands bars side by side in the middle of their band, no thicker than s
     const thickness = scale.bandwidth();
     const [first = Number.NaN] = starts;
     const between = Array.zip(starts, starts.slice(1)).map(([before, after]) => after - before - thickness);
-
     assert.isAtMost(thickness, maximum + 1e-6);
     between.forEach((space) => assert.approximately(space, Math.min(gap, width / (2 * count - 1)), 1e-6));
     assert.approximately(first, width - ((starts.at(-1) ?? 0) + thickness), 1e-6);

@@ -9,9 +9,8 @@ import { FieldCases } from '#/input/field.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const textbox = (name: string) => page.getByRole('textbox', { name });
-
 const button = (name: string) => page.getByRole('button', { name });
+const textbox = (name: string) => page.getByRole('textbox', { name });
 
 const press = (target: { readonly element: () => Element }) => Effect.promise(() => userEvent.click(target.element()));
 
@@ -22,7 +21,6 @@ it.live.each([{ state: FieldCases.ltr }, { state: FieldCases.rtl }])(
     Effect.fnUntraced(function* ({ state }) {
         const { keyboard, expectFocus, expectStatus, container } = yield* openCase(state);
         const weight = textbox('Weight kg');
-
         const unit = page.getByText('kg').last();
         yield* press(unit);
         yield* expectFocus(weight);
@@ -31,7 +29,6 @@ it.live.each([{ state: FieldCases.ltr }, { state: FieldCases.rtl }])(
         yield* expectStatus('Blurred', '');
         yield* expectStatus('Values', 'Weight=12');
         yield* Effect.promise(() => expect.element(weight).toHaveAccessibleDescription('Packed, with its box'));
-
         const findings = yield* Effect.promise(() => scanAccessibility(container));
 
         expect(findings.filter(({ rule, outcome }) => rule !== 'color-contrast' || outcome === 'violations')).toStrictEqual([]);
@@ -42,7 +39,6 @@ it.live(
     'hears leaving once for a control and once for a whole group, and never for a step inside the group',
     Effect.fnUntraced(function* () {
         const { keyboard, expectFocus, expectStatus } = yield* openCase(FieldCases.ltr);
-
         yield* press(textbox('Code 1'));
         yield* keyboard('{Tab}');
         yield* expectStatus('Blurred', 'Code 1');
@@ -59,7 +55,6 @@ it.live(
     'moves focus by a path to the wrong control of its row past the button before it, and to the chosen one of a group',
     Effect.fnUntraced(function* () {
         const { expectFocus } = yield* openCase(FieldCases.ltr);
-
         yield* press(button('Go to error'));
         yield* expectFocus(textbox('Code 2'));
         yield* Effect.promise(() => expect.element(textbox('Code 2')).toBeInvalid());
@@ -73,12 +68,10 @@ it.live(
     Effect.fnUntraced(function* () {
         const { keyboard, expectFocus, expectStatus } = yield* openCase(FieldCases.busy);
         const weight = textbox('Weight kg');
-
         yield* press(weight);
         yield* keyboard('9');
         yield* expectFocus(weight);
         yield* expectStatus('Values', '');
-
         yield* Effect.promise(() => expect.element(textbox('Owner')).toBeDisabled());
         yield* Effect.promise(() => expect.element(textbox('Owner')).toHaveAccessibleDescription('Set by the organization'));
     }, Effect.scoped),

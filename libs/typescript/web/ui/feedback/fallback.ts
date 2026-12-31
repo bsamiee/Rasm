@@ -8,15 +8,13 @@ import { Notice } from '#/feedback/notice';
 import type { Localized } from '#/localized';
 import { Part } from '#/part';
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const texts = translate(
     'en',
     { loading: ({ label }: { readonly label: string }) => `Loading ${label}`, failed: ({ label }: { readonly label: string }) => `${label} could not be loaded` },
     { ar: { loading: ({ label }) => `جارٍ تحميل ${label}`, failed: ({ label }) => `تعذّر تحميل ${label}` }, fa: { loading: ({ label }) => `در حال بارگذاری ${label}`, failed: ({ label }) => `بارگذاری ${label} ناموفق بود` } },
 );
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Fallback = <Msg, A, E, R = never>(
     h: Localized<Msg>,

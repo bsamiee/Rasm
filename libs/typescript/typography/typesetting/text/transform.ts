@@ -8,14 +8,15 @@ import { Span } from '#/text/span';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SPACES = /(?<run>[\t\n ]+)/v;
-const JOINED = new Set([EastAsianWidth.Fullwidth, EastAsianWidth.Wide, EastAsianWidth.Halfwidth]);
 const CONTEXT = /^[\p{Case_Ignorable}\p{Cased}]+$/v;
+const EAST_ASIAN_WIDTHS = CodePointMapData8.createEastAsianWidth();
+const JOINED = new Set([EastAsianWidth.Fullwidth, EastAsianWidth.Wide, EastAsianWidth.Halfwidth]);
 const LETTER = /^[\p{L}\p{N}]/v;
 const LOWERCASE = /^\p{Lowercase}/v;
 const SHARED = ['transform', 'language', 'numberingSystem'] as const;
+const SPACES = /(?<run>[\t\n ]+)/v;
 const TITLECASE = { leadingAdjustment: LeadingAdjustment.None, trailingCase: TrailingCase.Unchanged };
-const EAST_ASIAN_WIDTHS = CodePointMapData8.createEastAsianWidth();
+
 const KANA = new Map(
     Array.chunksOf(Array.fromIterable('ぁあぃいぅうぇえぉおゕかゖけ𛄲こっつゃやゅゆょよゎわ𛅐ゐ𛅑ゑ𛅒をァアィイゥウェエォオヵカㇰクヶケ𛅕コㇱシㇲスッツㇳトㇴヌㇵハㇶヒㇷフㇸヘㇹホㇺムャヤュユョヨㇻラㇼリㇽルㇾレㇿロヮワ𛅤ヰ𛅥ヱ𛅦ヲ𛅧ンｧｱｨｲｩｳｪｴｫｵｯﾂｬﾔｭﾕｮﾖ'), 2).map(
         (pair) => [Array.headNonEmpty(pair), Array.lastNonEmpty(pair)] as const,
@@ -31,17 +32,20 @@ type Unit = { readonly text: string; readonly span: Span; readonly locale: Local
 
 const decomposed = (point: number) => String.fromCodePoint(point).normalize('NFKD');
 const decomposes = (point: number) => decomposed(point) !== String.fromCodePoint(point);
+
 const edit = (edits: readonly Piece[]) => {
     const pieces = edits.filter(({ source }) => source.length > 0);
     const [end, offsets] = Array.mapAccum(pieces, 0, (offset, { source, text }) => [offset + text.length, Array.makeBy(source.length, (unit) => offset + Number.clamp(unit, { minimum: 0, maximum: Math.max(0, text.length - 1) }))] as const);
     const positions = offsets.flat();
     return { text: pieces.map(Struct.get('text')).join(''), offset: (index: number) => positions[index] ?? end };
 };
+
 const tile = (text: string, span: Span, pieces: readonly Piece[]): readonly Piece[] => {
     const copy = (start: number, end: number): Piece => ({ source: Span.between(start, end), text: text.slice(start, end) });
     const [end, tiles] = Array.mapAccum(pieces, span.start, (cursor, piece) => [piece.source.end, [copy(cursor, piece.source.start), piece]] as const);
     return [...tiles.flat(), copy(end, span.end)];
 };
+
 const aligned = ({ text, span, locale }: Unit, map: (part: string, locale: Locale) => string): readonly Piece[] =>
     Array.match(Span.graphemes(text, span), { onEmpty: Array.empty, onNonEmpty: Array.groupWith((next, head) => CONTEXT.test(next.slice(text)) && CONTEXT.test(head.slice(text))) }).flatMap((group) => {
         const source = Span.hull(group);
@@ -49,6 +53,7 @@ const aligned = ({ text, span, locale }: Unit, map: (part: string, locale: Local
         const lengths = group.length === 1 ? [whole.length] : group.map((grapheme) => map(grapheme.slice(text), locale).length);
         return Number.sumAll(lengths) === whole.length ? Array.mapAccum(Array.zip(group, lengths), 0, (offset, [grapheme, length]) => [offset + length, { source: grapheme, text: whole.slice(offset, offset + length) }] as const)[1] : [{ source, text: whole }];
     });
+
 const widths = Function.memoize((data: CodePointMapData8): ReadonlyMap<string, string> => {
     const variants = [EastAsianWidth.Fullwidth, EastAsianWidth.Halfwidth].flatMap((width) =>
         Array.fromIterable(data.iterRangesForValue(width.toIntegerValue()))
@@ -74,6 +79,7 @@ const widths = Function.memoize((data: CodePointMapData8): ReadonlyMap<string, s
         }),
     );
 });
+
 const CASES = {
     none: ({ text, span }) => [{ source: span, text: span.slice(text) }],
     uppercase: (unit) => aligned(unit, CaseMapper.uppercaseWithCompiledData),
@@ -96,7 +102,7 @@ const CASES = {
         ),
     'math-auto': ({ text, span }) => [{ source: span, text: ItalicMappings.get(span.slice(text)) ?? span.slice(text) }],
 } as const satisfies Record<CharacterStyle['transform']['case'], (unit: Unit) => readonly Piece[]>;
-const POINTS = { fullWidth: () => widths(EAST_ASIAN_WIDTHS), fullSizeKana: () => KANA } as const satisfies Record<Exclude<keyof CharacterStyle['transform'], 'case'>, () => ReadonlyMap<string, string>>;
+
 const COLLAPSES = {
     collapse: (run, before, after) => {
         const hasSpacedNeighbor = [before, after].some((character = '') => {
@@ -111,6 +117,8 @@ const COLLAPSES = {
     'preserve-spaces': (run) => ' '.repeat(run.length),
     'break-spaces': (run) => run,
 } as const satisfies Record<ParagraphStyle['whiteSpace']['collapse'], (run: string, before: string | undefined, after: string | undefined) => string>;
+
+const POINTS = { fullWidth: () => widths(EAST_ASIAN_WIDTHS), fullSizeKana: () => KANA } as const satisfies Record<Exclude<keyof CharacterStyle['transform'], 'case'>, () => ReadonlyMap<string, string>>;
 
 const TextTransform = {
     edit,

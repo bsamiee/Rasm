@@ -10,7 +10,13 @@ import { Zip } from 'effect/encoding';
 import { assert, expect, vi } from 'vitest';
 import { test } from '#/project';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeApi = Schema.decodeUnknownSync(Schema.Struct({ nx: Schema.Struct({ inputs: Schema.Array(Schema.Record(Schema.String, Schema.String)) }) }));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const ASSETS = emitFiles({ files: { include: ['assets/message.txt', Glob.escape('assets/icon[2].bin')] }, consumer: 'server' });
 
 const FILES = {
     'main.js': "import { readFileSync } from 'node:fs'; import { join } from 'node:path'; const { greet } = await import('./greet.js'); import.meta.main && greet(readFileSync(join(import.meta.dirname, 'assets/message.txt'), 'utf8'), readFileSync(join(import.meta.dirname, 'assets/icon[2].bin')).toString('hex'));",
@@ -20,10 +26,8 @@ const FILES = {
     'assets/icon2.bin': Uint8Array.of(1, 2),
     'assets/unreferenced.txt': 'not packaged',
 };
-const decodeApi = Schema.decodeUnknownSync(Schema.Struct({ nx: Schema.Struct({ inputs: Schema.Array(Schema.Record(Schema.String, Schema.String)) }) }));
 
 const PROGRAM = { entry: 'main.js', name: 'greeting' };
-const ASSETS = emitFiles({ files: { include: ['assets/message.txt', Glob.escape('assets/icon[2].bin')] }, consumer: 'server' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

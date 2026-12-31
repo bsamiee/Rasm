@@ -20,6 +20,7 @@ class CompiledScript extends Data.Class<{ readonly label: string; readonly progr
         });
         return (reply: unknown) => decodeReply(reply).pipe(Effect.mapError(ObjectModelError.refused(`reply to ${this.label}`)), Effect.flatMap(settle));
     }
+
     locate(error: ObjectModelError): ObjectModelError {
         return ObjectModelError.fields.reason.matchOrElse(error.reason, { Thrown: ({ line }) => ObjectModelError.thrown(error.subject, Option.flatMap(line, this.source.line))(error.cause) }, () => error);
     }

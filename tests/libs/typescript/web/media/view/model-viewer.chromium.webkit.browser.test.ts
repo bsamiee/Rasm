@@ -8,9 +8,8 @@ import { BrowserHost } from 'effect/ui/html';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const scene = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }] };
-
 const corners = { componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] };
+const scene = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }] };
 
 const encoded = (byteLength: number, bytes: string) => ({ byteLength, uri: `data:application/octet-stream;base64,${bytes}` });
 
@@ -48,7 +47,6 @@ it.live.each(['KHR_draco_mesh_compression', 'EXT_meshopt_compression'] as const)
             viewer.addEventListener('load', () => resume(Effect.void), { signal });
             viewer.addEventListener('error', (event) => resume(Effect.fail(new Cause.UnknownError(event, `${extension} does not open`))), { signal });
         });
-
         const asked = performance.getEntriesByType('resource').map(({ name }) => new URL(name).origin);
 
         assert.isEmpty(asked.filter((origin) => origin !== location.origin && origin !== 'null'));

@@ -41,6 +41,7 @@ class ToolCalls extends Context.Service<ToolCalls>()('@rasm/claude-mods/session/
                 const command = e.tool === 'Bash' ? Option.some(e.command) : Option.none<string>();
                 const record: ToolCallRecord = { call: e.tool_use_id, agent: Option.fromUndefinedOr(agentId), tool, command, outcome: 'running', start, end: Option.none(), commit: Option.none(), background: Option.none(), programs: [], changes: [], opaque: true };
                 const isFirst = yield* SubscriptionRef.modify(records, (current) => (HashMap.has(current, record.call) ? [false, current] : [true, HashMap.set(current, record.call, record)]));
+
                 const recordEnd = Effect.fnUntraced(function* (exit: Exit.Exit<ToolCallResult, E>) {
                     const answer = Exit.getSuccess(exit);
                     const result = Option.filter(answer, ({ deny }) => deny === undefined);
@@ -61,6 +62,7 @@ class ToolCalls extends Context.Service<ToolCalls>()('@rasm/claude-mods/session/
                         HashMap.modify(record.call, (current) => ({ ...current, ...changes, ...ending, background, opaque: opaque && !isHarmless })),
                     );
                 });
+
                 return yield* isFirst ? Effect.onExit(run, recordEnd) : run;
             }),
             endBackground: Effect.fnUntraced(function* (notification: string) {
@@ -84,6 +86,7 @@ class ToolCalls extends Context.Service<ToolCalls>()('@rasm/claude-mods/session/
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeToolAnswer = Schema.decodeUnknownOption(ToolAnswer);
+
 const outcomeOf = Match.type<ToolCallResult>().pipe(
     Match.withReturnType<ToolCallRecord['outcome']>(),
     Match.when({ deny: Match.string }, () => 'refused'),

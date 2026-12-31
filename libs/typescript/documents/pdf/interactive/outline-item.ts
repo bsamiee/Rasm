@@ -28,10 +28,10 @@ class OutlineItem extends Schema.Opaque<OutlineItem>()(Schema.Struct({ ...fields
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const destinations = (items: readonly OutlineItem[]): readonly (typeof Destination.Type)[] => items.flatMap(({ destination, children }) => [...Array.fromNullishOr(destination), ...destinations(children)]);
-
 const readItems = (pdf: PDFDocument, outline: NonNullable<ReturnType<PDFDocument['loadOutline']>>): readonly OutlineItem[] =>
     outline.map(({ title, uri, open, down = [] }) => OutlineItem.make({ ...(title !== undefined && { title }), ...Record.getSomes({ destination: Option.fromUndefinedOr(uri).pipe(Option.flatMap((address) => Destination.resolve(pdf, address))) }), open, children: readItems(pdf, down) }));
+
+const destinations = (items: readonly OutlineItem[]): readonly (typeof Destination.Type)[] => items.flatMap(({ destination, children }) => [...Array.fromNullishOr(destination), ...destinations(children)]);
 
 const insertItems = (pdf: PDFDocument, iterator: OutlineIterator, items: readonly OutlineItem[]): void =>
     items.forEach(({ title, destination, open, children }) => {

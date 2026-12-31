@@ -16,19 +16,17 @@ import { GalleryCases } from '#/view/gallery.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const lightbox = page.getByRole('dialog', { name: 'Harbour library' });
 const opener = (name: string) => page.getByRole('group', { name: 'Harbour library' }).getByRole('button', { name, exact: true });
 
-const lightbox = page.getByRole('dialog', { name: 'Harbour library' });
+const carried = () => Effect.promise(() => expect.poll(() => ['old', 'new'].map((side) => document.getAnimations().some(({ effect }) => effect instanceof KeyframeEffect && effect.pseudoElement === `::view-transition-${side}(media-harbour)`)), { timeout: 15_000 }).toStrictEqual([true, true]));
+const closes = () => Effect.promise(() => expect.element(lightbox).not.toBeInTheDocument());
 
 const shows = (name: string) =>
     Effect.promise(async () => {
         await expect.element(lightbox.getByRole('img', { name, exact: true }).first()).toBeVisible();
         await expect.poll(() => lightbox.element().contains(document.activeElement)).toBe(true);
     });
-
-const closes = () => Effect.promise(() => expect.element(lightbox).not.toBeInTheDocument());
-
-const carried = () => Effect.promise(() => expect.poll(() => ['old', 'new'].map((side) => document.getAnimations().some(({ effect }) => effect instanceof KeyframeEffect && effect.pseudoElement === `::view-transition-${side}(media-harbour)`)), { timeout: 15_000 }).toStrictEqual([true, true]));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -103,7 +101,6 @@ it.effect(
     'hydrates server-rendered tiles without replacing them',
     Effect.fnUntraced(function* () {
         const { adopted } = yield* Ssr.ssr(Gallery, { items: [{ image: { mime: 'image/jpeg', width: 240, height: 160 }, src: 'data:,', sources: [], alt: Alt.cases.Described.make({ text: 'Courtyard facade' }) }], label: 'Project images', rowHeight: '160px', index: 0, viewer: { popupId: 'harbour', open: false } });
-
         assert.include(adopted, '/Gallery');
     }, Effect.provide(TestHost.layer())),
 );

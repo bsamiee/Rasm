@@ -8,7 +8,6 @@ import { KeyScopeCases } from '#/keyboard/scope.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const open = (state: keyof typeof KeyScopeCases) => openCase(KeyScopeCases[state]);
-
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
 
 // --- [TESTS] ---------------------------------------------------------------------------

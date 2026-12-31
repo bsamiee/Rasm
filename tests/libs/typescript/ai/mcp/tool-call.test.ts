@@ -10,10 +10,11 @@ import { SampleServer } from '#/sample-server';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Asked = Schema.Struct({ result: Schema.Struct({ resultType: Schema.Literal('input_required'), requestState: Schema.String }) });
-const Refused = Schema.Struct({ error: Schema.Struct({ code: Schema.Int }) });
 const Listed = Schema.Struct({ result: Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String, outputSchema: Schema.optionalKey(Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) })) })) }) });
 const Opening = Schema.fromJsonString(Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), failure: Schema.optionalKey(Schema.String) }));
+const Refused = Schema.Struct({ error: Schema.Struct({ code: Schema.Int }) });
 const Weather = Schema.Struct({ handle: Schema.String.check(Schema.isUUID(7)), temperature: Schema.Finite, conditions: Schema.String });
+
 const Choice = Toolkit.make(Tool.make('choice', { parameters: Schema.Struct({ item: Schema.Union([Schema.Struct({ name: Schema.String }), Schema.Struct({ label: Schema.String, count: Schema.Int })]) }), success: Schema.String }));
 const Pair = Toolkit.make(Tool.make('described', { description: 'Own words', success: Schema.String }).annotate(Annotations.AlwaysLoad, true), Tool.make('plain', { description: 'Own words', success: Schema.String }));
 const Raw = Toolkit.make(Tool.dynamic('raw', { description: 'Takes a JSON Schema known at run time', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }, success: Schema.String }));

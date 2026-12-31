@@ -11,8 +11,9 @@ import { Span } from '#/text/span';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
-const BY_RANK = Order.Struct({ rank: Order.Number, cluster: Order.flip(Order.Number) });
+
 const BY_PLACE = Order.Struct({ rank: Order.Number, distance: Order.Number });
+const BY_RANK = Order.Struct({ rank: Order.Number, cluster: Order.flip(Order.Number) });
 const BY_REACH = Order.mapInput(Order.Number, ({ count, length }: { readonly count: number; readonly length: number }) => count * length);
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,9 +31,11 @@ class Kashida extends Data.Class<Pick<Justification, 'shaped' | 'words' | 'scrip
     get ranks(): readonly number[] {
         return PLACES(this).keys().toArray();
     }
+
     clusters(rank: number): readonly number[] {
         return (PLACES(this).get(rank) ?? []).map(Struct.get('cluster'));
     }
+
     places(stage: Row['stage'], stretched = false) {
         const { shaped, words, script, elongation } = this;
         const { rows, pairs } = ROWS(elongation).getOrInsertComputed(script.code, (code) => {
@@ -53,26 +56,13 @@ class Kashida extends Data.Class<Pick<Justification, 'shaped' | 'words' | 'scrip
             )
             .toSorted(BY_RANK);
     }
-    #takes(word: Span, cluster: number, stretched: boolean) {
-        const { shaped } = this;
-        const clusterGlyphs = shaped.glyphs.filter((glyph) => glyph.cluster === cluster);
-        return clusterGlyphs.some(({ glyph, flags }) => flags.includes('SAFE_TO_INSERT_TATWEEL') || (stretched && isAlternated(shaped.font, glyph))) || (clusterGlyphs.length > 0 && this.#inserts(word, cluster));
-    }
-    #inserts(word: Span, cluster: number) {
-        const { words, shaped, unit } = this;
-        return PROBES(words).getOrInsertComputed(cluster, () => {
-            const base = shaped.reshape({ span: word, flags: [] });
-            const inserted = base.reshape({ ...lengthen({ shaped: base, words }, [cluster], unit.character).request, span: Span.between(word.start, word.end + unit.character.length) });
-            const otherGlyphs = inserted.glyphs.flatMap((glyph) => (glyph.cluster === cluster ? [] : [{ ...Struct.omit(glyph, ['flags']), cluster: glyph.cluster > cluster ? glyph.cluster - unit.character.length : glyph.cluster }]));
-            return inserted.advance() > base.advance() && Equal.equals(base.glyphs.map(Struct.omit(['flags'])), otherGlyphs);
-        });
-    }
 
     prepare(state: Justification): Justification {
         const { lower, limit } = this.elongation;
         const clusters = this.places('text').map(Struct.get('cluster'));
         return this.#lengthen(state, clusters.slice(0, Option.getOrUndefined(limit)), { length: lower, most: Infinity });
     }
+
     opportunity(rank: number) {
         const { elongation, unit, desired } = this;
         const cap = Option.getOrElse(elongation.limit, () => Infinity);
@@ -94,6 +84,23 @@ class Kashida extends Data.Class<Pick<Justification, 'shaped' | 'words' | 'scrip
             },
         };
     }
+
+    #takes(word: Span, cluster: number, stretched: boolean) {
+        const { shaped } = this;
+        const clusterGlyphs = shaped.glyphs.filter((glyph) => glyph.cluster === cluster);
+        return clusterGlyphs.some(({ glyph, flags }) => flags.includes('SAFE_TO_INSERT_TATWEEL') || (stretched && isAlternated(shaped.font, glyph))) || (clusterGlyphs.length > 0 && this.#inserts(word, cluster));
+    }
+
+    #inserts(word: Span, cluster: number) {
+        const { words, shaped, unit } = this;
+        return PROBES(words).getOrInsertComputed(cluster, () => {
+            const base = shaped.reshape({ span: word, flags: [] });
+            const inserted = base.reshape({ ...lengthen({ shaped: base, words }, [cluster], unit.character).request, span: Span.between(word.start, word.end + unit.character.length) });
+            const otherGlyphs = inserted.glyphs.flatMap((glyph) => (glyph.cluster === cluster ? [] : [{ ...Struct.omit(glyph, ['flags']), cluster: glyph.cluster > cluster ? glyph.cluster - unit.character.length : glyph.cluster }]));
+            return inserted.advance() > base.advance() && Equal.equals(base.glyphs.map(Struct.omit(['flags'])), otherGlyphs);
+        });
+    }
+
     #alternate(current: Justification, rank: number, left: (state: Justification) => number) {
         const { elongation } = this;
         const { layout } = this.shaped.font.face;
@@ -120,6 +127,7 @@ class Kashida extends Data.Class<Pick<Justification, 'shaped' | 'words' | 'scrip
             { alternated: current, applied: new Set<number>() },
         );
     }
+
     #fill(state: Justification, clusters: readonly number[], room: number) {
         const { elongation, unit, desired } = this;
         const { lower, upper, fractional } = elongation;
@@ -135,6 +143,7 @@ class Kashida extends Data.Class<Pick<Justification, 'shaped' | 'words' | 'scrip
               );
         return this.#lengthen(state, clusters.slice(0, count), { length, most });
     }
+
     #lengthen(state: Justification, clusters: readonly number[], { length, most }: { readonly length: number; readonly most: number }): Justification {
         const { character } = this.unit;
         const extenders = Math.ceil(length);
@@ -152,9 +161,14 @@ class Kashida extends Data.Class<Pick<Justification, 'shaped' | 'words' | 'scrip
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const EXTENDERS = Function.memoize((_: FontInstance) => new Map<string, Option.Option<Kashida['unit']>>());
+const PLACES = Function.memoize((kashida: Kashida) => Map.groupBy(kashida.places('line'), Struct.get('rank')));
+const PROBES = Function.memoize((_: Segmentation) => new Map<number, boolean>());
+const ROWS = Function.memoize((_: Elongation) => new Map<string, Record.ReadonlyRecord<Row['stage'], { readonly rows: readonly Row[]; readonly pairs: Map<string, ReturnType<typeof pairsOf>> }>>());
+
 const elongates = ParagraphStyle.Kashida.isAnyOf(['Tatweel', 'Stretched']);
 const isAlternated = ({ face: { layout } }: FontInstance, glyph: number) => layout.coverage(FontLayout.justificationAlternates).has(glyph);
-const EXTENDERS = Function.memoize((_: FontInstance) => new Map<string, Option.Option<Kashida['unit']>>());
+
 const extender = (font: FontInstance, script: string) =>
     EXTENDERS(font).getOrInsertComputed(script, (code) =>
         Option.gen(function* () {
@@ -166,10 +180,9 @@ const extender = (font: FontInstance, script: string) =>
             return { character: String.fromCodePoint(codePoint), advance };
         }),
     );
-const ROWS = Function.memoize((_: Elongation) => new Map<string, Record.ReadonlyRecord<Row['stage'], { readonly rows: readonly Row[]; readonly pairs: Map<string, ReturnType<typeof pairsOf>> }>>());
-const PLACES = Function.memoize((kashida: Kashida) => Map.groupBy(kashida.places('line'), Struct.get('rank')));
-const PROBES = Function.memoize((_: Segmentation) => new Map<number, boolean>());
+
 const holds = (groups: Row['before'], group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => CursiveJoin.groups(set.groups).has(group) !== set.except });
+
 const pairsOf = (word: string, rows: readonly Row[]) => {
     const joins = CursiveJoin.of(word);
     const last = Number.sumAll(joins.map(({ letters }) => letters.length)) - 1;
@@ -192,6 +205,7 @@ const pairsOf = (word: string, rows: readonly Row[]) => {
     });
     return matches.flat().toSorted(BY_PLACE);
 };
+
 const lengthen = ({ shaped, words }: Pick<Justification, 'shaped' | 'words'>, clusters: readonly number[], inserted: string) => {
     const shifted = (offset: number) => offset + inserted.length * clusters.filter(Number.isLessThan(offset)).length;
     const shiftSpan = ({ start, end }: Span) => Span.between(shifted(start), shifted(end));

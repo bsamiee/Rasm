@@ -12,13 +12,12 @@ import { ShortcutCases } from '#/input/shortcut.cases';
 const control = page.getByRole('button', { name: 'Open the sheet list', exact: false });
 
 const says = (text: string) => Effect.promise(() => expect.element(control).toHaveTextContent(text));
+const shows = (text: string) => Effect.promise(() => expect.element(page.getByText(text)).toBeVisible());
 
 const start = Effect.andThen(
     Effect.promise(() => control.click()),
     says('Press keys, or Escape to stop'),
 );
-
-const shows = (text: string) => Effect.promise(() => expect.element(page.getByText(text)).toBeVisible());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

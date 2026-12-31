@@ -17,10 +17,6 @@ import { Tree } from '#/syntax/tree';
 
 const typesAllowedEmpty: ReadonlySet<Node['type']> = new Set(['File', 'CmdSubst', 'ProcSubst', 'CaseItem']);
 
-const escapedStyle = (set: string) => ({ escapes: true, units: new RegExp(globalThis.String.raw`\\\n|\\(?<escaped>[${set}])|(?<plain>[\s\S])`, 'gu'), write: String.replaceAll(new RegExp(`[${set}]`, 'gu'), globalThis.String.raw`\$&`) });
-const verbatim = { escapes: false, units: /(?<plain>[\s\S])/gv };
-const styles = { Unquoted: escapedStyle(globalThis.String.raw`\s\S`), Double: escapedStyle('$`"\\\\'), Heredoc: escapedStyle('$`\\\\'), Single: { ...verbatim, write: String.replaceAll("'", globalThis.String.raw`'\''`) }, VerbatimHeredoc: { ...verbatim, write: Function.identity<string> } } as const;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Fragment = Pick<Script, 'source' | 'redacted'>;
@@ -29,23 +25,15 @@ type Quoting = { readonly style: keyof typeof styles; readonly placement: 'Part'
 type Range = readonly [from: number, to: number];
 type Refuse = (kind: Extract<ShellError['reason'], { readonly _tag: 'Interpolation' }>['kind'] & Extract<ShellError['reason'], { readonly _tag: 'Edit' }>['kind'], cause?: unknown) => ShellError;
 type Replacement = Script | Array.NonEmptyReadonlyArray<CommandLine.Word>;
+type Content = CommandLine.TemplateExpression | Fragment;
+type Host = { readonly assemble: (text: Fragment) => Effect.Effect<Script, ShellError>; readonly findUsage: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError> };
 type Insertion = readonly [target: Word | Invocation, content: Replacement] | readonly [target: Stmt | Invocation, operator: ';' | '&' | '&&' | '||' | '|' | '|&', script: Script];
 type Site = { readonly range: Range; readonly isNested: boolean; readonly inHeredoc: boolean; readonly refuse: Refuse };
-type Host = { readonly assemble: (text: Fragment) => Effect.Effect<Script, ShellError>; readonly findUsage: (program: string) => Effect.Effect<Option.Option<Usage>, ShellError> };
 type Change = { readonly start: number; readonly end: number; readonly fragment: Fragment; readonly sites: readonly Site[] };
 type Changes = Result.Result<readonly Change[] | { readonly word: Word; readonly script: Script; readonly edit: Parameters<Script['edit']>[0] }, ShellError>;
 type Unit = Pick<Change, 'start' | 'end'> & { readonly container: Lit | SglQuoted; readonly text: string };
-type Content = CommandLine.TemplateExpression | Fragment;
 
 class Edit {
-    readonly #script: Script;
-    readonly #changes: Changes;
-
-    constructor(script: Script, changes: Changes) {
-        this.#script = script;
-        this.#changes = changes;
-    }
-
     static resolve(script: Script, edits: readonly Edit[]) {
         return Result.all(
             edits.values().map((edit) =>
@@ -57,17 +45,17 @@ class Edit {
             ),
         );
     }
+
+    readonly #script: Script;
+    readonly #changes: Changes;
+
+    constructor(script: Script, changes: Changes) {
+        this.#script = script;
+        this.#changes = changes;
+    }
 }
 
 class Editor {
-    readonly #script: Script;
-
-    private constructor(script: Script) {
-        this.#script = script;
-    }
-
-    // --- [INTERPOLATION]
-
     static readonly interpolate = Effect.fnUntraced(function* (host: Host, origin: Option.Option<Script>, strings: TemplateStringsArray, expressions: readonly (CommandLine.TemplateExpression | Word | WordPart)[]): Effect.fn.Return<Script, ShellError> {
         const invalid = strings.findIndex(Predicate.isUndefined);
         yield* invalid === -1 ? Effect.void : ShellError.of({ _tag: 'Interpolation', expression: invalid, kind: 'Escape' }, `text ${invalid}`);
@@ -89,6 +77,107 @@ class Editor {
         });
         return yield* Editor.#settle(script, yield* Effect.fromResult(Result.all(changes)), host);
     });
+
+    static apply(script: Script, edits: (editor: Editor) => readonly Edit[], host: Host): Effect.Effect<Script, ShellError> {
+        return Effect.flatMap(Editor.#changes(script, edits), (changes) => Editor.#settle(script, changes, host));
+    }
+
+    static readonly #changes = Effect.fnUntraced(function* (script: Script, edits: Parameters<Script['edit']>[0]): Effect.fn.Return<readonly Change[], ShellError> {
+        const editor = new Editor(script);
+        const operations = yield* Effect.fromResult(Edit.resolve(script, edits(editor)));
+        const [nested, direct] = Array.partition(operations, (entry) => ('word' in entry ? Result.succeed(entry) : Result.fail(entry)));
+        const translated = yield* Effect.forEach(
+            Map.groupBy(nested, Struct.get('word')),
+            Effect.fnUntraced(function* ([word, entries]) {
+                const inner = Array.getUnsafe(entries, 0).script;
+                const refuse = editAt(script.tree.start(word));
+                const local = script.tree.link(word) !== undefined && entries.every((entry) => entry.script === inner);
+                const units = yield* (local ? editor.#units(word) : Option.none()).pipe(
+                    Option.filter((decoded) => decoded.map(Struct.get('text')).join('') === inner.source),
+                    Result.fromOption(() => refuse('Position')),
+                    Effect.fromResult,
+                );
+                const changes = yield* Editor.#changes(inner, (inside) => entries.flatMap(({ edit }) => edit(inside)));
+                yield* inner.edit(() => [new Edit(inner, Result.succeed(changes))]);
+                const replacements = yield* Effect.fromResult(Result.all(changes.map((change) => editor.#requote(word, units, change))));
+                return replacements.flat();
+            }),
+        );
+        return [...direct.flat(), ...translated.flat()];
+    });
+
+    static readonly #settle = Effect.fnUntraced(function* (text: Script, changes: readonly Change[], { assemble, findUsage }: Host): Effect.fn.Return<Script, ShellError> {
+        const same = (left: Change, right: Change) => left.end === right.end && Equal.equals(left.fragment, right.fragment);
+        const distinct = Map.groupBy(changes, Struct.get('start'))
+            .values()
+            .flatMap((group) => Array.dedupeWith(group, same).map((change) => ({ ...change, sites: group.flatMap((other) => (same(change, other) ? other.sites : [])) })));
+        const ordered = Array.sort(distinct, Order.Struct({ start: Number.Order, end: Number.Order }));
+        const overlap = Array.findFirst(Array.window(ordered, 2), ([left, right]) => right.start < left.end);
+        yield* Option.match(overlap, { onNone: () => Effect.void, onSome: ([left, right]) => ShellError.of({ _tag: 'Edit', offset: right.start, kind: 'Overlap' }, `edits at ${left.start} and ${right.start}`) });
+        const [{ cursor: rest }, pieces] = Array.mapAccum(ordered, { cursor: 0, outputLength: 0 }, ({ cursor, outputLength }, { start, end, fragment, sites }) => {
+            const [hidden] = slice(text, start, end).redacted;
+            const replacement = hidden === undefined || fragment.redacted.length > 0 || fragment.source === '' ? fragment : textOf(fragment.source, hidden.secret);
+            const offset = outputLength + start - cursor;
+            return [
+                { cursor: end, outputLength: offset + fragment.source.length },
+                { fragment: join([slice(text, cursor, start), replacement]), sites: sites.map((site): Site => ({ ...site, range: [site.range[0] + offset, site.range[1] + offset] })) },
+            ];
+        });
+        const sites = pieces.flatMap(Struct.get('sites'));
+        const enclosed = Array.findFirst(sites, Struct.get('inHeredoc'));
+        const script = yield* changes.length === 0
+            ? Effect.succeed(text)
+            : Effect.catchReason(assemble(join([...pieces.map(Struct.get('fragment')), slice(text, rest, text.source.length)])), 'ShellError', 'Syntax', (_, error) => Option.match(enclosed, { onNone: () => error, onSome: ({ refuse }) => refuse('Delimiter', error) }));
+        yield* sites.length === 0 ? Effect.void : review(script, sites, findUsage);
+        return script;
+    });
+
+    readonly #script: Script;
+
+    private constructor(script: Script) {
+        this.#script = script;
+    }
+
+    #span<A extends Node>(target: A | readonly [Word, Word] | Invocation, change: (first: A | Word, last: A | Word) => Changes): Edit {
+        const { tree } = this.#script;
+        const span: Option.Option<readonly [A | Word, A | Word]> = target instanceof Invocation ? target.span : Option.some(isSpan(target) ? target : [target, target]);
+        const edit = Option.match(span, {
+            onNone: () => Result.fail(editAt(tree.start(tree.syntax))('Position')),
+            onSome: ([first, last]): Changes => {
+                const from = tree.link(first);
+                const to = first === last ? from : tree.link(last);
+                const local = !(target instanceof Invocation) || target.script === this.#script;
+                const adjacent = from !== undefined && from.parent !== null && (first === last || (from.parent === to?.parent && from.prop === to.prop && from.index !== null && to.index !== null && from.index <= to.index));
+                return local && adjacent ? change(first, last) : Result.fail(editAt(tree.start(first))('Position'));
+            },
+        });
+        return new Edit(this.#script, edit);
+    }
+
+    #command(target: Stmt | Invocation, change: (stmt: Stmt, link: Link) => Changes): Edit {
+        const stmt = target instanceof Invocation ? target.stmt : target;
+        const link = this.#script.tree.link(stmt);
+        return new Edit(this.#script, link === undefined || (target instanceof Invocation && target.script !== this.#script) ? Result.fail(editAt(this.#script.tree.start(stmt))('Position')) : change(stmt, link));
+    }
+
+    #statement(node: Node): Stmt | undefined {
+        return this.#script.tree
+            .path(node)
+            .map(Struct.get('node'))
+            .findLast((ancestor) => ancestor.type === 'Stmt');
+    }
+
+    #bodyStart({ hdoc, closePos }: Redirect): number {
+        const { tree, source } = this.#script;
+        const start = hdoc?.start ?? (closePos.line > 0 ? closePos.offset : undefined);
+        return start === undefined ? source.length : source.lastIndexOf('\n', tree.sourceIndex(start) - 1) + 1;
+    }
+
+    #joinable(stmt: Stmt, { index, parent }: Link, changes: readonly Change[]): Changes {
+        const { tree } = this.#script;
+        const pending = changes.some(({ fragment, start }) => fragment.source.includes('\n') && tree.heredocs.some((redirect) => tree.start(redirect) < start && start < this.#bodyStart(redirect)));
+        return (index !== null || parent?.type === 'BinaryCmd') && !pending ? Result.succeed(changes) : Result.fail(editAt(tree.start(stmt))('Position'));
+    }
 
     // --- [WORDS]
 
@@ -158,29 +247,6 @@ class Editor {
               });
     }
 
-    #span<A extends Node>(target: A | readonly [Word, Word] | Invocation, change: (first: A | Word, last: A | Word) => Changes): Edit {
-        const { tree } = this.#script;
-        const span: Option.Option<readonly [A | Word, A | Word]> = target instanceof Invocation ? target.span : Option.some(isSpan(target) ? target : [target, target]);
-        const edit = Option.match(span, {
-            onNone: () => Result.fail(editAt(tree.start(tree.syntax))('Position')),
-            onSome: ([first, last]): Changes => {
-                const from = tree.link(first);
-                const to = first === last ? from : tree.link(last);
-                const local = !(target instanceof Invocation) || target.script === this.#script;
-                const adjacent = from !== undefined && from.parent !== null && (first === last || (from.parent === to?.parent && from.prop === to.prop && from.index !== null && to.index !== null && from.index <= to.index));
-                return local && adjacent ? change(first, last) : Result.fail(editAt(tree.start(first))('Position'));
-            },
-        });
-        return new Edit(this.#script, edit);
-    }
-
-    #statement(node: Node): Stmt | undefined {
-        return this.#script.tree
-            .path(node)
-            .map(Struct.get('node'))
-            .findLast((ancestor) => ancestor.type === 'Stmt');
-    }
-
     // --- [COMMANDS]
 
     remove(target: Word | readonly [Word, Word] | Redirect | Stmt | Assign | Invocation): Edit {
@@ -193,35 +259,6 @@ class Editor {
             const end = tree.bodyEnd(stmt);
             return this.#joinable(stmt, link, [replaceRange(tree.start(stmt), end, group(script, link.index !== null)), ...this.#bodies(stmt, end)]);
         });
-    }
-
-    #command(target: Stmt | Invocation, change: (stmt: Stmt, link: Link) => Changes): Edit {
-        const stmt = target instanceof Invocation ? target.stmt : target;
-        const link = this.#script.tree.link(stmt);
-        return new Edit(this.#script, link === undefined || (target instanceof Invocation && target.script !== this.#script) ? Result.fail(editAt(this.#script.tree.start(stmt))('Position')) : change(stmt, link));
-    }
-
-    #bodyStart({ hdoc, closePos }: Redirect): number {
-        const { tree, source } = this.#script;
-        const start = hdoc?.start ?? (closePos.line > 0 ? closePos.offset : undefined);
-        return start === undefined ? source.length : source.lastIndexOf('\n', tree.sourceIndex(start) - 1) + 1;
-    }
-
-    #bodies(node: Node, after: number): readonly Change[] {
-        const { tree, source } = this.#script;
-        const end = tree.visibleEnd(node);
-        return tree.heredocs.flatMap((redirect) => {
-            const { start, hdoc, closePos } = redirect;
-            const from = this.#bodyStart(redirect);
-            const to = closePos.line === 0 ? tree.sourceIndex(hdoc?.end ?? 0) : Option.match(String.indexOf(source, '\n', tree.sourceIndex(closePos.offset)), { onNone: () => source.length, onSome: (line) => line + 1 });
-            return start >= node.start && tree.start(redirect) < end && from >= after && from < to ? [replaceRange(from, to)] : [];
-        });
-    }
-
-    #joinable(stmt: Stmt, { index, parent }: Link, changes: readonly Change[]): Changes {
-        const { tree } = this.#script;
-        const pending = changes.some(({ fragment, start }) => fragment.source.includes('\n') && tree.heredocs.some((redirect) => tree.start(redirect) < start && start < this.#bodyStart(redirect)));
-        return (index !== null || parent?.type === 'BinaryCmd') && !pending ? Result.succeed(changes) : Result.fail(editAt(tree.start(stmt))('Position'));
     }
 
     #excise(first: Word | Redirect | Assign, last: Word | Redirect | Assign): Changes {
@@ -292,35 +329,22 @@ class Editor {
         );
     }
 
+    #bodies(node: Node, after: number): readonly Change[] {
+        const { tree, source } = this.#script;
+        const end = tree.visibleEnd(node);
+        return tree.heredocs.flatMap((redirect) => {
+            const { start, hdoc, closePos } = redirect;
+            const from = this.#bodyStart(redirect);
+            const to = closePos.line === 0 ? tree.sourceIndex(hdoc?.end ?? 0) : Option.match(String.indexOf(source, '\n', tree.sourceIndex(closePos.offset)), { onNone: () => source.length, onSome: (line) => line + 1 });
+            return start >= node.start && tree.start(redirect) < end && from >= after && from < to ? [replaceRange(from, to)] : [];
+        });
+    }
+
     // --- [NESTING]
 
     editNested(word: Word, script: Script, edit: Parameters<Script['edit']>[0]): Edit {
         return new Edit(this.#script, Result.succeed({ word, script, edit }));
     }
-
-    static readonly #changes = Effect.fnUntraced(function* (script: Script, edits: Parameters<Script['edit']>[0]): Effect.fn.Return<readonly Change[], ShellError> {
-        const editor = new Editor(script);
-        const operations = yield* Effect.fromResult(Edit.resolve(script, edits(editor)));
-        const [nested, direct] = Array.partition(operations, (entry) => ('word' in entry ? Result.succeed(entry) : Result.fail(entry)));
-        const translated = yield* Effect.forEach(
-            Map.groupBy(nested, Struct.get('word')),
-            Effect.fnUntraced(function* ([word, entries]) {
-                const inner = Array.getUnsafe(entries, 0).script;
-                const refuse = editAt(script.tree.start(word));
-                const local = script.tree.link(word) !== undefined && entries.every((entry) => entry.script === inner);
-                const units = yield* (local ? editor.#units(word) : Option.none()).pipe(
-                    Option.filter((decoded) => decoded.map(Struct.get('text')).join('') === inner.source),
-                    Result.fromOption(() => refuse('Position')),
-                    Effect.fromResult,
-                );
-                const changes = yield* Editor.#changes(inner, (inside) => entries.flatMap(({ edit }) => edit(inside)));
-                yield* inner.edit(() => [new Edit(inner, Result.succeed(changes))]);
-                const replacements = yield* Effect.fromResult(Result.all(changes.map((change) => editor.#requote(word, units, change))));
-                return replacements.flat();
-            }),
-        );
-        return [...direct.flat(), ...translated.flat()];
-    });
 
     #units(word: Word): Option.Option<readonly Unit[]> {
         const { tree, source } = this.#script;
@@ -355,38 +379,6 @@ class Editor {
             return [{ ...change, end: first?.end ?? unit.start }, ...rest];
         });
     }
-
-    // --- [APPLICATION]
-
-    static apply(script: Script, edits: (editor: Editor) => readonly Edit[], host: Host): Effect.Effect<Script, ShellError> {
-        return Effect.flatMap(Editor.#changes(script, edits), (changes) => Editor.#settle(script, changes, host));
-    }
-
-    static readonly #settle = Effect.fnUntraced(function* (text: Script, changes: readonly Change[], { assemble, findUsage }: Host): Effect.fn.Return<Script, ShellError> {
-        const same = (left: Change, right: Change) => left.end === right.end && Equal.equals(left.fragment, right.fragment);
-        const distinct = Map.groupBy(changes, Struct.get('start'))
-            .values()
-            .flatMap((group) => Array.dedupeWith(group, same).map((change) => ({ ...change, sites: group.flatMap((other) => (same(change, other) ? other.sites : [])) })));
-        const ordered = Array.sort(distinct, Order.Struct({ start: Number.Order, end: Number.Order }));
-        const overlap = Array.findFirst(Array.window(ordered, 2), ([left, right]) => right.start < left.end);
-        yield* Option.match(overlap, { onNone: () => Effect.void, onSome: ([left, right]) => ShellError.of({ _tag: 'Edit', offset: right.start, kind: 'Overlap' }, `edits at ${left.start} and ${right.start}`) });
-        const [{ cursor: rest }, pieces] = Array.mapAccum(ordered, { cursor: 0, outputLength: 0 }, ({ cursor, outputLength }, { start, end, fragment, sites }) => {
-            const [hidden] = slice(text, start, end).redacted;
-            const replacement = hidden === undefined || fragment.redacted.length > 0 || fragment.source === '' ? fragment : textOf(fragment.source, hidden.secret);
-            const offset = outputLength + start - cursor;
-            return [
-                { cursor: end, outputLength: offset + fragment.source.length },
-                { fragment: join([slice(text, cursor, start), replacement]), sites: sites.map((site): Site => ({ ...site, range: [site.range[0] + offset, site.range[1] + offset] })) },
-            ];
-        });
-        const sites = pieces.flatMap(Struct.get('sites'));
-        const enclosed = Array.findFirst(sites, Struct.get('inHeredoc'));
-        const script = yield* changes.length === 0
-            ? Effect.succeed(text)
-            : Effect.catchReason(assemble(join([...pieces.map(Struct.get('fragment')), slice(text, rest, text.source.length)])), 'ShellError', 'Syntax', (_, error) => Option.match(enclosed, { onNone: () => error, onSome: ({ refuse }) => refuse('Delimiter', error) }));
-        yield* sites.length === 0 ? Effect.void : review(script, sites, findUsage);
-        return script;
-    });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -395,6 +387,7 @@ const editAt =
     (offset: number): Refuse =>
     (kind, cause) =>
         ShellError.of({ _tag: 'Edit', offset, kind }, `edit at ${offset}`, cause);
+
 const isSpan = (target: Node | readonly [Word, Word]): target is readonly [Word, Word] => Array.isArray(target);
 const hasBackquotes = (path: readonly Link[]) => path.some(({ node }) => node.type === 'CmdSubst' && node.backquotes);
 
@@ -404,11 +397,14 @@ const textOf = (source: string, word: unknown = source): Fragment => ({ source, 
 const replaceRange = (start: number, end: number, fragment = textOf('')): Change => ({ start, end, fragment, sites: [] });
 const insert = (offset: number, fragment: Fragment): Change => replaceRange(offset, offset, fragment);
 const slice = ({ source, redacted }: Fragment, start: number, end: number): Fragment => ({ source: source.slice(start, end), redacted: redacted.map((span) => ({ ...span, start: Math.max(span.start, start) - start, end: Math.min(span.end, end) - start })).filter((span) => span.start < span.end) });
+
 const join = (fragments: readonly Fragment[]): Fragment => {
     const [, shifted] = Array.mapAccum(fragments, 0, (offset, { source, redacted }) => [offset + source.length, redacted.map((span) => ({ ...span, start: span.start + offset, end: span.end + offset }))]);
     return { source: fragments.map(Struct.get('source')).join(''), redacted: shifted.flat() };
 };
+
 const wrap = (fragment: Fragment, prefix: string, suffix: string): Fragment => join([textOf(prefix), fragment, textOf(suffix)]);
+
 const group = (script: Script, isListed: boolean): Fragment => {
     const { tree, source } = script;
     const { stmts } = tree.syntax;
@@ -420,10 +416,10 @@ const group = (script: Script, isListed: boolean): Fragment => {
     return isSingle ? slice(script, tree.start(only), tree.bodyEnd(only)) : block;
 };
 
-// --- [CONTENT]
+// --- [INTERPOLATION]
 
-const reveal = (word: CommandLine.Word) => (Redacted.isRedacted(word) ? Redacted.value(word) : word);
 const unusedIn = (strings: readonly string[], base = 'expression'): string => (strings.some(String.includes(base)) ? unusedIn(strings, `${base}_`) : base);
+
 const contentOf = (expression: CommandLine.TemplateExpression | Word | WordPart, origin: Option.Option<Script>): Option.Option<Content> =>
     Predicate.hasProperty(expression, 'type')
         ? Option.flatMap(origin, (script) => {
@@ -434,7 +430,11 @@ const contentOf = (expression: CommandLine.TemplateExpression | Word | WordPart,
           })
         : Option.some(expression);
 
-// --- [QUOTING]
+// --- [PLACEMENT]
+
+const escapedStyle = (set: string) => ({ escapes: true, units: new RegExp(globalThis.String.raw`\\\n|\\(?<escaped>[${set}])|(?<plain>[\s\S])`, 'gu'), write: String.replaceAll(new RegExp(`[${set}]`, 'gu'), globalThis.String.raw`\$&`) });
+const verbatim = { escapes: false, units: /(?<plain>[\s\S])/gv };
+const styles = { Unquoted: escapedStyle(globalThis.String.raw`\s\S`), Double: escapedStyle('$`"\\\\'), Heredoc: escapedStyle('$`\\\\'), Single: { ...verbatim, write: String.replaceAll("'", globalThis.String.raw`'\''`) }, VerbatimHeredoc: { ...verbatim, write: Function.identity<string> } } as const;
 
 const place = (script: Script, node: Word | WordPart, range: Range, content: Content | { readonly pieces: readonly CommandLine.Word[] }, refuse: Refuse, side?: 'Before' | 'After'): Result.Result<Change, ShellError> => {
     const path = script.tree.path(node);
@@ -452,6 +452,7 @@ const place = (script: Script, node: Word | WordPart, range: Range, content: Con
         return Result.map(text, (fragment) => ({ start, end, fragment: side === undefined ? fragment : wrap(fragment, prefix, suffix), sites: [{ range: [prefix.length, prefix.length + fragment.source.length], isNested, inHeredoc, refuse }] }));
     });
 };
+
 const quote = ({ style, placement }: Quoting, content: Content, dialect: Dialect, refuse: Refuse): Result.Result<Fragment, ShellError> => {
     const isWhole = placement !== 'Part';
     const spell = (item: CommandLine.TemplateExpressionItem, index: number) => {
@@ -476,6 +477,9 @@ const quote = ({ style, placement }: Quoting, content: Content, dialect: Dialect
     };
     return Predicate.hasProperty(content, 'source') ? source(content) : words(content);
 };
+
+const reveal = (word: CommandLine.Word) => (Redacted.isRedacted(word) ? Redacted.value(word) : word);
+
 const quotingAt = ({ tree, dialect, source }: Script, path: readonly Link[], [from, to]: Range): Option.Option<Quoting> => {
     const { node, parent } = path.at(-1) ?? {};
     const inner = node?.type === 'SglQuoted' ? 'Single' : 'Unquoted';
@@ -494,8 +498,6 @@ const quotingAt = ({ tree, dialect, source }: Script, path: readonly Link[], [fr
         return isRefused || isEvaluated || (styles[style].escapes && isEscaped) || (style === 'Unquoted' && isBraced) ? Option.none() : Option.some({ style, placement: isWhole ? placement : 'Part' });
     });
 };
-
-// --- [REVIEW]
 
 const review = Effect.fnUntraced(function* (script: Script, sites: readonly Site[], findUsage: Host['findUsage']) {
     const { tree, dialect, source } = script;

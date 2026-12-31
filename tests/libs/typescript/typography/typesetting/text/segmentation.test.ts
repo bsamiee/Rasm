@@ -3,11 +3,13 @@ import { Segmentation } from '@rasm/typesetting/text/segmentation';
 import { Span } from '@rasm/typesetting/text/span';
 import { Array, Effect, Option, Order, Schema } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const { Hyphenation, Mandatory, Opportunity } = Segmentation.Break;
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [BREAKS]
 
 it.effect.each([
     { text: 'ab cd', breaks: [Opportunity({ offset: 3 }), Mandatory({ offset: 5 })] },
@@ -86,6 +88,8 @@ it.effect.each([
     }),
 );
 
+// --- [WORDS]
+
 it.effect.each([
     {
         text: "can't stop",
@@ -152,6 +156,8 @@ it.effect.each([
         assert.deepStrictEqual((yield* Segmentation.of('Hello world')).expandToWords(span), expanded);
     }),
 );
+
+// --- [SCRIPTS]
 
 it.effect.each([
     { text: 'Hello', code: 'Latn', spacing: 'other' },

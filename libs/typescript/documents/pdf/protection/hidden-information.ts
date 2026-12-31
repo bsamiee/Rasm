@@ -19,18 +19,9 @@ interface Entry {
 }
 
 type Rule = (entry: Entry) => Option.Option<readonly string[]>;
-
 type Items = (entry: Entry) => readonly string[];
 
-const has = (object: PDFObject, key: string): boolean => !object.get(key).isNull();
-
-const identify = (value: PDFObject, id: string, key: string | number): string => (value.isIndirect() ? `${value.asIndirect()}` : `${id}/${key}`);
-
-const isAction = Schema.is(Schema.Literals(['JavaScript', 'Launch', 'SubmitForm', 'ImportData']));
-const isActionKey = Schema.is(Schema.Literals(['A', 'Next', 'OpenAction']));
-
 const itself: Items = ({ id }) => [id];
-
 const nothing: Items = () => [];
 
 const byKey =
@@ -100,6 +91,11 @@ class HiddenInformation extends Schema.Class<HiddenInformation, { readonly brand
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isAction = Schema.is(Schema.Literals(['JavaScript', 'Launch', 'SubmitForm', 'ImportData']));
+const isActionKey = Schema.is(Schema.Literals(['A', 'Next', 'OpenAction']));
+const has = (object: PDFObject, key: string): boolean => !object.get(key).isNull();
+const identify = (value: PDFObject, id: string, key: string | number): string => (value.isIndirect() ? `${value.asIndirect()}` : `${id}/${key}`);
 
 const DELETION = Order.mapInput(Order.flip(Order.Number), ({ ordinal }: Entry) => ordinal);
 

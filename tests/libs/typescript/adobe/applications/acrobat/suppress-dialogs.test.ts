@@ -13,28 +13,36 @@ const { names } = suppressDialogs({});
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const fakeMethods = (methods: readonly string[]) => Record.fromIterableWith(methods, (method) => [method, () => REACHED]);
+
 const makeHost = () => {
-    class Report {
-        readonly title: string;
-        constructor(title: string) {
-            this.title = title;
-        }
-    }
     class Field {
         readonly #name: string;
+
         constructor(name: string) {
             this.#name = name;
         }
+
         get name() {
             return this.#name;
         }
+
         buttonImportIcon() {
             return `${this.#name} ${REACHED}`;
         }
+
         isReceiver(name: string) {
             return this.#name === name;
         }
     }
+
+    class Report {
+        readonly title: string;
+
+        constructor(title: string) {
+            this.title = title;
+        }
+    }
+
     const fields = Record.fromIterableWith(['Lot', 'Site'], (name) => [name, new Field(name)]);
     const doc = {
         ...fakeMethods(['addAnnot', 'addEmbeddedFile', 'applyRedactions', 'buttonImportIcon', 'checkText', 'closeDoc', 'encryptUsingPolicy', 'exportDataObject', 'importDataObject', 'importIcon', 'importTextData', 'print', 'saveAs', 'signatureSign', 'submitForm']),

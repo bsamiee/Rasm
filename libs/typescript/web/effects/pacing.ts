@@ -3,18 +3,26 @@ import { HtmlMount, HtmlSubscription } from 'effect/ui/html';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Pressure = Schema.Literals(['nominal', 'fair', 'serious', 'critical']);
-
-const Host = Schema.Struct({ PressureObserver: Schema.declare((value): value is new (report: (records: readonly { readonly state: typeof Pressure.Type }[]) => void) => { readonly observe: (source: 'cpu') => Promise<void>; readonly disconnect: () => void } => Predicate.isFunction(value)) });
-
 interface Tier {
     readonly rate: number;
     readonly scale: number;
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const Pressure = Schema.Literals(['nominal', 'fair', 'serious', 'critical']);
+const Host = Schema.Struct({ PressureObserver: Schema.declare((value): value is new (report: (records: readonly { readonly state: typeof Pressure.Type }[]) => void) => { readonly observe: (source: 'cpu') => Promise<void>; readonly disconnect: () => void } => Predicate.isFunction(value)) });
+
+// --- [VALUES] --------------------------------------------------------------------------
 
 const Tiers = Context.Reference<Readonly<Record<typeof Pressure.Type, Tier>>>('@rasm/web-effects/pacing/Tiers', { defaultValue: () => ({ nominal: { rate: Number.POSITIVE_INFINITY, scale: 1 }, fair: { rate: 60, scale: 0.75 }, serious: { rate: 30, scale: 0.5 }, critical: { rate: 0, scale: 0.5 } }) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const listenOnce = <A>(listen: (report: (value: A) => void) => () => void) =>
+    Effect.callback<A>((resume) => {
+        const detach = Effect.sync(() => stop());
+        const stop = listen((value) => resume(Effect.as(detach, value)));
+        return detach;
+    });
 
 const pressure = Stream.callback<typeof Pressure.Type>((queue) =>
     Effect.gen(function* () {
@@ -34,13 +42,6 @@ const pressure = Stream.callback<typeof Pressure.Type>((queue) =>
         yield* Effect.tryPromise({ try: () => observer.observe('cpu'), catch: (error) => new Cause.UnknownError(error) });
     }).pipe(Effect.ignore),
 ).pipe(Stream.prepend(['nominal' as const]), Stream.changes);
-
-const listenOnce = <A>(listen: (report: (value: A) => void) => () => void) =>
-    Effect.callback<A>((resume) => {
-        const detach = Effect.sync(() => stop());
-        const stop = listen((value) => resume(Effect.as(detach, value)));
-        return detach;
-    });
 
 const ratios = Effect.map(HtmlSubscription.MediaQueries, ({ listen }) => {
     const moved = listenOnce<number>((report) => listen(`(resolution: ${devicePixelRatio}dppx)`, () => report(devicePixelRatio)));

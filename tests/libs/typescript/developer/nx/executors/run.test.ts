@@ -10,6 +10,7 @@ import { describe, expect, vi } from 'vitest';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const exiting = (code: number) => [execPath, '--eval', `process.exit(${code})`] as const;
+
 const test = Workspace.it.extend('runCommands', ({ workspace }) => async (makeOptions: (recorded: (file: string, ...words: readonly string[]) => readonly [string, ...string[]]) => object) => {
     const graph = await workspace.write({ 'package.json': '{ "name": "repo", "nx": {} }', 'sub/kept.txt': '', 'record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], `${process.env.SCOPE ?? 'unset'}|${process.argv.slice(3).join(',')}`);\n" }).graph({});
     const options = makeOptions((file, ...words) => [execPath, join(workspace.root, 'record.mjs'), file, ...words]);

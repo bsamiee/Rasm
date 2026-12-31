@@ -1,7 +1,7 @@
 import { Predicate, Schema } from 'effect';
 import { Signal } from '#/signal';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Quantity = Object.assign(Schema.Union([Schema.Finite, Signal]), {
     Cycle: Schema.Literals(['infinite', 'alternate', 'once', 'progress']),

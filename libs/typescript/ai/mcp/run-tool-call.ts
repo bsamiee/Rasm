@@ -8,9 +8,9 @@ import { ToolCall } from '#/tool-call';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type State = Effect.Success<ReturnType<typeof openServerState>>;
 type CallExit = Parameters<HandleState['finish']>[1];
 type Outcome = Effect.Success<CallExit>;
-type State = Effect.Success<ReturnType<typeof openServerState>>;
 type RunningCall = HandleState['running'][number];
 type CallEnd = { readonly exit: CallExit; readonly detached?: never } | { readonly detached: RunningCall; readonly exit?: never };
 
@@ -19,10 +19,10 @@ const Resumed = Schema.Struct({ handle: Schema.String, issued: Schema.Boolean, s
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeProgressToken = Schema.decodeUnknownOption(McpSchema.ProgressToken);
+const decodeUuidV7 = Schema.decodeOption(Schema.String.check(Schema.isUUID(7)));
 const isInputRequired = Schema.is(McpSchema.InputRequired);
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
 const isJsonObject = Schema.is(Schema.JsonObject);
-const decodeUuidV7 = Schema.decodeOption(Schema.String.check(Schema.isUUID(7)));
 
 const textBlock = (text: string) => McpSchema.TextContent.make({ text });
 
@@ -86,7 +86,7 @@ const runToolCall = <E extends Effect.Error<CallExit>>(
             return yield* detached !== undefined && exit !== undefined ? Effect.flatMap(server.nextSequence, (sequence) => TxSubscriptionRef.update(ref, (state) => state.finish(detached, exit, { sequence, limit: server.limit }))) : register;
         }, Effect.tx);
 
-        // --- [RUN]
+        // --- [EXECUTION]
 
         const token = decodeProgressToken(request.requestMetadata?.progressToken);
         const notify = (report: Parameters<(typeof ToolCall)['Service']['progress']>[0]) =>
@@ -121,7 +121,7 @@ const runToolCall = <E extends Effect.Error<CallExit>>(
         const detach = endCall({ detached: running });
         yield* Effect.addFinalizer((exit) => Effect.andThen(detach, fiber.pipe(Fiber.interrupt, Effect.when(Deferred.isDone(server.draining)))).pipe(Effect.when(exit.pipe(Exit.hasInterrupts, Effect.succeed)), Effect.asVoid));
 
-        // --- [ANSWER]
+        // --- [RESPONSE]
 
         const keepAlive = pace.pipe(
             SubscriptionRef.changes,

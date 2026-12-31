@@ -21,8 +21,43 @@ interface Reference<X extends ChartValue, Y extends ChartValue, XScale extends s
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isPair = <Value>(extent: Extent<Value> | undefined): extent is readonly [Value | null, Value | null] => Array.isArray(extent);
+const reference = <X extends ChartValue = never, Y extends ChartValue = never, XScale extends string = 'x', YScale extends string = 'y'>({
+    x: xExtent,
+    y: yExtent,
+    label,
+    inView = false,
+    fontSize = 12,
+    radius = fontSize / 3,
+    xScale,
+    yScale,
+    ...style
+}: Reference<X, Y, XScale, YScale>): ChartMark<never, never, never, X, Y, XScale, YScale> =>
+    createMarkWithScaleValues(({ markIndex }) => {
+        const id = `reference-${markIndex}`;
+        const xId = xScale ?? 'x';
+        const yId = yScale ?? 'y';
+        return {
+            id,
+            channels: { ...(xExtent !== undefined && { x: { scale: xId, values: inView ? valuesOf(xExtent) : [] } }), ...(yExtent !== undefined && { y: { scale: yId, values: inView ? valuesOf(yExtent) : [] } }) },
+            render: (context) => {
+                const { chart, scales, theme } = context;
+                const x = spanOf(xExtent, scales[xId], [chart.x, chart.x + chart.width]);
+                const y = spanOf(yExtent, scales[yId], [chart.y, chart.y + chart.height]);
+                const line = { stroke: theme.muted, strokeWidth: 1, strokeDasharray: '4 4', ...style };
+                const shape = Match.value({ wide: x.high > x.low, high: y.high > y.low }).pipe(
+                    Match.withReturnType<SceneNode>(),
+                    Match.when({ wide: true, high: true }, () => ({ kind: 'rect', key: `${id}:shape`, x: x.low, y: y.low, width: x.high - x.low, height: y.high - y.low, style: { fill: theme.muted, fillOpacity: 0.12, ...style } })),
+                    Match.when({ wide: false, high: false }, () => ({ kind: 'dot', key: `${id}:shape`, x: x.low, y: y.low, radius, style: { fill: theme.muted, ...style } })),
+                    Match.orElse(() => ({ kind: 'rule', key: `${id}:shape`, x1: x.low, x2: x.high, y1: y.high, y2: y.low, style: line })),
+                );
+                const words: readonly SceneNode[] = label === undefined ? [] : [{ kind: 'group', key: `${id}:name`, className: 'ts-chart__text', children: [{ ...write(label, { x, y }, context, fontSize), key: `${id}:label`, style: { fill: theme.foreground } }] }];
+                const children = x.past === 0 && y.past === 0 ? [shape, ...words] : words;
+                return { nodes: [{ kind: 'group', key: id, className: 'ts-chart__reference', ariaHidden: true, children: x.known && y.known ? children : [] }] };
+            },
+        };
+    });
 
+const isPair = <Value>(extent: Extent<Value> | undefined): extent is readonly [Value | null, Value | null] => Array.isArray(extent);
 const valuesOf = <Value>(extent: Extent<Value> | undefined): readonly Value[] => (isPair(extent) ? extent : [extent]).filter(Predicate.isNotNullish);
 
 const spanOf = (extent: Extent<ChartValue> | undefined, scale: ResolvedScale | undefined, [low, high]: readonly [number, number]) => {
@@ -63,42 +98,6 @@ const write = (label: string, { x, y }: Readonly<Record<'x' | 'y', ReturnType<ty
     const above = !zone && !upright && y.past !== -1 && (fitsAbove || y.past === 1);
     return { kind: 'label', x: side === 'left' ? left : end, y: above ? Math.min(y.low, bottom) - gap : y.low + gap, text, anchor: anchorAt(side), baseline: above ? 'auto' : 'hanging', fontSize };
 };
-
-const reference = <X extends ChartValue = never, Y extends ChartValue = never, XScale extends string = 'x', YScale extends string = 'y'>({
-    x: xExtent,
-    y: yExtent,
-    label,
-    inView = false,
-    fontSize = 12,
-    radius = fontSize / 3,
-    xScale,
-    yScale,
-    ...style
-}: Reference<X, Y, XScale, YScale>): ChartMark<never, never, never, X, Y, XScale, YScale> =>
-    createMarkWithScaleValues(({ markIndex }) => {
-        const id = `reference-${markIndex}`;
-        const xId = xScale ?? 'x';
-        const yId = yScale ?? 'y';
-        return {
-            id,
-            channels: { ...(xExtent !== undefined && { x: { scale: xId, values: inView ? valuesOf(xExtent) : [] } }), ...(yExtent !== undefined && { y: { scale: yId, values: inView ? valuesOf(yExtent) : [] } }) },
-            render: (context) => {
-                const { chart, scales, theme } = context;
-                const x = spanOf(xExtent, scales[xId], [chart.x, chart.x + chart.width]);
-                const y = spanOf(yExtent, scales[yId], [chart.y, chart.y + chart.height]);
-                const line = { stroke: theme.muted, strokeWidth: 1, strokeDasharray: '4 4', ...style };
-                const shape = Match.value({ wide: x.high > x.low, high: y.high > y.low }).pipe(
-                    Match.withReturnType<SceneNode>(),
-                    Match.when({ wide: true, high: true }, () => ({ kind: 'rect', key: `${id}:shape`, x: x.low, y: y.low, width: x.high - x.low, height: y.high - y.low, style: { fill: theme.muted, fillOpacity: 0.12, ...style } })),
-                    Match.when({ wide: false, high: false }, () => ({ kind: 'dot', key: `${id}:shape`, x: x.low, y: y.low, radius, style: { fill: theme.muted, ...style } })),
-                    Match.orElse(() => ({ kind: 'rule', key: `${id}:shape`, x1: x.low, x2: x.high, y1: y.high, y2: y.low, style: line })),
-                );
-                const words: readonly SceneNode[] = label === undefined ? [] : [{ kind: 'group', key: `${id}:name`, className: 'ts-chart__text', children: [{ ...write(label, { x, y }, context, fontSize), key: `${id}:label`, style: { fill: theme.foreground } }] }];
-                const children = x.past === 0 && y.past === 0 ? [shape, ...words] : words;
-                return { nodes: [{ kind: 'group', key: id, className: 'ts-chart__reference', ariaHidden: true, children: x.known && y.known ? children : [] }] };
-            },
-        };
-    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

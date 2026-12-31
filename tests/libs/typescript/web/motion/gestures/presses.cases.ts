@@ -3,15 +3,16 @@ import { Duration, Schema } from 'effect';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const glow = 'radial-gradient(circle at calc(50% + var(--press-x) * 50%) calc(50% + var(--press-y) * 50%), color-mix(in oklab, white calc(var(--press-depth) * 60%), var(--color-accent-fill, teal)), var(--color-accent-fill, teal) calc(20% + var(--press-progress) * 80%))';
+const plate = { color: 'var(--color-neutral-text, black)', background: 'var(--color-panel, whitesmoke)' };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Struct({ presses: Presses.Args, motion: Schema.optionalKey(Schema.Literals(['reduced'])), ambient: Schema.optionalKey(Schema.Literals(['paused'])) });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const glow = 'radial-gradient(circle at calc(50% + var(--press-x) * 50%) calc(50% + var(--press-y) * 50%), color-mix(in oklab, white calc(var(--press-depth) * 60%), var(--color-accent-fill, teal)), var(--color-accent-fill, teal) calc(20% + var(--press-progress) * 80%))';
-
-const plate = { color: 'var(--color-neutral-text, black)', background: 'var(--color-panel, whitesmoke)' };
 
 const Pad = Html.component({ name: 'Pad', props: Options, model: Schema.Null, message: Schema.Never }).make({
     init: () => null,

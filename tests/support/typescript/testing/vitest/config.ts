@@ -15,20 +15,12 @@ import { unexpectedOutput } from '#/vitest/unexpected-output';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BASE_TIMEOUT = Duration.toMillis('30 seconds');
+const BROWSER_SUFFIX = '.browser.test.ts';
 const CONTAINER_TIMEOUT = Duration.toMillis('5 minutes');
-const EXCLUDE = [...defaultExclude, '**/*.spec.ts'];
 const DISCOVERY_EXCLUDE = [...defaultExclude, '**/.*/**', '**/fixtures/**'];
 const ENGINES = ['chromium', 'firefox', 'webkit'] as const;
-const BROWSER_SUFFIX = '.browser.test.ts';
+const EXCLUDE = [...defaultExclude, '**/*.spec.ts'];
 const RENDERS = /\bTestHost\b[^;]+\bfrom 'effect\/ui\/testing'/v;
-
-const linkedFiles: Plugin = {
-    name: 'linked-files',
-    configureServer({ config }) {
-        const { fs } = config.server;
-        fs.allow = [...new Set([...fs.allow, ...fs.allow.filter(existsSync).map((path) => normalizePath(realpathSync(path)))])];
-    },
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -38,6 +30,7 @@ const decodeManifest = Schema.Struct({
     devDependencies: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     imports: Schema.Record(Schema.String, Schema.Unknown).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 }).pipe(Schema.fromJsonString, Schema.decodeSync);
+
 const locate = (root: string, cache: string) => {
     const manifestFile = join(root, 'package.json');
     const { name, os, devDependencies, imports } = decodeManifest(readFileSync(manifestFile, 'utf-8'));
@@ -55,26 +48,6 @@ const locate = (root: string, cache: string) => {
         supported: os.includes(process.platform) || os.every((system) => system.startsWith('!') && system !== `!${process.platform}`),
     };
 };
-
-const withBrowserDefaults = (artifacts: string, project: TestProjectInlineConfiguration): TestProjectInlineConfiguration =>
-    project.test?.browser === undefined
-        ? project
-        : mergeConfig(
-              {
-                  plugins: [linkedFiles],
-                  test: {
-                      browser: {
-                          provider: playwright(),
-                          headless: true,
-                          instances: project.test.browser.instances === undefined ? [{ browser: 'chromium' }] : [],
-                          commands: { ...clipboardTurns, emulateMedia: (({ page }, features) => page.emulateMedia(features)) satisfies BrowserCommand<Parameters<Page['emulateMedia']>> },
-                          locators: { errorFormat: 'aria' },
-                          screenshotDirectory: join(artifacts, 'screenshots'),
-                      },
-                  },
-              },
-              project,
-          );
 
 const suiteProjects = ({ root, name, cacheDir, globalSetup, setupFiles, startsContainers }: ReturnType<typeof locate>, { node = {}, browser: page = {}, workers, ...others }: Readonly<Record<string, TestProjectInlineConfiguration>> = {}): readonly TestProjectInlineConfiguration[] => {
     const sources = globSync('**/*.ts', { cwd: root, exclude: DISCOVERY_EXCLUDE });
@@ -103,6 +76,26 @@ const suiteProjects = ({ root, name, cacheDir, globalSetup, setupFiles, startsCo
         ...Record.collect(hosted, (label, project) => mergeConfig(project, { test: { name: `${name} ${label}` } })),
     ];
 };
+
+const withBrowserDefaults = (artifacts: string, project: TestProjectInlineConfiguration): TestProjectInlineConfiguration =>
+    project.test?.browser === undefined
+        ? project
+        : mergeConfig(
+              {
+                  plugins: [linkedFiles],
+                  test: {
+                      browser: {
+                          provider: playwright(),
+                          headless: true,
+                          instances: project.test.browser.instances === undefined ? [{ browser: 'chromium' }] : [],
+                          commands: { ...clipboardTurns, emulateMedia: (({ page }, features) => page.emulateMedia(features)) satisfies BrowserCommand<Parameters<Page['emulateMedia']>> },
+                          locators: { errorFormat: 'aria' },
+                          screenshotDirectory: join(artifacts, 'screenshots'),
+                      },
+                  },
+              },
+              project,
+          );
 
 const vitestConfig = (folder: string, suites: { readonly packages: string; readonly projects?: (member: ReturnType<typeof locate>) => readonly TestProjectInlineConfiguration[] } | { readonly projects: NonNullable<Parameters<typeof suiteProjects>[1]> }): ViteUserConfig => {
     const workspace = searchForWorkspaceRoot(folder);
@@ -147,6 +140,14 @@ const vitestConfig = (folder: string, suites: { readonly packages: string; reado
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const linkedFiles: Plugin = {
+    name: 'linked-files',
+    configureServer({ config }) {
+        const { fs } = config.server;
+        fs.allow = [...new Set([...fs.allow, ...fs.allow.filter(existsSync).map((path) => normalizePath(realpathSync(path)))])];
+    },
+};
 
 process.env['RYUK_CONTAINER_IMAGE'] ??= manifest.nx.metadata.docker.images.ryuk;
 

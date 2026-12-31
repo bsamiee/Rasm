@@ -7,32 +7,6 @@ import { PdfDocument } from '#/document';
 import { PdfError } from '#/errors';
 import { PdfObject } from '#/object';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const NAMESPACES = {
-    rdf: 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
-    dc: 'http://purl.org/dc/elements/1.1/',
-    xmp: 'http://ns.adobe.com/xap/1.0/',
-    pdf: 'http://ns.adobe.com/pdf/1.3/',
-    pdfaExtension: 'http://www.aiim.org/pdfa/ns/extension/',
-    pdfaSchema: 'http://www.aiim.org/pdfa/ns/schema#',
-    pdfaProperty: 'http://www.aiim.org/pdfa/ns/property#',
-} as const;
-const EMPTY_PACKET = new TextEncoder().encode(`<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="${NAMESPACES.rdf}"/></x:xmpmeta><?xpacket end="w"?>`);
-const CONTAINERS = { Alt: { 'xml:lang': 'x-default' }, Seq: {}, Bag: {} } as const satisfies Record<string, Record.ReadonlyRecord<string, string>>;
-const ENTRIES = { Text: { read: PdfObject.text, write: (document: PDFDocument, value: string) => document.newString(value) }, Name: { read: PdfObject.name, write: (document: PDFDocument, value: string) => document.newName(value) } } as const;
-const FIELDS = {
-    Title: { prefix: 'dc', name: 'title', container: Option.some('Alt'), entry: 'Text' },
-    Author: { prefix: 'dc', name: 'creator', container: Option.some('Seq'), entry: 'Text' },
-    Subject: { prefix: 'dc', name: 'description', container: Option.some('Alt'), entry: 'Text' },
-    Keywords: { prefix: 'pdf', name: 'Keywords', container: Option.none(), entry: 'Text' },
-    Creator: { prefix: 'xmp', name: 'CreatorTool', container: Option.none(), entry: 'Text' },
-    Producer: { prefix: 'pdf', name: 'Producer', container: Option.none(), entry: 'Text' },
-    CreationDate: { prefix: 'xmp', name: 'CreateDate', container: Option.none(), entry: 'Text' },
-    ModDate: { prefix: 'xmp', name: 'ModifyDate', container: Option.none(), entry: 'Text' },
-    Trapped: { prefix: 'pdf', name: 'Trapped', container: Option.none(), entry: 'Name' },
-} as const satisfies Record<keyof typeof Info.Type, { readonly prefix: keyof typeof NAMESPACES; readonly name: string; readonly container: Option.Option<keyof typeof CONTAINERS>; readonly entry: keyof typeof ENTRIES }>;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const infoFormat = (date: Schema.Codec<DateTime.Utc, string>) =>
@@ -56,7 +30,6 @@ const Statements = infoFormat(Standard.Timestamp);
 const Info = Entries.mapFields(Struct.map(Schema.toType));
 
 const OutputIntent = Schema.Struct({ subtype: Schema.String, condition: Schema.Option(Schema.String), identifier: Schema.Option(Schema.String), registry: Schema.Option(Schema.String), info: Schema.Option(Schema.String), profile: Schema.Option(Schema.Struct({ components: Schema.Int })) });
-
 const Changes = Schema.Struct({ info: Schema.optionalKey(Info), language: Schema.optionalKey(Locale), claims: Standard.pipe(Schema.Array, Schema.optionalKey), displayTitle: Schema.optionalKey(Schema.Boolean) });
 
 class Metadata extends Schema.Class<Metadata, { readonly brand: unique symbol }>('Metadata')({
@@ -252,6 +225,34 @@ class Metadata extends Schema.Class<Metadata, { readonly brand: unique symbol }>
     });
 }
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const NAMESPACES = {
+    rdf: 'http://www.w3.org/1999/02/22-rdf-syntax-ns#',
+    dc: 'http://purl.org/dc/elements/1.1/',
+    xmp: 'http://ns.adobe.com/xap/1.0/',
+    pdf: 'http://ns.adobe.com/pdf/1.3/',
+    pdfaExtension: 'http://www.aiim.org/pdfa/ns/extension/',
+    pdfaSchema: 'http://www.aiim.org/pdfa/ns/schema#',
+    pdfaProperty: 'http://www.aiim.org/pdfa/ns/property#',
+} as const;
+
+const EMPTY_PACKET = new TextEncoder().encode(`<?xpacket begin="\uFEFF" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="${NAMESPACES.rdf}"/></x:xmpmeta><?xpacket end="w"?>`);
+const CONTAINERS = { Alt: { 'xml:lang': 'x-default' }, Seq: {}, Bag: {} } as const satisfies Record<string, Record.ReadonlyRecord<string, string>>;
+const ENTRIES = { Text: { read: PdfObject.text, write: (document: PDFDocument, value: string) => document.newString(value) }, Name: { read: PdfObject.name, write: (document: PDFDocument, value: string) => document.newName(value) } } as const;
+
+const FIELDS = {
+    Title: { prefix: 'dc', name: 'title', container: Option.some('Alt'), entry: 'Text' },
+    Author: { prefix: 'dc', name: 'creator', container: Option.some('Seq'), entry: 'Text' },
+    Subject: { prefix: 'dc', name: 'description', container: Option.some('Alt'), entry: 'Text' },
+    Keywords: { prefix: 'pdf', name: 'Keywords', container: Option.none(), entry: 'Text' },
+    Creator: { prefix: 'xmp', name: 'CreatorTool', container: Option.none(), entry: 'Text' },
+    Producer: { prefix: 'pdf', name: 'Producer', container: Option.none(), entry: 'Text' },
+    CreationDate: { prefix: 'xmp', name: 'CreateDate', container: Option.none(), entry: 'Text' },
+    ModDate: { prefix: 'xmp', name: 'ModifyDate', container: Option.none(), entry: 'Text' },
+    Trapped: { prefix: 'pdf', name: 'Trapped', container: Option.none(), entry: 'Name' },
+} as const satisfies Record<keyof typeof Info.Type, { readonly prefix: keyof typeof NAMESPACES; readonly name: string; readonly container: Option.Option<keyof typeof CONTAINERS>; readonly entry: keyof typeof ENTRIES }>;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const MALFORMED = PdfError.from({ _tag: 'Malformed' }, 'XMP metadata');
@@ -276,9 +277,7 @@ const isRdf =
         !Predicate.isString(node) && node.namespace === NAMESPACES.rdf && node.localName === localName;
 
 const containers = (property: Xml.Element) => Xml.children(property, '*').filter(({ namespace }) => namespace === NAMESPACES.rdf);
-
 const hasAttributes = (attributes: Record.ReadonlyRecord<string, string>) => (item: Xml.Element) => Record.every(attributes, (value, key) => item.attributes[key] === value);
-
 const resolveName = (holder: Xml.Element, key: string) => Option.filter(Xml.resolveQName(holder, key), ({ localName }) => localName !== key);
 
 const bindings = (scope: Xml.Namespaces | undefined): Record.ReadonlyRecord<string, string> =>
@@ -359,6 +358,7 @@ const propertyReader = (namespace: string, name: string, read: (property: Xml.El
 };
 
 const schemaURI = propertyReader(NAMESPACES.pdfaSchema, 'namespaceURI', (property) => Option.some(Xml.text(property)));
+
 const readers = Record.map(FIELDS, ({ prefix, name }) =>
     propertyReader(NAMESPACES[prefix], name, (property) =>
         Option.match(Array.head(containers(property)), {

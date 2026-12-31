@@ -10,11 +10,12 @@ import { TestAnimationFrames } from 'effect/ui/html/testing';
 import { page, userEvent } from 'vitest/browser';
 import { PropertyTransitionCases } from '#/property-transition.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const slow = Transition.spring('600 millis');
+// --- [VALUES] --------------------------------------------------------------------------
 
 const quick = Transition.spring('100 millis');
+const slow = Transition.spring('600 millis');
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const critical = ({ from, to, velocity, visual }: { readonly from: number; readonly to: number; readonly velocity: number; readonly visual: number }, seconds: number) => {
     const omega = (2 * Math.PI) / (visual * 1.2);
@@ -22,6 +23,11 @@ const critical = ({ from, to, velocity, visual }: { readonly from: number; reado
     const rate = velocity + omega * offset;
     const decay = Math.exp(-omega * seconds);
     return { value: to + (offset + rate * seconds) * decay, velocity: (rate - omega * (offset + rate * seconds)) * decay };
+};
+
+const near = (actual: { readonly value: number; readonly velocity: number }, expected: { readonly value: number; readonly velocity: number }) => {
+    assert.approximately(actual.value, expected.value, 1e-4);
+    assert.approximately(actual.velocity, expected.velocity, 1e-2);
 };
 
 const startTransition = Effect.fnUntraced(function* (first: typeof PropertyTransition.Args.Type, travel: string) {
@@ -56,11 +62,6 @@ const startTransition = Effect.fnUntraced(function* (first: typeof PropertyTrans
         read: (name: string) => ({ value: Number.parseFloat(node.style.getPropertyValue(name)), velocity: Number.parseFloat(node.style.getPropertyValue(`${name}-velocity`)) }),
     };
 });
-
-const near = (actual: { readonly value: number; readonly velocity: number }, expected: { readonly value: number; readonly velocity: number }) => {
-    assert.approximately(actual.value, expected.value, 1e-4);
-    assert.approximately(actual.velocity, expected.velocity, 1e-2);
-};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

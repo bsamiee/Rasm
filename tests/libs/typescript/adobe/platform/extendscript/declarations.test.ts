@@ -18,6 +18,7 @@ const CONSTRUCTORS = `<dictionary><package>
 <classdef name="Math" dynamic="true"><elements type="class"><property name="PI" rwaccess="readonly"><datatype><type>Number</type></datatype></property></elements></classdef>
 <classdef name="Layer" dynamic="true"><elements type="instance"><property name="name"><datatype><type>String</type></datatype></property></elements></classdef>
 </package></dictionary>`;
+
 const NO_CONSTRUCTORS = `<dictionary><package>
 <classdef name="Window"><elements type="instance"><property name="text" rwaccess="readwrite"><datatype><type>String</type></datatype></property></elements></classdef>
 <classdef name="Swatch"><elements type="class"><property name="tint"><datatype><type>Number</type><array/></datatype></property></elements><elements type="event"><property name="changed"/></elements></classdef>

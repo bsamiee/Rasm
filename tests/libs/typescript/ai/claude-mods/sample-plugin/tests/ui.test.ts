@@ -6,18 +6,30 @@ import { it } from '#/sample-plugin/tests/it';
 import { operate } from '#/sample-plugin/tests/operate';
 import { Recorder } from '#/sample-plugin/tests/recorder';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Rows = Readonly<Record<string, { readonly requestId: string; readonly onScreen: Readonly<Record<string, Schema.Json>>; readonly fullscreen: boolean }>>;
+
+const Id = Schema.Literals(['chart', 'table']);
+const Step = Schema.TaggedUnion({ Place: { id: Id }, Draw: { id: Id, surface: Schema.Literals(['terminal', 'desktop']), onScreen: Schema.NullOr(Schema.Struct({ first: Schema.Int, last: Schema.Int, of: Schema.Int })) }, Clear: {} });
+const Sent = Schema.fromJsonString(Schema.Json);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeSent = Schema.decodeSync(Sent);
+const encodeSent = Schema.encodeSync(Sent);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const NONE = { _id: 'Option', _tag: 'None' };
-const some = <A>(value: A) => ({ _id: 'Option', _tag: 'Some', value });
 const SCROLL = { offset: 0, bodyRows: 10 };
+
 const band = (surface: RenderSurface, hasSurvey: boolean) => ({ plugin: 'sample', surface, component: 'AbovePrompt', requestId: `band-${surface}`, props: { hasSurvey, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 80, scroll: SCROLL, view: {} } }) as const;
 const pane = (surface: RenderSurface, requestId: 'broken' | 'inspector') => ({ plugin: 'sample', surface, component: 'Pane', requestId, props: { title: 'Inspector', isFocused: false, bodyColumns: 40, placement: 'dock', scroll: SCROLL, view: {} } }) as const;
-
-// --- [QUESTIONS] -----------------------------------------------------------------------
-
-const reply = (answers: Readonly<Record<string, string>>, annotation: object = {}): ToolCallResult => ({ result: { answers, annotations: { 'Palette?': annotation } } });
 const picked = (labels: readonly string[], other: object, notes: object) => ({ value: { _tag: 'Picked', labels, other, notes } });
+const reply = (answers: Readonly<Record<string, string>>, annotation: object = {}): ToolCallResult => ({ result: { answers, annotations: { 'Palette?': annotation } } });
+const some = <A>(value: A) => ({ _id: 'Option', _tag: 'Some', value });
+
 const REPLIES: readonly { readonly holds: string; readonly multiSelect: boolean; readonly result: ToolCallResult; readonly outcome: object }[] = [
     { holds: 'a label with a comma', multiSelect: false, result: reply({ 'Palette?': 'Blue, green' }), outcome: picked(['Blue, green'], NONE, NONE) },
     { holds: 'quoted labels, a typed answer and notes', multiSelect: true, result: reply({ 'Palette?': '"Blue, green", Red, "teal, dark"' }, { notes: 'saturated' }), outcome: picked(['Blue, green', 'Red'], some('teal, dark'), some('saturated')) },
@@ -30,17 +42,6 @@ const REPLIES: readonly { readonly holds: string; readonly multiSelect: boolean;
     { holds: 'an error', multiSelect: false, result: { isError: true, text: 'no surface', result: {} }, outcome: { failure: { _tag: 'InvalidReply', detail: 'no surface' } } },
 ];
 
-it('reads each form of reply to a question', async ($, on) => {
-    const results = REPLIES.values();
-    on('session.surfaces', () => ({ value: ['terminal'] }));
-    on('agent.call', () => ({ value: results.next().value?.result ?? { deny: 'no reply' } }));
-    const outcomes = await Array.fromAsync(REPLIES, async ({ holds, multiSelect }) => ({ holds, ...(await operate($, 'Ui.ask', { question: 'Palette?', header: 'Palette', multiSelect, options: [{ label: 'Blue, green' }, { label: 'Red' }] })) }));
-
-    expect(outcomes).toStrictEqual(REPLIES.map(({ holds, outcome }) => ({ holds, ...outcome })));
-});
-
-// --- [THEMES] --------------------------------------------------------------------------
-
 const painter: Plugin = {
     name: 'painter',
     register(on) {
@@ -50,6 +51,7 @@ const painter: Plugin = {
         });
     },
 };
+
 const recordScenes = (on: On) => {
     const scenes = new Recorder<string | undefined>();
     on('theme.set', (_, { backdrop }) => {
@@ -62,6 +64,60 @@ const recordScenes = (on: On) => {
     });
     return scenes;
 };
+
+const DRAFTS: readonly { readonly draft: string; readonly answer: (text: string, tries: number) => PromptPainted; readonly tries: readonly string[]; readonly painted: object }[] = [
+    { draft: 'edited while it was painted', answer: (text) => ({ text: 'orange', cursor: 6, isPainted: text === 'orange' }), tries: ['red', 'orange'], painted: { text: 'orange', isPainted: true } },
+    { draft: 'shown but not painted', answer: (text) => ({ text, cursor: 3, isPainted: false }), tries: ['red'], painted: { text: 'red', isPainted: false } },
+    { draft: 'edited at every try', answer: (_, tries) => ({ text: `edit ${tries}`, cursor: 0, isPainted: false }), tries: ['red', 'edit 1', 'edit 2', 'edit 3', 'edit 4', 'edit 5', 'edit 6', 'edit 7', 'edit 8'], painted: { text: 'edit 9', isPainted: false } },
+];
+
+const recordNotices = (on: On) => {
+    const notices = new Recorder<unknown>();
+    on('ui.notify', (_, { text, key }) => {
+        notices.add({ text, key });
+        return { value: { isSent: true, channel: 'client' } };
+    });
+    on('ui.cancelNotify', (_, { key }) => {
+        notices.add({ canceled: key });
+        return { value: { isSent: true } };
+    });
+    return notices;
+};
+
+const mountInspector = async ($: Engine, surface: RenderSurface, settle: () => Promise<void>): Promise<Mounted<RenderSurface, 'Pane'>> => {
+    const mounted = await $.ui.mount(pane(surface, 'inspector'));
+    const button = await mounted.find({ key: 'mark' });
+    await (button === undefined ? mounted.unmount().then(settle) : undefined);
+    return button === undefined ? mountInspector($, surface, settle) : mounted;
+};
+
+const steps = Arbitrary.schema(Schema.Array(Step).check(Schema.isMaxLength(12)));
+
+const grid = [
+    [{ glyph: 'A' }, { glyph: 'B', foreground: 0x11_22_33 }, { glyph: 'C', background: 0x44_55_66 }],
+    [{ glyph: 'D', foreground: 0x02_08_fe, background: 0xfa_45_07 }, { glyph: '' }, { glyph: '😀', foreground: 0 }],
+];
+
+const RASTERS = [
+    { size: 'as given', columns: 3, rows: 2, painted: [3, 2, '41000000000000010000000142000000332211000000000143000000000000016655440044000000fe0802000745fa0020000000000000010000000100f601000000000000000001'] },
+    { size: 'cut to whole cells', columns: 1.7, rows: 1.4, painted: [1, 1, '410000000000000100000001'] },
+    { size: 'less than nothing', columns: -3, rows: 2.9, painted: [0, 2, ''] },
+];
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [QUESTIONS]
+
+it('reads each form of reply to a question', async ($, on) => {
+    const results = REPLIES.values();
+    on('session.surfaces', () => ({ value: ['terminal'] }));
+    on('agent.call', () => ({ value: results.next().value?.result ?? { deny: 'no reply' } }));
+    const outcomes = await Array.fromAsync(REPLIES, async ({ holds, multiSelect }) => ({ holds, ...(await operate($, 'Ui.ask', { question: 'Palette?', header: 'Palette', multiSelect, options: [{ label: 'Blue, green' }, { label: 'Red' }] })) }));
+
+    expect(outcomes).toStrictEqual(REPLIES.map(({ holds, outcome }) => ({ holds, ...outcome })));
+});
+
+// --- [THEMES]
 
 it('restores the theme under each preview as it closes, down to the one set before them or none', async ($, on) => {
     const scenes = recordScenes(on);
@@ -98,13 +154,7 @@ it(
     { plugins: [painter] },
 );
 
-// --- [DRAFTS] --------------------------------------------------------------------------
-
-const DRAFTS: readonly { readonly draft: string; readonly answer: (text: string, tries: number) => PromptPainted; readonly tries: readonly string[]; readonly painted: object }[] = [
-    { draft: 'edited while it was painted', answer: (text) => ({ text: 'orange', cursor: 6, isPainted: text === 'orange' }), tries: ['red', 'orange'], painted: { text: 'orange', isPainted: true } },
-    { draft: 'shown but not painted', answer: (text) => ({ text, cursor: 3, isPainted: false }), tries: ['red'], painted: { text: 'red', isPainted: false } },
-    { draft: 'edited at every try', answer: (_, tries) => ({ text: `edit ${tries}`, cursor: 0, isPainted: false }), tries: ['red', 'edit 1', 'edit 2', 'edit 3', 'edit 4', 'edit 5', 'edit 6', 'edit 7', 'edit 8'], painted: { text: 'edit 9', isPainted: false } },
-];
+// --- [DRAFTS]
 
 it('paints a draft over the text it holds, in a bounded number of tries', async ($, on) => {
     const paints = new Recorder<unknown>();
@@ -123,20 +173,7 @@ it('paints a draft over the text it holds, in a bounded number of tries', async 
     expect(outcomes).toMatchObject(DRAFTS.map(({ draft, tries, painted }) => ({ draft, paints: tries.map((text) => ({ text, decorations: [{ start: 0, end: text.length, bold: true }] })), value: painted })));
 });
 
-// --- [BAND] ----------------------------------------------------------------------------
-
-const recordNotices = (on: On) => {
-    const notices = new Recorder<unknown>();
-    on('ui.notify', (_, { text, key }) => {
-        notices.add({ text, key });
-        return { value: { isSent: true, channel: 'client' } };
-    });
-    on('ui.cancelNotify', (_, { key }) => {
-        notices.add({ canceled: key });
-        return { value: { isSent: true } };
-    });
-    return notices;
-};
+// --- [BAND]
 
 it('notifies of rows a band gains and cancels rows it loses, on unload too', async ($, on) => {
     const notices = recordNotices(on);
@@ -181,14 +218,7 @@ it('draws a band of buttons that run their row, and leaves the place to a survey
     expect(await bandPane.findAll({ type: 'Button' })).toStrictEqual([]);
 });
 
-// --- [PANES] ---------------------------------------------------------------------------
-
-const mountInspector = async ($: Engine, surface: RenderSurface, settle: () => Promise<void>): Promise<Mounted<RenderSurface, 'Pane'>> => {
-    const mounted = await $.ui.mount(pane(surface, 'inspector'));
-    const button = await mounted.find({ key: 'mark' });
-    await (button === undefined ? mounted.unmount().then(settle) : undefined);
-    return button === undefined ? mountInspector($, surface, settle) : mounted;
-};
+// --- [PANES]
 
 it("draws a pane from the mod's state on every surface, redrawn as a handler changes it", async ($, on) => {
     const { settle } = mock.clock(on);
@@ -268,15 +298,7 @@ it('scrolls a pane it opens only once the pane is drawn, and opens none the mod 
     expect(await operate($, 'Ui.openPane', { id: 'missing' })).toStrictEqual({ failure: { _tag: 'Unconfigured' } });
 });
 
-// --- [PLACED_ROWS] ---------------------------------------------------------------------
-
-const Id = Schema.Literals(['chart', 'table']);
-const Step = Schema.TaggedUnion({ Place: { id: Id }, Draw: { id: Id, surface: Schema.Literals(['terminal', 'desktop']), onScreen: Schema.NullOr(Schema.Struct({ first: Schema.Int, last: Schema.Int, of: Schema.Int })) }, Clear: {} });
-const steps = Arbitrary.schema(Schema.Array(Step).check(Schema.isMaxLength(12)));
-const Sent = Schema.fromJsonString(Schema.Json);
-const encodeSent = Schema.encodeSync(Sent);
-const decodeSent = Schema.decodeSync(Sent);
-type Rows = Readonly<Record<string, { readonly requestId: string; readonly onScreen: Readonly<Record<string, Schema.Json>>; readonly fullscreen: boolean }>>;
+// --- [PLACED_ROWS]
 
 it('tells of each row a mod placed where it is drawn since, over any order of placing, drawing and clearing', async ($, on) => {
     const minted = new Recorder<string>();
@@ -314,17 +336,7 @@ it('tells of each row a mod placed where it is drawn since, over any order of pl
     expect(Arbitrary.formatCheckFailure(result)).toBeUndefined();
 });
 
-// --- [RASTERS] -------------------------------------------------------------------------
-
-const grid = [
-    [{ glyph: 'A' }, { glyph: 'B', foreground: 0x11_22_33 }, { glyph: 'C', background: 0x44_55_66 }],
-    [{ glyph: 'D', foreground: 0x02_08_fe, background: 0xfa_45_07 }, { glyph: '' }, { glyph: '😀', foreground: 0 }],
-];
-const RASTERS = [
-    { size: 'as given', columns: 3, rows: 2, painted: [3, 2, '41000000000000010000000142000000332211000000000143000000000000016655440044000000fe0802000745fa0020000000000000010000000100f601000000000000000001'] },
-    { size: 'cut to whole cells', columns: 1.7, rows: 1.4, painted: [1, 1, '410000000000000100000001'] },
-    { size: 'less than nothing', columns: -3, rows: 2.9, painted: [0, 2, ''] },
-];
+// --- [RASTERS]
 
 it('packs the cells of a raster by row as little-endian glyph, foreground and background words', () => {
     const outcomes = RASTERS.map(({ size, columns, rows }) => {

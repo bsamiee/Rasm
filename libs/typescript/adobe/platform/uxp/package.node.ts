@@ -6,6 +6,13 @@ import { Xml } from 'effect/encoding';
 import { applyEdits, modify } from 'jsonc-parser';
 import { UxpManifest } from '#/manifest';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const FOLDERS: Partial<Record<NodeJS.Platform, { readonly machine: readonly string[]; readonly user: (home: string) => Effect.Effect<string, Config.ConfigError, Path.Path> }>> = {
+    darwin: { machine: ['/Library/Application Support/Adobe'], user: (home) => Path.Path.useSync((path) => path.join(home, 'Library', 'Application Support', 'Adobe')) },
+    win32: { machine: [], user: () => Path.Path.use((path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe'))) },
+};
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const PluginsInfo = Object.assign(
@@ -16,6 +23,7 @@ const PluginsInfo = Object.assign(
     ),
     { file: (app: UxpManifest['host']['app']) => ['UXP', 'PluginsInfo', 'v1', `${app}.json`] as const },
 );
+
 const Machine = Context.Reference<{ readonly platform: NodeJS.Platform; readonly home: string }>('@rasm/uxp/package.node/Machine', { defaultValue: () => ({ platform, home: homedir() }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -26,15 +34,15 @@ const installId = Schema.decodeEffect(
         Schema.makeFilter((id) => id !== '.' && id !== '..'),
     ),
 );
-const FOLDERS: Partial<Record<NodeJS.Platform, { readonly machine: readonly string[]; readonly user: (home: string) => Effect.Effect<string, Config.ConfigError, Path.Path> }>> = {
-    darwin: { machine: ['/Library/Application Support/Adobe'], user: (home) => Path.Path.useSync((path) => path.join(home, 'Library', 'Application Support', 'Adobe')) },
-    win32: { machine: [], user: () => Path.Path.use((path) => Config.map(Config.String('APPDATA'), (roaming) => path.join(roaming, 'Adobe'))) },
-};
+
+const decodePluginsInfo = Schema.decodeEffect(PluginsInfo);
+
 const folders = Effect.flatMap(Machine, ({ platform: system, home }) =>
     Effect.fromOption(Option.fromNullishOr(FOLDERS[system]), () => new Cause.NoSuchElementError(`${system} holds no Adobe folder, unlike ${Struct.keys(FOLDERS).join(' and ')}`)).pipe(Effect.flatMap(({ machine, user }) => Effect.map(user(home), (userFolder) => ({ machine, user: userFolder })))),
 );
+
 const adobeFolder = Effect.map(folders, Struct.get('user'));
-const decodePluginsInfo = Schema.decodeEffect(PluginsInfo);
+
 const readRegistry = Effect.fnUntraced(function* (file: string) {
     const fs = yield* FileSystem.FileSystem;
     const text = yield* Effect.catchReason(fs.readFileString(file), 'PlatformError', 'NotFound', () => Effect.succeed('{"plugins":[]}'));
@@ -45,6 +53,7 @@ const readRegistry = Effect.fnUntraced(function* (file: string) {
 const UxpPackage = {
     Machine,
     adobeFolder,
+
     readUnpacked: Effect.fnUntraced(function* (files: readonly string[]) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         return yield* Effect.filterMapEffect(
@@ -59,6 +68,7 @@ const UxpPackage = {
             { concurrency: 'unbounded' },
         ).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`no ${UxpManifest.file} of a UXP plugin among ${files.length} files`)));
     }),
+
     planInstall: Effect.fnUntraced(function* ({ id: packageId, name, version, host }: typeof UxpManifest.Package.Type) {
         const [fs, path, root, id] = yield* Effect.all([FileSystem.FileSystem, Path.Path, adobeFolder, installId(packageId)]);
         const externalFolder = path.join(root, 'UXP', 'Plugins', 'External');
@@ -109,6 +119,7 @@ const UxpPackage = {
         const earlier = external.flatMap(({ name: folder, type }) => (type === 'Directory' && folder !== folderName && isPackageFolder(folder) ? [path.join(externalFolder, folder)] : []));
         return { target, registries: registries.flat(), earlier: [...earlier, ...Option.toArray(legacyExtension)] };
     }),
+
     listInstalled: Effect.fnUntraced(function* (app: UxpManifest['host']['app']) {
         return yield* UxpManifest.hosts[app].pluginsInfo
             ? Effect.all([Path.Path, folders]).pipe(

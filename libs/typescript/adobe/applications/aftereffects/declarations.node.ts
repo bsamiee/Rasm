@@ -12,10 +12,12 @@ const LABEL_LINE = /^(?<label>Returns|Since):(?<value>.*)$/gmv;
 const OPTIONAL = /(?:^|\.\s+)(?:An o|O)ptional\b/v;
 const PAGE = /^---\r?\n(?<frontMatter>.*?)\r?\n---\r?\n(?<markdown>.*)$/sv;
 
+const HEADERS = { name: 'Name', type: 'Type', description: 'Description' } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Cells = { name: Schema.String, type: Declaration.TrimmedText, description: Declaration.TrimmedText };
-const HEADERS = { name: 'Name', type: 'Type', description: 'Description' } as const;
+
 const Page = Schema.Struct({
     frontMatter: Schema.Struct({ title: Schema.String, description: Schema.OptionFromOptionalKey(Schema.String) }),
     fields: Schema.Struct({ ...Cells, readonly: Schema.Literals(['R', 'RW']).transform([true, false]), version: Declaration.TrimmedText }).pipe(Schema.encodeKeys({ ...HEADERS, readonly: 'Access', version: 'Min Version' }), Schema.Array),
@@ -43,6 +45,7 @@ const readAfterEffectsDeclarations: (pages: readonly string[]) => Effect.Effect<
 });
 
 const decodePage = Schema.decodeUnknownEffect(Page);
+
 const readPage = (page: string) => {
     const { frontMatter = '', markdown = '' } = PAGE.exec(page)?.groups ?? {};
     const sections = Array.chop(MarkdownParser.parseMarkdownLenient(markdown.replaceAll(COMPONENT, '')).document.blocks, ([head, ...rest]) => {
@@ -51,15 +54,19 @@ const readPage = (page: string) => {
     }).flat();
     return { frontMatter, fields: sections.filter(({ level, name }) => level === 2 && name === 'Properties').flatMap(({ body }) => readTableRows(body)), methods: sections.filter(({ level }) => level === 3).map(({ name, body }) => readMethod(name, body)) };
 };
+
 const readMethod = (name: string, body: readonly Markdown.Block[]) => {
     const text = body.flatMap((block) => (block._tag === 'Paragraph' ? [textOf(block.content)] : [])).join('\n');
     const labels = Array.fromIterable(text.matchAll(LABEL_LINE)).map(({ groups: { label = '', value = '' } = {} }) => [label, value] as const);
     return { Returns: '', Since: '', ...Record.fromEntries(labels), name, description: text.replaceAll(LABEL_LINE, ''), parameters: readTableRows(body) };
 };
+
 const readTableRows = (blocks: readonly Markdown.Block[]) => blocks.flatMap((block) => (block._tag === 'Table' ? block.bodyRows.map(({ cells }) => Record.fromEntries(Array.zipWith(block.headerRow.cells, cells, (head, cell) => [textOf(head.content), textOf(cell.content)] as const))) : []));
 
 const isSection = (block: Markdown.Block): block is Markdown.Heading => block._tag === 'Heading' && block.level <= 3;
+
 const textOf = (content: readonly Markdown.Inline[]): string => content.map(inlineText).join('');
+
 const inlineText = Match.type<Markdown.Inline>().pipe(
     Match.tag('Text', 'InlineCode', ({ value }) => value),
     Match.tag('Image', ({ alt }) => alt),

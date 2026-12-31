@@ -12,6 +12,7 @@ import { samplePdf } from '#/sample-pdf';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const plain = samplePdf({ lines: ['Body'] });
+
 const archive = Effect.map(
     Effect.flatMap(plain, (document) => ConformanceReport.convert(document, '2b')),
     Struct.get('document'),

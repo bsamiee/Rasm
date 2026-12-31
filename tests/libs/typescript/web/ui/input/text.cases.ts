@@ -9,9 +9,9 @@ import { Case } from 'effect/ui/testing';
 
 const Message = UiSchema.TaggedEnum({ Updated: { value: Schema.String }, Committed: { value: Schema.String }, Cleared: {}, Accepted: { text: Schema.String, complete: Schema.Boolean }, Dismissed: {} });
 
-const states = ['email', 'uncontrolled', 'search', 'password', 'code', 'completed', 'notes'] as const;
-
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const states = ['email', 'uncontrolled', 'search', 'password', 'code', 'completed', 'notes'] as const;
 
 const Board = Html.component({ name: 'TextBoard', props: Schema.Struct({ kind: Schema.Literals(states) }), model: Schema.Struct({ value: Schema.String, suggestion: Schema.String, log: Schema.Array(Schema.String) }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { kind } }) => ({ value: '', suggestion: kind === 'completed' ? ' floor plan' : '', log: [] }),

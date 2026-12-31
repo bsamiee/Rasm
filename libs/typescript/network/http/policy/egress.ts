@@ -9,6 +9,7 @@ import { withDefault } from '#/with-default';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const globalUnicast = IpNetwork.fromStringUnsafe('2000::/3');
+
 const reservedNames = /(?:^|\.)(?:internal|local|localhost|home\.arpa)$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,7 +33,6 @@ class EgressPolicy extends Schema.Class<EgressPolicy, { readonly brand: unique s
     ),
 ) {
     static readonly publicOnly = EgressPolicy.make({});
-
     static readonly permissive = EgressPolicy.make({ protocols: ['https:', 'http:'], allowPrivate: true });
 
     static readonly layer = (policy: ConstructorParameters<typeof EgressPolicy>[0]): Layer.Layer<HttpClient.HttpClient, never, HttpClient.HttpClient> =>
@@ -44,9 +44,7 @@ class EgressPolicy extends Schema.Class<EgressPolicy, { readonly brand: unique s
     static readonly layerConfig = (policy: Config.Config<EgressPolicy>): Layer.Layer<HttpClient.HttpClient, Config.ConfigError, HttpClient.HttpClient> => policy.pipe(Effect.map(EgressPolicy.layer), Layer.unwrap);
 
     readonly #protocols: ReadonlySet<string> = new Set(this.protocols);
-
     readonly #matchesHost = this.hosts && HostPattern.compile(this.hosts);
-
     readonly #crossOriginHeaders: readonly string[] = this.crossOriginHeaders.map(String.toLowerCase);
 
     checkAddress(address: NetAddress.IpAddress, subject: string = NetAddress.formatIp(address)): Result.Result<NetAddress.IpAddress, HttpError> {

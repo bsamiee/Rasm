@@ -64,6 +64,8 @@ const sampleText = (fields: object = {}, side = 'SINGLE_SIDED') =>
 // --- [TESTS] ---------------------------------------------------------------------------
 
 FakeInDesign.suite('InDesignText settings', (it) => {
+    // --- [READING]
+
     it.effect.each([
         { direction: 'LEFT_TO_RIGHT_DIRECTION', side: 'LEFT_HAND', inside: 'end', outside: 'start' },
         { direction: 'LEFT_TO_RIGHT_DIRECTION', side: 'RIGHT_HAND', inside: 'start', outside: 'end' },
@@ -150,6 +152,8 @@ FakeInDesign.suite('InDesignText settings', (it) => {
             );
         }),
     );
+
+    // --- [WRITING]
 
     it.effect(
         'keeps the stored spelling of an equivalent enumerator when writing back what it read',

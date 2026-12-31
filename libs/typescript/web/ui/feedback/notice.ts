@@ -16,10 +16,9 @@ interface Notice<Msg, R = never> extends ListItem<Msg, R> {
     readonly announced?: boolean | undefined;
 }
 
-const hasSeverity = Schema.is(Schema.Literals(['success', 'warning', 'danger']));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const hasSeverity = Schema.is(Schema.Literals(['success', 'warning', 'danger']));
 const formatSeverity = ({ tone }: Pick<Notice<never>, 'tone'>, locale: Intl.Locale | undefined): string | undefined => (hasSeverity(tone) ? `${Localized.text(locale)[tone]}: ` : undefined);
 
 const renderNotice = <Msg, R = never>(h: Localized<Msg>, { label, description, leading, trailing, tone, details, progress, actions = [], announced = true, variant = tone === undefined ? undefined : 'soft', ...styleOptions }: Notice<Msg, R> & Part) => {

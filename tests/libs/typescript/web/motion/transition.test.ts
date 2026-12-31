@@ -7,7 +7,6 @@ import { Duration, Effect, Schema } from 'effect';
 it.each([Transition.spring('150 millis', 0.2), Transition.spring('90 millis'), Transition.bezier('112.5 millis', [0.2, 0, 0, 1])])('ends at the millisecond its movement comes to rest', (transition) => {
     const { duration } = transition.timing();
     const path = transition.between(0, 1);
-
     assert.isFalse(path(duration - 1).settled);
     assert.isTrue(path(duration).settled);
 });

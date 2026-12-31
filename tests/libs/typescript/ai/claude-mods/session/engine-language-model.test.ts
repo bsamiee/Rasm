@@ -6,19 +6,25 @@ import { Array, Context, Deferred, Effect, Formatter, Function, Layer, Order, Pr
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import { PluginSession } from '#/plugin-session';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-const MARK = { type: 'ephemeral' };
-const THOUGHT = { thinking: 'Dark or light?', signature: 'signed' };
-const media = (type: 'document' | 'image', mediaType: string) => ({ type, source: { type: 'base64', media_type: mediaType, data: PNG } });
-const bytes = { _tag: 'Uint8Array', base64: PNG };
-const file = (mediaType: string, data: Schema.Json = bytes) => ({ type: 'file', mediaType, data });
-const userMessage = (...content: readonly Schema.Json[]) => [{ role: 'user', content }];
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Sent = Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))), system: Schema.Array(Schema.Json), messages: Schema.Array(Schema.Struct({ role: Schema.String, content: Schema.Json })) });
-const idContaining = (model: string): unknown => expect.stringContaining(model);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeSent = Schema.decodeUnknownEffect(Sent);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const MARK = { type: 'ephemeral' };
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const THOUGHT = { thinking: 'Dark or light?', signature: 'signed' };
+const bytes = { _tag: 'Uint8Array', base64: PNG };
+
+const file = (mediaType: string, data: Schema.Json = bytes) => ({ type: 'file', mediaType, data });
+const idContaining = (model: string): unknown => expect.stringContaining(model);
+const media = (type: 'document' | 'image', mediaType: string) => ({ type, source: { type: 'base64', media_type: mediaType, data: PNG } });
+const userMessage = (...content: readonly Schema.Json[]) => [{ role: 'user', content }];
 
 class Studio extends Context.Service<Studio>()('@rasm/test-claude-mods/session/engine-language-model.test/Studio', {
     make: Effect.gen(function* () {
@@ -130,7 +136,6 @@ layer(Layer.effect(Studio, Studio.make).pipe(Layer.provideMerge(Layer.merge(node
         'answers a request with $request, or names why no model can',
         Effect.fnUntraced(function* ({ options, prompt, toolChoice, tools, outcome }) {
             const { evaluate, sentRequests } = yield* Studio;
-
             const reply = yield* evaluate('LanguageModel.converse', { model: 'haiku', ...options }, prompt, toolChoice);
             const requests = yield* sentRequests;
 

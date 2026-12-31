@@ -19,23 +19,9 @@ import { popup } from '#/popup';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const texts = translate(
-    'en',
-    { move: 'Move with the arrow keys', collapse: 'Collapse', detach: 'Open in its own window', detached: 'Shown in its own window' },
-    { ar: { move: 'حرّك بمفاتيح الأسهم', collapse: 'طيّ', detach: 'فتح في نافذة مستقلة', detached: 'معروضة في نافذتها المستقلة' }, fa: { move: 'جابه‌جایی با کلیدهای جهت‌دار', collapse: 'جمع کردن', detach: 'باز کردن در پنجرهٔ جدا', detached: 'در پنجرهٔ جداگانه نشان داده می‌شود' } },
-);
+const HeaderRef = Html.ref('PanelHeader', 'div');
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const reports = { Moved: { position: Point }, RequestedOpen: { open: Schema.Boolean } };
-
-const Message = UiSchema.TaggedEnum({ ...reports, PressedArrow: { direction: Point, movesToEdge: Schema.Boolean }, ToggledContent: {}, ToggledWindow: {} });
-
-const Events = UiSchema.TaggedEnum(reports);
-
-const WindowProps = Schema.Struct({ view: Schema.declare((view): view is () => View.Input<unknown> => Predicate.isFunction(view)), locale: Schema.optional(Locale), title: Schema.String, hostName: Schema.optional(Schema.String) });
-
-const WindowArgs = Schema.Struct({ ...WindowProps.fields, view: Schema.Any });
 
 interface Options<Msg, R> extends Part<'popup'> {
     readonly key?: string | undefined;
@@ -51,30 +37,19 @@ interface Options<Msg, R> extends Part<'popup'> {
     readonly children: () => View.Input<Msg, R>;
 }
 
+const reports = { Moved: { position: Point }, RequestedOpen: { open: Schema.Boolean } };
+const Message = UiSchema.TaggedEnum({ ...reports, PressedArrow: { direction: Point, movesToEdge: Schema.Boolean }, ToggledContent: {}, ToggledWindow: {} });
+const Events = UiSchema.TaggedEnum(reports);
+
+const WindowProps = Schema.Struct({ view: Schema.declare((view): view is () => View.Input<unknown> => Predicate.isFunction(view)), locale: Schema.optional(Locale), title: Schema.String, hostName: Schema.optional(Schema.String) });
+const WindowArgs = Schema.Struct({ ...WindowProps.fields, view: Schema.Any });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const HeaderRef = Html.ref('PanelHeader', 'div');
-
-const StatefulDialog = popup(Dialog, DialogProps.mapFields(Struct.assign(popup.fields)));
-
-const Move = Command.make('PanelMove', { args: { position: Point, direction: Point, movesToEdge: Schema.Boolean } }, ({ position, direction, movesToEdge }) =>
-    Renderer.Refs.use((refs) => refs.lookup(HeaderRef)).pipe(
-        Effect.map((element) => {
-            const closest = (part: string) => Option.flatMapNullishOr(element, (header) => header.closest<HTMLElement>(`.part-${part}`));
-            return Option.match(Option.all({ header: element, panel: closest('Panel-frame'), viewport: closest('Panel-viewport') }), {
-                onNone: () => Message.Moved({ position }),
-                onSome: ({ header, panel, viewport }) => {
-                    const step = movesToEdge ? { x: viewport.clientWidth, y: viewport.clientHeight } : { x: header.offsetHeight, y: header.offsetHeight };
-                    return Message.Moved({
-                        position: {
-                            x: Number.clamp(position.x + direction.x * step.x, { minimum: -panel.offsetLeft, maximum: viewport.clientWidth - panel.offsetWidth - panel.offsetLeft }),
-                            y: Number.clamp(position.y + direction.y * step.y, { minimum: -panel.offsetTop, maximum: viewport.clientHeight - panel.offsetHeight - panel.offsetTop }),
-                        },
-                    });
-                },
-            });
-        }),
-    ),
+const texts = translate(
+    'en',
+    { move: 'Move with the arrow keys', collapse: 'Collapse', detach: 'Open in its own window', detached: 'Shown in its own window' },
+    { ar: { move: 'حرّك بمفاتيح الأسهم', collapse: 'طيّ', detach: 'فتح في نافذة مستقلة', detached: 'معروضة في نافذتها المستقلة' }, fa: { move: 'جابه‌جایی با کلیدهای جهت‌دار', collapse: 'جمع کردن', detach: 'باز کردن در پنجرهٔ جدا', detached: 'در پنجرهٔ جداگانه نشان داده می‌شود' } },
 );
 
 const openWindow = (opener: Window, size: { readonly width: number; readonly height: number }) =>
@@ -140,6 +115,28 @@ const ShowInWindow: <Msg, R>(props: Omit<(typeof WindowProps)['Type'], 'view'> &
             },
             Effect.catch(() => Effect.sync(() => node.click())),
         ),
+    ),
+);
+
+const StatefulDialog = popup(Dialog, DialogProps.mapFields(Struct.assign(popup.fields)));
+
+const Move = Command.make('PanelMove', { args: { position: Point, direction: Point, movesToEdge: Schema.Boolean } }, ({ position, direction, movesToEdge }) =>
+    Renderer.Refs.use((refs) => refs.lookup(HeaderRef)).pipe(
+        Effect.map((element) => {
+            const closest = (part: string) => Option.flatMapNullishOr(element, (header) => header.closest<HTMLElement>(`.part-${part}`));
+            return Option.match(Option.all({ header: element, panel: closest('Panel-frame'), viewport: closest('Panel-viewport') }), {
+                onNone: () => Message.Moved({ position }),
+                onSome: ({ header, panel, viewport }) => {
+                    const step = movesToEdge ? { x: viewport.clientWidth, y: viewport.clientHeight } : { x: header.offsetHeight, y: header.offsetHeight };
+                    return Message.Moved({
+                        position: {
+                            x: Number.clamp(position.x + direction.x * step.x, { minimum: -panel.offsetLeft, maximum: viewport.clientWidth - panel.offsetWidth - panel.offsetLeft }),
+                            y: Number.clamp(position.y + direction.y * step.y, { minimum: -panel.offsetTop, maximum: viewport.clientHeight - panel.offsetHeight - panel.offsetTop }),
+                        },
+                    });
+                },
+            });
+        }),
     ),
 );
 

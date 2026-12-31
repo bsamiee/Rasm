@@ -10,7 +10,7 @@ import { spaces, to } from 'colorjs.io/fn';
 import { Array, Effect, ErrorReporter, Result } from 'effect';
 import { deviations } from '#/deviations';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { Opaque, Straight, Premultiplied } = Bitmap.Channels.cases;
 
@@ -34,8 +34,8 @@ const COVERED = Premultiplied.make({ order: ['r', 'g', 'b', 'a'] });
 
 const RED = Color.of(spaces.sRGB, [1, 0, 0]);
 const RED_IN_P3 = [0.917488, 0.200287, 0.138561] as const;
-const pixel = (channels: Bitmap['channels'], data: Bitmap['data'], space: Bitmap['space'] = spaces.P3) => Bitmap.make({ width: 1, height: 1, space, channels, data });
 
+const pixel = (channels: Bitmap['channels'], data: Bitmap['data'], space: Bitmap['space'] = spaces.P3) => Bitmap.make({ width: 1, height: 1, space, channels, data });
 const toSrgb = (options?: Parameters<typeof IccTransform.of>[1]) => Result.flatMap(Result.all([IccProfile.synthesize(spaces.P3), IccProfile.builtin('*sRGB')]), (profiles) => IccTransform.of(profiles, { intent: 'relative', BPC: true, ...options })).pipe(Effect.fromResult);
 
 // --- [TESTS] ---------------------------------------------------------------------------

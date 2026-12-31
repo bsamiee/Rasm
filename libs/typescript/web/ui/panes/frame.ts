@@ -11,8 +11,6 @@ import { SplitTree } from '#/panes/split-tree';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const text = translate('en', { divider: ({ first, second }: { readonly first: string; readonly second: string }) => `Divider between ${first} and ${second}` }, { ar: { divider: ({ first, second }) => `الفاصل بين ${first} و${second}` }, fa: { divider: ({ first, second }) => `جداکنندهٔ ${first} و ${second}` } });
-
 const defaultSize = { width: 100, height: 100 };
 
 const lastFocusedAttribute = 'data-last-focused';
@@ -22,7 +20,6 @@ const Pane = Html.ref('PanesPane', 'section');
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Props = Schema.Struct({ tree: SplitTree, limits: Schema.Record(Schema.String, SplitTree.Limit), active: Schema.NullOr(Schema.String), selectedTab: Schema.optional(Schema.NullOr(Schema.String)), step: Schema.optional(Schema.Finite), isUncontrolled: Schema.optional(Schema.Boolean) });
-
 const Model = Schema.Struct({ size: Schema.NullOr(Schema.Struct({ width: Schema.Finite, height: Schema.Finite })), rtl: Schema.Boolean, drag: Schema.NullOr(Schema.Struct({ divider: Schema.String, delta: Schema.Finite })), localTree: Schema.NullOr(SplitTree) });
 
 const Changes = Schema.Array(SplitTree.Change);
@@ -41,10 +38,11 @@ const Events = UiSchema.TaggedEnum({ Resized: { changes: Changes, divider: Schem
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const text = translate('en', { divider: ({ first, second }: { readonly first: string; readonly second: string }) => `Divider between ${first} and ${second}` }, { ar: { divider: ({ first, second }) => `الفاصل بين ${first} و${second}` }, fa: { divider: ({ first, second }) => `جداکنندهٔ ${first} و ${second}` } });
+
 const percent = (length: number, total: number): string => `${total === 0 ? 0 : (length / total) * 100}%`;
 
 const getTree = ({ tree, isUncontrolled }: typeof Props.Type, { localTree }: typeof Model.Type): SplitTree => (isUncontrolled === true && localTree?.hasSameLayout(tree) === true ? localTree : tree);
-
 const arrangeTree = (props: typeof Props.Type, model: typeof Model.Type, tree = getTree(props, model)) => (model.size === null ? tree.arrange(defaultSize) : tree.arrange({ ...model.size, divider: 1, limits: props.limits }));
 
 const Measure = Mount.makeStream('PanesMeasure', {}, (node: HTMLElement) =>

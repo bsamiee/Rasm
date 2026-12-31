@@ -2,9 +2,12 @@ import { assert, it } from '@effect/vitest';
 import { ParagraphStyle } from '@rasm/typesetting/style/paragraph';
 import { Effect, Option, SchemaIssue, Struct } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const standardSchemaFailure = SchemaIssue.makeFormatterStandardSchemaV1();
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const JUSTIFICATION_RANGES = { word: { min: 0.75, desired: 1, max: 1.5 }, letter: { min: -0.02, desired: 0, max: 0.05 }, glyph: { min: 0.9, desired: 1, max: 1.1 } } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------

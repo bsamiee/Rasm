@@ -2,15 +2,18 @@ import { Array, Effect, Record, Schema, SchemaGetter } from 'effect';
 import { Command, Component, Mount, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const Item = Renderer.ref('PresenceItem');
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Keyframe = Schema.Struct({ opacity: Schema.optionalKey(Schema.Finite), x: Schema.optionalKey(Schema.String), y: Schema.optionalKey(Schema.String), scale: Schema.optionalKey(Schema.Finite), rotate: Schema.optionalKey(Schema.String), filter: Schema.optionalKey(Schema.String) });
-
 const Events = UiSchema.TaggedEnum({ Settled: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Item = Renderer.ref('PresenceItem');
+const properties = (side: 'enter' | 'exit', keyframe: typeof Keyframe.Type) => Record.fromEntries(Object.entries(keyframe).map(([property, value]) => [`--${side}-${property}`, `${value}`] as const));
 
 const Stagger = Mount.make('PresenceStagger', { args: { index: Schema.Int, count: Schema.Int }, beforeCommit: true }, (node, { index, count }) =>
     Effect.sync(() => {
@@ -20,8 +23,6 @@ const Stagger = Mount.make('PresenceStagger', { args: { index: Schema.Int, count
         return Component.noop;
     }),
 );
-
-const properties = (side: 'enter' | 'exit', keyframe: typeof Keyframe.Type) => Record.fromEntries(Object.entries(keyframe).map(([property, value]) => [`--${side}-${property}`, `${value}`] as const));
 
 const Presence = {
     Keyframe,

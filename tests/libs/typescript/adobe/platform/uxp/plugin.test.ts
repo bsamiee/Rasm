@@ -16,11 +16,15 @@ type Entrypoints = {
 };
 
 class Greeting extends Context.Service<Greeting, string>()('@rasm/test-uxp/plugin.test/Greeting') {}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 class Root {
     readonly style: { color?: string } = {};
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+const MANIFEST = Formatter.formatJson({ id: 'app.rasm.suite', host: { app: 'PS' } });
+const greetingLayer = Layer.succeed(Greeting, 'salaam');
 
 const servePlugin = Effect.fnUntraced(function* <E>(services: Layer.Layer<Greeting, E>, options: Parameters<typeof UxpPlugin.serve<Greeting, E, string>>[1]) {
     const { setup } = yield* fakeUxpRuntime({ plugin: { 'manifest.json': MANIFEST } });
@@ -38,8 +42,6 @@ const servePlugin = Effect.fnUntraced(function* <E>(services: Layer.Layer<Greeti
     yield* UxpPlugin.serve(services, options).pipe(Effect.provide(Logger.layer([Logger.make(({ cause }) => Queue.offerUnsafe(logs, Cause.pretty(cause)))])), Effect.forkScoped);
     return { entrypoints: yield* Deferred.await(registration), logs, themes, events: callbacks, page };
 });
-const greetingLayer = Layer.succeed(Greeting, 'salaam');
-const MANIFEST = Formatter.formatJson({ id: 'app.rasm.suite', host: { app: 'PS' } });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -219,25 +221,30 @@ it.layer(layer, { excludeTestServices: true })('UxpPlugin.serve', (suite) => {
         'lists the plug-ins of the host, shows a panel of one and runs its command with arguments, and refuses what the host turns down',
         Effect.fnUntraced(function* () {
             const recordCall = vi.fn<(...args: readonly unknown[]) => void>();
+
             class Installed {
+                readonly enabled: boolean;
+                readonly id: string;
+                readonly manifest = {};
                 readonly name = 'Responder';
                 readonly version = '1.2.0';
-                readonly manifest = {};
-                readonly id: string;
-                readonly enabled: boolean;
+
                 constructor(id: string, enabled: boolean) {
                     this.id = id;
                     this.enabled = enabled;
                 }
-                showPanel(panel: string) {
-                    recordCall(this.id, panel);
-                    return Promise.resolve(panel === 'tones' ? undefined : `no panel ${panel}`);
-                }
+
                 invokeCommand(command: string, ...args: readonly unknown[]) {
                     recordCall(this.id, command, ...args);
                     return command === 'place' ? Promise.resolve() : Promise.reject(new Error(`no command ${command}`));
                 }
+
+                showPanel(panel: string) {
+                    recordCall(this.id, panel);
+                    return Promise.resolve(panel === 'tones' ? undefined : `no panel ${panel}`);
+                }
             }
+
             yield* fakeUxpRuntime({ members: { pluginManager: { plugins: new Set([new Installed('com.other.tones', true), new Installed('com.other.idle', false)]) } } });
             const plugins = yield* UxpPlugin.installed.pipe(Effect.provide(UxpHost.layer));
             assert.deepStrictEqual(plugins.map(Struct.pick(['id', 'name', 'version', 'enabled'])), [

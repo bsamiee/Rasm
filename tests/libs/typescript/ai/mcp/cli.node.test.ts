@@ -16,9 +16,14 @@ import { SampleServer } from '#/sample-server';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PROGRAM = fileURLToPath(import.meta.resolve('#/sample-program'));
 const META = { 'io.modelcontextprotocol/protocolVersion': McpProtocol.v2026_07_28.protocolVersion, 'io.modelcontextprotocol/clientCapabilities': {}, 'io.modelcontextprotocol/clientInfo': { name: 'sample-client', version: '1.0.0' } } as const;
 const LISTEN = { jsonrpc: '2.0', id: 1, method: 'subscriptions/listen', params: { notifications: { toolsListChanged: true }, _meta: META } } as const;
+const PROGRAM = fileURLToPath(import.meta.resolve('#/sample-program'));
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Answer = Schema.fromJsonString(Schema.Struct({ result: Schema.Struct({ content: Schema.Tuple([Schema.Struct({ text: Schema.String }), Schema.Struct({ text: Schema.String })]) }) }));
+const Progress = Schema.fromJsonString(Schema.Struct({ method: Schema.Literal(McpSchema.ProgressNotification._tag) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,20 +34,20 @@ const printed = (args: readonly string[], address?: Host.HostPort) =>
         Effect.map((lines) => lines.flatMap((line) => line.split('\n'))),
         Effect.provide([Stdio.layerTest({ args: Effect.succeed(args) }), TestConsole.layer, TestTerminal.layer()]),
     );
+
 const readAddress = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ body: Schema.TemplateLiteralParser(['Listening on ', Schema.URLFromString]) })));
 const listening = Sink.reduceWhile(Option.none<string>, Option.isNone, (_, line: string) => Option.map(readAddress(line), ({ body: [, url] }) => url.host));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Progress = Schema.fromJsonString(Schema.Struct({ method: Schema.Literal(McpSchema.ProgressNotification._tag) }));
-const Answer = Schema.fromJsonString(Schema.Struct({ result: Schema.Struct({ content: Schema.Tuple([Schema.Struct({ text: Schema.String }), Schema.Struct({ text: Schema.String })]) }) }));
-
 const folders = Effect.gen(function* () {
     const [path, root] = yield* Effect.all([Path.Path, FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped())]);
     return { output: path.join(root, 'output'), state: path.join(root, 'state') };
 });
+
 const program = ({ output, state }: Effect.Success<typeof folders>, { env, ...options }: ChildProcess.CommandOptions = {}, ...args: readonly string[]) =>
     ChildProcess.make(process.execPath, [PROGRAM, '--output-dir', output, '--state-dir', state, ...args], { forceKillAfter: '5 seconds', ...options, env: { SAMPLE_LOG_TARGET: 'stderr', ...env }, extendEnv: true });
+
 const running = Effect.fnUntraced(function* (directories: Effect.Success<typeof folders>, env?: ChildProcess.CommandOptions['env']) {
     const child = yield* program(directories, { env, stdin: 'ignore', stdout: 'ignore' }, '--listen', '127.0.0.1:0');
     const [address, logs] = yield* SampleServer.withDeadline(child.stderr.pipe(Stream.decodeText, Stream.splitLines, Stream.peel(listening)), 'the program states no address');

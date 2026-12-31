@@ -12,27 +12,38 @@ import { Host } from 'effect/net';
 import { TestClock, TestConsole } from 'effect/testing';
 import { SampleServer } from '#/sample-server';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const Counter = Context.Reference<number>('test/mcp/counter', { defaultValue: () => 0 });
+const Selection = Context.Reference<string>('test/mcp/selection', { defaultValue: () => 'unselected' });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Pending = Schema.fromJsonString(Schema.Struct({ running: Schema.Array(SampleServer.Call) }));
+// --- [TOOLKITS]
+
 const Jobs = Toolkit.make(Tool.make('work', { success: Schema.String }), Tool.make('await_work', { success: Schema.String }));
-const Selection = Context.Reference<string>('test/mcp/selection', { defaultValue: () => 'unselected' });
-const Counter = Context.Reference<number>('test/mcp/counter', { defaultValue: () => 0 });
-class Notice extends Schema.Opaque<Notice>()(Schema.Struct({ value: Schema.String, key: Schema.optionalKey(Schema.String), target: Schema.optionalKey(Schema.String), increment: Schema.optionalKey(Schema.Boolean) })) {}
-const Leading = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.String), droppedNotices: Schema.optionalKey(Schema.Int) }));
+
 const NoticeTools = Toolkit.make(
     Tool.make('select', { parameters: Schema.Struct({ value: Schema.String }), success: Schema.String, dependencies: [Handle] }),
     Tool.make('read_selection', { success: Schema.String, dependencies: [Handle] }),
     Tool.make('read_counter', { success: Schema.Int, dependencies: [Handle] }),
     Tool.make('hold_selection', { parameters: Schema.Struct({ next: Schema.optionalKey(Schema.String) }), success: Schema.String, dependencies: [Handle] }),
 );
-const Instructed = Schema.Struct({ result: Schema.Struct({ instructions: Schema.String }) });
-const Problem = Schema.Struct({ type: Schema.Literal('about:blank'), status: Schema.Literal(403), title: Schema.Literal('Forbidden') });
-const OriginRefused = Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Null, error: Schema.Struct({ code: Schema.Literal(-32_600), message: Schema.String }) });
-const Refusal = Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.NullOr(Schema.Int), error: Schema.Struct({ code: Schema.Int, message: Schema.String }) });
+
 const ProgressTool = Toolkit.make(Tool.make('calculation', { success: Schema.String }));
 const Toggled = Toolkit.make(Tool.make('toggled', { success: Schema.String }));
+
+// --- [SCHEMAS]
+
+const Instructed = Schema.Struct({ result: Schema.Struct({ instructions: Schema.String }) });
+const Leading = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.String), droppedNotices: Schema.optionalKey(Schema.Int) }));
+const OriginRefused = Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Null, error: Schema.Struct({ code: Schema.Literal(-32_600), message: Schema.String }) });
+const Pending = Schema.fromJsonString(Schema.Struct({ running: Schema.Array(SampleServer.Call) }));
+const Problem = Schema.Struct({ type: Schema.Literal('about:blank'), status: Schema.Literal(403), title: Schema.Literal('Forbidden') });
 const Progress = Schema.Struct({ method: Schema.Literal(McpSchema.ProgressNotification._tag), params: McpSchema.ProgressNotification.payloadSchema.mapFields(Struct.pick(['progressToken', 'progress', 'total'])) });
+const Refusal = Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.NullOr(Schema.Int), error: Schema.Struct({ code: Schema.Int, message: Schema.String }) });
+
+class Notice extends Schema.Opaque<Notice>()(Schema.Struct({ value: Schema.String, key: Schema.optionalKey(Schema.String), target: Schema.optionalKey(Schema.String), increment: Schema.optionalKey(Schema.Boolean) })) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,7 +53,9 @@ const readAnswer = Schema.decodeUnknownEffect(Schema.Struct({ jsonrpc: Schema.Li
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const INITIALIZE = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: McpProtocol.v2025_11_25.protocolVersion, capabilities: {}, clientInfo: { name: 'gate', version: '1.0.0' } } } as const;
+
 const registering = <E>(add: (server: McpServer.McpServer['Service']) => Effect.Effect<void, E>) => Layer.effectDiscard(McpServer.McpServer.use(add));
+
 const Registrations = [
     { registered: 'tool', changed: 'tools', registrations: (annotations: Context.Context<never>) => Server.toolkit(Toggled, { annotations }).pipe(Layer.provide(Toggled.toLayer({ toggled: () => Effect.succeed('ok') }))) },
     {
@@ -58,6 +71,13 @@ const Registrations = [
     },
     { registered: 'prompt', changed: 'prompts', registrations: (annotations: Context.Context<never>) => registering((server) => server.addPrompt({ prompt: McpSchema.Prompt.make({ name: 'toggled' }), annotations, completions: {}, handle: () => Effect.succeed(McpSchema.GetPromptResult.make({ messages: [] })) })) },
 ] as const;
+
+const begin = Effect.fnUntraced(function* (client: Effect.Success<ReturnType<typeof SampleServer.connect>>['client']) {
+    const result = yield* client.callTool({ name: 'test_value', arguments: { value: 'started' } });
+    const [line, value] = SampleServer.lines(result);
+    assert.deepStrictEqual([result.isError, value], [false, 'started']);
+    return yield* SampleServer.readHandle(line);
+});
 
 const jobs = Effect.fnUntraced(function* () {
     const [ended, started, done, waiting] = yield* Effect.all([Queue.unbounded<string>(), Deferred.make<void>(), Deferred.make<string>(), Deferred.make<void>()]);
@@ -75,13 +95,6 @@ const jobs = Effect.fnUntraced(function* () {
         ),
     );
     return { registrations, ended, started, done, waiting };
-});
-
-const begin = Effect.fnUntraced(function* (client: Effect.Success<ReturnType<typeof SampleServer.connect>>['client']) {
-    const result = yield* client.callTool({ name: 'test_value', arguments: { value: 'started' } });
-    const [line, value] = SampleServer.lines(result);
-    assert.deepStrictEqual([result.isError, value], [false, 'started']);
-    return yield* SampleServer.readHandle(line);
 });
 
 const noticeSession = Effect.fnUntraced(function* (notices: number) {

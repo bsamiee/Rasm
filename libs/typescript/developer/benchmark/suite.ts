@@ -16,7 +16,9 @@ const Host = Schema.Struct({
     pCoreRatio: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
     runtimeFlags: Schema.String.pipe(Schema.Array, Schema.optionalKey),
 });
+
 const Values = Schema.NonEmptyArray(Schema.Finite);
+
 const Series = Schema.Struct({
     rounds: Schema.NonEmptyArray(Values),
     unit: Schema.optionalKey(Schema.NonEmptyString),
@@ -24,7 +26,9 @@ const Series = Schema.Struct({
     polarity: Schema.Literals(['lower', 'higher']),
     budget: Schema.Literals(['latency', 'zero-tolerance', 'ceiling', 'instructions', 'residency']),
 });
+
 const optionalTraits = Struct.map(Struct.omit(Series.fields, ['rounds', 'unit']), Schema.optionalKey);
+
 const Reading = Schema.Union([Schema.Struct({ ...Series.fields, ...optionalTraits }), Schema.Struct({ samples: Values, unit: Series.fields.unit, ...optionalTraits })]);
 
 const inferPolarity = (metric: string): typeof Series.fields.polarity.Type => {

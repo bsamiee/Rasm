@@ -10,20 +10,15 @@ import { TranscriptCases } from '#/conversation/transcript.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const viewport = () => page.getByRole('region', { name: 'Conversation' }).element();
+const atEnd = () => Math.abs(viewport().scrollHeight - viewport().clientHeight - viewport().scrollTop) < 2;
+const readStatus = (name: string) => page.getByRole('status', { name }).element().textContent;
+const topOf = (text: string) => Number.round(page.getByText(text, { exact: true }).element().getBoundingClientRect().top - viewport().getBoundingClientRect().top, 0);
 
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
 
 const waitForValue = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read, { timeout: 8000 }).toStrictEqual(value));
-
 const waitUntil = (check: () => boolean) => Effect.promise(() => expect.poll(check, { timeout: 8000 }).toBe(true));
-
 const appears = (text: string) => waitUntil(() => page.getByText(text, { exact: true }).query()?.checkVisibility({ opacityProperty: true, visibilityProperty: true }) === true);
-
-const atEnd = () => Math.abs(viewport().scrollHeight - viewport().clientHeight - viewport().scrollTop) < 2;
-
-const topOf = (text: string) => Number.round(page.getByText(text, { exact: true }).element().getBoundingClientRect().top - viewport().getBoundingClientRect().top, 0);
-
-const readStatus = (name: string) => page.getByRole('status', { name }).element().textContent;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -134,7 +129,6 @@ it.live(
         yield* Effect.promise(() => expect.element(first).toHaveFocus());
         yield* keyboard('{Enter}');
         yield* waitForValue(() => readStatus('Answer'), 'first true true ');
-
         const second = page.getByRole('group', { name: 'Allow Remove files?' });
         assert.lengthOf(second.getByRole('checkbox').elements(), 0);
         yield* Effect.promise(() => userEvent.fill(second.getByRole('textbox'), 'Still needed'));
@@ -173,7 +167,6 @@ it.live(
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'اجازه دادن' }).first()).toBeVisible());
         const allow = page.getByRole('button', { name: 'اجازه دادن' }).first().element();
         const deny = page.getByRole('button', { name: 'رد کردن' }).first().element();
-
         assert.isAbove(allow.getBoundingClientRect().left, deny.getBoundingClientRect().left);
     }, Effect.scoped),
 );

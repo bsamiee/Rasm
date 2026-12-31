@@ -7,9 +7,8 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Style = Schema.Record(Schema.String, Schema.String);
-
 const Message = UiSchema.TaggedEnum({ Passed: { row: Schema.String } });
+const Style = Schema.Record(Schema.String, Schema.String);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -63,7 +62,6 @@ const Board = Html.component({ name: 'Board', props: Schema.Struct({ rows: Schem
 });
 
 const board = { rows: 30, columns: 6, dir: 'ltr', styles: { behind: {}, panel: {}, board: {}, column: {} } } as const;
-
 const bar = { ...board, rows: 1, columns: 1 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

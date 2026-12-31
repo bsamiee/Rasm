@@ -23,6 +23,7 @@ const Row = Schema.Struct({
     ...Struct.Record(['lower', 'upper', 'pValue', 'qValue', 'roundsNeeded'] as const, Schema.optionalKey(Schema.Finite)),
     status: Schema.Literals(['regressed', 'improved', 'unchanged', 'undecided', 'insufficient', 'invalid']),
 });
+
 type Reading = Pick<typeof Row.Type, 'regime' | 'statistic' | 'base' | 'head' | 'deltaRatio' | 'tolerance'> & { readonly valid: boolean; readonly test?: Pick<typeof Row.Type, 'lower' | 'upper'> & Readonly<Record<'pValue' | 'resolution', number>> };
 
 const Names = Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed([])));
@@ -122,9 +123,10 @@ class Comparison extends Schema.Class<Comparison, { readonly brand: unique symbo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [VALIDATING]
+
 const decodeThresholds = Schema.decodeEffect(Thresholds);
 const decodeMeasurement = Schema.decodeEffect(Suite.Measurement);
-const encodeReport = Schema.encodeEffect(Comparison.Json);
 
 const failOnFindings = <A>(messages: readonly string[], reason: (findings: Array.NonEmptyReadonlyArray<string>) => BenchmarkError['reason'], value: A, subject: string): Effect.Effect<A, BenchmarkError> =>
     Array.match(messages, { onEmpty: () => Effect.succeed(value), onNonEmpty: (findings) => Effect.fail(BenchmarkError.of(reason(findings), subject)) });
@@ -132,6 +134,7 @@ const failOnFindings = <A>(messages: readonly string[], reason: (findings: Array
 // --- [MATCHING]
 
 const casesByName = ({ benchmarks }: Suite) => Record.fromIterableBy(benchmarks, Struct.get('name'));
+
 const judgedCases = (cases: ReturnType<typeof casesByName>) =>
     Record.filter(
         Record.map(cases, (entry) => ({ ...entry, metrics: Record.filter(entry.metrics, (series, metric) => Suite.regime(metric, series) !== 'context') })),
@@ -286,11 +289,14 @@ const verdict = ({ valid, test, polarity, ...row }: ReturnType<typeof readMetric
 // --- [REPORTING]
 
 const percent = (ratio: number) => `${(ratio * 100).toFixed(2)}%`;
+
 const formatRow = ({ benchmark, metric, statistic, base, head, unit = '', deltaRatio, lower, upper, pValue, qValue, roundsNeeded, status }: typeof Row.Type): string => {
     const interval = lower === undefined || upper === undefined ? '' : `, ${percent(lower)} to ${percent(upper)}`;
     const chance = pValue === undefined || qValue === undefined ? '' : `, p=${pValue.toExponential(2)}, q=${qValue.toExponential(2)}`;
     return `${benchmark} [${metric}, ${statistic}]: ${`${base.toFixed(2)} -> ${head.toFixed(2)} ${unit}`.trimEnd()} (${percent(deltaRatio)}${interval})${chance} [${status}${roundsNeeded === undefined ? '' : `, about ${roundsNeeded} rounds decide it`}]`;
 };
+
+const encodeReport = Schema.encodeEffect(Comparison.Json);
 
 const writeReport = Effect.fnUntraced(function* (report: string, comparison: Comparison) {
     const fs = yield* FileSystem.FileSystem;

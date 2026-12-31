@@ -55,6 +55,7 @@ const accessPeer =
     (answer: (url: string) => Response): typeof fetch =>
     (input) =>
         Promise.resolve(answer(new Request(input).url));
+
 const certsOnly = accessPeer((url) => (url === CERTS ? SIGNED_KEYS.clone() : new Response(null, { status: 404 })));
 
 const baseEnvLayer = (config: Record<string, string>, fetch: typeof globalThis.fetch = certsOnly) =>
@@ -170,7 +171,6 @@ it.effect(
         const handler = yield* makeWebApp({ allowedEmails: ['fallback@example.com'], config });
         const crossSite = yield* Effect.promise(() => handler(new Request('https://app.example/api/allowed', { method: 'POST', headers: { 'sec-fetch-site': 'cross-site', 'x-auth-id': 'u-1', 'x-auth-email': 'owner@example.com' } })));
         const redacted = yield* Effect.promise(() => handler(new Request('https://app.example/probe/redacted')).then((response) => response.json())).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(Schema.String))));
-
         assert.strictEqual(crossSite.status, 403);
         assert.includeMembers([...redacted], ['x-auth-id', 'x-auth-email', 'x-auth-name']);
     }),
@@ -254,7 +254,6 @@ it.effect(
         const cookie = Cookies.toCookieHeader(setCookie);
         const session = yield* Effect.promise(() => handler(new Request('https://app.example/probe/session', { headers: { cookie } })).then((response) => response.json()));
         const signedOut = yield* Effect.promise(() => handler(new Request('https://app.example/signout?return_to=%2Fgoodbye', { method: 'POST', headers: { 'sec-fetch-site': 'same-origin', cookie } })));
-
         assert.deepStrictEqual({ status: signedIn.status, location: signedIn.headers.get('location'), cookie: setCookie.cookies.map(({ options }) => [options?.httpOnly, options?.sameSite, options?.path]), session }, { status: 302, location: '/studio?view=grid', cookie: [[true, 'lax', '/']], session: 'allowed' });
         assert.deepStrictEqual(
             { status: signedOut.status, location: signedOut.headers.get('location'), cleared: signedOut.headers.get('clear-site-data'), cache: signedOut.headers.get('cache-control'), expired: Cookies.fromSetCookie(signedOut.headers.get('set-cookie') ?? '').cookies.map(({ options }) => options?.maxAge) },

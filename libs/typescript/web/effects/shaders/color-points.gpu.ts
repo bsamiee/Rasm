@@ -5,9 +5,11 @@ import { ShaderInputs } from '#/shaders/inputs.gpu';
 import { program } from '#/shaders/program.gpu';
 import { records } from '#/shaders/records.gpu';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const points = records({ position: [0.5, 0.5], drift: [0, 0], weight: 1 });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const positionOf = (point: number, speed: number) => {
     'use gpu';

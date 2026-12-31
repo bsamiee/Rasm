@@ -8,25 +8,22 @@ import { Localized } from '#/localized';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const texts = translate('en', { escape: 'Press Escape again to close', again: 'Do that again to close' }, { ar: { escape: 'اضغط Escape مرة أخرى للإغلاق', again: 'كرّر ذلك للإغلاق' }, fa: { escape: 'برای بستن دوباره Escape را بزنید', again: 'برای بستن همان کار را تکرار کنید' } });
+const StatusRef = Html.ref('PopupStatus', 'output');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const fields = { open: Schema.optional(Schema.Boolean), blockedReason: Schema.optional(Schema.String), confirmBeforeClose: Schema.optional(Schema.Boolean) };
 
 const AccidentalReason = DrawerDismissReason.pick(['escape-key', 'outside-press', 'swipe', 'close-watcher']);
-
 const Model = Schema.Struct({ open: Schema.Boolean, pendingReason: Schema.NullOr(AccidentalReason), refusals: Schema.Int });
-
 const Dismissed = UiSchema.TaggedEnum({ DismissedConfirmation: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const StatusRef = Html.ref('PopupStatus', 'output');
-
-const isDismissed = Schema.is(Dismissed);
+const texts = translate('en', { escape: 'Press Escape again to close', again: 'Do that again to close' }, { ar: { escape: 'اضغط Escape مرة أخرى للإغلاق', again: 'كرّر ذلك للإغلاق' }, fa: { escape: 'برای بستن دوباره Escape را بزنید', again: 'برای بستن همان کار را تکرار کنید' } });
 
 const isAccidental = Schema.is(AccidentalReason);
+const isDismissed = Schema.is(Dismissed);
 
 const component = <Props extends Schema.Struct.Type<typeof fields>, Event extends { readonly _tag: string; readonly reason?: string }, Parts extends { readonly popup: View.Part<'div', []> }, R, Rcv, Sh>(
     kit: Component.Headless<Omit<NoInfer<Props>, keyof typeof fields> & { readonly open: boolean }, Event, Parts, R, Rcv, Sh>,

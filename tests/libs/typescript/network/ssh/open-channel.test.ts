@@ -6,18 +6,16 @@ import { fakeControlMaster } from '@rasm/testing/fake-control-master';
 import { Array, Bytes, Deferred, Effect, Exit, FileSystem, Queue, Redacted, Schema, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const command = ChildProcess.make('any');
+const input = new TextEncoder().encode('0123456789abcdefGHIJKLMNOPQRSTUV');
 
 const serveMaster = Effect.fnUntraced(function* (handlers: Parameters<typeof fakeControlMaster>[1], options: Partial<Parameters<typeof SshConnection.attach>[1]> = {}) {
     const control = `${yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped())}/control`;
     yield* fakeControlMaster(control, handlers);
     return SshConnection.attach(control, { name: 'master', ...options });
 });
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const input = new TextEncoder().encode('0123456789abcdefGHIJKLMNOPQRSTUV');
-const command = ChildProcess.make('any');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

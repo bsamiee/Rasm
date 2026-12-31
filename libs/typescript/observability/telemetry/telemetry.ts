@@ -25,8 +25,18 @@ const Level = Schema.Trim.pipe(Schema.decode(SchemaTransformation.toLowerCase())
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const millis = UndefinedOr.map((duration: Duration.Input) => `${Math.round(Duration.toMillis(duration))}`);
 const amount = UndefinedOr.map((limit: number) => `${limit}`);
+const millis = UndefinedOr.map((duration: Duration.Input) => `${Math.round(Duration.toMillis(duration))}`);
+
+const countDropped = (onDrop?: TelemetryOptions['onDrop']) =>
+    Effect.map(Effect.context<never>(), (services) =>
+        Record.map(droppedItems, (counter) => (count: number) => {
+            counter.updateUnsafe(count, services);
+            onDrop?.(count);
+        }),
+    );
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const beneathEnvironment = ({ baseUrl, headers, compression, metricsTemporality = 'delta', shutdownTimeout, loggerExportInterval, tracerExportInterval, metricsExportInterval, maxBatchSize, maxQueueSize, tracerSampler }: TelemetryOptions) =>
     ConfigProvider.layerAdd(
@@ -56,22 +66,12 @@ const beneathEnvironment = ({ baseUrl, headers, compression, metricsTemporality 
         ),
     );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const serialization = Config.String('OTEL_EXPORTER_OTLP_PROTOCOL').pipe(
     Config.withDefault('http/protobuf'),
     Effect.map((protocol) => (protocol === 'http/json' ? OtlpSerialization.layerJson : OtlpSerialization.layerProtobuf)),
     Effect.orDie,
     Layer.unwrap,
 );
-
-const countDropped = (onDrop?: TelemetryOptions['onDrop']) =>
-    Effect.map(Effect.context<never>(), (services) =>
-        Record.map(droppedItems, (counter) => (count: number) => {
-            counter.updateUnsafe(count, services);
-            onDrop?.(count);
-        }),
-    );
 
 const layerFlusher = (timeout: Duration.Input = '3 seconds') =>
     OtlpExporter.Flusher.pipe(

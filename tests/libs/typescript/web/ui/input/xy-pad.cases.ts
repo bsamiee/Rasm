@@ -9,22 +9,21 @@ import { Case } from 'effect/ui/testing';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Point = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
-
 const Span = Schema.Tuple([Schema.Finite, Schema.Finite]);
-
 const Region = Schema.Struct({ x: Span, y: Span });
 
 const Message = UiSchema.TaggedEnum({ Moved: { point: Point }, Saved: { point: Point }, Cropped: { region: Region }, SavedCrop: { region: Region } });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const formatRegion = (region: typeof Region.Type) => `${region.x.join('-')} by ${region.y.join('-')}`;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const percentScale = NumericScale.make({ minimum: 0, maximum: 100, step: 5 });
 
 const xAxis = { label: 'Across', scale: percentScale };
-
 const yAxis = { label: 'Down', scale: percentScale, reversed: true };
-
-const formatRegion = (region: typeof Region.Type) => `${region.x.join('-')} by ${region.y.join('-')}`;
 
 const FocalPoint = Html.component({ name: 'FocalPoint', props: Schema.Struct({ crops: Schema.optionalKey(Schema.Boolean) }), model: Schema.Struct({ point: Point, region: Region, saves: Schema.Array(Schema.String) }), message: Message, reads: Localized.reads }).make({
     init: () => ({ point: { x: 50, y: 25 }, region: { x: [20, 60], y: [20, 60] } as const, saves: [] }),

@@ -5,7 +5,7 @@ import { readIllustratorPreferences } from '@rasm/illustrator/preferences.node';
 import { Effect, Schema, Struct } from 'effect';
 import { fakeInstallation } from '#/fake-installation';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const readDictionary = Effect.fnUntraced(function* (source: string) {
     const { application, library } = yield* fakeInstallation({ 'Adobe Illustrator Prefs': source });

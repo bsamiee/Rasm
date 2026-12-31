@@ -4,15 +4,17 @@ import { Effect, Option, Schema } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
 import { AtomRegistry } from 'effect/reactivity';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const Width = Preference.of('Width', { schema: Schema.Finite, initial: 240 });
+// --- [VALUES] --------------------------------------------------------------------------
 
 const Folded = Preference.of('Folded', { schema: Schema.Boolean, initial: false });
-
 const Note = Preference.of('Note', { schema: Schema.String, initial: '' });
+const Width = Preference.of('Width', { schema: Schema.Finite, initial: 240 });
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Sizes = Schema.Struct({ files: Schema.Finite, outline: Schema.Finite });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const localStore = KeyValueStore.layerStorage(() => localStorage);
 
@@ -36,7 +38,6 @@ it.effect(
         const hasCookie = document.cookie.includes('Folded');
         visit.set(Folded.atom, () => true);
         const next = AtomRegistry.make();
-
         assert.deepStrictEqual({ read, hasCookie }, { read: [312, false], hasCookie: false });
         assert.deepStrictEqual([next.get(Width.atom), next.get(Folded.atom)], [312, true]);
     }),

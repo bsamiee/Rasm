@@ -13,9 +13,7 @@ const detent = 120;
 const { Axis } = Box;
 
 const Side = Schema.Literals(['inline-start', 'inline-end', 'block-start', 'block-end']);
-
 const Args = Schema.Struct({ towards: Schema.optional(Schema.Array(Side)), step: Schema.optional(Schema.Finite.check(Schema.isGreaterThan(0))), gap: Schema.optional(Schema.Duration), focused: Schema.optional(Schema.Boolean) });
-
 const Event = UiSchema.TaggedEnum({ Moved: { axis: Axis, travel: Schema.Finite, steps: Schema.Finite, by: Schema.Int, alt: Schema.Boolean, time: Schema.Finite }, Ended: { axis: Axis, travel: Schema.Finite } });
 
 interface Turn {

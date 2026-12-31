@@ -1,7 +1,7 @@
 import { PDF, PdfArray, PdfDict, PdfName, PdfNumber, PdfString } from '@libpdf/core';
 import { Array, UndefinedOr } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const samplePdf = async ({ pages, prefix = '', numbered = true, letters = {}, password }: { readonly pages: readonly string[]; readonly prefix?: string; readonly numbered?: boolean; readonly letters?: Readonly<Record<string, string>>; readonly password?: string }) => {
     const document = PDF.create();

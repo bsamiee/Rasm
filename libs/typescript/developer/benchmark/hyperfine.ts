@@ -16,6 +16,7 @@ const METRICS = {
     cache_misses: { name: 'cache_misses', scale: 1, series: { budget: 'ceiling', sampling: 'context' }, hosts: ['linux'] },
     branch_misses: { name: 'branch_misses', scale: 1, series: { budget: 'ceiling', sampling: 'context' }, hosts: ['linux'] },
 } as const;
+
 const SELECTED = Record.keys(Record.filter(METRICS, (row) => !('hosts' in row) || row.hosts.some((host) => host === platform))).join(',');
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -25,8 +26,6 @@ const ResultRow = Schema.Struct({ command: Schema.NonEmptyString, name: Schema.o
 const Export = Schema.fromJsonString(Schema.Struct({ schema_version: Schema.Literal(2), results: Schema.NonEmptyArray(ResultRow) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeExport = Schema.decodeEffect(Export);
 
 const hyperfine = Effect.fnUntraced(function* (
     command: readonly [string, ...string[]],
@@ -63,6 +62,8 @@ const hyperfine = Effect.fnUntraced(function* (
         return { name: label, metrics: Record.fromEntries(series), ...(findings.length > 0 && { error: findings.join('; ') }) };
     });
 });
+
+const decodeExport = Schema.decodeEffect(Export);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

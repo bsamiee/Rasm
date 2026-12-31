@@ -10,6 +10,25 @@ import { BasicConstraints, Certificate, CertificateRevocationList, ContentInfo, 
 import { readWithQpdf } from '#/read-with-qpdf';
 import { samplePdf } from '#/sample-pdf';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const certifications = (fields: readonly (typeof Signature.Type)[]) => fields.map((field) => ('certification' in field ? field.certification : undefined));
+
+const reopened = (document: PdfDocument) => Effect.flatMap(document.bytes, (bytes) => PdfDocument.open(bytes));
+
+const rotatePage = (document: PdfDocument) =>
+    document.page(0).pipe(
+        Effect.flatMap((page) => page.rotate(90)),
+        Effect.scoped,
+    );
+
+const storeCertificate = (document: PdfDocument, certificate: Uint8Array) =>
+    document.use('security store', (pdf) => {
+        pdf.getTrailer()
+            .get('Root')
+            .put('DSS', pdf.addObject({ Type: 'DSS', Certs: [pdf.addStream(certificate, {})] }));
+    });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const der = (tag: number, ...content: readonly Uint8Array[]): Uint8Array<ArrayBuffer> => {
@@ -33,19 +52,6 @@ const issued = async (issuer: webcrypto.CryptoKeyPair, serial: number, subject: 
     return new Uint8Array(certificate.toSchema().toBER());
 };
 
-const stamped = async (digest: Uint8Array, certificate: Certificate, { privateKey }: webcrypto.CryptoKeyPair) => {
-    const imprint = der(0x30, der(0x30, Uint8Array.of(0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01)), der(0x04, digest));
-    const token = der(0x30, Uint8Array.of(0x02, 0x01, 0x01, 0x06, 0x02, 0x2a, 0x03), imprint, Uint8Array.of(0x02, 0x01, 0x01), der(0x18, new TextEncoder().encode('20200601120000Z')));
-    const signed = new SignedData({
-        version: 3,
-        encapContentInfo: EncapsulatedContentInfo.fromBER(der(0x30, Uint8Array.of(0x06, 0x0b, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x01, 0x04), der(0xa0, der(0x04, token)))),
-        signerInfos: [new SignerInfo({ version: 1, sid: new IssuerAndSerialNumber({ issuer: certificate.issuer, serialNumber: certificate.serialNumber }) })],
-        certificates: [certificate],
-    });
-    await signed.sign(privateKey, 0, 'SHA-256');
-    return new Uint8Array(new ContentInfo({ contentType: ContentInfo.SIGNED_DATA, content: signed.toSchema(true) }).toSchema().toBER());
-};
-
 const revoking = async ({ privateKey }: webcrypto.CryptoKeyPair, issuer: string, revoked: Uint8Array) => {
     const revokedAt = new Time({ value: DateTime.toDateUtc(DateTime.makeUnsafe('2026-01-01')) });
     const list = new CertificateRevocationList({
@@ -57,6 +63,19 @@ const revoking = async ({ privateKey }: webcrypto.CryptoKeyPair, issuer: string,
     });
     await list.sign(privateKey, 'SHA-256');
     return Uint8Array.fromHex(list.toString('hex'));
+};
+
+const stamped = async (digest: Uint8Array, certificate: Certificate, { privateKey }: webcrypto.CryptoKeyPair) => {
+    const imprint = der(0x30, der(0x30, Uint8Array.of(0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01)), der(0x04, digest));
+    const token = der(0x30, Uint8Array.of(0x02, 0x01, 0x01, 0x06, 0x02, 0x2a, 0x03), imprint, Uint8Array.of(0x02, 0x01, 0x01), der(0x18, new TextEncoder().encode('20200601120000Z')));
+    const signed = new SignedData({
+        version: 3,
+        encapContentInfo: EncapsulatedContentInfo.fromBER(der(0x30, Uint8Array.of(0x06, 0x0b, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x10, 0x01, 0x04), der(0xa0, der(0x04, token)))),
+        signerInfos: [new SignerInfo({ version: 1, sid: new IssuerAndSerialNumber({ issuer: certificate.issuer, serialNumber: certificate.serialNumber }) })],
+        certificates: [certificate],
+    });
+    await signed.sign(privateKey, 0, 'SHA-256');
+    return new Uint8Array(new ContentInfo({ contentType: ContentInfo.SIGNED_DATA, content: signed.toSchema(true) }).toSchema().toBER());
 };
 
 const signers = Effect.promise(async () => {
@@ -77,23 +96,6 @@ const signers = Effect.promise(async () => {
         stranger: { timestamp: (digest: Uint8Array) => stamped(digest, Certificate.fromBER(forged), mallory) },
     };
 });
-
-const storeCertificate = (document: PdfDocument, certificate: Uint8Array) =>
-    document.use('security store', (pdf) => {
-        pdf.getTrailer()
-            .get('Root')
-            .put('DSS', pdf.addObject({ Type: 'DSS', Certs: [pdf.addStream(certificate, {})] }));
-    });
-
-const certifications = (fields: readonly (typeof Signature.Type)[]) => fields.map((field) => ('certification' in field ? field.certification : undefined));
-
-const reopened = (document: PdfDocument) => Effect.flatMap(document.bytes, (bytes) => PdfDocument.open(bytes));
-
-const rotatePage = (document: PdfDocument) =>
-    document.page(0).pipe(
-        Effect.flatMap((page) => page.rotate(90)),
-        Effect.scoped,
-    );
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -5,6 +5,7 @@ import { ReservedKeys } from '#/keyboard/reserved';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Modifier = Schema.Literals(MODIFIER_ORDER);
 const Value = Schema.declare((value): value is Hotkey => (Predicate.isString(value) || (Array.isArray(value) && value.every(Predicate.isString))) && validateHotkey(value).valid, { expected: 'Hotkey' });
 
 const Options = {
@@ -19,8 +20,6 @@ const Options = {
     idleTimeoutMs: Schema.optionalKey(Schema.Finite),
 };
 
-const Modifier = Schema.Literals(MODIFIER_ORDER);
-
 const Fields = {
     StoppedRecording: {},
     Cleared: {},
@@ -34,12 +33,10 @@ const Message = UiSchema.TaggedEnum(Fields);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isModifier = Schema.is(Modifier);
 const isRefusal = Schema.is(Fields.Rejected.rejection);
 
-const isModifier = Schema.is(Modifier);
-
 const isBare = (context: HotkeyRecorderValidationContext) => context.kind === 'chord' && !(context.parsedChord.ctrl || context.parsedChord.alt || context.parsedChord.meta || /^F\d{1,2}$/v.test(context.parsedChord.code ?? context.parsedChord.key));
-
 const presses = (context: HotkeyRecorderValidationContext) => (context.kind === 'chord' ? [context.event] : context.events);
 
 const record = (options: Schema.Struct.Type<typeof Options>) => {

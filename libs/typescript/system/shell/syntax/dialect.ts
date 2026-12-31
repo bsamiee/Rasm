@@ -8,9 +8,11 @@ import { Scope } from '#/evaluation/scope';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-// --- [PROBE]
+// --- [PROBES]
 
 const sentinel = '\0shell-probe\n\0';
+const attributes: Record.ReadonlyRecord<string, string> = { a: 'array', A: 'association', i: 'integer', l: 'lower', n: 'nameref', r: 'readonly', t: 'trace', u: 'upper', x: 'export' };
+
 const features = {
     caseModification: ['x=aB; printf %s "${x^}"', 'AB'],
     sequenceIncrement: ['printf %s {1..5..2}', '135'],
@@ -34,7 +36,6 @@ const features = {
 
 // --- [OPTIONS]
 
-type Settings = Partial<Record.ReadonlyRecord<'zsh' | 'sh', true | readonly string[]>>;
 const options = {
     ...Struct.Record(['allexport', 'braceexpand', 'errexit', 'glob', 'nocaseglob', 'nounset', 'pipefail'], {}),
     ...Struct.Record(['braceccl', 'equals', 'extendedglob', 'multios'], { sh: [] }),
@@ -48,54 +49,17 @@ const options = {
     patsub: { zsh: [], sh: ['patsub_replacement'] },
     wordsplit: { zsh: ['shwordsplit'], sh: true },
 } as const satisfies Record.ReadonlyRecord<string, Settings>;
+
 const letters: Record.ReadonlyRecord<'zsh' | 'sh', Record.ReadonlyRecord<string, string>> = { zsh: { a: 'allexport', e: 'errexit', F: 'noglob', G: 'nullglob', u: 'nounset', y: 'shwordsplit' }, sh: { a: 'allexport', B: 'braceexpand', e: 'errexit', f: 'noglob', u: 'nounset' } };
 
-// --- [DIALECTS]
+// --- [BUILTINS]
 
-const attributes: Record.ReadonlyRecord<string, string> = { a: 'array', A: 'association', i: 'integer', l: 'lower', n: 'nameref', r: 'readonly', t: 'trace', u: 'upper', x: 'export' };
 const special: ReadonlySet<string> = new Set([':', '.', 'break', 'continue', 'eval', 'exec', 'exit', 'export', 'readonly', 'return', 'set', 'shift', 'times', 'trap', 'unset']);
 const builtins = [...special, '[', 'alias', 'bg', 'builtin', 'cd', 'chdir', 'command', 'echo', 'false', 'fc', 'fg', 'getopts', 'hash', 'jobs', 'kill', 'local', 'popd', 'print', 'printf', 'pushd', 'pwd', 'read', 'source', 'test', 'true', 'type', 'typeset', 'ulimit', 'umask', 'unalias', 'wait'].toSorted();
-const featuresExcept = (...absent: readonly (keyof typeof features)[]) => new Set(Struct.keys(features)).difference(new Set(absent));
-const bash = {
-    features: featuresExcept('nonAsciiUnicode', 'parameterQuotes'),
-    settings: { braceexpand: true, globskipdots: true, noglob: false, patsub_replacement: true },
-    extraBuiltins: ['declare', 'mapfile', 'readarray', 'shopt'],
-    shellVariables:
-        'BASH BASHOPTS BASHPID BASH_ARGV0 BASH_COMMAND BASH_EXECUTION_STRING BASH_LOADABLES_PATH BASH_MONOSECONDS BASH_SUBSHELL BASH_VERSION COMP_WORDBREAKS EPOCHREALTIME EPOCHSECONDS EUID HISTCMD HOSTNAME HOSTTYPE LINENO MACHTYPE OPTERR OPTIND OSTYPE PATH PPID PS4 RANDOM SECONDS SHELL SHELLOPTS SHLVL SRANDOM TERM UID _'.split(
-            ' ',
-        ),
-    shellArrays: 'BASH_ALIASES BASH_ARGC BASH_ARGV BASH_CMDS BASH_LINENO BASH_SOURCE BASH_VERSINFO DIRSTACK GROUPS'.split(' '),
-};
-const shells = {
-    bash: { ...bash, variant: LangVariant.LangBash },
-    bats: { ...bash, variant: LangVariant.LangBats },
-    mksh: {
-        variant: LangVariant.LangMirBSDKorn,
-        features: new Set<keyof typeof features>(['unicode', 'nonAsciiUnicode', 'negativeLength', 'quotedArithmetic', 'commandQuotes', 'parameterQuotes', 'leadingNulls']),
-        settings: { braceexpand: true, noglob: false },
-        extraBuiltins: [],
-        shellVariables: 'BASHPID EPOCHREALTIME KSHEGID KSHGID KSHUID KSH_VERSION LINENO OPTIND PATH PGRP PPID PS1 PS2 PS3 PS4 RANDOM SECONDS SHELL TMOUT USER_ID _'.split(' '),
-        shellArrays: ['PIPESTATUS'],
-    },
-    sh: { variant: LangVariant.LangPOSIX, features: new Set<keyof typeof features>(), settings: { noglob: false, posix: true }, extraBuiltins: [], shellVariables: 'LINENO OPTIND PATH PPID PS1 PS2 PS4'.split(' '), shellArrays: [] },
-    zsh: {
-        variant: LangVariant.LangZsh,
-        features: featuresExcept('caseModification', 'literalUnicode', 'parameterTransformation'),
-        settings: { aliases: true, braceexpand: true, equals: true, glob: true, multios: true, nomatch: true },
-        extraBuiltins: ['declare', 'setopt', 'unsetopt'],
-        shellVariables:
-            'ARGC CDPATH COLUMNS CPUTYPE EGID EUID FIGNORE FPATH FUNCNEST GID HISTCHARS HISTCMD HISTSIZE HOME HOST KEYTIMEOUT LINENO LINES LISTMAX LOGNAME MACHTYPE MAILCHECK MAILPATH MANPATH MODULE_PATH NULLCMD OPTARG OPTIND OSTYPE PATH PPID PROMPT PROMPT2 PROMPT3 PROMPT4 PS1 PS2 PS3 PS4 PSVAR RANDOM READNULLCMD SAVEHIST SECONDS SHLVL SPROMPT TERM TIMEFMT TMPPREFIX TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT TTY TTYIDLE UID USERNAME VENDOR WATCH WORDCHARS ZSH_ARGZERO ZSH_EVAL_CONTEXT ZSH_EXECUTION_STRING ZSH_NAME ZSH_PATCHLEVEL ZSH_SUBSHELL ZSH_VERSION _ histchars prompt status'.split(
-                ' ',
-            ),
-        shellArrays:
-            'aliases argv builtins cdpath commands dirstack fignore fpath funcfiletrace funcsourcetrace funcstack functions functrace galiases history historywords jobdirs jobstates jobtexts keymaps mailpath manpath module_path modules nameddirs options parameters patchars path pipestatus psvar reswords saliases signals termcap terminfo userdirs usergroups watch widgets zsh_eval_context'.split(
-                ' ',
-            ),
-    },
-} as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Settings = Partial<Record.ReadonlyRecord<'zsh' | 'sh', true | readonly string[]>>;
 type Request = { readonly binary: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly cwd?: string; readonly startupFile?: string; readonly timeout?: Duration.Input };
 type Row = readonly [name: string, value: string];
 
@@ -156,30 +120,6 @@ class Dialect extends Data.Class<{
             });
         });
 
-    // --- [LANGUAGE]
-
-    get isZsh(): boolean {
-        return this.variant === LangVariant.LangZsh;
-    }
-
-    get isBash(): boolean {
-        return this.variant === LangVariant.LangBash || this.variant === LangVariant.LangBats;
-    }
-
-    get isPosix(): boolean {
-        return this.variant === LangVariant.LangPOSIX;
-    }
-
-    keepsAssignments(name: string): boolean {
-        return this.options.posix && special.has(name);
-    }
-
-    supports(feature: keyof typeof features): boolean {
-        return this.features.has(feature);
-    }
-
-    // --- [OPTIONS]
-
     static switches(words: readonly string[]): readonly Parameters<Dialect['configure']>[0][] {
         const flags = /^[+\-][A-Za-z]/v;
         return Array.takeWhile(words, (word, index) => flags.test(word) || /^[+\-][A-Za-z]*o$/v.test(words[index - 1] ?? '')).map((word, index) =>
@@ -195,6 +135,28 @@ class Dialect extends Data.Class<{
         const names = optionNames[this.isZsh ? 'zsh' : 'sh'] ?? [option];
         return names === true || names.some((name) => this.settings.get(name) ?? this.settings.get(name.startsWith('no') ? name.slice(2) : `no${name}`) === false);
     });
+
+    get isZsh(): boolean {
+        return this.variant === LangVariant.LangZsh;
+    }
+
+    get isBash(): boolean {
+        return this.variant === LangVariant.LangBash || this.variant === LangVariant.LangBats;
+    }
+
+    get isPosix(): boolean {
+        return this.variant === LangVariant.LangPOSIX;
+    }
+
+    // --- [LANGUAGE]
+
+    keepsAssignments(name: string): boolean {
+        return this.options.posix && special.has(name);
+    }
+
+    supports(feature: keyof typeof features): boolean {
+        return this.features.has(feature);
+    }
 
     configure(changes: readonly (readonly [name: string, on: boolean])[]): Dialect {
         const changed = changes.map(([option, on]) => {
@@ -221,7 +183,50 @@ class Dialect extends Data.Class<{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [QUOTING]
+// --- [PRESETS]
+
+const featuresExcept = (...absent: readonly (keyof typeof features)[]) => new Set(Struct.keys(features)).difference(new Set(absent));
+
+const bash = {
+    features: featuresExcept('nonAsciiUnicode', 'parameterQuotes'),
+    settings: { braceexpand: true, globskipdots: true, noglob: false, patsub_replacement: true },
+    extraBuiltins: ['declare', 'mapfile', 'readarray', 'shopt'],
+    shellVariables:
+        'BASH BASHOPTS BASHPID BASH_ARGV0 BASH_COMMAND BASH_EXECUTION_STRING BASH_LOADABLES_PATH BASH_MONOSECONDS BASH_SUBSHELL BASH_VERSION COMP_WORDBREAKS EPOCHREALTIME EPOCHSECONDS EUID HISTCMD HOSTNAME HOSTTYPE LINENO MACHTYPE OPTERR OPTIND OSTYPE PATH PPID PS4 RANDOM SECONDS SHELL SHELLOPTS SHLVL SRANDOM TERM UID _'.split(
+            ' ',
+        ),
+    shellArrays: 'BASH_ALIASES BASH_ARGC BASH_ARGV BASH_CMDS BASH_LINENO BASH_SOURCE BASH_VERSINFO DIRSTACK GROUPS'.split(' '),
+};
+
+const shells = {
+    bash: { ...bash, variant: LangVariant.LangBash },
+    bats: { ...bash, variant: LangVariant.LangBats },
+    mksh: {
+        variant: LangVariant.LangMirBSDKorn,
+        features: new Set<keyof typeof features>(['unicode', 'nonAsciiUnicode', 'negativeLength', 'quotedArithmetic', 'commandQuotes', 'parameterQuotes', 'leadingNulls']),
+        settings: { braceexpand: true, noglob: false },
+        extraBuiltins: [],
+        shellVariables: 'BASHPID EPOCHREALTIME KSHEGID KSHGID KSHUID KSH_VERSION LINENO OPTIND PATH PGRP PPID PS1 PS2 PS3 PS4 RANDOM SECONDS SHELL TMOUT USER_ID _'.split(' '),
+        shellArrays: ['PIPESTATUS'],
+    },
+    sh: { variant: LangVariant.LangPOSIX, features: new Set<keyof typeof features>(), settings: { noglob: false, posix: true }, extraBuiltins: [], shellVariables: 'LINENO OPTIND PATH PPID PS1 PS2 PS4'.split(' '), shellArrays: [] },
+    zsh: {
+        variant: LangVariant.LangZsh,
+        features: featuresExcept('caseModification', 'literalUnicode', 'parameterTransformation'),
+        settings: { aliases: true, braceexpand: true, equals: true, glob: true, multios: true, nomatch: true },
+        extraBuiltins: ['declare', 'setopt', 'unsetopt'],
+        shellVariables:
+            'ARGC CDPATH COLUMNS CPUTYPE EGID EUID FIGNORE FPATH FUNCNEST GID HISTCHARS HISTCMD HISTSIZE HOME HOST KEYTIMEOUT LINENO LINES LISTMAX LOGNAME MACHTYPE MAILCHECK MAILPATH MANPATH MODULE_PATH NULLCMD OPTARG OPTIND OSTYPE PATH PPID PROMPT PROMPT2 PROMPT3 PROMPT4 PS1 PS2 PS3 PS4 PSVAR RANDOM READNULLCMD SAVEHIST SECONDS SHLVL SPROMPT TERM TIMEFMT TMPPREFIX TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT TTY TTYIDLE UID USERNAME VENDOR WATCH WORDCHARS ZSH_ARGZERO ZSH_EVAL_CONTEXT ZSH_EXECUTION_STRING ZSH_NAME ZSH_PATCHLEVEL ZSH_SUBSHELL ZSH_VERSION _ histchars prompt status'.split(
+                ' ',
+            ),
+        shellArrays:
+            'aliases argv builtins cdpath commands dirstack fignore fpath funcfiletrace funcsourcetrace funcstack functions functrace galiases history historywords jobdirs jobstates jobtexts keymaps mailpath manpath module_path modules nameddirs options parameters patchars path pipestatus psvar reswords saliases signals termcap terminfo userdirs usergroups watch widgets zsh_eval_context'.split(
+                ' ',
+            ),
+    },
+} as const;
+
+// --- [WORDS]
 
 const quotes = (statements: CmdSubst['stmts']) => {
     const found = new Set<DblQuoted>();
@@ -232,13 +237,14 @@ const quotes = (statements: CmdSubst['stmts']) => {
     walk(statements, (node) => node.type !== 'DblQuoted' || capture(node));
     return Array.fromIterable(found);
 };
+
 const expose = (part: WordPart, dialect: Dialect): ReturnType<Dialect['quotesExpandingBraces']> => {
     const words = part.type === 'ParamExp' && !dialect.supports('parameterQuotes') ? [part.exp?.word, part.repl?.orig, part.repl?.with] : [];
     const commands = part.type === 'CmdSubst' && !dialect.supports('commandQuotes') ? quotes(part.stmts) : [];
     return [...words.flatMap((word) => word?.parts ?? []).flatMap((inner) => (inner.type === 'DblQuoted' ? [{ quoted: inner, parent: 'ParamExp' as const }] : expose(inner, dialect))), ...commands.map((quoted) => ({ quoted, parent: 'CmdSubst' as const }))];
 };
 
-// --- [PROBING]
+// --- [PROBES]
 
 const ask = Effect.fnUntraced(
     function* ({ binary, environment, cwd, startupFile, timeout }: Request) {
@@ -283,9 +289,8 @@ esac`,
     (effect, { binary }) => Effect.mapError(effect, ShellError.from({ _tag: 'Unavailable' }, binary)),
 );
 
-// --- [DECLARATIONS]
-
 const declaredNames = ({ args }: CallExpr | DeclClause, read: (word: Word) => Option.Option<string>): readonly Row[] => args.flatMap((arg) => (arg.type === 'Assign' ? Array.fromNullishOr(arg.name?.value) : Option.toArray(read(arg)).flatMap((text) => /^[A-Z_a-z]\w*(?==)/v.exec(text) ?? []))).map((name) => [name, '']);
+
 const listings = {
     variable: (call, read) => {
         const assigns = call.type === 'DeclClause' ? call.args : call.assigns;

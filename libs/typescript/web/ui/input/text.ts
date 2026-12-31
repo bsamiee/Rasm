@@ -23,34 +23,30 @@ const attributesByType = {
     'one-time-code': { type: 'text', autocomplete: 'one-time-code', ...identifierAttributes },
 } as const;
 
-const InputRef = Html.ref('InputTextInput', 'input');
-
 const AreaRef = Html.ref('InputTextArea', 'textarea');
+const InputRef = Html.ref('InputTextInput', 'input');
 
 const nextWord = /^\s*\S+/v;
 
-const texts = translate(
-    'en',
-    { clear: 'Clear', show: 'Show', copy: 'Copy', copied: 'Copied', suggestion: (text: string) => `Suggestion: ${text}. Tab accepts it, Escape dismisses it.` },
-    {
-        ar: { clear: 'مسح', show: 'إظهار', copy: 'نسخ', copied: 'تم النسخ', suggestion: (text) => `اقتراح: ${text}. اضغط Tab للقبول وEscape للتجاهل.` },
-        fa: { clear: 'پاک کردن', show: 'نمایش', copy: 'رونوشت', copied: 'رونوشت شد', suggestion: (text) => `پیشنهاد: ${text}. برای پذیرش Tab و برای رد کردن Escape را بزنید.` },
-    },
-);
-
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const Text = Schema.Redacted(Schema.String);
-
-const Events = UiSchema.TaggedEnum({ Updated: { value: Text }, Committed: { value: Text }, Cleared: {}, Accepted: { text: Text, complete: Schema.Boolean }, Dismissed: {} });
-
-const Message = UiSchema.TaggedEnum({ Typed: { value: Text }, Changed: { value: Text }, Left: {}, Cleared: {}, Accepted: { text: Text, complete: Schema.Boolean }, Dismissed: {}, ToggledReveal: {}, Concealed: {}, RequestedCopy: {}, Copied: { copied: Schema.Boolean } });
 
 interface Common {
     readonly placeholder?: string | undefined;
     readonly name?: string | undefined;
     readonly autocomplete?: string | undefined;
     readonly autofocus?: boolean | undefined;
+}
+
+interface Code<Msg, R = never> extends InputField<Redacted.Redacted, Msg, R>, Common {
+    readonly type: 'one-time-code';
+    readonly length: number;
+    readonly accept?: string | undefined;
+}
+
+interface Password<Msg, R = never> extends InputField<Redacted.Redacted, Msg, R>, Common {
+    readonly type: 'password';
+    readonly reveal?: boolean | undefined;
+    readonly copies?: boolean | undefined;
 }
 
 interface PlainText<Msg, R = never> extends InputField<string, Msg, R>, Common {
@@ -62,25 +58,27 @@ interface PlainText<Msg, R = never> extends InputField<string, Msg, R>, Common {
     readonly completion?: { readonly text: string; readonly onAccept: (completion: { readonly text: string; readonly complete: boolean }) => Msg; readonly onDismiss: Msg } | undefined;
 }
 
-interface Password<Msg, R = never> extends InputField<Redacted.Redacted, Msg, R>, Common {
-    readonly type: 'password';
-    readonly reveal?: boolean | undefined;
-    readonly copies?: boolean | undefined;
-}
-
-interface Code<Msg, R = never> extends InputField<Redacted.Redacted, Msg, R>, Common {
-    readonly type: 'one-time-code';
-    readonly length: number;
-    readonly accept?: string | undefined;
-}
-
 type InputText<Msg, R = never> = PlainText<Msg, R> | Password<Msg, R> | Code<Msg, R>;
+
+const Text = Schema.Redacted(Schema.String);
+
+const Events = UiSchema.TaggedEnum({ Updated: { value: Text }, Committed: { value: Text }, Cleared: {}, Accepted: { text: Text, complete: Schema.Boolean }, Dismissed: {} });
+const Message = UiSchema.TaggedEnum({ Typed: { value: Text }, Changed: { value: Text }, Left: {}, Cleared: {}, Accepted: { text: Text, complete: Schema.Boolean }, Dismissed: {}, ToggledReveal: {}, Concealed: {}, RequestedCopy: {}, Copied: { copied: Schema.Boolean } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isSecret = <Msg, R>(field: InputText<Msg, R>): field is Password<Msg, R> | Code<Msg, R> => field.type === 'password' || field.type === 'one-time-code';
+const texts = translate(
+    'en',
+    { clear: 'Clear', show: 'Show', copy: 'Copy', copied: 'Copied', suggestion: (text: string) => `Suggestion: ${text}. Tab accepts it, Escape dismisses it.` },
+    {
+        ar: { clear: 'مسح', show: 'إظهار', copy: 'نسخ', copied: 'تم النسخ', suggestion: (text) => `اقتراح: ${text}. اضغط Tab للقبول وEscape للتجاهل.` },
+        fa: { clear: 'پاک کردن', show: 'نمایش', copy: 'رونوشت', copied: 'رونوشت شد', suggestion: (text) => `پیشنهاد: ${text}. برای پذیرش Tab و برای رد کردن Escape را بزنید.` },
+    },
+);
 
 const isRightToLeft = (text: string): boolean => /^\P{L}*[\p{Script=Arabic}\p{Script=Hebrew}]/v.test(text);
+
+const isSecret = <Msg, R>(field: InputText<Msg, R>): field is Password<Msg, R> | Code<Msg, R> => field.type === 'password' || field.type === 'one-time-code';
 
 const CopyText = Command.make('InputText.copy', { args: { text: Text } }, ({ text }) => Effect.tryPromise({ try: () => navigator.clipboard.writeText(Redacted.value(text)), catch: () => false }).pipe(Effect.isSuccess));
 

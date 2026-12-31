@@ -5,9 +5,15 @@ import { ExtensionManifest } from '#/manifest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+interface Credentials {
+    readonly publisher: string;
+    readonly token: Redacted.Redacted;
+}
+
 const withDefault = <S extends Schema.Top>(schema: S, value: S['Encoded']) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)));
-const Count = withDefault(Schema.FiniteFromString, '0');
+
 const CalendarDate = Schema.Struct({ year: Schema.Int, month: Schema.Int, day: Schema.Int }).pipe(Schema.decodeTo(Schema.DateTimeUtc, SchemaTransformation.transform({ decode: (date) => DateTime.makeUnsafe(date), encode: (date) => Struct.pick(DateTime.toPartsUtc(date), ['year', 'month', 'day']) })));
+const Count = withDefault(Schema.FiniteFromString, '0');
 const Revision = Schema.optionalKey(Schema.Struct({ state: Schema.String, distributionChannels: Schema.Array(Schema.Struct({ crxVersion: ExtensionManifest.fields.version, deployPercentage: Schema.optionalKey(Schema.Finite) })) }));
 
 class Status extends Schema.Class<Status, { readonly brand: unique symbol }>('Status')({ publishedItemRevisionStatus: Revision, submittedItemRevisionStatus: Revision, takenDown: withDefault(Schema.Boolean, false), warned: withDefault(Schema.Boolean, false), lastAsyncUploadState: Schema.optionalKey(Schema.String) }) {
@@ -33,11 +39,6 @@ const Publication = Schema.Struct({ state: Schema.String, warningInfo: withDefau
 const Ratings = Schema.Struct({ rating: withDefault(Schema.Finite, 0), ...Struct.Record(['ratingCount', 'nonEmptyReviewCount', 'oneStarRatingCount', 'twoStarRatingCount', 'threeStarRatingCount', 'fourStarRatingCount', 'fiveStarRatingCount'], Count) });
 const Review = Schema.Struct({ name: Schema.String, createTime: Schema.DateTimeUtcFromString, rating: Schema.Int, comment: withDefault(Schema.String, ''), authorInfo: withDefault(Schema.Struct({ displayName: withDefault(Schema.String, '') }), {}) });
 const Metrics = Schema.Struct({ date: CalendarDate, dimensionValues: withDefault(Schema.Array(Schema.String), []), metricValues: withDefault(Schema.Array(Schema.Struct({ metric: Schema.String, value: Count, uniqueUserCount: Schema.optionalKey(Schema.FiniteFromString) })), []) });
-
-interface Credentials {
-    readonly publisher: string;
-    readonly token: Redacted.Redacted;
-}
 
 class WebStoreClient extends Context.Service<WebStoreClient>()('@rasm/web-extension/web-store/client/WebStoreClient', {
     make: Effect.fnUntraced(function* ({ publisher, token }: Credentials) {
@@ -96,7 +97,6 @@ class WebStoreClient extends Context.Service<WebStoreClient>()('@rasm/web-extens
     static readonly dashboardUrl = 'https://chrome.google.com/webstore/devconsole';
 
     static readonly layer = (credentials: Credentials) => Layer.effect(this, this.make(credentials));
-
     static readonly layerConfig = (credentials: Config.Config<Credentials>) => credentials.pipe(Effect.flatMap(this.make), Layer.effect(this));
 }
 

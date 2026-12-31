@@ -12,15 +12,11 @@ const EDGE = 0.5;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Axis = keyof typeof ChartInspection.Position.Type;
-
 type Interval = typeof ChartInspection.Interval.Type;
-
 type Ends = NonNullable<Interval[Axis]>;
 
 class ChartWindow {
     readonly #scene: Pick<ChartScene, 'chart' | 'points' | 'scales'>;
-
-    readonly #spacing = remember((axis: Axis) => 2 * closest(this.#scene.points.map((point) => point[axis])));
 
     readonly bounds = remember((axis: Axis) => {
         const { chart, scales } = this.#scene;
@@ -30,14 +26,16 @@ class ChartWindow {
         return { whole: [low, high] as const, clamp: Number.clamp({ minimum: low, maximum: high }), scale };
     });
 
-    readonly #axes = remember((axis: Axis) => {
-        const { whole, clamp, scale } = this.bounds(axis);
-        return Option.map(Option.fromUndefinedOr(scale), (resolved) => projection(resolved, whole, clamp, () => this.#spacing(axis)));
-    });
-
     readonly fit = Function.memoize((window: Interval): Interval => {
         const fitted = this.#mapAxes(window, Struct.keys(window), (axis, scale) => Option.flatMap(Option.fromUndefinedOr(window[axis]), scale.fit));
         return Equal.equals(fitted, window) ? window : fitted;
+    });
+
+    readonly #spacing = remember((axis: Axis) => 2 * closest(this.#scene.points.map((point) => point[axis])));
+
+    readonly #axes = remember((axis: Axis) => {
+        const { whole, clamp, scale } = this.bounds(axis);
+        return Option.map(Option.fromUndefinedOr(scale), (resolved) => projection(resolved, whole, clamp, () => this.#spacing(axis)));
     });
 
     constructor(scene: Pick<ChartScene, 'chart' | 'points' | 'scales'>) {
@@ -55,6 +53,15 @@ class ChartWindow {
             const width = Number.clamp((end - start) / factor, { minimum: Math.min(minimum(), high - low), maximum: high - low });
             const first = Number.clamp(center - width * (origin[axis] + delta[axis]), { minimum: low, maximum: high - width });
             return values(first, first + width, Math.sign(1 - factor), factor === 1 ? undefined : center);
+        });
+    }
+
+    over(scales: Readonly<Record<string, ChartPositionScaleOptions | null>>, window: Interval): Readonly<Record<string, ChartPositionScaleOptions | null>> {
+        return Record.map(scales, (options, id) => {
+            const interval = window[options?.channel ?? (id === 'y' ? 'y' : 'x')];
+            const scale = this.#scene.scales[id];
+            const visible = (source: ChartPositionScaleOptions, ends: Ends, resolved: ResolvedScale) => (resolved.invert !== undefined && isContinuous(ends) ? { ...source, viewport: { ...source.viewport, domain: ends } } : stretchCategories(source, resolved.domain, ends));
+            return options === null || interval === undefined || scale === undefined ? options : visible(options, interval, scale);
         });
     }
 
@@ -79,15 +86,6 @@ class ChartWindow {
         return { x: room('x'), y: room('y') };
     }
 
-    over(scales: Readonly<Record<string, ChartPositionScaleOptions | null>>, window: Interval): Readonly<Record<string, ChartPositionScaleOptions | null>> {
-        return Record.map(scales, (options, id) => {
-            const interval = window[options?.channel ?? (id === 'y' ? 'y' : 'x')];
-            const scale = this.#scene.scales[id];
-            const visible = (source: ChartPositionScaleOptions, ends: Ends, resolved: ResolvedScale) => (resolved.invert !== undefined && isContinuous(ends) ? { ...source, viewport: { ...source.viewport, domain: ends } } : stretchCategories(source, resolved.domain, ends));
-            return options === null || interval === undefined || scale === undefined ? options : visible(options, interval, scale);
-        });
-    }
-
     #mapAxes(window: Interval, axes: typeof ChartInspection.Axes.Type | readonly Axis[], change: (axis: Axis, scale: ReturnType<typeof projection>) => Option.Option<Ends>): Interval {
         const next = (axis: Axis) => Option.match(axes.includes(axis) ? this.#axes(axis) : Option.none(), { onNone: () => Option.fromUndefinedOr(window[axis]), onSome: (scale) => change(axis, scale) });
         return Record.getSomes({ x: next('x'), y: next('y') });
@@ -95,6 +93,13 @@ class ChartWindow {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const closest = (positions: readonly number[]): number => {
+    const ordered = Array.sort([...new Set(positions)], Number.Order);
+    return Number.ReducerMin.combineAll(pairs(ordered, (one, next) => next - one));
+};
+
+const isContinuous = (interval: Ends): interval is ChartContinuousDomain => interval.every(Predicate.isNumber) || interval.every(Predicate.isDate);
 
 const projection = ({ domain, map, invert }: ResolvedScale, [low, high]: readonly [number, number], clamp: (position: number) => number, spacing: () => number) => {
     const places = Array.sortWith(domain, (value) => map(value), Number.Order);
@@ -143,13 +148,6 @@ const projection = ({ domain, map, invert }: ResolvedScale, [low, high]: readonl
               },
               values: (first: number, last: number) => (last - first >= high - low ? Option.none<Ends>() : interval(invert(first), invert(last))),
           };
-};
-
-const isContinuous = (interval: Ends): interval is ChartContinuousDomain => interval.every(Predicate.isNumber) || interval.every(Predicate.isDate);
-
-const closest = (positions: readonly number[]): number => {
-    const ordered = Array.sort([...new Set(positions)], Number.Order);
-    return Number.ReducerMin.combineAll(pairs(ordered, (one, next) => next - one));
 };
 
 const stretchCategories = (source: ChartPositionScaleOptions, domain: readonly ChartValue[], interval: Ends): ChartPositionScaleOptions => {

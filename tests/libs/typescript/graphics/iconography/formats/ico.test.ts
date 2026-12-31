@@ -6,19 +6,19 @@ import { decode, encode } from 'fast-png';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const solid = (width: number) => encode({ width, height: width, channels: 4, data: new Uint8Array(4 * width ** 2).fill(0xff) });
-
 const littleEndian = (...words: readonly number[]) => words.flatMap((word) => [word & 0xff, (word >>> 8) & 0xff, (word >>> 16) & 0xff, word >>> 24]);
+const single = (image: Uint8Array) => Uint8Array.from([0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0, ...littleEndian(image.length, 22), ...image]);
+const solid = (width: number) => encode({ width, height: width, channels: 4, data: new Uint8Array(4 * width ** 2).fill(0xff) });
 
 const bitmap = ({ width, height, rawHeight = 2 * height, bpp, compression = 0, colors = 0 }: { readonly width: number; readonly height: number; readonly rawHeight?: number; readonly bpp: number; readonly compression?: number; readonly colors?: number }, ...body: readonly number[]) =>
     Uint8Array.from([0, 0, 1, 0, 1, 0, width, height, 0, 0, 1, 0, bpp, 0, ...littleEndian(40 + body.length, 22, 40, width, rawHeight), 1, 0, bpp, 0, ...littleEndian(compression, 0, 0, 0, colors, 0), ...body]);
-const SMALL = solid(16);
+
 const LARGE = solid(256);
-const FILE = Uint8Array.from([0, 0, 1, 0, 2, 0, 16, 16, 0, 0, 1, 0, 32, 0, ...littleEndian(SMALL.length, 38), 0, 0, 0, 0, 1, 0, 32, 0, ...littleEndian(LARGE.length, 38 + SMALL.length), ...SMALL, ...LARGE]);
-const single = (image: Uint8Array) => Uint8Array.from([0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0, ...littleEndian(image.length, 22), ...image]);
-const SHARED = [16, 16, 0, 0, 1, 0, 32, 0, ...littleEndian(SMALL.length, 38)];
-const RED_BLUE = [255, 0, 0, 255, 0, 0, 255, 255];
 const PALETTE = [0, 0, 255, 0, 255, 0, 0, 0];
+const RED_BLUE = [255, 0, 0, 255, 0, 0, 255, 255];
+const SMALL = solid(16);
+const FILE = Uint8Array.from([0, 0, 1, 0, 2, 0, 16, 16, 0, 0, 1, 0, 32, 0, ...littleEndian(SMALL.length, 38), 0, 0, 0, 0, 1, 0, 32, 0, ...littleEndian(LARGE.length, 38 + SMALL.length), ...SMALL, ...LARGE]);
+const SHARED = [16, 16, 0, 0, 1, 0, 32, 0, ...littleEndian(SMALL.length, 38)];
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

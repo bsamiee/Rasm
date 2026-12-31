@@ -1,7 +1,7 @@
 import { Component } from 'effect/ui';
 import { Locale } from '#/locale';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const LocaleKey = Component.sharedKey({ name: 'Locale', schema: Locale });
 

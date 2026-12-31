@@ -19,12 +19,14 @@ const test = Workspace.it
                     .write({ '.gitignore': '*.out\n', 'record.mjs': "import { writeFileSync } from 'node:fs';\n\nwriteFileSync(process.argv[2], process.argv.slice(3).join(','));\n", 'lib/project.json': Formatter.formatJson({ name: 'lib', targets }), 'lib/index.ts': 'export const lib = 1;\n', ...files })
                     .committed();
                 const graph = await workspace.graph({});
+
                 const failure = await cleanExecutor(
                     options((file, ...words) => [execPath, join(workspace.root, 'record.mjs'), file, ...words]),
                     workspace.context({ graph, project: 'lib', target: 'clean' }),
                 )
                     .then(() => undefined)
                     .catch((error: unknown) => error);
+
                 return { failure, remaining: [...workspace.files('.git', '.cache', '.gitignore', 'record.mjs', 'lib/project.json', 'lib/index.ts')].toSorted(), printed: printed.mock.calls.flat().toSorted(Order.String) };
             },
     );

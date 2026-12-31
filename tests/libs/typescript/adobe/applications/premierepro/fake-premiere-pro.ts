@@ -22,12 +22,12 @@ class Sequence {
         this.frame = frame;
     }
 
-    getPlayerPosition() {
-        return Promise.resolve(this.position);
-    }
-
     getFrameSize() {
         return Promise.resolve(this.frame);
+    }
+
+    getPlayerPosition() {
+        return Promise.resolve(this.position);
     }
 }
 

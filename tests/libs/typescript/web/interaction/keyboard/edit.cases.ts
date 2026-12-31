@@ -12,7 +12,6 @@ const Box = Html.ref('Box', 'div');
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Began: {}, Typed: { field: Schema.Literals(['number', 'note']), text: Schema.String }, Reported: { event: EditKeys.Event } });
-
 const Sheet = Schema.Struct({ number: Schema.String, note: Schema.String });
 
 // --- [FIXTURES] ------------------------------------------------------------------------

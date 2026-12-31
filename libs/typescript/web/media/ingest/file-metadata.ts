@@ -3,17 +3,23 @@ import { Array, Context, DateTime, Duration, Effect, Function, Layer, Option, Po
 import { WebMediaError } from '#/errors';
 import { WebMediaMetadata } from '#/metadata';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const textFields = { Title: 'title', Description: 'description', Album: 'album', Creator: 'creator', Copyright: 'copyright', ProfileDescription: 'colorProfile' } as const satisfies Record<string, keyof WebMediaMetadata>;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const tag = Schema.optionalKey(Schema.String).pipe(Schema.decodeTo(Schema.optionalKey(Schema.NonEmptyString), SchemaTransformation.transformOptional({ decode: Option.filter(String.isNonEmpty), encode: Function.identity })));
 const stamp = Schema.optionalKey(Schema.String).pipe(
     Schema.decodeTo(
         Schema.optionalKey(Schema.String),
         SchemaTransformation.transformOptional({ decode: Option.flatMap((value) => Option.map(DateTime.makeZonedFromString(value.replace(/^(?<year>\d{4}):(?<month>\d{2}):(?<day>\d{2}) /v, '$<year>-$<month>-$<day>T').replace(/Z$/v, '+00:00')), DateTime.formatIsoZoned)), encode: Function.identity }),
     ),
 );
-const textFields = { Title: 'title', Description: 'description', Album: 'album', Creator: 'creator', Copyright: 'copyright', ProfileDescription: 'colorProfile' } as const satisfies Record<string, keyof WebMediaMetadata>;
+
+const tag = Schema.optionalKey(Schema.String).pipe(Schema.decodeTo(Schema.optionalKey(Schema.NonEmptyString), SchemaTransformation.transformOptional({ decode: Option.filter(String.isNonEmpty), encode: Function.identity })));
+
 const Tags = Schema.Struct({ ...Struct.Record(Struct.keys(textFields), tag), DateTimeOriginal: stamp, CreateDate: stamp, Make: tag, Model: tag, LensModel: tag });
+
 const MetadataFromTags = Tags.pipe(
     Schema.decodeTo(WebMediaMetadata, {
         decode: SchemaGetter.transform(({ DateTimeOriginal, CreateDate, Make, Model, LensModel, ...textTags }) => ({
@@ -77,6 +83,8 @@ class FileMetadata extends Context.Service<FileMetadata>()('@rasm/web-media/inge
 
 const describe = Schema.decodeUnknownEffect(MetadataFromTags);
 
+const fetchInterpreter = () => import('#/ingest/interpreter-file').then(({ readFile }) => readFile()).then(({ buffer }) => new Response(buffer));
+
 const loadExifTool = Effect.gen(function* () {
     const unavailable = WebMediaError.from({ _tag: 'Unavailable' }, '@6over3/zeroperl-ts');
     const { MemoryFileSystem, ZeroPerl } = yield* Effect.tryPromise({ try: () => import('@6over3/zeroperl-ts'), catch: unavailable });
@@ -123,8 +131,6 @@ sub write_tags {
     });
     return success ? { perl, files } : yield* unavailable(error);
 });
-
-const fetchInterpreter = () => import('#/ingest/interpreter-file').then(({ readFile }) => readFile()).then(({ buffer }) => new Response(buffer));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

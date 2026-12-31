@@ -5,10 +5,8 @@ import { TokenText } from '#/text/token-text';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const caretAnchor = '\u2060';
-
-const tokenAttribute = 'data-token';
-
 const textAttribute = 'data-token-text';
+const tokenAttribute = 'data-token';
 
 const deletion = /^delete(?<unit>Content|HardLine|SoftLine|Word)(?<direction>Backward|Forward)$/v;
 
@@ -17,20 +15,16 @@ const granularities: Readonly<Record<string, string>> = { Content: 'character', 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Part = TokenText['parts'][number];
-
 type Span = typeof TokenText.Span.Type;
 
 const Marked = Schema.fromJsonString(TokenText.Token);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const decode = Schema.decodeOption(Marked);
 const encode = Schema.encodeSync(Marked);
 
-const decode = Schema.decodeOption(Marked);
-
 const textOf = (node: Node): string => (node.textContent ?? '').replaceAll(caretAnchor, '');
-
-// --- [READING]
 
 const contentOf = (node: Node, index: number, { length }: { readonly length: number }): readonly Part[] => {
     const token = node instanceof Element ? Option.flatMap(Option.fromNullOr(node.getAttribute(tokenAttribute)), decode) : Option.none();
@@ -39,9 +33,7 @@ const contentOf = (node: Node, index: number, { length }: { readonly length: num
 };
 
 const partsOf = (parent: Node): readonly Part[] => Array.fromIterable(parent.childNodes).flatMap(contentOf);
-
 const read = (parent: Node): TokenText => TokenText.of(...partsOf(parent));
-
 const tokenAround = (node: Node): Option.Option<Element> => Option.fromNullishOr((node instanceof Element ? node : node.parentElement)?.closest(`[${tokenAttribute}]`));
 
 const offsetOf = (root: Element, container: Node, offset: number, edge: 'start' | 'end'): number => {
@@ -50,13 +42,6 @@ const offsetOf = (root: Element, container: Node, offset: number, edge: 'start' 
     Option.match(edge === 'start' ? tokenAround(container) : Option.none(), { onNone: () => range.setEnd(container, offset), onSome: (token) => range.setEndBefore(token) });
     return read(range.cloneContents()).length;
 };
-
-const treeOf = (root: Element) => {
-    const tree = root.getRootNode();
-    return { shadowRoots: tree instanceof ShadowRoot ? [tree] : [] };
-};
-
-// --- [WRITING]
 
 const drawLabel = (document: Document, token: typeof TokenText.Token.Type): Element => {
     const element = document.createElement('span');
@@ -78,8 +63,6 @@ const drawToken = (document: Document, token: typeof TokenText.Token.Type): Elem
 
 const isSamePart = (node: Node, part: Part): boolean => (typeof part === 'string' ? node instanceof Text && textOf(node) === part.replaceAll(caretAnchor, '') && (node.data.endsWith(caretAnchor) || !part.endsWith(caretAnchor)) : node instanceof Element && node.getAttribute(tokenAttribute) === encode(part));
 
-// --- [PLACES]
-
 const nodeOffsets = (root: Element) => {
     const nodes = Array.fromIterable(root.childNodes);
     const starts = Array.scan(nodes, 0, (start, node) => start + (node instanceof Text ? textOf(node).length : 1));
@@ -100,6 +83,11 @@ const isAfterAnchor = (node: Node, offset: number): boolean => node instanceof T
 
 const spanOf = (root: Element, range: AbstractRange | undefined): Option.Option<Span> =>
     range !== undefined && root.contains(range.startContainer) && root.contains(range.endContainer) ? Option.some({ start: offsetOf(root, range.startContainer, range.startOffset, range.collapsed ? 'end' : 'start'), end: offsetOf(root, range.endContainer, range.endOffset, 'end') }) : Option.none();
+
+const treeOf = (root: Element) => {
+    const tree = root.getRootNode();
+    return { shadowRoots: tree instanceof ShadowRoot ? [tree] : [] };
+};
 
 const deletionSpanOf = (root: Element, inputType: string): Option.Option<Span> => {
     const selection = root.ownerDocument.getSelection();

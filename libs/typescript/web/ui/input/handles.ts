@@ -6,28 +6,14 @@ import { Command, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { DirectionProvider } from 'effect/ui/kit';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const pageSteps = 10;
-
-const arrowSteps: Record.ReadonlyRecord<string, readonly [axis: typeof Axis.Type, steps: number]> = { ArrowRight: ['inline', 1], ArrowLeft: ['inline', -1], ArrowUp: ['block', 1], ArrowDown: ['block', -1], PageUp: ['block', pageSteps], PageDown: ['block', -pageSteps] };
-
-const InputRef = Html.ref('HandlesInput', 'input');
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Axis = Schema.Literals(['inline', 'block']);
-
 const Track = Schema.Struct({ scale: NumericScale, values: Schema.Array(Schema.Finite), minimumDistance: Schema.optionalKey(Schema.Finite), reversed: Schema.optionalKey(Schema.Boolean) });
-
 const Tracks = Schema.Struct(Struct.Record(Axis.literals, Schema.optionalKey(Track)));
-
 const Values = Schema.Struct(Struct.Record(Axis.literals, Track.fields.values));
-
 const Fractions = Schema.Struct(Struct.Record(Axis.literals, Schema.Finite));
-
 const Grip = Schema.Struct({ indexes: Schema.Array(Schema.Int), offset: Schema.Finite });
-
 const Edit = Schema.Struct({ source: Schema.Literals(['pointer', 'keyboard']), initialValues: Values, values: Values, grips: Schema.Struct(Struct.Record(Axis.literals, Grip)) });
 
 const Message = UiSchema.TaggedEnum({
@@ -46,10 +32,16 @@ const Message = UiSchema.TaggedEnum({
 
 const Events = UiSchema.TaggedEnum({ Updated: { values: Values }, Committed: { values: Values }, Reverted: { values: Values }, Focused: { index: Schema.Int }, Inserted: { fraction: Schema.Finite }, RemoveRequested: { index: Schema.Int } });
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const pageSteps = 10;
+const arrowSteps: Record.ReadonlyRecord<string, readonly [axis: typeof Axis.Type, steps: number]> = { ArrowRight: ['inline', 1], ArrowLeft: ['inline', -1], ArrowUp: ['block', 1], ArrowDown: ['block', -1], PageUp: ['block', pageSteps], PageDown: ['block', -pageSteps] };
+
+const InputRef = Html.ref('HandlesInput', 'input');
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const mapAxes = <A>(read: (axis: typeof Axis.Type) => A) => ({ inline: read('inline'), block: read('block') });
-
 const getValues = (tracks: typeof Tracks.Type): typeof Values.Type => mapAxes((axis) => tracks[axis]?.values ?? []);
 
 const getFraction = ({ scale, reversed = false }: typeof Track.Type, value: number): number => {
@@ -111,8 +103,6 @@ const dragValues = (tracks: typeof Tracks.Type, { grips, values, initialValues }
     });
 
 const focusInput = (axis: typeof Axis.Type, index: number) => HtmlCommand.Focus.make({ ref: InputRef.at(`${axis}-${index}`), options: { preventScroll: true } }).pipe(Command.asNoop);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Handles = Html.component({
     name: 'Handles',

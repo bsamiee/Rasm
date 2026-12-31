@@ -6,9 +6,11 @@ import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 import { samplePdf } from '#/sample-pdf.browser';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const SheetMessage = UiSchema.TaggedEnum({ Expanded: {} });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const Sheet = Html.component({ name: 'Sheet', props: Schema.Struct({ url: Schema.String, mode: Schema.optional(PdfReader.Mode) }), model: Schema.Struct({ mode: PdfReader.Mode }), message: SheetMessage }).make({
     init: ({ props: { mode = PdfReader.Mode.cases.Full.make({}) } }) => ({ mode }),

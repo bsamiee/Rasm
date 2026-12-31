@@ -58,6 +58,7 @@ class InstalledDialects extends Context.Service<InstalledDialects>()('@rasm/test
     }),
 }) {
     static readonly probeAll = probeAll;
+
     static readonly layer = Layer.suspend(() => {
         const { environment, dialects } = inject('shell');
         return Layer.provideMerge(Layer.effect(this, this.make(dialects)), InstalledShell.layer(environment));
@@ -66,12 +67,12 @@ class InstalledDialects extends Context.Service<InstalledDialects>()('@rasm/test
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toCloneable = (dialect: Dialect) => ({ ...Struct.omit({ ...dialect }, ['options']), variables: new Map(dialect.variables.entries().map(([key, variable]) => [key, { ...variable, value: Option.getOrUndefined(variable.value) }])) });
-
 const probeWithEnvironment =
     ({ probeDialect }: Shell['Service'], environment: Dialect['environment']) =>
     (binary: string, variables: Dialect['environment'], startupFile?: string) =>
         probeDialect({ binary, environment: { ...environment, ...variables }, timeout: '2 minutes', ...(startupFile !== undefined && { startupFile }) });
+
+const toCloneable = (dialect: Dialect) => ({ ...Struct.omit({ ...dialect }, ['options']), variables: new Map(dialect.variables.entries().map(([key, variable]) => [key, { ...variable, value: Option.getOrUndefined(variable.value) }])) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

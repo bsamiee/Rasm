@@ -14,7 +14,7 @@ import { NxWorkspace } from '#/workspace';
 
 const parentDirs = (path: string) => NxWorkspace.ancestors(path).filter((dir) => dir !== '.');
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const cleanExecutor = executor(
     Schema.Struct({

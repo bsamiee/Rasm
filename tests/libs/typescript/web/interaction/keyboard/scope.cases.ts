@@ -5,13 +5,15 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const keys = { layer: { hotkey: 'Delete', scope: 'layers' }, style: { hotkey: 'Delete', scope: 'styles' }, keep: { hotkey: 'K', scope: 'question' }, help: { hotkey: '?' } } as const;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Ran: { command: Schema.String }, Asked: { asking: Schema.Boolean } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const keys = { layer: { hotkey: 'Delete', scope: 'layers' }, style: { hotkey: 'Delete', scope: 'styles' }, keep: { hotkey: 'K', scope: 'question' }, help: { hotkey: '?' } } as const;
 
 const PlanEditor = Html.component({ name: 'PlanEditor', model: Schema.Struct({ log: Schema.Array(Schema.String), asking: Schema.Boolean }), message: Message }).make({
     init: () => ({ log: [], asking: false }),

@@ -12,11 +12,11 @@ const ATTRIBUTE = new RegExp(String.raw`^\s*(?:defer\s+)?(?:none|x(${Struct.keys
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Align = Schema.Literals(Struct.keys(ALIGN));
-
 const Alignment = Schema.TaggedUnion({ None: {}, Uniform: { x: Align, y: Align, fit: Schema.Literals(Struct.keys(FIT)) } });
 
 class Transform extends Schema.Class<Transform, { readonly brand: unique symbol }>('Transform')(Struct.Record(['a', 'b', 'c', 'd', 'e', 'f'], Schema.Finite)) {
     static readonly Alignment = Alignment;
+
     static readonly PreserveAspectRatio = Schema.String.pipe(
         Schema.decodeTo(
             Alignment,
@@ -30,6 +30,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
             }),
         ),
     );
+
     static readonly Svg = Schema.String.pipe(
         Schema.decodeTo(
             Transform,
@@ -41,19 +42,24 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
     );
 
     static readonly identity = Transform.make(identity());
+
     static readonly fromTuple = ([a, b, c, d, e, f]: readonly [a: number, b: number, c: number, d: number, e: number, f: number]): Transform => Transform.make({ a, b, c, d, e, f });
     static readonly translate = ({ x, y }: Point): Transform => Transform.make(translate(x, y));
+
     static readonly scale = (factor: number | Point, about = Point.zero): Transform => {
         const { x, y } = Predicate.isNumber(factor) ? Point.of(factor, factor) : factor;
         return Transform.make(scale(x, y, about.x, about.y));
     };
+
     static readonly rotate = (angle: number, about = Point.zero): Transform => {
         const x = snapToZero(Math.cos(angle));
         const y = snapToZero(Math.sin(angle));
         return Transform.make({ a: x, b: y, c: 0 - y, d: x, e: about.x - about.x * x + about.y * y, f: about.y - about.x * y - about.y * x });
     };
+
     static readonly skew = (x: number, y: number): Transform => Transform.make(skew(x, y));
     static readonly between = <const Points extends readonly [Point, Point] | readonly [Point, Point, Point]>(from: Points, to: Points): Option.Option<Transform> => decodeTransform(compose(frame(to), inverse(frame(from))));
+
     static readonly viewport = (viewBox: Box, viewport: Box | Box['size'], alignment: typeof Alignment.Type = Alignment.cases.Uniform.make({ x: 'Mid', y: 'Mid', fit: 'meet' })): Option.Option<Transform> =>
         Option.liftPredicate(viewBox, (box) => !box.isEmpty).pipe(
             Option.map((box) => {
@@ -71,6 +77,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
     compose(next: Transform): Transform {
         return Transform.make(compose(next, this));
     }
+
     decompose(): { readonly scale: Point; readonly skew: number; readonly rotation: number; readonly translation: Point } {
         const { a, b, c, d, e, f, determinant } = this;
         const stretch = Math.hypot(a, b);
@@ -84,12 +91,15 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
             translation: Point.of(e, f),
         };
     }
+
     inverse(): Option.Option<Transform> {
         return decodeTransform(inverse(this));
     }
+
     apply(point: Point): Point {
         return applyToPoint(this, point);
     }
+
     toTuple(): [a: number, b: number, c: number, d: number, e: number, f: number] {
         return [this.a, this.b, this.c, this.d, this.e, this.f];
     }

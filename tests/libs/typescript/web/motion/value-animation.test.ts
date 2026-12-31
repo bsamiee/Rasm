@@ -6,11 +6,9 @@ import { Story } from 'effect/ui/testing';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const props = { from: 0, to: 100, transition: Transition.spring('300 millis') };
-
-const advance = (story: ReturnType<typeof Story.start<typeof ValueAnimation>>, frames: number) => Array.from({ length: frames }).reduce<typeof story>((moved) => moved.send({ _tag: 'Advanced', delta: 16 }), story);
-
 const frames = Math.ceil(props.transition.timing().duration / 16);
 
+const advance = (story: ReturnType<typeof Story.start<typeof ValueAnimation>>, count: number) => Array.from({ length: count }).reduce<typeof story>((moved) => moved.send({ _tag: 'Advanced', delta: 16 }), story);
 const shown = (story: ReturnType<typeof Story.start<typeof ValueAnimation>>) => Story.parts(ValueAnimation, { props: story.current.props, model: story.current.model });
 
 // --- [TESTS] ---------------------------------------------------------------------------

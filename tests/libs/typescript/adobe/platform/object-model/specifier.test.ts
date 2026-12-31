@@ -3,9 +3,11 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { Array, Equal, Hash, Option, Schema } from 'effect';
 import { TestSchema } from 'effect/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Steps = Schema.Array(Schema.Tuple([Schema.Literals(['page', '@color']), Schema.Union([Schema.Undefined, Schema.Literals([0, 1]), Schema.Struct({ name: Schema.Literals([0, '0']) })])])).check(Schema.isMaxLength(2));
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const buildSpecifier = Array.reduce(Specifier.root, (owner: Specifier, [kind, selector]: (typeof Steps.Type)[number]) => owner.child(kind, selector));
 

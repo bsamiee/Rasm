@@ -20,6 +20,7 @@ const MODIFIERS = { shift: 32, command: 64, option: 128 } as const;
 const ServerToken = Schema.Struct({ plugin: Schema.Struct({ AIMCPServer: Schema.optionalKey(Schema.Struct({ AuthToken: Schema.StringFromHex })) }) });
 const ShortcutChoice = Schema.Struct({ plugin: Schema.Struct({ KBSCShortcutFile: Schema.Struct({ IsPreset: Schema.Literals(['1', '0']).transform([true, false]), FileName: Schema.StringFromHex }).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed({ IsPreset: true, FileName: 'Illustrator Defaults' }))) }) });
 const CodeUnit = Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Natural.check(Schema.isLessThanOrEqualTo(0xff_ff))));
+
 const ShortcutEntry = Schema.Struct({ Modifiers: CodeUnit, Key: CodeUnit }).pipe(
     Schema.decodeTo(Schema.Struct({ shortcut: Schema.optionalKey(Shortcut) }), {
         decode: SchemaGetter.transform(({ Modifiers: bits, Key: code }) => {
@@ -43,6 +44,7 @@ const nameKey = Match.type<number>().pipe(
     ),
     Match.option,
 );
+
 const decodeShortcuts = Schema.decodeEffect(Dictionary.pipe(Schema.decodeTo(Schema.Struct({ Tools: Schema.Record(Schema.String, ShortcutEntry) }))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

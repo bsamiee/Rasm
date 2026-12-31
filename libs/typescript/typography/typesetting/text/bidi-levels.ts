@@ -6,11 +6,11 @@ import { Span } from '#/text/span';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BIDI = new Bidi();
-const UTF8 = new TextEncoder();
 const OVERRIDE = { open: { LTR: '\u{202D}', RTL: '\u{202E}' }, close: '\u{202C}' } as const satisfies { readonly open: Record<TextDirection, string>; readonly close: string };
-const SEPARATORS = new Set([BidiClass.ParagraphSeparator, BidiClass.SegmentSeparator]);
 const REMOVED = new Set([BidiClass.LeftToRightEmbedding, BidiClass.RightToLeftEmbedding, BidiClass.LeftToRightOverride, BidiClass.RightToLeftOverride, BidiClass.PopDirectionalFormat, BidiClass.BoundaryNeutral]);
+const SEPARATORS = new Set([BidiClass.ParagraphSeparator, BidiClass.SegmentSeparator]);
 const TRAILING = new Set([BidiClass.WhiteSpace, BidiClass.LeftToRightIsolate, BidiClass.RightToLeftIsolate, BidiClass.FirstStrongIsolate, BidiClass.PopDirectionalIsolate, ...REMOVED]);
+const UTF8 = new TextEncoder();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -35,17 +35,21 @@ class BidiLevels extends Data.Class<{ readonly text: string; readonly levels: re
         });
         return new BidiLevels({ text, levels: placements.filter(({ length }) => length > 0).flatMap(({ byte, length }) => Array.replicate(info.levelAt(byte), length)), paragraphs });
     };
+
     static readonly reorder = <A extends { readonly level: number }>(items: readonly A[]): readonly A[] => BIDI.reorderVisual(items.map(Struct.get('level'))).asSlice.map((index) => Array.getUnsafe(items, index));
 
     base() {
         return TextDirection.ofLevel(Array.headNonEmpty(this.paragraphs).level);
     }
+
     levelAt(offset: number) {
         return this.levels[offset] ?? Array.lastNonEmpty(this.paragraphs).level;
     }
+
     directionAt(offset: number) {
         return TextDirection.ofLevel(this.levelAt(offset));
     }
+
     runs(span: Span, line?: Span) {
         const reset = line === undefined ? [] : this.line(line);
         return this.#within(span).flatMap(({ span: range }) =>
@@ -58,15 +62,19 @@ class BidiLevels extends Data.Class<{ readonly text: string; readonly levels: re
             }),
         );
     }
+
     line(span: Span) {
         return this.#reset(span).flatMap((reset) => reset.flatMap(({ character, level }) => Array.replicate(level, character.length)));
     }
+
     visual(span: Span) {
         return this.#reset(span).flatMap((reset) => BidiLevels.reorder(reset).flatMap(({ start, character }) => Array.makeBy(character.length, (unit) => start + unit)));
     }
+
     #within(span: Span) {
         return this.paragraphs.filter((paragraph) => paragraph.span.overlaps(span)).map(({ span: paragraph, level }) => ({ span: paragraph.clip(span), level }));
     }
+
     #reset(span: Span) {
         return this.#within(span).map(({ span: range, level }) => {
             const [, forward] = Array.mapAccum(scalars(this.text, range), level, (previous, scalar) => {

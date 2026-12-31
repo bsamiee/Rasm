@@ -12,11 +12,35 @@ import { expect, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { SceneViewportCases } from '#/viewport/scene-viewport.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const SIDE = 400;
+// --- [VALUES] --------------------------------------------------------------------------
 
 const FACES = { front: [0, 0, 255], left: [255, 0, 0], top: [255, 255, 255] } as const;
+const SIDE = 400;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const cornerAt = (azimuth: number) => {
+    const distance = Math.sqrt(3) / 2 / Math.sin(Math.PI / 12);
+    const across = -(Math.cos(azimuth) + Math.sin(azimuth)) / 2;
+    const toward = (Math.cos(azimuth) - Math.sin(azimuth)) / 2;
+    return SIDE / 2 + ((across / (distance - toward)) * SIDE) / 2 / Math.tan(Math.PI / 12);
+};
+
+const drawings = () => {
+    const calls = [vi.spyOn(WebGL2RenderingContext.prototype, 'drawArrays'), vi.spyOn(WebGL2RenderingContext.prototype, 'drawElements')];
+    const count = () => calls.reduce((total, { mock }) => total + mock.calls.length, 0);
+    const isPaused = Effect.suspend(() => {
+        const before = count();
+        return Effect.map(Effect.repeat(nextFrame, { times: 20 }), () => count() === before);
+    });
+    return { count, rests: Effect.repeat(isPaused, { until: Boolean, times: 5 }) };
+};
+
+const edges = (canvas: Element) =>
+    Effect.map(pixelsOf(canvas), ({ at }) => {
+        const blue = Array.makeBy(SIDE, (x) => x).filter((x) => at(x, SIDE / 2)[2] > 200 && at(x, SIDE / 2)[0] < 50);
+        return { from: blue[0] ?? SIDE, to: (blue.at(-1) ?? 0) + 1 };
+    });
 
 const heldClock = Effect.gen(function* () {
     const signal = yield* Effect.abortSignal;
@@ -51,29 +75,6 @@ const open = Effect.fnUntraced(function* (state: Exclude<keyof typeof SceneViewp
     yield* loaded;
     return { ...driver, canvas, loaded, shows };
 });
-
-const edges = (canvas: Element) =>
-    Effect.map(pixelsOf(canvas), ({ at }) => {
-        const blue = Array.makeBy(SIDE, (x) => x).filter((x) => at(x, SIDE / 2)[2] > 200 && at(x, SIDE / 2)[0] < 50);
-        return { from: blue[0] ?? SIDE, to: (blue.at(-1) ?? 0) + 1 };
-    });
-
-const cornerAt = (azimuth: number) => {
-    const distance = Math.sqrt(3) / 2 / Math.sin(Math.PI / 12);
-    const across = -(Math.cos(azimuth) + Math.sin(azimuth)) / 2;
-    const toward = (Math.cos(azimuth) - Math.sin(azimuth)) / 2;
-    return SIDE / 2 + ((across / (distance - toward)) * SIDE) / 2 / Math.tan(Math.PI / 12);
-};
-
-const drawings = () => {
-    const calls = [vi.spyOn(WebGL2RenderingContext.prototype, 'drawArrays'), vi.spyOn(WebGL2RenderingContext.prototype, 'drawElements')];
-    const count = () => calls.reduce((total, { mock }) => total + mock.calls.length, 0);
-    const isPaused = Effect.suspend(() => {
-        const before = count();
-        return Effect.map(Effect.repeat(nextFrame, { times: 20 }), () => count() === before);
-    });
-    return { count, rests: Effect.repeat(isPaused, { until: Boolean, times: 5 }) };
-};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

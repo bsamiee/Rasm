@@ -21,6 +21,7 @@ const recover = <A, B>(run: () => A, onError: (error: unknown) => B): A | B => {
         return onError(error);
     }
 };
+
 const attempt = <A>(read: () => A) => recover(read, () => undefined);
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => (typeof value === 'object' || typeof value === 'function') && value !== null;
 const isArray = (value: unknown): value is readonly unknown[] => attempt(() => Array.isArray(value)) ?? false;
@@ -28,7 +29,9 @@ const isSafeInt = (value: unknown): value is number => typeof value === 'number'
 const tagOf = (value: unknown): string => attempt(() => Object.prototype.toString.call(value)) ?? '[object]';
 const textOf = (value: unknown): string => attempt(() => String(value)) ?? tagOf(value);
 const read = (value: unknown, key: string): unknown => (isObject(value) ? attempt(() => value[key]) : undefined);
+
 const quote = (text: string) => `"${text.replace(/[^ !#-[\]-~]/g, (character) => `\\u${(character.charCodeAt(0) + 0x1_00_00).toString(16).slice(1)}`)}"`;
+
 const stringify = (value: Schema.Json | undefined): string =>
     isArray(value)
         ? `[${value.map(stringify).join(',')}]`
@@ -39,11 +42,13 @@ const stringify = (value: Schema.Json | undefined): string =>
           : typeof value === 'string'
             ? quote(value)
             : String(value);
+
 const isWritable = (owner: unknown, key: string): boolean => {
     const descriptor = isObject(owner) ? Object.getOwnPropertyDescriptor(owner, key) : undefined;
     const next: unknown = isObject(owner) && descriptor === undefined ? Object.getPrototypeOf(owner) : owner;
     return descriptor === undefined ? next === owner || isWritable(next, key) : descriptor.set !== undefined || descriptor.writable === true;
 };
+
 const assign = ({ target, key, value, path }: Pick<Write, 'target' | 'key' | 'value' | 'path'>): readonly string[] => {
     const write = () => {
         (target as Record<string, unknown>)[key] = value;
@@ -54,6 +59,7 @@ const assign = ({ target, key, value, path }: Pick<Write, 'target' | 'key' | 'va
     const refusal = forbidden ? 'forbidden property' : 'property is read-only';
     return writable ? recover(write, (error) => [`${path}: ${textOf(read(error, 'message') ?? error)}`]) : [`${path}: ${refusal}`];
 };
+
 const collect = (target: object, values: Readonly<Record<string, unknown>>, prefix: string): readonly Write[] =>
     Object.keys(values)
         .map((key) => ({ key, value: values[key] }))
@@ -65,6 +71,7 @@ const collect = (target: object, values: Readonly<Record<string, unknown>>, pref
                 ? all.concat(collect(prior.value, value, `${path}.`))
                 : all.concat([{ target, key, value, path, prior }]);
         }, []);
+
 const ScriptRuntime = {
     reply: (answer: () => unknown, encoder: Parameters<typeof encode>[1] = {}): string => {
         try {

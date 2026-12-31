@@ -23,26 +23,32 @@ import { outcome } from '#/outcome';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
+const endpointId = 'ep_interoperability_1';
 const url = 'https://hooks.example.com/in';
+
 const label = /sha256|\bv1a?\b/v;
 const tail = /.{4}$/v;
-const standardSecret = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
-const standardId = 'msg_p5jXN8AQM9LWM0D4loKWxJek';
-const standardAt = 1_614_265_330;
-const standardBody = '{"test": 2432232314}';
-const standardSigned = 'v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=';
+
+const ed25519Foreign = 'whsk_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
 const ed25519Private = 'whsk_nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=';
 const ed25519Public = 'whpk_11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=';
-const ed25519Foreign = 'whsk_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
-const providerBody = encoder.encode('{"fixture": "café", "count": 17}\n');
-const providerAt = 1_731_705_121;
-const providerId = 'fixture-message-17';
-const endpointId = 'ep_interoperability_1';
 
-const postBytes = (bytes: Uint8Array) => HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(bytes, 'application/json'));
+const providerAt = 1_731_705_121;
+const providerBody = encoder.encode('{"fixture": "café", "count": 17}\n');
+const providerId = 'fixture-message-17';
+
+const standardAt = 1_614_265_330;
+const standardBody = '{"test": 2432232314}';
+const standardId = 'msg_p5jXN8AQM9LWM0D4loKWxJek';
+const standardSecret = 'whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw';
+const standardSigned = 'v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=';
+
 const addForeignEntries = (signatureText: string) => `${signatureText.replace(',', ',v1=00ff,v0=abcd,')},v1=abcd`;
+const postBytes = (bytes: Uint8Array) => HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(bytes, 'application/json'));
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [VECTORS]
 
 it.effect.each([
     { name: 'Standard Webhooks HMAC-SHA256', source: 'https://github.com/standard-webhooks/standard-webhooks/blob/main/libraries/javascript/src/webhook.test.ts', scheme: HeaderScheme.standard, header: 'webhook-signature', secret: standardSecret, signatureText: standardSigned },
@@ -137,6 +143,51 @@ it.effect.each([
     }, Effect.provide(layer)),
 );
 
+it.effect(
+    'Slack matches its published form signature (https://docs.slack.dev/authentication/verifying-requests-from-slack/)',
+    Effect.fnUntraced(function* () {
+        const body =
+            'token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c';
+        const headers = { 'x-slack-request-timestamp': '1531420618', 'x-slack-signature': 'v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503' };
+        yield* TestClock.setTime(1_531_420_618_000);
+        const key = Redacted.make('8f742231b10e8888abcd99yyyzzz85a5');
+        const [{ sign }, { verify }] = yield* Effect.all([Slack.scheme.loadSigner([key]), Slack.scheme.loadVerifier([key])]);
+        const request = HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(encoder.encode(body), 'application/x-www-form-urlencoded'));
+        const signedRequest = yield* sign(request, { nonce: providerId });
+        assert.include(signedRequest.headers, headers);
+        yield* verify(request.pipe(HttpClientRequest.setHeaders(headers), HttpServerRequest.fromClientRequest));
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'Paddle verifies horizontal whitespace between signature entries',
+    Effect.fnUntraced(function* () {
+        yield* Duration.seconds(providerAt).pipe(Duration.toMillis, TestClock.setTime);
+        const { verify } = yield* Paddle.scheme.loadVerifier([Redacted.make('paddle-fixture-secret')]);
+        const request = HttpClientRequest.setHeader(postBytes(providerBody), 'paddle-signature', 'ts=1731705121; h1=cc331b159f8aff5d45336ba410d251837eb9f306dcc21e4fac21f436380cc5f0');
+        yield* verify(HttpServerRequest.fromClientRequest(request));
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'Discord matches independent OpenSSL Ed25519 signature using the RFC 8032 section 7.1 test key (https://discord.com/developers/docs/interactions/overview)',
+    Effect.fnUntraced(function* () {
+        yield* Duration.seconds(providerAt).pipe(Duration.toMillis, TestClock.setTime);
+        const privateKey = yield* Signature.privateKey(Signature.ed25519, yield* Effect.fromResult(Hex.decode('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60')));
+        const [{ sign }, { verify }] = yield* Effect.all([Discord.scheme.loadSigner([privateKey]), Discord.scheme.loadVerifier([Redacted.make('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a')])]);
+        const body = postBytes(providerBody);
+        const headers = { 'x-signature-timestamp': '1731705121', 'x-signature-ed25519': '092b307f9717926a51d2761ac77b9ccca8c1bbf9f8784e1c06b180de3919c19df9447a2cb484452aeb8614dad1b8d2eb716190e94f886cc9f5510c255186b30f' };
+        assert.include((yield* sign(body, { nonce: providerId })).headers, headers);
+        const reference = HttpClientRequest.setHeaders(body, headers);
+        yield* verify(HttpServerRequest.fromClientRequest(reference));
+        const changeFailure = yield* reference.pipe(HttpClientRequest.bodyUint8Array(encoder.encode('{"fixture":"changed"}'), 'application/json'), HttpServerRequest.fromClientRequest, verify, Effect.flip);
+        assertInstanceOf(changeFailure, HttpError);
+        assert.strictEqual(changeFailure.reason._tag, 'Mismatch');
+    }, Effect.provide(layer)),
+);
+
+// --- [SIGNATURES]
+
 it.effect.each([
     { label: 'no id header', change: HttpClientRequest.removeHeader('webhook-id'), reason: 'Unsigned', subject: 'webhook-id' },
     { label: 'empty id header', change: HttpClientRequest.setHeader('webhook-id', ''), reason: 'Unsigned', subject: 'webhook-id' },
@@ -187,6 +238,45 @@ it.effect(
     }, Effect.provide(layer)),
 );
 
+it.effect(
+    'signs only the bytes of a view into a larger buffer',
+    Effect.fnUntraced(function* () {
+        const { sign } = yield* HeaderScheme.standard.loadSigner([Redacted.make(standardSecret)]);
+        yield* Duration.seconds(standardAt).pipe(Duration.toMillis, TestClock.setTime);
+        const view = encoder.encode(`--${standardBody}--`).subarray(2, -2);
+        const signedRequest = yield* sign(postBytes(view), { nonce: standardId });
+        assertSome(Headers.get(signedRequest.headers, 'webhook-signature'), standardSigned);
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'signs a UTF-8 BOM as raw payload bytes so stripping it breaks verification',
+    Effect.fnUntraced(function* () {
+        const [{ sign }, { verify }] = yield* Effect.all([HeaderScheme.standard.loadSigner([Redacted.make(standardSecret)]), HeaderScheme.standard.loadVerifier([Redacted.make(standardSecret)])]);
+        const standardBytes = encoder.encode(standardBody);
+        const markedRequest = yield* sign(postBytes(Bytes.concat([encoder.encode('\uFEFF'), standardBytes])), { nonce: standardId });
+        yield* verify(HttpServerRequest.fromClientRequest(markedRequest));
+        const stripped = yield* markedRequest.pipe(HttpClientRequest.bodyUint8Array(standardBytes, 'application/json'), HttpServerRequest.fromClientRequest, verify, Effect.flip);
+        assertInstanceOf(stripped, HttpError);
+        assert.strictEqual(stripped.reason._tag, 'Mismatch');
+    }, Effect.provide(layer)),
+);
+
+it.effect(
+    'reads its own entries back, whatever their case and Base64 padding',
+    Effect.fnUntraced(function* () {
+        const padded = HeaderScheme.hmac('x-signature', { label: 'Sig', timestamp: { entry: 'Time' }, encoding: Base64 });
+        const key = Redacted.make('tskey-webhook-kExample1CNTRL-0123456789abcdef');
+        const [{ sign }, { verify }] = yield* Effect.all([padded.loadSigner([key]), padded.loadVerifier([key])]);
+        const bytes = encoder.encode('[{"type":"test"}]');
+        const signedRequest = yield* sign(postBytes(bytes), { nonce: 'msg_1' });
+        assert.match(Option.getOrThrow(Headers.get(signedRequest.headers, padded.signatureHeader)), /^Time=0,Sig=[\d+\/A-Za-z]{43}=$/v);
+        yield* verify(HttpServerRequest.fromClientRequest(signedRequest));
+    }, Effect.provide(layer)),
+);
+
+// --- [KEYS]
+
 it.effect.each([
     { label: 'a signing secret of no bytes', refusal: outcome(HeaderScheme.standard.loadVerifier([Redacted.make('whsec_')])) },
     { label: 'an empty token', refusal: outcome(HeaderScheme.bearer.loadVerifier([Redacted.make('')])) },
@@ -226,85 +316,26 @@ it.effect(
     }, Effect.provide(layer)),
 );
 
-it.effect(
-    'signs only the bytes of a view into a larger buffer',
-    Effect.fnUntraced(function* () {
-        const { sign } = yield* HeaderScheme.standard.loadSigner([Redacted.make(standardSecret)]);
-        yield* Duration.seconds(standardAt).pipe(Duration.toMillis, TestClock.setTime);
-        const view = encoder.encode(`--${standardBody}--`).subarray(2, -2);
-        const signedRequest = yield* sign(postBytes(view), { nonce: standardId });
-        assertSome(Headers.get(signedRequest.headers, 'webhook-signature'), standardSigned);
+it.effect.each([
+    { label: 'standard', refuse: (key: Mac.Key) => Effect.flip(HeaderScheme.standard.loadVerifier([key])) },
+    { label: 'Stripe', refuse: (key: Mac.Key) => Effect.flip(Stripe.scheme.loadVerifier([key])) },
+])(
+    'refuses an HMAC-SHA1 key in the SHA-256 $label scheme',
+    Effect.fnUntraced(function* ({ refuse }) {
+        const key = yield* Mac.key(Mac.hmacSha1, encoder.encode('wrong-algorithm'));
+        assert.strictEqual((yield* refuse(key))._tag, 'CryptoError');
     }, Effect.provide(layer)),
 );
 
 it.effect(
-    'signs a UTF-8 BOM as raw payload bytes so stripping it breaks verification',
+    'refuses a shared secret in an asymmetric scheme',
     Effect.fnUntraced(function* () {
-        const [{ sign }, { verify }] = yield* Effect.all([HeaderScheme.standard.loadSigner([Redacted.make(standardSecret)]), HeaderScheme.standard.loadVerifier([Redacted.make(standardSecret)])]);
-        const standardBytes = encoder.encode(standardBody);
-        const markedRequest = yield* sign(postBytes(Bytes.concat([encoder.encode('\uFEFF'), standardBytes])), { nonce: standardId });
-        yield* verify(HttpServerRequest.fromClientRequest(markedRequest));
-        const stripped = yield* markedRequest.pipe(HttpClientRequest.bodyUint8Array(standardBytes, 'application/json'), HttpServerRequest.fromClientRequest, verify, Effect.flip);
-        assertInstanceOf(stripped, HttpError);
-        assert.strictEqual(stripped.reason._tag, 'Mismatch');
+        const failure = yield* Effect.flip(HeaderScheme.standardAsymmetric('ep_valid').loadVerifier([Redacted.make(standardSecret)]));
+        assert.strictEqual(failure._tag, 'CryptoError');
     }, Effect.provide(layer)),
 );
 
-it.effect(
-    'reads its own entries back, whatever their case and Base64 padding',
-    Effect.fnUntraced(function* () {
-        const padded = HeaderScheme.hmac('x-signature', { label: 'Sig', timestamp: { entry: 'Time' }, encoding: Base64 });
-        const key = Redacted.make('tskey-webhook-kExample1CNTRL-0123456789abcdef');
-        const [{ sign }, { verify }] = yield* Effect.all([padded.loadSigner([key]), padded.loadVerifier([key])]);
-        const bytes = encoder.encode('[{"type":"test"}]');
-        const signedRequest = yield* sign(postBytes(bytes), { nonce: 'msg_1' });
-        assert.match(Option.getOrThrow(Headers.get(signedRequest.headers, padded.signatureHeader)), /^Time=0,Sig=[\d+\/A-Za-z]{43}=$/v);
-        yield* verify(HttpServerRequest.fromClientRequest(signedRequest));
-    }, Effect.provide(layer)),
-);
-
-it.effect(
-    'Slack matches its published form signature (https://docs.slack.dev/authentication/verifying-requests-from-slack/)',
-    Effect.fnUntraced(function* () {
-        const body =
-            'token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c';
-        const headers = { 'x-slack-request-timestamp': '1531420618', 'x-slack-signature': 'v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503' };
-        yield* TestClock.setTime(1_531_420_618_000);
-        const key = Redacted.make('8f742231b10e8888abcd99yyyzzz85a5');
-        const [{ sign }, { verify }] = yield* Effect.all([Slack.scheme.loadSigner([key]), Slack.scheme.loadVerifier([key])]);
-        const request = HttpClientRequest.post(url).pipe(HttpClientRequest.bodyUint8Array(encoder.encode(body), 'application/x-www-form-urlencoded'));
-        const signedRequest = yield* sign(request, { nonce: providerId });
-        assert.include(signedRequest.headers, headers);
-        yield* verify(request.pipe(HttpClientRequest.setHeaders(headers), HttpServerRequest.fromClientRequest));
-    }, Effect.provide(layer)),
-);
-
-it.effect(
-    'Paddle verifies horizontal whitespace between signature entries',
-    Effect.fnUntraced(function* () {
-        yield* Duration.seconds(providerAt).pipe(Duration.toMillis, TestClock.setTime);
-        const { verify } = yield* Paddle.scheme.loadVerifier([Redacted.make('paddle-fixture-secret')]);
-        const request = HttpClientRequest.setHeader(postBytes(providerBody), 'paddle-signature', 'ts=1731705121; h1=cc331b159f8aff5d45336ba410d251837eb9f306dcc21e4fac21f436380cc5f0');
-        yield* verify(HttpServerRequest.fromClientRequest(request));
-    }, Effect.provide(layer)),
-);
-
-it.effect(
-    'Discord matches independent OpenSSL Ed25519 signature using the RFC 8032 section 7.1 test key (https://discord.com/developers/docs/interactions/overview)',
-    Effect.fnUntraced(function* () {
-        yield* Duration.seconds(providerAt).pipe(Duration.toMillis, TestClock.setTime);
-        const privateKey = yield* Signature.privateKey(Signature.ed25519, yield* Effect.fromResult(Hex.decode('9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60')));
-        const [{ sign }, { verify }] = yield* Effect.all([Discord.scheme.loadSigner([privateKey]), Discord.scheme.loadVerifier([Redacted.make('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a')])]);
-        const body = postBytes(providerBody);
-        const headers = { 'x-signature-timestamp': '1731705121', 'x-signature-ed25519': '092b307f9717926a51d2761ac77b9ccca8c1bbf9f8784e1c06b180de3919c19df9447a2cb484452aeb8614dad1b8d2eb716190e94f886cc9f5510c255186b30f' };
-        assert.include((yield* sign(body, { nonce: providerId })).headers, headers);
-        const reference = HttpClientRequest.setHeaders(body, headers);
-        yield* verify(HttpServerRequest.fromClientRequest(reference));
-        const changeFailure = yield* reference.pipe(HttpClientRequest.bodyUint8Array(encoder.encode('{"fixture":"changed"}'), 'application/json'), HttpServerRequest.fromClientRequest, verify, Effect.flip);
-        assertInstanceOf(changeFailure, HttpError);
-        assert.strictEqual(changeFailure.reason._tag, 'Mismatch');
-    }, Effect.provide(layer)),
-);
+// --- [TOKENS]
 
 it.effect.each([
     { provider: 'Bearer (RFC 6750 §2.1)', scheme: HeaderScheme.bearer, secret: 'bearer-fixture-token', headers: { authorization: 'Bearer bearer-fixture-token' } },
@@ -350,30 +381,13 @@ it.effect.each([
     }, Effect.provide(layer)),
 );
 
-it.effect.each([
-    { label: 'standard', refuse: (key: Mac.Key) => Effect.flip(HeaderScheme.standard.loadVerifier([key])) },
-    { label: 'Stripe', refuse: (key: Mac.Key) => Effect.flip(Stripe.scheme.loadVerifier([key])) },
-])(
-    'refuses an HMAC-SHA1 key in the SHA-256 $label scheme',
-    Effect.fnUntraced(function* ({ refuse }) {
-        const key = yield* Mac.key(Mac.hmacSha1, encoder.encode('wrong-algorithm'));
-        assert.strictEqual((yield* refuse(key))._tag, 'CryptoError');
-    }, Effect.provide(layer)),
-);
+// --- [ENDPOINTS]
 
 it.each(['', 'ep.with.dot'])('refuses %j as an asymmetric endpoint id', (endpointName) => {
     assert.throws(() => {
         HeaderScheme.standardAsymmetric(endpointName);
     }, Cause.IllegalArgumentError);
 });
-
-it.effect(
-    'refuses a shared secret in an asymmetric scheme',
-    Effect.fnUntraced(function* () {
-        const failure = yield* Effect.flip(HeaderScheme.standardAsymmetric('ep_valid').loadVerifier([Redacted.make(standardSecret)]));
-        assert.strictEqual(failure._tag, 'CryptoError');
-    }, Effect.provide(layer)),
-);
 
 it.live(
     'exchanges asymmetric v2a signatures with the reference Standard Webhooks library',

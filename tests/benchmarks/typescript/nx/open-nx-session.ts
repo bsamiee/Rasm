@@ -17,11 +17,11 @@ const PERF_REPORT_FILE = /^(?:\d+_main|nx-perf-.+)\.json$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ProcessReport = Schema.fromJsonString(Schema.Struct({ role: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('main'))), command: Schema.String, entries: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString })) }));
-
 const Listed = Schema.Struct({ file: Schema.NonEmptyString, hash: Schema.NonEmptyString });
 const FileMap = Schema.fromJsonString(Schema.Struct({ fileMap: Schema.Struct({ projectFileMap: Schema.Record(Schema.String, Schema.Array(Listed)) }) }));
+
 const Target = Schema.Struct({ cache: Schema.optionalKey(Schema.Boolean), executor: Schema.optionalKey(Schema.String) });
+
 const Node = Schema.Struct({
     name: Schema.String,
     data: Schema.Struct({
@@ -30,7 +30,10 @@ const Node = Schema.Struct({
         metadata: Schema.optionalKey(Schema.Struct({ host: Schema.optionalKey(Schema.String), platforms: Schema.optionalKey(Schema.Array(Schema.String)), technologies: Schema.optionalKey(Schema.Array(Schema.String)) })),
     }),
 });
+
 const Graph = Schema.fromJsonString(Schema.Struct({ graph: Schema.Struct({ nodes: Schema.Record(Schema.String, Node), dependencies: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ target: Schema.String }))) }) }));
+
+const ProcessReport = Schema.fromJsonString(Schema.Struct({ role: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed('main'))), command: Schema.String, entries: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString })) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

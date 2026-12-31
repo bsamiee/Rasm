@@ -13,39 +13,26 @@ import { resetWorkspaceContext } from '@nx/devkit/internal';
 import { Console, DateTime, Duration, Effect, Option, Predicate, Record, Schema, UndefinedOr } from 'effect';
 import { aroundEach, inject, vi } from 'vitest';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Scope = { readonly root: string; readonly environment: NodeJS.ProcessEnv; readonly stubbed: Map<string, string | undefined>; readonly started: number; readonly output?: string; readonly printing?: number };
+type Variables = Readonly<Record<string, string | undefined>>;
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CHECKOUT = workspaceRoot;
 const HOME = homedir();
-const TEMP = tmpdir();
-const LIMIT = Duration.toMillis('2 minutes');
 const LAUNCHER = /^(?:CALLER_PLATFORM|CI|FORCE_COLOR|GITHUB_ACTIONS|INIT_CWD|NAVGAN_HAND_BACK|NODE_PATH|NO_COLOR|PNPM_PACKAGE_NAME|VIRTUAL_ENV|(?:NX|npm|pnpm_config)_.*)$/v;
+const LIMIT = Duration.toMillis('2 minutes');
+const TEMP = tmpdir();
+const outputs = new Set<unknown>([1, 2]);
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Variables = Readonly<Record<string, string | undefined>>;
-type Scope = { readonly root: string; readonly environment: NodeJS.ProcessEnv; readonly stubbed: Map<string, string | undefined>; readonly started: number; readonly output?: string; readonly printing?: number };
+const ambient = process.env;
+const cases = new AsyncLocalStorage<Scope>();
+const file: Scope = { root: CHECKOUT, environment: ambient, stubbed: new Map(), started: 0 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const cases = new AsyncLocalStorage<Scope>();
-
-const state = (environment: NodeJS.ProcessEnv, variables: Variables) => {
-    Record.toEntries(variables).forEach(([name, value]) => {
-        UndefinedOr.match(value, { onUndefined: () => Reflect.deleteProperty(environment, name), onDefined: (defined) => Reflect.set(environment, name, defined) });
-    });
-    return environment;
-};
-
-const ambient = process.env;
-Object.keys(ambient)
-    .filter((name) => LAUNCHER.test(name))
-    .forEach((name) => {
-        Reflect.deleteProperty(ambient, name);
-    });
-const copied = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => new Proxy({ ...environment }, { set: (target, name, value) => Reflect.set(target, name, String(value)) });
-
-const file: Scope = { root: CHECKOUT, environment: ambient, stubbed: new Map(), started: 0 };
 const current = () => cases.getStore() ?? file;
 
 const CaseScope = {
@@ -77,29 +64,46 @@ const CaseScope = {
         ),
 };
 
+const copied = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv => new Proxy({ ...environment }, { set: (target, name, value) => Reflect.set(target, name, String(value)) });
+const getter = (get: () => unknown) => ({ configurable: true, enumerable: true, get });
+const isStarting = Schema.is(Schema.Struct({ options: Schema.Struct({ stdio: Schema.Array(Schema.Struct({ fd: Schema.optionalKey(Schema.Unknown) })) }) }));
+
+const state = (environment: NodeJS.ProcessEnv, variables: Variables) => {
+    Record.toEntries(variables).forEach(([name, value]) => {
+        UndefinedOr.match(value, { onUndefined: () => Reflect.deleteProperty(environment, name), onDefined: (defined) => Reflect.set(environment, name, defined) });
+    });
+    return environment;
+};
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const getter = (get: () => unknown) => ({ configurable: true, enumerable: true, get });
+Object.keys(ambient)
+    .filter((name) => LAUNCHER.test(name))
+    .forEach((name) => {
+        Reflect.deleteProperty(ambient, name);
+    });
+
 Object.defineProperty(
     process,
     'env',
     getter(() => current().environment),
 );
+
 Object.defineProperty(
     createRequire(import.meta.url)('nx/src/utils/workspace-root'),
     'workspaceRoot',
     getter(() => cases.getStore()?.root ?? CHECKOUT),
 );
 
-const isStarting = Schema.is(Schema.Struct({ options: Schema.Struct({ stdio: Schema.Array(Schema.Struct({ fd: Schema.optionalKey(Schema.Unknown) })) }) }));
-const outputs = new Set<unknown>([1, 2]);
 tracingChannel('child_process.spawn').start.subscribe((message) => {
     UndefinedOr.map(current().printing, (fd) => isStarting(message) && Object.assign(message.options, { stdio: message.options.stdio.map((target) => (outputs.has(target.fd) ? { type: 'fd', fd } : target)) }));
 });
+
 Object.assign(os, { homedir: () => process.env[platform === 'win32' ? 'USERPROFILE' : 'HOME'] ?? HOME, tmpdir: () => process.env['TMPDIR'] ?? TEMP });
 syncBuiltinESMExports();
 
 const streams: readonly unknown[] = [process.stdout, process.stderr, Reflect.get(console, '_stdout'), Reflect.get(console, '_stderr')];
+
 streams
     .filter((stream) => stream instanceof Writable)
     .forEach((stream) => {

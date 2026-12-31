@@ -4,15 +4,20 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Cause, Effect, Option, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Manifest = Schema.fromJsonString(Schema.Struct({ version: Schema.NonEmptyString, needs: Schema.optionalKey(Schema.Record(Schema.String, Schema.NullOr(Schema.String))) }));
 const Options = Schema.Struct({ file: Schema.optionalKey(Schema.NonEmptyString) });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const manifests = ({ file }: typeof Options.Type) => (file === undefined ? ['first.json', 'second.json'] : [file]);
-const manifestActions = versionActions({ options: Options, manifests, manifest: Manifest });
-const writeVersion = ({ text }: { readonly text: string }, next: string) => text.replace(/(?<="version": ")[^"]+/v, next);
 const readVersion = ({ manifest }: { readonly manifest: typeof Manifest.Type }) => manifest.version;
+const writeVersion = ({ text }: { readonly text: string }, next: string) => text.replace(/(?<="version": ")[^"]+/v, next);
+
+const manifestActions = versionActions({ options: Options, manifests, manifest: Manifest });
 const JsonActions = manifestActions({ readVersion, writeVersion });
+
 const test = Workspace.it.extend(
     'opened',
     ({ workspace }) =>
@@ -111,6 +116,7 @@ describe('new version', () => {
     ])('$version is refused by a manifest of stable versions: $isRefused', async ({ version, isRefused }, { opened }) => {
         const Actions = versionActions({ options: Options, manifests, manifest: Manifest, stable: true })({ writeVersion });
         const { tree, actions } = await opened({ 'pkg/first.json': '{ "version": "1.0.0" }' }, { Actions });
+
         const failure = await actions
             .updateProjectVersion(tree, version)
             .then(() => undefined)
@@ -164,6 +170,7 @@ describe('dependencies', () => {
             validate: ({ actions }) => Effect.fail(new Cause.IllegalArgumentError(`${actions.releaseGroup.name} takes no image`)),
             readDependency: (_, graph, name) => Option.map(Option.fromUndefinedOr(graph.nodes[name]), ({ data }) => ({ currentVersion: null, dependencyCollection: data.root })),
         });
+
         const { tree, graph, actions } = await opened({}, { Actions });
 
         await expect(actions.readCurrentVersionOfDependency(tree, graph, 'stated')).resolves.toStrictEqual({ currentVersion: null, dependencyCollection: 'stated' });

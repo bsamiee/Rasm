@@ -7,6 +7,7 @@ import { Effect, FileSystem, Option, Path, Record, Result, Schema } from 'effect
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const svgOf = (width: number, paint = 'currentColor') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${width}" fill="${paint}"><rect width="${width}" height="${width}"/></svg>`;
+
 const [small, medium, large] = Result.getOrThrow(Result.all([Master.parse(svgOf(16)), Master.parse(svgOf(24)), Master.parse(svgOf(32))]));
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -42,7 +43,6 @@ it.layer(layer)('IconFamily', (suite) => {
             yield* fs.symlink(path.join(directory, 'source.svg'), path.join(directory, 'icon+1-16.svg'));
             yield* fs.symlink(path.join(directory, 'absent.svg'), path.join(directory, 'icon+1-48.svg'));
             yield* fs.makeDirectory(path.join(directory, 'icon+1-32.svg'));
-
             const { masters } = yield* IconFamily.load(path.join(directory, 'icon+1.svg'));
             assert.deepStrictEqual(
                 masters.map(({ size: { width }, sourcePath }) => ({ width, sourcePath })),
@@ -78,7 +78,6 @@ it.layer(layer)('IconFamily', (suite) => {
             yield* fs.writeFileString(path.join(directory, 'home.svg'), svgOf(24));
             yield* fs.writeFileString(path.join(directory, 'star.svg'), svgOf(24));
             yield* fs.writeFileString(path.join(directory, 'star-16.svg'), svgOf(20));
-
             const findingsOf = Record.map(({ masters }: IconFamily) => masters.map(({ findings }) => findings));
             assert.deepStrictEqual(findingsOf(yield* IconFamily.loadLibrary(directory)), { home: [[]], star: [[Master.Finding.cases.OpticalSize.make({ expected: 16, received: 20 })], []] });
             assert.deepStrictEqual(Record.keys(yield* IconFamily.loadLibrary(directory, ['home'])), ['home']);

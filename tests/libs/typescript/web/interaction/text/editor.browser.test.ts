@@ -7,6 +7,14 @@ import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { EditorCases } from '#/text/editor.cases';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Stroke = Schema.Union([
+    Schema.Struct({ held: Schema.Literal(''), key: Schema.Literals(['a', 'b', 'é', ' ', '.']) }),
+    Schema.Struct({ held: Schema.Literals(['', 'Shift', 'Mod']), key: Schema.Literals(['{ArrowLeft}', '{ArrowRight}']) }),
+    Schema.Struct({ held: Schema.Literals(['', 'Mod']), key: Schema.Literals(['{Backspace}', '{Delete}']) }),
+]);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const field = page.getByRole('textbox', { name: 'Message' });
@@ -20,9 +28,19 @@ const open = Effect.fnUntraced(function* (state: Parameters<typeof openCase>[0])
     return { ...opened, value: (markup: string) => opened.expectStatus('Value', markup), caret: (at: string) => opened.expectStatus('Selection', at) };
 });
 
-const shows = (text: string) => Effect.promise(() => expect.poll(() => field.element().textContent).toBe(text));
+const carrying = (held: Readonly<Record<string, string>>, files: readonly File[] = []) => {
+    const data = new DataTransfer();
+    Object.entries(held).forEach(([type, text]) => data.setData(type, text));
+    files.forEach((file) => {
+        data.items.add(file);
+    });
+    return data;
+};
 
-const times = (key: string, count: number) => Array.replicate(`{${key}}`, count).join('');
+const paste = (data: DataTransfer) =>
+    Effect.sync(() => {
+        field.element().dispatchEvent(Object.defineProperty(new ClipboardEvent('paste', { bubbles: true, cancelable: true }), 'clipboardData', { value: data }));
+    });
 
 const select = (start: number, end: number) =>
     Effect.sync(() => {
@@ -30,11 +48,15 @@ const select = (start: number, end: number) =>
         getSelection()?.setBaseAndExtent(nodes[0] ?? document, start, nodes[2] ?? document, end);
     });
 
-const Stroke = Schema.Union([
-    Schema.Struct({ held: Schema.Literal(''), key: Schema.Literals(['a', 'b', 'é', ' ', '.']) }),
-    Schema.Struct({ held: Schema.Literals(['', 'Shift', 'Mod']), key: Schema.Literals(['{ArrowLeft}', '{ArrowRight}']) }),
-    Schema.Struct({ held: Schema.Literals(['', 'Mod']), key: Schema.Literals(['{Backspace}', '{Delete}']) }),
-]);
+const shows = (text: string) => Effect.promise(() => expect.poll(() => field.element().textContent).toBe(text));
+
+const times = (key: string, count: number) => Array.replicate(`{${key}}`, count).join('');
+
+const collapseEmptyRange = ({ currentTarget }: KeyboardEvent) => {
+    (currentTarget instanceof HTMLTextAreaElement && currentTarget.selectionStart === currentTarget.selectionEnd && currentTarget.selectionDirection === 'backward' ? [currentTarget] : []).forEach((emptied) => {
+        emptied.setSelectionRange(emptied.selectionEnd, emptied.selectionEnd);
+    });
+};
 
 const matches = (area: HTMLTextAreaElement) =>
     Effect.promise(() =>
@@ -44,12 +66,6 @@ const matches = (area: HTMLTextAreaElement) =>
             expect(statuses).toStrictEqual([area.value, `${area.selectionStart}-${area.selectionEnd}`]);
         }),
     );
-
-const collapseEmptyRange = ({ currentTarget }: KeyboardEvent) => {
-    (currentTarget instanceof HTMLTextAreaElement && currentTarget.selectionStart === currentTarget.selectionEnd && currentTarget.selectionDirection === 'backward' ? [currentTarget] : []).forEach((emptied) => {
-        emptied.setSelectionRange(emptied.selectionEnd, emptied.selectionEnd);
-    });
-};
 
 const typeInBoth = Effect.fnUntraced(function* ({ strokes }: { readonly strokes: readonly (typeof Stroke.Type)[] }) {
     const opened = yield* open(EditorCases.plain);
@@ -65,20 +81,6 @@ const typeInBoth = Effect.fnUntraced(function* ({ strokes }: { readonly strokes:
     yield* matches(area);
     return opened;
 });
-
-const paste = (data: DataTransfer) =>
-    Effect.sync(() => {
-        field.element().dispatchEvent(Object.defineProperty(new ClipboardEvent('paste', { bubbles: true, cancelable: true }), 'clipboardData', { value: data }));
-    });
-
-const carrying = (held: Readonly<Record<string, string>>, files: readonly File[] = []) => {
-    const data = new DataTransfer();
-    Object.entries(held).forEach(([type, text]) => data.setData(type, text));
-    files.forEach((file) => {
-        data.items.add(file);
-    });
-    return data;
-};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

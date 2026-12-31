@@ -4,41 +4,12 @@ import { SplitTree } from '#/panes/split-tree';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Tab = Schema.Struct({ id: Schema.String, document: Schema.String, kind: Schema.Literals(['regular', 'pinned', 'preview']) });
-
-const Group = Schema.Struct({ tabs: Schema.Array(Tab), history: Schema.Array(Schema.String), forward: Schema.Array(Schema.String) });
-
-const Closed = Schema.Struct({ tab: Tab, pane: Schema.String, index: Schema.Natural });
-
 type Tab = typeof Tab.Type;
 
+const Group = Schema.Struct({ tabs: Schema.Array(Tab), history: Schema.Array(Schema.String), forward: Schema.Array(Schema.String) });
 type Group = typeof Group.Type;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const uniqueName = (name: string, isUsed: (name: string) => boolean): string => {
-    const search = (count: number): string => (isUsed(`${name} ${count}`) ? search(count + 1) : `${name} ${count}`);
-    return isUsed(name) ? search(2) : name;
-};
-
-const normalizeGroup = ({ tabs, history, forward }: Group): Group => {
-    const ids = new Set(tabs.map(Struct.get('id')));
-    const openHistory = Array.dedupeAdjacent(history.filter((id) => ids.has(id)));
-    const preview = tabs.findLast(({ kind }) => kind === 'preview')?.id;
-    return { tabs: tabs.map((tab) => (tab.kind === 'preview' && tab.id !== preview ? { ...tab, kind: 'regular' } : tab)), history: openHistory.length === 0 ? tabs.slice(0, 1).map(Struct.get('id')) : openHistory, forward: forward.filter((id) => ids.has(id)) };
-};
-
-const insertTab = ({ tabs, history }: Group, tab: Tab, before?: string): Group => {
-    const others = tabs.filter(({ id }) => id !== tab.id);
-    const index = others.findIndex(({ id }) => id === before);
-    return normalizeGroup({ tabs: others.toSpliced(index === -1 ? others.length : index, 0, tab), history: [...history, tab.id], forward: [] });
-};
-
-const removeTab = ({ tabs, history, forward }: Group, index: number): Group => {
-    const id = tabs[index]?.id;
-    const others = tabs.toSpliced(index, 1);
-    const next = history.at(-1) === id ? (others[index] ?? others.at(-1)) : undefined;
-    return normalizeGroup({ tabs: others, history: next === undefined ? history : [...history, next.id], forward });
-};
+const Closed = Schema.Struct({ tab: Tab, pane: Schema.String, index: Schema.Natural });
 
 class WorkbenchLayout extends Schema.Class<WorkbenchLayout, { readonly WorkbenchLayout: unique symbol }>('WorkbenchLayout')({ tree: SplitTree, groups: Schema.Record(Schema.String, Group), active: Schema.NullOr(Schema.String), closedTabs: Schema.Array(Closed) }) {
     static readonly fromSizes = (sizes: Readonly<Record<string, number>>, fixedPanes: readonly string[] = []): WorkbenchLayout => {
@@ -63,6 +34,14 @@ class WorkbenchLayout extends Schema.Class<WorkbenchLayout, { readonly Workbench
         return WorkbenchLayout.make({ tree: previous.tree, groups, active: current.active !== null && previous.tree.panes.includes(current.active) ? current.active : previous.active, closedTabs: current.closedTabs }).#normalize();
     };
 
+    get tabs(): readonly Tab[] {
+        return Record.values(this.groups).flatMap(Struct.get('tabs'));
+    }
+
+    #locate(id: string) {
+        return Array.findFirst(Record.toEntries(this.groups), ([pane, group]) => Array.findFirst(group.tabs, (tab, index) => (tab.id === id ? Option.some({ pane, group, tab, index }) : Option.none())));
+    }
+
     #normalize(): WorkbenchLayout {
         const { tree, groups, active, closedTabs } = this;
         const tabbedPanes = Struct.keys(groups);
@@ -78,23 +57,7 @@ class WorkbenchLayout extends Schema.Class<WorkbenchLayout, { readonly Workbench
         return WorkbenchLayout.make({ ...this, ...change });
     }
 
-    #withGroup(pane: string, group: Group): WorkbenchLayout {
-        return this.#with({ groups: { ...this.groups, [pane]: group } });
-    }
-
-    // --- [READING]
-
-    get tabs(): readonly Tab[] {
-        return Record.values(this.groups).flatMap(Struct.get('tabs'));
-    }
-
-    #locate(id: string) {
-        return Array.findFirst(Record.toEntries(this.groups), ([pane, group]) => Array.findFirst(group.tabs, (tab, index) => (tab.id === id ? Option.some({ pane, group, tab, index }) : Option.none())));
-    }
-
-    #target(pane?: string) {
-        return Array.findFirst([pane, this.active, ...Struct.keys(this.groups)], (name) => (name === null || name === undefined ? Option.none() : Option.map(Record.get(this.groups, name), (group) => ({ pane: name, group }))));
-    }
+    // --- [QUERIES]
 
     owner(tab: string): string | undefined {
         return Option.getOrUndefined(Option.map(this.#locate(tab), Struct.get('pane')));
@@ -246,7 +209,42 @@ class WorkbenchLayout extends Schema.Class<WorkbenchLayout, { readonly Workbench
         );
         return this.#with({ groups, closedTabs: this.closedTabs.filter(({ tab }) => predicate(tab.document)) }).#normalize();
     }
+
+    #target(pane?: string) {
+        return Array.findFirst([pane, this.active, ...Struct.keys(this.groups)], (name) => (name === null || name === undefined ? Option.none() : Option.map(Record.get(this.groups, name), (group) => ({ pane: name, group }))));
+    }
+
+    #withGroup(pane: string, group: Group): WorkbenchLayout {
+        return this.#with({ groups: { ...this.groups, [pane]: group } });
+    }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const uniqueName = (name: string, isUsed: (name: string) => boolean): string => {
+    const search = (count: number): string => (isUsed(`${name} ${count}`) ? search(count + 1) : `${name} ${count}`);
+    return isUsed(name) ? search(2) : name;
+};
+
+const normalizeGroup = ({ tabs, history, forward }: Group): Group => {
+    const ids = new Set(tabs.map(Struct.get('id')));
+    const openHistory = Array.dedupeAdjacent(history.filter((id) => ids.has(id)));
+    const preview = tabs.findLast(({ kind }) => kind === 'preview')?.id;
+    return { tabs: tabs.map((tab) => (tab.kind === 'preview' && tab.id !== preview ? { ...tab, kind: 'regular' } : tab)), history: openHistory.length === 0 ? tabs.slice(0, 1).map(Struct.get('id')) : openHistory, forward: forward.filter((id) => ids.has(id)) };
+};
+
+const insertTab = ({ tabs, history }: Group, tab: Tab, before?: string): Group => {
+    const others = tabs.filter(({ id }) => id !== tab.id);
+    const index = others.findIndex(({ id }) => id === before);
+    return normalizeGroup({ tabs: others.toSpliced(index === -1 ? others.length : index, 0, tab), history: [...history, tab.id], forward: [] });
+};
+
+const removeTab = ({ tabs, history, forward }: Group, index: number): Group => {
+    const id = tabs[index]?.id;
+    const others = tabs.toSpliced(index, 1);
+    const next = history.at(-1) === id ? (others[index] ?? others.at(-1)) : undefined;
+    return normalizeGroup({ tabs: others, history: next === undefined ? history : [...history, next.id], forward });
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

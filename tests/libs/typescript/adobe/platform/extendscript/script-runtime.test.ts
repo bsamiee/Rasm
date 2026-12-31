@@ -4,26 +4,22 @@ import { ScriptRuntime } from '@rasm/extendscript/script-runtime.es5';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Arbitrary, Effect, flow, Option, Schema, Struct } from 'effect';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const SUBJECT = 'layer name';
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Scalar = Schema.Union([Schema.Finite, Schema.String, Schema.Boolean, Schema.Null]);
 const Json = Schema.fromJsonString(Schema.Unknown);
 const Refusal = Schema.fromJsonString(Schema.Struct({ _tag: Schema.Literals(['IllegalArgument', 'Thrown']), message: Schema.String }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeReply = flow(encodeURIComponent, new CompiledScript({ label: SUBJECT, program: { text: '', line: Option.some }, source: { text: '', line: Option.some } }).decode(Schema.Json));
-const throwError = (error: unknown) => (): never => {
-    throw error;
-};
+const Scalar = Schema.Union([Schema.Finite, Schema.String, Schema.Boolean, Schema.Null]);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const PREFERENCES = ['userInteractionLevel', 'measurementUnit', 'enableRedraw', 'locale'] as const;
+const SUBJECT = 'layer name';
+
+const decodeReply = flow(encodeURIComponent, new CompiledScript({ label: SUBJECT, program: { text: '', line: Option.some }, source: { text: '', line: Option.some } }).decode(Schema.Json));
+
+const throwError = (error: unknown) => (): never => {
+    throw error;
+};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -79,7 +75,6 @@ describe(ScriptRuntime.preserve, () => {
         Object.setPrototypeOf(target, prototype);
         const patch = Object.defineProperty({ margin: 4, nested: { width: 3, locked: 8 }, frozen: 2, setter: 3, inherited: 5 }, '__proto__', { enumerable: true, value: { polluted: true } });
         const reply = ScriptRuntime.reply(() => ScriptRuntime.preserve(target, patch, throwError(new Error('Body ran'))));
-
         const refusal = Schema.decodeSync(Refusal)(reply);
         assert.strictEqual(refusal._tag, 'IllegalArgument');
         assert.sameMembers(
@@ -109,10 +104,12 @@ describe(ScriptRuntime.preserve, () => {
     it('assigns an object of a host class whole in place of merging its fields', () => {
         class Swatch {
             readonly tint: number;
+
             constructor(tint: number) {
                 this.tint = tint;
             }
         }
+
         const ink = new Swatch(80);
         const paper = new Swatch(5);
         const target = { fill: ink };

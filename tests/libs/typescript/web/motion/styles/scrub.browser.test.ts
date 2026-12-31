@@ -5,6 +5,8 @@ import { page, userEvent } from 'vitest/browser';
 import { motion } from '#/mount.browser';
 import { ScrubCases } from '#/styles/scrub.cases';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 const open = motion.mount(MotionScheme.default, '@keyframes door { 0% { translate: 0; } 50% { translate: 80px; } 100% { translate: 100px; } }');
 
 // --- [TESTS] ---------------------------------------------------------------------------

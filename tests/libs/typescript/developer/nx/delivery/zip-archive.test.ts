@@ -13,6 +13,18 @@ const { it } = Workspace;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+describe('ZipArchive.isFinished', () => {
+    it.for([
+        { file: 'out/app.zip', finished: true },
+        { file: 'out/.app.zip', finished: false },
+        { file: 'out/app.tgz', finished: false },
+        { file: 'out/app.zip.part', finished: false },
+        { file: 'out/zip', finished: false },
+    ])('reads $file as finished ($finished)', ({ file, finished }) => {
+        expect(ZipArchive.isFinished(file)).toBe(finished);
+    });
+});
+
 describe('ZipArchive.read', () => {
     it.for([
         { member: 'nested/info.txt', read: 'packed', reason: undefined },
@@ -35,24 +47,13 @@ describe('ZipArchive.read', () => {
     });
 });
 
-describe('ZipArchive.isFinished', () => {
-    it.for([
-        { file: 'out/app.zip', finished: true },
-        { file: 'out/.app.zip', finished: false },
-        { file: 'out/app.tgz', finished: false },
-        { file: 'out/app.zip.part', finished: false },
-        { file: 'out/zip', finished: false },
-    ])('reads $file as finished ($finished)', ({ file, finished }) => {
-        expect(ZipArchive.isFinished(file)).toBe(finished);
-    });
-});
-
 describe('ZipArchive.write', () => {
     it('writes each file under its entry name in name order with its mode, skipping folders, and the same bytes on every write', async ({ workspace }) => {
         const pathOf = (path: string) => join(workspace.root, path);
         workspace.write({ 'src/run.sh': '#!/bin/sh\n', 'src/lib/index.js': 'export {};\n' });
         chmodSync(pathOf('src/run.sh'), 0o751);
         chmodSync(pathOf('src/lib/index.js'), 0o640);
+
         const entries = [
             ['z/run.sh', pathOf('src/run.sh')],
             ['lib', pathOf('src/lib')],
@@ -63,6 +64,7 @@ describe('ZipArchive.write', () => {
         utimesSync(pathOf('src/run.sh'), 1000, 1000);
         await NxRuntime(ZipArchive.write(pathOf('second.zip'), entries));
         await using zip = await ZipFile.open(pathOf('first.zip'));
+
         const archived = await Promise.all(
             [...zip.keys()].map(async (name) => {
                 const entry = await zip.get(name);

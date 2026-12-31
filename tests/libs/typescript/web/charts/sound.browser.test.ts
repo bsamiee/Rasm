@@ -5,9 +5,11 @@ import { userEvent } from 'vitest/browser';
 import { drawChart } from '#/fixtures/draw-chart.browser';
 import { LineCases } from '#/line.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const RATE = 44_100;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const contexts = MutableRef.make<readonly OfflineAudioContext[]>([]);
 

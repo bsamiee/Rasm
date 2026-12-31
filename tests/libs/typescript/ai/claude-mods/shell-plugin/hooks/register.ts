@@ -13,9 +13,20 @@ import { Array, Config, ConfigProvider, Deferred, Effect, Fiber, FileSystem, Has
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { runOperation } from '#/sample-plugin/hooks/run-operation';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
+const reload = DetachedProcesses.make.pipe(Effect.provide(ProcessTable.layer));
 const shell = Bash.use((bash) => bash.shell());
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Reservation = Schema.Struct({ folder: Schema.String });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isModError = Schema.is(ModError);
+const program = (key: string, script: string) => ({ key, name: 'build', command: ChildProcess.make('bash', ['-c', script]) });
+
 const shellOver = Effect.fnUntraced(function* (spawn: (command: ChildProcess.Command, spawner: ChildProcessSpawner.ChildProcessSpawner['Service']) => ReturnType<ChildProcessSpawner.ChildProcessSpawner['Service']['spawn']>) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const bash = yield* Effect.provideService(
@@ -25,10 +36,6 @@ const shellOver = Effect.fnUntraced(function* (spawn: (command: ChildProcess.Com
     );
     return (source: string) => Effect.flatMap(bash.shell(), ({ parse, exec }) => Effect.flatMap(parse(source), exec));
 });
-const program = (key: string, script: string) => ({ key, name: 'build', command: ChildProcess.make('bash', ['-c', script]) });
-const reload = DetachedProcesses.make.pipe(Effect.provide(ProcessTable.layer));
-const isModError = Schema.is(ModError);
-const Reservation = Schema.Struct({ folder: Schema.String });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -192,6 +199,7 @@ const perform = runOperation<Bash | DetachedProcesses | ToolCalls>({
             track({ tool: 'Bash', tool_use_id: source, command: source }, Effect.succeed(result)).pipe(Effect.andThen(SubscriptionRef.get(records)), Effect.map(HashMap.get(source)), Effect.flatMap(Effect.fromOption), Effect.map(Struct.pick(['outcome', 'programs', 'changes', 'opaque']))),
     })),
 });
+
 const mod = new Mod({ layer: Layer.mergeAll(Bash.layer({ programs: [{ name: 'paint', flags: '--out=', values: { '--out': { roles: ['write'] } } }] }), DetachedProcesses.layer, ToolCalls.layer), commands: { evaluate: { description: 'Runs one operation', run: (e) => perform(e.args) } } });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

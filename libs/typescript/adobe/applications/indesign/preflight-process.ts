@@ -13,21 +13,13 @@ class PreflightIssue extends Schema.Opaque<PreflightIssue>()(
     Schema.Struct({ label: Schema.String, page: Schema.optionalKey(Schema.String), info: Schema.optionalKey(Schema.String), details: Schema.Record(Schema.String, Schema.String), issues: Schema.Array(Schema.suspend((): Schema.Codec<PreflightIssue> => PreflightIssue)) }),
 ) {}
 
-const nestIssues = (rows: readonly indesign.PreflightAggregatedError[]): readonly PreflightIssue[] => {
-    const siblings = Array.filterMap(rows, (row, index) => (row[0] === rows[0]?.[0] ? Result.succeed({ row, index }) : Result.failVoid));
-    return Array.map(siblings, ({ row: [, label, page, info, details], index }, position) => ({
-        label,
-        ...Record.getSomes({ page: Option.liftPredicate(page, String.isNonEmpty), info: Option.liftPredicate(info, String.isNonEmpty) }),
-        details: Record.fromEntries(details),
-        issues: nestIssues(rows.slice(index + 1, siblings[position + 1]?.index)),
-    }));
-};
-
 class PreflightProcess extends Schema.Opaque<PreflightProcess>()(
     Schema.TaggedStruct('PreflightProcess', { targetObject: Specifier.Reference, appliedProfile: Schema.OptionFromOptionalKey(Specifier.Reference), aggregatedResults: Schema.Result(Schema.Array(PreflightIssue), Schema.Defect()) } satisfies Fields<indesign.PreflightProcess>),
 ) {
     static readonly Result = Schema.Struct({ targetObject: Specifier.Reference, appliedProfile: Specifier.Reference, aggregatedResults: Schema.Array(PreflightIssue) });
+
     static readonly readIssues = (process: indesign.PreflightProcess) => Result.try(() => nestIssues(process.aggregatedResults[2]));
+
     static readonly run = Effect.fn('PreflightProcess.run')(function* ({ document, profile }: { readonly document?: indesign.Document | undefined; readonly profile?: string | undefined } = {}) {
         const { app } = yield* InDesign;
         const openDocuments = Effect.try({
@@ -64,6 +56,18 @@ class PreflightProcess extends Schema.Opaque<PreflightProcess>()(
         );
     });
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const nestIssues = (rows: readonly indesign.PreflightAggregatedError[]): readonly PreflightIssue[] => {
+    const siblings = Array.filterMap(rows, (row, index) => (row[0] === rows[0]?.[0] ? Result.succeed({ row, index }) : Result.failVoid));
+    return Array.map(siblings, ({ row: [, label, page, info, details], index }, position) => ({
+        label,
+        ...Record.getSomes({ page: Option.liftPredicate(page, String.isNonEmpty), info: Option.liftPredicate(info, String.isNonEmpty) }),
+        details: Record.fromEntries(details),
+        issues: nestIssues(rows.slice(index + 1, siblings[position + 1]?.index)),
+    }));
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

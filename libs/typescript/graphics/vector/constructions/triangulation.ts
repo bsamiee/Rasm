@@ -11,15 +11,19 @@ import type { Region } from '#/region';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RUPPERT = Math.asin(Math.SQRT1_2 / 2);
 const FILL_RULE = { nonzero: FillRule.NonZero, evenodd: FillRule.EvenOdd } as const satisfies Record<typeof Path.FillRule.Type, FillRule>;
 const ORIENT_ERROR = (3 + 8 * globalThis.Number.EPSILON) * (globalThis.Number.EPSILON / 2);
+const RUPPERT = Math.asin(Math.SQRT1_2 / 2);
+
+const BY_ANGLE = Order.Struct({ angle: Number.Order });
+const BY_DEPTH = Order.Struct({ depth: Number.Order });
+const BY_LENGTH = Order.Struct({ length: Number.Order });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Edit = { readonly position: Point; readonly edges: readonly number[]; readonly faces: readonly number[] };
 type Face = readonly [number, number, number];
 type Mesh = Pick<Triangulation, 'vertices' | 'indices' | 'constraints'>;
-type Edit = { readonly position: Point; readonly edges: readonly number[]; readonly faces: readonly number[] };
 
 const Quality = Schema.Struct({ minAngle: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: RUPPERT })).pipe(Schema.withDecodingDefaultKey(Effect.succeed(RUPPERT))), maxArea: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) });
 
@@ -57,13 +61,10 @@ class Triangulation extends Schema.Class<Triangulation, { readonly brand: unique
 
 const decodeQuality = Schema.decodeResult(Quality);
 
-const BY_ANGLE = Order.Struct({ angle: Number.Order });
-const BY_DEPTH = Order.Struct({ depth: Number.Order });
-const BY_LENGTH = Order.Struct({ length: Number.Order });
-
-const sides = <A>(cycle: readonly A[]): readonly (readonly [A, A])[] => Array.zip(cycle, Array.rotate(cycle, -1));
+// --- [TOPOLOGY]
 
 const faces = (indices: readonly number[]): readonly Face[] => Array.chunksOf(indices, 3).filter(Predicate.isTupleOf(3));
+const sides = <A>(cycle: readonly A[]): readonly (readonly [A, A])[] => Array.zip(cycle, Array.rotate(cycle, -1));
 
 const turns = ([a, b, c]: Face): readonly [Face, Face, Face] => [
     [a, b, c],
@@ -79,7 +80,7 @@ const topology = ({ vertices, indices, constraints }: Mesh) => {
     return { point: (index: number) => Array.getUnsafe(vertices, index), key, triangles, directed, constrained };
 };
 
-const orient2d = (a: Point, b: Point, c: Point): number => Point.cross(Point.subtract(b, a), Point.subtract(c, a));
+// --- [PREDICATES]
 
 const collinear = (a: Point, b: Point, point: Point): boolean => {
     const left = (a.x - point.x) * (b.y - point.y);
@@ -88,9 +89,11 @@ const collinear = (a: Point, b: Point, point: Point): boolean => {
 };
 
 const encroaches = (from: Point, to: Point, point: Point): boolean => Point.dot(Point.subtract(from, point), Point.subtract(to, point)) < 0;
+const orient2d = (a: Point, b: Point, c: Point): number => Point.cross(Point.subtract(b, a), Point.subtract(c, a));
+
+// --- [STAGES]
 
 const children = (node: PolyPath64): readonly PolyPath64[] => globalThis.Array.from({ length: node.count }, (_, index) => node.child(index));
-
 const polygons = (parent: PolyPath64): readonly (readonly PolyPath64[])[] => children(parent).flatMap((outer) => [[outer, ...children(outer)], ...children(outer).flatMap(polygons)]);
 
 const conform = (mesh: Mesh): Mesh => {
@@ -108,6 +111,12 @@ const conform = (mesh: Mesh): Mesh => {
         }),
     );
     return fans.size === 0 ? mesh : conform({ ...mesh, indices: triangles.flatMap((face, faceIndex) => fans.get(faceIndex) ?? face) });
+};
+
+const legalize = (mesh: Mesh): Mesh => {
+    const indices = [...mesh.indices];
+    refine(indices, mesh.vertices.flatMap(Point.toTuple));
+    return { ...mesh, indices };
 };
 
 const insert = (mesh: Mesh, quality: typeof Quality.Type): Mesh => {
@@ -185,12 +194,6 @@ const insert = (mesh: Mesh, quality: typeof Quality.Type): Mesh => {
             },
         },
     );
-};
-
-const legalize = (mesh: Mesh): Mesh => {
-    const indices = [...mesh.indices];
-    refine(indices, mesh.vertices.flatMap(Point.toTuple));
-    return { ...mesh, indices };
 };
 
 const seal = (mesh: Mesh): Triangulation => {

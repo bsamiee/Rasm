@@ -15,7 +15,9 @@ const MIB = 1024 * 1024;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const upload = (options: Omit<Parameters<typeof uploadObject>[0], 'sign'>) => Stream.unwrap(ObjectStorage.useSync(({ sign }) => uploadObject({ retry: Schedule.recurs(0), sign, ...options })));
+
 const digest = (bytes: Uint8Array) => hash('sha256', bytes);
+
 const storedDigest = (key: string) =>
     ObjectStorage.use((storage) => storage.get(key)).pipe(
         Effect.flatMap(({ bytes }) => bytes),
@@ -133,12 +135,15 @@ it.effect(
             `<ListPartsResult><IsTruncated>true</IsTruncated><NextPartNumberMarker>1</NextPartNumberMarker><Part><PartNumber>1</PartNumber><ETag>"a"</ETag><Size>${5 * MIB}</Size></Part></ListPartsResult>`,
             `<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>2</PartNumber><ETag>"b"</ETag><Size>${5 * MIB}</Size></Part><Part><PartNumber>4</PartNumber><ETag>"d"</ETag><Size>10</Size></Part></ListPartsResult>`,
         ];
+
         const client = HttpClient.make((request, url) =>
             Effect.succeed(HttpClientResponse.fromWeb(request, new Response({ GET: pages[globalThis.Number(url.searchParams.get('part-number-marker'))], POST: '<CompleteMultipartUploadResult><Key>k</Key></CompleteMultipartUploadResult>' }[request.method === 'GET' ? 'GET' : 'POST'], { headers: { etag: '"c"' } }))),
         );
+
         const progress = yield* Stream.runCollect(
             uploadObject({ key: 'k', file: FILE, uploadId: 'held', sign: (request) => Effect.succeed(PresignedUrl.make({ method: PresignedUrl.methods[request._tag], url: `https://s3.example.test/k?part-number-marker=${request._tag === 'ListParts' ? (request.partNumberMarker ?? 0) : 0}`, headers: {} })) }),
         ).pipe(Effect.provideService(HttpClient.HttpClient, client));
+
         assert.deepStrictEqual(
             progress.map(({ uploaded }) => ByteSize.toNumberUnsafe(uploaded)),
             [10 * MIB, 11 * MIB],

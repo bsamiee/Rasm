@@ -11,6 +11,7 @@ const hosts = {
     ame: { product: 'AME', pluginsInfo: true, opacity: 0.65 },
     AI: { product: 'ILST', pluginsInfo: false, opacity: 0.65 },
 } as const;
+
 const themes = { lightest: 'light', light: 'light', medium: 'dark', dark: 'dark', darkest: 'dark' } as const;
 const foregrounds = { light: 0, dark: 255 } as const;
 const iconSizes = { toolbar: 23, pluginList: 24 } as const;
@@ -27,6 +28,7 @@ const LocalizedString = Schema.Union([Schema.NonEmptyString, Schema.StructWithRe
 const Theme = Schema.Literals(Struct.keys(themes));
 const Host = Schema.Struct({ app: Schema.Literals(Struct.keys(hosts)), minVersion: Version });
 const Hosts = Schema.NonEmptyArray(Host);
+
 const Icon = Schema.Struct({
     width: Side,
     height: Side,
@@ -48,7 +50,9 @@ const Icon = Schema.Struct({
         return Array.isReadonlyArrayEmpty(mismatches) || `species ${mismatches.join(', ')} at 1x, received ${width}`;
     }),
 );
+
 const Icons = Icon.pipe(Schema.Array, Schema.optionalKey);
+
 const Permissions = Schema.Struct({
     localFileSystem: Schema.optionalKey(Schema.Literals(['plugin', 'request', 'fullAccess'])),
     network: Schema.optionalKey(Schema.Struct({ domains: Domains })),
@@ -61,6 +65,7 @@ const Permissions = Schema.Struct({
     fonts: Schema.optionalKey(Schema.Literal('readInstalled')),
     ...Struct.Record(['allowCodeGenerationFromStrings', 'enableUserInfo', 'enableAddon'], Flag),
 });
+
 const Entrypoint = Schema.Struct({ id: Schema.NonEmptyString, label: LocalizedString, description: Schema.optionalKey(LocalizedString), hostUIContext: Schema.optionalKey(Schema.Struct(Struct.Record(['hideFromMenu', 'hideFromPluginsPanel', 'shouldReanimateAsFloatingPanel', 'allowViewPersistence'], Flag))) });
 
 class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique symbol }>('UxpManifest')(
@@ -99,7 +104,7 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
     static readonly Theme = Theme;
     static readonly Json = Schema.fromJsonString(UxpManifest);
     static readonly Identity = Schema.fromJsonString(Schema.Struct({ id: UxpManifest.fields.id, host: UxpManifest.fields.host.mapFields(Struct.pick(['app'])), requiredPermissions: Permissions.mapFields(Struct.pick(['network'])).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) }));
-    static readonly foregroundColor = (app: keyof typeof hosts, theme: keyof typeof themes, opacity: number = hosts[app].opacity) => `rgba(${Array.replicate(foregrounds[themes[theme]], 3).join(', ')}, ${opacity})`;
+
     static readonly Package = Schema.fromJsonString(
         Schema.Struct({
             ...Struct.pick(UxpManifest.fields, ['id', 'name', 'version']),
@@ -107,6 +112,8 @@ class UxpManifest extends Schema.Class<UxpManifest, { readonly brand: unique sym
             host: Schema.Union([Hosts, Host.pipe(Schema.decodeTo(Schema.toType(Hosts), SchemaTransformation.transform({ decode: Array.of, encode: Array.headNonEmpty })))]),
         }),
     );
+
+    static readonly foregroundColor = (app: keyof typeof hosts, theme: keyof typeof themes, opacity: number = hosts[app].opacity) => `rgba(${Array.replicate(foregrounds[themes[theme]], 3).join(', ')}, ${opacity})`;
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

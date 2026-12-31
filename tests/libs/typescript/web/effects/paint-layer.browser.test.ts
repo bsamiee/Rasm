@@ -15,9 +15,33 @@ import { PaintLayerCases } from '#/paint-layer.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { component } = PaintLayerCases.solid;
+const picture = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1">
+    <rect width="1" height="1" fill="red"/>
+</svg>`;
 
 const red = Paint.Solid({ color: 'accent-fill' });
+const text = { area: PaintLayer.Area.Text(), paint: [red] } as const;
+
+const { component } = PaintLayerCases.solid;
+
+const Card = Html.component({ name: 'Card', model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+        h.section
+            .style({ blockSize: '200px' })
+            .onMount(Entrance({}).pipe(Mount.map(() => Component.noop)))
+            .children(PaintLayer.view(h, { entrance: true, opacity: { follows: 'entrance', from: 0, to: 1 }, paint: [red] })),
+});
+
+const Word = Html.component({ name: 'Word', props: Schema.Struct({ layers: Schema.Array(PaintLayer), color: Schema.String }), model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) => {
+        const parts = ['H', h.span.style({ fontStyle: 'italic' }).children('I')] as const;
+        return h.p.style({ margin: '0', inlineSize: '240px', padding: '8px 24px', font: 'bold 80px sans-serif', color: h.props.color }).children(...parts, ...h.props.layers.map((layer) => PaintLayer.view(h, layer, ...parts)));
+    },
+});
 
 const surface = Effect.fnUntraced(function* (layers: readonly Parameters<typeof PaintLayer.make>[0][], signals: string) {
     yield* attachElement('style', { textContent: ':root { --color-accent-fill: rgb(255 0 0); --color-neutral-text: rgb(0 0 0); }' });
@@ -30,37 +54,12 @@ const surface = Effect.fnUntraced(function* (layers: readonly Parameters<typeof 
     return page;
 });
 
-const Word = Html.component({ name: 'Word', props: Schema.Struct({ layers: Schema.Array(PaintLayer), color: Schema.String }), model: Schema.Null, message: Schema.Never }).make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (h) => {
-        const text = ['H', h.span.style({ fontStyle: 'italic' }).children('I')] as const;
-        return h.p.style({ margin: '0', inlineSize: '240px', padding: '8px 24px', font: 'bold 80px sans-serif', color: h.props.color }).children(...text, ...h.props.layers.map((layer) => PaintLayer.view(h, layer, ...text)));
-    },
-});
-
-const Card = Html.component({ name: 'Card', model: Schema.Null, message: Schema.Never }).make({
-    init: () => null,
-    update: ($) => $.model,
-    view: (h) =>
-        h.section
-            .style({ blockSize: '200px' })
-            .onMount(Entrance({}).pipe(Mount.map(() => Component.noop)))
-            .children(PaintLayer.view(h, { entrance: true, opacity: { follows: 'entrance', from: 0, to: 1 }, paint: [red] })),
-});
-
-const text = { area: PaintLayer.Area.Text(), paint: [red] } as const;
-
 const written = Effect.fnUntraced(function* (color: string, layers: readonly Parameters<typeof PaintLayer.make>[0][]) {
     yield* attachElement('style', { textContent: ':root { --color-accent-fill: rgb(255 0 0); }' });
     const page = yield* attachElement('main');
     yield* BrowserHost.mountEffect(Word, { color, layers: layers.map((layer) => PaintLayer.make(layer)) }, page, { head: false });
     return page;
 });
-
-const picture = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1">
-    <rect width="1" height="1" fill="red"/>
-</svg>`;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -242,6 +241,16 @@ it.live(
 );
 
 it.live(
+    'leaves one copy of its text to a person who selects and copies it',
+    Effect.fnUntraced(function* () {
+        const page = yield* written('transparent', [{ ...text, glow: { blur: 4 } }]);
+        const selection = yield* Effect.fromNullishOr(getSelection());
+        selection.selectAllChildren(page);
+        assert.strictEqual(selection.toString().trim(), 'HI');
+    }, Effect.scoped),
+);
+
+it.live(
     'waits with its host until a reader reaches it, and comes in from there',
     Effect.fnUntraced(function* () {
         yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
@@ -257,16 +266,6 @@ it.live(
         assert.strictEqual(opacity(), 0);
         page.scrollIntoView();
         yield* becomes(1);
-    }, Effect.scoped),
-);
-
-it.live(
-    'leaves one copy of its text to a person who selects and copies it',
-    Effect.fnUntraced(function* () {
-        const page = yield* written('transparent', [{ ...text, glow: { blur: 4 } }]);
-        const selection = yield* Effect.fromNullishOr(getSelection());
-        selection.selectAllChildren(page);
-        assert.strictEqual(selection.toString().trim(), 'HI');
     }, Effect.scoped),
 );
 

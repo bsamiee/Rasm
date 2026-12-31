@@ -5,6 +5,7 @@ import type { PDFObject } from 'mupdf';
 
 const DATE = /^(?:D:)?(?<year>\d{4})(?<month>\d{2})?(?<day>\d{2})?(?<hour>\d{2})?(?<minute>\d{2})?(?<second>\d{2})?(?:(?<zone>[+\-Z])(?<zoneHour>\d{2})?'?(?<zoneMinute>\d{2})?'?)?$/v;
 const ZONES: Record.ReadonlyRecord<string, number> = { '+': 1, '-': -1, Z: 0 };
+const operand = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 5 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -28,8 +29,6 @@ const tree = (node: PDFObject, leaves: 'Names' | 'Nums', ancestors: HashSet.Hash
     const visited = node.isIndirect() ? HashSet.add(ancestors, node.asIndirect()) : ancestors;
     return node.isDictionary() ? [...Array.chunksOf(elements(node.get(leaves)), 2).flatMap(([key, value]) => (value === undefined ? [] : [[key, value] as const])), ...elements(node.get('Kids')).flatMap((kid) => (!kid.isIndirect() || !HashSet.has(visited, kid.asIndirect()) ? tree(kid, leaves, visited) : []))] : [];
 };
-
-const operand = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 5 });
 
 const PdfObject = {
     Date: Schema.String.pipe(

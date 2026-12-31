@@ -10,7 +10,6 @@ it('accepts local and remote signal names with or without SIG and sends the shor
     const words = signals.map((signal) => signal.slice(3));
     const decode = Schema.decodeSync(Signal);
     const encode = Schema.encodeSync(Signal);
-
     assert.deepStrictEqual(
         signals.map((name) => decode(` \t${name.toLowerCase()}\r\n`)),
         signals,

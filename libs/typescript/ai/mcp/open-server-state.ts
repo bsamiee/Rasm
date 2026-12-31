@@ -10,10 +10,6 @@ import { HandleState } from '#/handle-state';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeScheme = Schema.decodeEffect(Schema.String.check(Schema.isPattern(/^[A-Za-z][\d+\-.A-Za-z]*$/v)));
-const isCodedError = Schema.is(Schema.Struct({ code: McpSchema.McpErrorBase.fields.code }));
-const isErrorResult = Schema.is(Schema.Struct({ isError: Schema.Literal(true) }));
-
 const openServerState = Effect.fnUntraced(function* ({
     name,
     retention,
@@ -150,6 +146,10 @@ const openServerState = Effect.fnUntraced(function* ({
         properties: Record.map(argument.fields, (field) => Schema.toJsonSchemaDocument(field).schema),
     };
 });
+
+const decodeScheme = Schema.decodeEffect(Schema.String.check(Schema.isPattern(/^[A-Za-z][\d+\-.A-Za-z]*$/v)));
+const isCodedError = Schema.is(Schema.Struct({ code: McpSchema.McpErrorBase.fields.code }));
+const isErrorResult = Schema.is(Schema.Struct({ isError: Schema.Literal(true) }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -13,9 +13,10 @@ const TEX = { ...defaultBuildOptions, ...defaultBreakOptions };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
-const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 const Fraction = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const LineAlignment = Schema.Literals(['start', 'center', 'end', 'left', 'right', 'justified']);
+const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
 const Alignment = Schema.TaggedUnion({
     Aligned: { side: LineAlignment.pick(['start', 'center', 'end', 'left', 'right']).annotate({ description: 'CSS text-align side, with physical left and right' }) },
     Justified: {
@@ -23,6 +24,7 @@ const Alignment = Schema.TaggedUnion({
         single: LineAlignment.pipe(CharacterStyle.withDefault('justified'), Schema.annotateEncoded({ description: 'Alignment of a justified line containing one word' })),
     },
 });
+
 const Spacing = Schema.Struct(
     Record.map({ word: { min: 0.8, desired: 1, max: 1.33 }, letter: { min: 0, desired: 0, max: 0 }, glyph: { min: 1, desired: 1, max: 1 } }, (range) =>
         Schema.Struct(Record.map(range, (value) => Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(value)))))
@@ -32,13 +34,16 @@ const Spacing = Schema.Struct(
 )
     .check(Schema.makeFilter(({ glyph }) => glyph.min > 0, { expected: 'glyph.min > 0' }))
     .annotate({ description: 'Word and letter ratios of the space advance, letter added between letters, and glyph ratio of glyph width. Minimum and maximum bound justified paragraphs' });
+
 const Priority = Schema.Struct(Record.map({ word: 0, alternates: 1, ligatures: 2, letter: 9, glyph: 10 }, (rank) => Schema.Natural.pipe(Schema.withConstructorDefault(Effect.succeed(rank)))));
+
 const Groups = Schema.Struct({
     groups: Schema.Array(Schema.String).annotate({ description: 'ICU joining group or its Unicode alias (Beh, Farsi_Yeh), decoded during kashida placement' }),
     except: Schema.Boolean.pipe(CharacterStyle.withDefault(false), Schema.annotateEncoded({ description: 'Selects every joining group outside the listed groups' })),
 });
-const among = (...groups: readonly string[]) => Option.some(Groups.make({ groups }));
+
 const FollowingLetter = Schema.TaggedUnion({ End: {}, Letter: { groups: Schema.OptionFromOptionalKey(Groups).pipe(Schema.withConstructorDefault(Effect.succeedNone)) } });
+
 const Place = Schema.Struct({
     rank: Schema.Natural.annotate({ description: 'Lower ranks take slack first. Equal ranks share it by capacity' }),
     stage: Schema.Literals(['text', 'line']).pipe(CharacterStyle.withDefault('line'), Schema.annotateEncoded({ description: 'Text elongates before line breaking. Line fits slack after line breaking' })),
@@ -47,9 +52,13 @@ const Place = Schema.Struct({
     next: Schema.OptionFromOptionalKey(FollowingLetter).pipe(Schema.withConstructorDefault(Effect.succeedNone), Schema.annotateEncoded({ description: 'Letter following the pair in its join. End means the pair closes the join' })),
     half: Schema.OptionFromOptionalKey(Schema.Literals(['start', 'end'])).pipe(Schema.withConstructorDefault(Effect.succeedNone), Schema.annotateEncoded({ description: 'Half of the word containing the pair by letter count, nearest that edge first. Absent means any pair, nearest the word end first' })),
 });
-const NOT_YEH = Option.some(Groups.make({ groups: ['Yeh', 'FarsiYeh'], except: true }));
+
 const JOIN_END = Option.some(FollowingLetter.cases.End.make({}));
+const NOT_YEH = Option.some(Groups.make({ groups: ['Yeh', 'FarsiYeh'], except: true }));
 const SYRIAC = Option.some('Syrc');
+
+const among = (...groups: readonly string[]) => Option.some(Groups.make({ groups }));
+
 const Elongated = {
     lower: Count.annotate({ description: 'Fewest extender advances per place. Target at the text stage' }),
     upper: Count.annotate({ description: 'Most extender advances per place' }),
@@ -75,13 +84,16 @@ const Elongated = {
     limit: Schema.OptionFromOptionalKey(Count).pipe(Schema.withConstructorDefault(Effect.succeedNone), Schema.annotateEncoded({ description: 'Maximum places per run at the text stage, or per run and rank at the line stage. Absent means every fitting place' })),
     wordRank: Schema.OptionFromOptionalKey(Schema.Natural).pipe(Schema.withConstructorDefault(Effect.succeedNone), Schema.annotateEncoded({ description: 'Word space rank inside cursive runs. Defaults to priority.word' })),
 };
+
 const Kashida = Schema.TaggedUnion({ None: {}, Tatweel: Elongated, Stretched: Elongated })
     .check(Schema.makeFilter((kashida) => kashida._tag === 'None' || kashida.lower <= kashida.upper, { expected: 'lower <= upper' }))
     .annotate({ description: 'Tatweel elongates cursive runs by extender characters. Stretched uses jalt alternates, then extenders' });
+
 const Space = Schema.Struct(Struct.Record(['before', 'after'], NonNegative.pipe(Schema.withConstructorDefault(Effect.succeed(0))))).annotate({ description: 'Paragraph space in output units, dropped at a column edge' });
 const Indent = Schema.Struct(Struct.Record(['first', 'start', 'end'], Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0)))));
 const LineBreak = Schema.Struct({ strictness: Schema.Literals(['Loose', 'Normal', 'Strict', 'Anywhere']).pipe(Schema.withConstructorDefault(Effect.succeed('Normal'))), words: Schema.Literals(['Normal', 'BreakAll', 'KeepAll']).pipe(Schema.withConstructorDefault(Effect.succeed('Normal'))) });
 const MarginAlignment = Schema.TaggedUnion({ Flush: {}, Optical: { hangingPunctuation: Schema.Literals(['none', 'line-end-only', 'first-line-and-line-ends', 'all-line-edges']).pipe(CharacterStyle.withDefault('none')) } });
+
 const Breaking = Schema.TaggedUnion({
     FirstFit: {},
     TotalFit: {
@@ -92,22 +104,28 @@ const Breaking = Schema.TaggedUnion({
         emergencyStretch: Schema.Union([NonNegative, Schema.Literal('auto')]).pipe(CharacterStyle.withDefault(TEX.emergencyStretch)),
     },
 });
+
 const HyphenateLimitChars = Schema.Struct(Struct.Record(['word', 'before', 'after'], Schema.OptionFromOptionalKey(Schema.Natural).pipe(Schema.withConstructorDefault(Effect.succeedNone))));
+
 const WhiteSpace = Schema.Struct({
     collapse: Schema.Literals(['collapse', 'discard', 'preserve', 'preserve-breaks', 'preserve-spaces', 'break-spaces']).pipe(Schema.withConstructorDefault(Effect.succeed('collapse'))),
     wrap: Schema.Literals(['wrap', 'nowrap']).pipe(Schema.withConstructorDefault(Effect.succeed('wrap'))),
 });
-const TabSize = Schema.TaggedUnion({ Spaces: { count: NonNegative.pipe(CharacterStyle.withDefault(8)) }, Length: { length: NonNegative } });
+
 const TabAlignment = Schema.TaggedUnion({ Start: {}, Center: {}, End: {}, Character: { character: Schema.String.check(Schema.makeFilter((text: string) => Span.graphemes(text).length === 1, { expected: 'one grapheme cluster' })) } });
+const TabSize = Schema.TaggedUnion({ Spaces: { count: NonNegative.pipe(CharacterStyle.withDefault(8)) }, Length: { length: NonNegative } });
 const Stop = Schema.Struct({ position: NonNegative, alignment: TabAlignment.pipe(CharacterStyle.withDefault(TabAlignment.cases.Start.make({}))), leader: Schema.OptionFromOptionalKey(Schema.NonEmptyString).pipe(Schema.withConstructorDefault(Effect.succeedNone)) });
+
 const Tabs = Schema.Struct({
     size: TabSize.pipe(Schema.withConstructorDefault(Effect.succeed(TabSize.cases.Spaces.make({})))),
     stops: Schema.Array(Stop)
         .check(Schema.makeFilter((stops) => Array.window(stops, 2).every(([before, after]) => before.position < after.position), { expected: 'stop positions ascending' }))
         .pipe(Schema.withConstructorDefault(Effect.succeed([]))),
 });
+
 const InitialLetter = Schema.Struct({ size: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1)), sink: Schema.OptionFromOptionalKey(Count).pipe(Schema.withConstructorDefault(Effect.succeedNone)) });
 const KeepLines = Schema.TaggedUnion({ None: {}, Together: {}, Ends: Struct.Record(['start', 'end'], Count.pipe(CharacterStyle.withDefault(2))) });
+
 const Keep = Schema.Struct({
     next: Schema.Natural.pipe(Schema.withConstructorDefault(Effect.succeed(0))),
     lines: KeepLines.pipe(Schema.withConstructorDefault(Effect.succeed(KeepLines.cases.Ends.make({})))),
@@ -143,6 +161,7 @@ class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: uniq
     static readonly Keep = Keep;
     static readonly MarginAlignment = MarginAlignment;
     static readonly Space = Space;
+
     static readonly Partial = Schema.Struct({
         ...withoutDefaults(ParagraphStyle.fields),
         direction: Schema.OptionFromNullOr(TextDirection),
@@ -157,6 +176,7 @@ class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: uniq
         hyphenateLimitChars: Schema.Struct(Record.map(HyphenateLimitChars.fields, () => Schema.Natural.pipe(Schema.OptionFromNullOr, Schema.optionalKey))),
         keep: Keep.mapFields(Struct.map(Schema.optionalKey)),
     }).mapFields(Struct.map(Schema.optionalKey));
+
     static readonly of = (settings?: ParagraphStyle | (typeof ParagraphStyle.Partial)['Encoded']): ParagraphStyle => (settings === undefined || isStyle(settings) ? (settings ?? PLAIN) : ParagraphStyle.make(PLAIN.#overlay(decodePartial(settings))));
 
     static readonly decode = (settings?: Parameters<typeof ParagraphStyle.of>[0], base: ParagraphStyle = PLAIN): Effect.Effect<ParagraphStyle, Schema.SchemaError> =>
@@ -165,6 +185,25 @@ class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: uniq
     merge(change: (typeof ParagraphStyle.Partial)['Type']) {
         return Effect.mapError(ParagraphStyle.makeEffect(this.#overlay(change)), (issue) => new Schema.SchemaError(issue));
     }
+
+    used() {
+        return Alignment.match(this.alignment, { Aligned: () => ParagraphStyle.make({ ...this, spacing: Record.map(this.spacing, ({ desired }) => ({ min: desired, desired, max: desired })), ligatures: [] }), Justified: () => this });
+    }
+
+    lineAlignment(line: { readonly last: boolean; readonly single: boolean; readonly direction: TextDirection }) {
+        const [left, right] = TextDirection.toVisual(line.direction, 'start' as const, 'end' as const);
+        const sides = { start: 'start', center: 'center', end: 'end', left, right, justified: 'justified' } as const;
+        return sides[
+            Alignment.match(this.alignment, {
+                Aligned: Struct.get('side'),
+                Justified: ({ last, single }) => {
+                    const aligned = line.last ? last : 'justified';
+                    return aligned === 'justified' && line.single ? single : aligned;
+                },
+            })
+        ];
+    }
+
     #overlay(change: (typeof ParagraphStyle.Partial)['Type']) {
         return {
             ...this,
@@ -181,28 +220,12 @@ class ParagraphStyle extends Schema.Class<ParagraphStyle, { readonly brand: uniq
             }),
         };
     }
-    used() {
-        return Alignment.match(this.alignment, { Aligned: () => ParagraphStyle.make({ ...this, spacing: Record.map(this.spacing, ({ desired }) => ({ min: desired, desired, max: desired })), ligatures: [] }), Justified: () => this });
-    }
-    lineAlignment(line: { readonly last: boolean; readonly single: boolean; readonly direction: TextDirection }) {
-        const [left, right] = TextDirection.toVisual(line.direction, 'start' as const, 'end' as const);
-        const sides = { start: 'start', center: 'center', end: 'end', left, right, justified: 'justified' } as const;
-        return sides[
-            Alignment.match(this.alignment, {
-                Aligned: Struct.get('side'),
-                Justified: ({ last, single }) => {
-                    const aligned = line.last ? last : 'justified';
-                    return aligned === 'justified' && line.single ? single : aligned;
-                },
-            })
-        ];
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isStyle = Schema.is(ParagraphStyle);
 const decodePartial = Schema.decodeSync(ParagraphStyle.Partial);
+const isStyle = Schema.is(ParagraphStyle);
 const PLAIN = ParagraphStyle.make({});
 
 // --- [EXPORTS] -------------------------------------------------------------------------

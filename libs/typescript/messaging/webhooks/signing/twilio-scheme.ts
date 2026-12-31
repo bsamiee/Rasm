@@ -12,9 +12,11 @@ import type { SignatureScheme } from '#/signing/signature-scheme';
 
 const SIGNATURE_HEADER = 'x-twilio-signature';
 const SETTINGS_HEADER = 'x-twilio-webhooks-signature-settings';
+
 const algorithms = { HMAC_SHA1: Mac.hmacSha1, HMAC_SHA256: Mac.hmacSha256 } as const;
 const defaultPorts: Record.ReadonlyRecord<string, string> = { 'http:': '80', 'https:': '443' };
 const { contentType } = HttpBody.urlParams(UrlParams.empty);
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder(undefined, { fatal: true, ignoreBOM: true });
 

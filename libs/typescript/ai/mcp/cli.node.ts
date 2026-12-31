@@ -24,6 +24,7 @@ const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapte
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type StdioTransport = Pick<Parameters<typeof McpServer.runStdio>[0], 'protocols' | 'extensions' | 'cacheHints' | 'onStdinEnd' | 'maxBufferSize'>;
+
 interface Listener {
     readonly fd: number;
     readonly transfer: () => void;
@@ -188,11 +189,12 @@ class Cli extends Context.Service<Cli, { readonly identifier: string; readonly c
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isTextResource = Schema.is(McpSchema.TextResourceContents);
 const option = <const Name extends string, A>(name: Name, build: (flag: Name, path: readonly string[]) => Flag.Flag<A>, description: string) => GlobalFlag.Setting(name)({ flag: build(name, String.split(name, '-')).pipe(Flag.withDescription(description)) });
 const directoryOption = <const Name extends string>(name: Name, description: string) => option(name, (flag, path) => Flag.Directory(flag).pipe(Flag.withFallbackConfig(Config.schema(Schema.String, path)), Flag.optional), description);
 
 const connectClient = (name: string, version: string) => (hostPort: Host.HostPort) => McpClient.make({ name, version }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ url: `http://${Host.formatHostPort(hostPort)}/`, protocol: callProtocol })));
+const isTextResource = Schema.is(McpSchema.TextResourceContents);
+
 const extendEnvironment = (environment: Record.ReadonlyRecord<string, string>) => (spawner: ChildProcessSpawner.ChildProcessSpawner['Service']) => {
     const extend = (command: ChildProcess.Command): ChildProcess.Command =>
         ChildProcess.isStandardCommand(command)
@@ -260,6 +262,7 @@ const serveHttp = Effect.fnUntraced(function* <A, E, R, E2, R2>(
 const Settings = {
     output: directoryOption('output-dir', 'Folder of logs and files per application, platform log and cache folders when absent'),
     state: directoryOption('state-dir', 'Folder of state kept across runs, platform data folder when absent'),
+
     hosts: option(
         'allowed-hosts',
         (flag, path) =>
@@ -271,10 +274,12 @@ const Settings = {
             ),
         'Comma-separated Host headers accepted beyond loopback and the bound address',
     ),
+
     retention: Cli.setting('retention', { base: Flag.String, schema: Schema.DurationFromString, fallback: Server.defaults.retention }, 'How long an idle handle stays'),
     notices: Cli.setting('notices', { base: Flag.Int, schema: Schema.Int.check(Schema.isGreaterThan(0)), fallback: Server.defaults.notices }, 'Notices a handle keeps before the oldest drop'),
     answerWithin: Cli.setting('answer-within', { base: Flag.String, schema: Schema.DurationFromString, fallback: Server.defaults.answerWithin }, 'How long a call runs before it returns early, its result leading a later one'),
 };
+
 const CallArguments = {
     tool: Argument.String('tool').pipe(Argument.withDescription('Name listed under TOOLS')),
     parameters: Argument.String('json').pipe(Argument.withSchema(Schema.fromJsonString(Schema.JsonObject)), Argument.withDefault({}), Argument.withDescription('Tool parameters as one JSON object')),

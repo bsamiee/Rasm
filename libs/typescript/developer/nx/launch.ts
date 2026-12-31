@@ -10,8 +10,10 @@ import { NxWorkspace } from '#/workspace';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CHANNELS = { containers: /^(?:docker|testcontainers)_/iv, display: /^(?:dbus_session_bus_address|display|wayland_display|xauthority)$/iv, gpu: /^(?:metal|mtl)_/iv };
+
 const PRIVATE =
     /^(?:appdata$|bash_env$|browser$|caller_platform$|cffixed_user_home$|chrome_(?:config_home|user_data_dir)|dbus_|dotnet_cli_home$|env$|firefox_profile|git_(?:askpass|ssh)|gnupghome$|gpg|home$|homedrive$|homepath$|host_(?:application_support|user_home)$|launchd_|localappdata$|moz_profile|navgan_hand_back$|npm_|onepassword_|op_|otel_|pythonuserbase$|securitysessionid$|ssh_|temp$|tmp$|tmpdir$|userprofile$|vscode_|xdg_|zdotdir$|__cf_user_text_encoding)/iv;
+
 const SEED_BITS = 31;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,10 +25,10 @@ const Policy = Schema.Struct({ randomSeed: Schema.optionalKey(RandomSeed), toolc
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodePolicy = Schema.decodeUnknownEffect(Policy);
 const decodeChannels = Schema.decodeUnknownEffect(Schema.Array(Schema.Array(Channel)));
-const decodeSeed = Schema.decodeUnknownEffect(Schema.Union([Schema.Int, Schema.FiniteFromString]).check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 2 ** SEED_BITS - 1 })));
 const decodeHash = Schema.decodeUnknownEffect(Schema.BigIntFromString);
+const decodePolicy = Schema.decodeUnknownEffect(Policy);
+const decodeSeed = Schema.decodeUnknownEffect(Schema.Union([Schema.Int, Schema.FiniteFromString]).check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 2 ** SEED_BITS - 1 })));
 
 const deriveSeed = Effect.fnUntraced(function* (id: string, context: ExecutorContext) {
     const graph = yield* Effect.fromNullishOr(context.taskGraph);
@@ -70,6 +72,7 @@ const makeSpawner = Effect.fnUntraced(function* (channels: readonly (typeof Chan
         ...(docker !== undefined && { DOCKER_CONFIG: docker }),
         ...(owner !== undefined && { HOST_USER_HOME: owner, HOST_APPLICATION_SUPPORT: join(owner, 'Library', 'Application Support') }),
     };
+
     const withEnvironment = (command: ChildProcess.Command): ChildProcess.Command =>
         ChildProcess.isPipedCommand(command)
             ? withEnvironment(command.left).pipe(ChildProcess.pipeTo(withEnvironment(command.right), command.options))
@@ -82,6 +85,7 @@ const makeSpawner = Effect.fnUntraced(function* (channels: readonly (typeof Chan
                       ...seeded,
                   },
               });
+
     return ChildProcessSpawner.make((command) => Effect.suspend(() => inherited.spawn(withEnvironment(command))));
 });
 

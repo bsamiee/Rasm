@@ -22,8 +22,6 @@ const isServed = flow(
     Option.getOrElse(Function.constFalse),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const emitFiles = ({
     files,
     consumer = 'client',

@@ -5,6 +5,7 @@ import { Rendition } from '#/rendition';
 
 const { width } = Rendition.fields;
 const range = (bound: Schema.Codec<number>) => Schema.Struct({ minimum: bound, maximum: bound }).check(Schema.makeFilter(({ minimum, maximum }) => minimum <= maximum, { expected: 'minimum at most maximum' }));
+
 const Widths = Schema.TaggedUnion({
     Layout: { slots: width.pipe(range, Schema.NonEmptyArray), density: range(Schema.Finite.check(Schema.isGreaterThan(0))) },
     Bytes: { minimumWidth: width, minimumStep: Schema.ByteSize.check(Schema.makeFilter((step) => !ByteSize.isZero(step), { expected: 'byte step above zero' })), maximumCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)) },

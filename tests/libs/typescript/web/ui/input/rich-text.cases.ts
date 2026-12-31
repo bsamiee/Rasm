@@ -9,11 +9,14 @@ import { Case } from 'effect/ui/testing';
 
 const Message = UiSchema.TaggedEnum({ Edited: { value: Markdown.Document }, Committed: { value: Markdown.Document }, Imported: {} });
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encode = Schema.encodeSync(Markdown.Document);
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const text = (value: string): Markdown.Inline => ({ _tag: 'Text', value });
-
 const paragraph = (...content: readonly Markdown.Inline[]): Markdown.Block => ({ _tag: 'Paragraph', content });
+const text = (value: string): Markdown.Inline => ({ _tag: 'Text', value });
 
 const whole: Markdown.Document = {
     blocks: [
@@ -42,8 +45,6 @@ const whole: Markdown.Document = {
         paragraph({ _tag: 'Image', url: '/wall.png', alt: 'Section', title: Option.none() }, text('End')),
     ],
 };
-
-const encode = Schema.encodeSync(Markdown.Document);
 
 const Notes = Html.component({ name: 'Notes', props: Schema.Struct({ value: Schema.NullOr(Markdown.Document), refused: Schema.Boolean }), model: Schema.Struct({ value: Schema.NullOr(Markdown.Document), commits: Schema.Int }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { value } }) => ({ value, commits: 0 }),

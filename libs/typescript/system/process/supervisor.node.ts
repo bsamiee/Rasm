@@ -30,20 +30,27 @@ const decodeMembers = Schema.decodeSync(Schema.fromJsonString(Members));
 const decodeRequest = Schema.decodeEffect(Schema.fromJsonString(Supervision.Request));
 const decodeRow = Schema.decodeUnknownSync(Schema.Struct({ ...Struct.Record(['pid', 'group'], Schema.FiniteFromString), ...Struct.Record(['state', 'session'], Schema.NonEmptyString), start: Schema.DateTimeUtcFromString }));
 const decodeStatus = Schema.decodeSync(Schema.fromJsonString(Status));
-const encodeIdle = Schema.encodeSync(Schema.fromJsonString(Supervision.Idle));
 const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const encodeIdle = Schema.encodeSync(Schema.fromJsonString(Supervision.Idle));
+const same = Schema.toEquivalence(Supervision.fields.owner);
+const unchanged = Schema.toEquivalence(Members);
+
 const diagnostic = Match.type<unknown>().pipe(
     Match.when(Schema.is(Schema.Struct({ syscall: Schema.optionalKey(Schema.String), code: Schema.String })), ({ syscall, code }) => (syscall === undefined ? code : `${syscall} ${code}`)),
     Match.when(Predicate.isError, ({ name }) => name),
     Match.orElse(() => 'supervision failed'),
 );
+
 const hasCode = (error: unknown, ...codes: readonly string[]) => Predicate.hasProperty(error, 'code') && Predicate.isString(error.code) && codes.includes(error.code);
+
 const attempt = <A>(run: () => A, ...absent: readonly string[]) =>
     Result.try(run).pipe(
         Result.orElse((error) => (hasCode(error, ...absent) ? Result.succeed(undefined) : Result.fail(error))),
         Result.getOrThrow,
     );
+
 const read = (file: string) => attempt(() => readFileSync(file, 'utf-8'), 'ENOENT', 'ESRCH');
+
 const publish = (file: string, record: object, pending?: string) => {
     using staging = new DisposableStack();
     const part = pending ?? staging.adopt(`${file}.${process.pid}`, (path) => rmSync(path, { force: true }));
@@ -52,6 +59,7 @@ const publish = (file: string, record: object, pending?: string) => {
     renameSync(part, file);
     return bytes;
 };
+
 const owns = (folder: string, file = '.') => {
     const held = lstatSync(file, { bigint: true, throwIfNoEntry: false });
     const target = lstatSync(folder, { bigint: true, throwIfNoEntry: false });
@@ -72,6 +80,7 @@ const linux = function* (target?: number) {
     yield* scan(initial);
     yield* target === undefined ? scan(list().difference(initial)) : [];
 };
+
 const darwin = () =>
     execFileSync('/bin/ps', ['-A', '-o', 'pid=,pgid=,sess=,stat=,lstart='], { env: { LC_ALL: 'C', TZ: 'UTC' }, encoding: 'utf-8' })
         .trim()
@@ -81,8 +90,10 @@ const darwin = () =>
             const { start, ...row } = decodeRow(ROW.exec(line)?.groups);
             return { ...row, instance: ProcessStat.instanceOf(start) };
         });
+
 const processes = process.platform === 'linux' ? linux : darwin;
 const find = (pid: number) => processes(pid).find((row) => row.pid === pid);
+
 const workers = (pid: number, session: string) =>
     process.platform === 'linux' && attempt(() => process.kill(-pid, 0), 'ESRCH') === undefined
         ? []
@@ -91,7 +102,33 @@ const workers = (pid: number, session: string) =>
               .map((row) => [row.pid, row.instance] as const)
               .toArray();
 
-// --- [LAUNCH]
+// --- [IPC]
+
+const respond = (reply: string | { code: string }) =>
+    process.connected
+        ? Effect.callback<void, Cause.UnknownError>((resume) => {
+              process.send?.(reply, (error: Error | null) => resume(error === null ? Effect.void : Effect.fail(new Cause.UnknownError(error))));
+          })
+        : Effect.void;
+
+const exchange = Effect.fnUntraced(function* (input?: string) {
+    const owner = input === undefined ? undefined : fork(import.meta.filename, { detached: true, execArgv: [], stdio: 'ignore' });
+    const peer = owner ?? process;
+    const messages = peer.connected ? Stream.fromAsyncIterable<readonly unknown[], Cause.UnknownError>(on(peer, 'message', { close: ['disconnect'] }), (cause) => new Cause.UnknownError(cause)) : Stream.empty;
+    const dispatch = input === undefined ? Effect.void : Effect.sync(() => owner?.send(input));
+    const reply = yield* Effect.andThen(dispatch, Stream.runHead(messages)).pipe(
+        Effect.ensuring(
+            Effect.sync(() => {
+                owner?.unref();
+                owner?.channel?.unref();
+            }),
+        ),
+    );
+    const [message] = yield* Effect.fromOption(reply, () => new Cause.UnknownError({ code: 'supervisor disconnected' }));
+    return Predicate.isString(message) ? message : yield* new Cause.UnknownError(message);
+});
+
+// --- [LIFECYCLE]
 
 const launch = Effect.fnUntraced(function* ({ command, args, destination, cwd, extendEnv, env }: typeof Supervision.Request.cases.Start.Type) {
     const directory = resolve(cwd ?? process.cwd());
@@ -176,10 +213,6 @@ const launch = Effect.fnUntraced(function* ({ command, args, destination, cwd, e
           );
 });
 
-// --- [REATTACHMENT]
-
-const same = Schema.toEquivalence(Supervision.fields.owner);
-const unchanged = Schema.toEquivalence(Members);
 const wait = Effect.fnUntraced(function* ({ owner }: Supervision) {
     const record =
         read(FILES.status) ??
@@ -299,31 +332,6 @@ const attach = Effect.fnUntraced(function* (request: Exclude<typeof Supervision.
               Match.orElse((action) => Effect.andThen(stored?.receipt === undefined ? Effect.void : release(job, 'grace' in action ? action.grace : undefined), remove(job.folder, record))),
           )
         : Effect.succeed(Supervision.Request.guards.Wait(request) ? encode(null) : '');
-});
-
-// --- [IPC]
-
-const respond = (reply: string | { code: string }) =>
-    process.connected
-        ? Effect.callback<void, Cause.UnknownError>((resume) => {
-              process.send?.(reply, (error: Error | null) => resume(error === null ? Effect.void : Effect.fail(new Cause.UnknownError(error))));
-          })
-        : Effect.void;
-const exchange = Effect.fnUntraced(function* (input?: string) {
-    const owner = input === undefined ? undefined : fork(import.meta.filename, { detached: true, execArgv: [], stdio: 'ignore' });
-    const peer = owner ?? process;
-    const messages = peer.connected ? Stream.fromAsyncIterable<readonly unknown[], Cause.UnknownError>(on(peer, 'message', { close: ['disconnect'] }), (cause) => new Cause.UnknownError(cause)) : Stream.empty;
-    const dispatch = input === undefined ? Effect.void : Effect.sync(() => owner?.send(input));
-    const reply = yield* Effect.andThen(dispatch, Stream.runHead(messages)).pipe(
-        Effect.ensuring(
-            Effect.sync(() => {
-                owner?.unref();
-                owner?.channel?.unref();
-            }),
-        ),
-    );
-    const [message] = yield* Effect.fromOption(reply, () => new Cause.UnknownError({ code: 'supervisor disconnected' }));
-    return Predicate.isString(message) ? message : yield* new Cause.UnknownError(message);
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

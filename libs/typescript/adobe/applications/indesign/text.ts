@@ -17,12 +17,14 @@ const GrammarIssue = Schema.Struct({ startIndex: Schema.Int, foundText: Schema.S
 
 class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.TextDefault | indesign.ParagraphStyle }> {
     static readonly Change = Schema.Struct({ paragraph: Schema.optionalKey(ParagraphStyle.Partial.mapFields(Struct.pick(Struct.keys(TextSettings.fields.paragraph.fields)))), character: Schema.optionalKey(CharacterStyle.Partial.mapFields(Struct.pick(Struct.keys(TextSettings.fields.character.fields)))) });
+
     static readonly Adjustment = Schema.Struct({
         kerning: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to kerning of the gap after text, negative tightens' })),
         tracking: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to each style run, negative tightens' })),
         baselineShift: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em of point size added to each style run, up positive' })),
         marks: CharacterStyle.Partial.fields.marks,
     });
+
     static readonly Increments = Schema.Struct({ kerning: Schema.Finite, baselineShift: Schema.Finite });
     static readonly GrammarIssue = GrammarIssue;
     static readonly Correction = GrammarIssue.mapFields((issue) => ({ ...Struct.omit(issue, ['suggestions']), suggestion: Schema.optional(Schema.Natural) }));
@@ -32,6 +34,7 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
             Option.map((text) => new InDesignText({ text })),
             Effect.fromOption(() => SearchError.from({ _tag: 'Missing' }, 'text', { query: InDesign.is.Object(object) ? object.toSpecifier() : undefined })()),
         );
+
     static readonly selected = InDesign.selection.pipe(
         Effect.flatMap((objects) => lookup(objects, { subject: 'selection', names: (item) => [item.toSpecifier()] })),
         Effect.flatMap(InDesignText.of),
@@ -42,6 +45,7 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
     settings() {
         return Effect.map(this.#readSettings(), Struct.get('settings'));
     }
+
     write({ paragraph = {}, character = {} }: typeof InDesignText.Change.Type) {
         const { text } = this;
         return Effect.flatMap(
@@ -68,9 +72,31 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
             }),
         );
     }
+
     change(change: typeof InDesignText.Change.Type) {
         const fields = Struct.keys(change).flatMap((group) => Struct.keys(change[group] ?? {}).map((field) => `${group} ${field}`));
         return Effect.andThen(InDesign.commit(`Set ${fields.join(', ')} of ${this.text.toSpecifier()}`, this.write(change)), this.settings());
+    }
+
+    #readSettings() {
+        const { text } = this;
+        const view = new InDesignObject({ object: text });
+        const page = Option.liftPredicate(text, InDesign.is.Text).pipe(
+            Option.flatMap(({ parentTextFrames }) => Array.head(parentTextFrames)),
+            Option.flatMapNullishOr((frame) => (InDesign.is.PageItem(frame) ? frame : frame.parent).parentPage),
+        );
+        return Effect.gen(function* () {
+            const [{ app }, context] = yield* Effect.all([InDesign, view.read(TextSettings.AlignmentContext, () => ({ side: Effect.succeed(Option.map(page, Struct.get('side'))) }))]);
+            const codec = TextSettings.codecFor(context);
+            const owners = { paragraph: text, character: text, preferences: Option.getOrElse(view.document, () => app).textPreferences };
+            const stored = yield* Fields.read(codec.stored, `settings of ${text.toSpecifier()}`, () => Record.map(codec.schema.fields, ({ fields }: { readonly fields: Record.ReadonlyRecord<string, Schema.Top> }, group) => Record.map(fields, () => owners[group])));
+            const {
+                paragraph,
+                character: { glyphs, ...character },
+                preferences,
+            } = yield* Effect.orDie(codec.decode(stored));
+            return { context, stored, settings: TextSettings.make({ paragraph, character: { ...character, ...glyphs, ...preferences } }) };
+        });
     }
 
     // --- [ADJUSTMENTS]
@@ -93,6 +119,7 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
             return yield* InDesign.commit(`Adjust ${Struct.keys(adjustment).join(', ')} of ${text.toSpecifier()}`, Effect.forEach([...runs, ...Array.flatten(kerningWrites)], ([object, values]) => new InDesignObject({ object }).write(values)).pipe(Effect.map(flow(Array.flatten, Array.dedupe))));
         });
     }
+
     increments() {
         const { text } = this;
         return InDesign.use(({ app: { textPreferences } }) =>
@@ -108,6 +135,7 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
     grammar(corrections: readonly (typeof InDesignText.Correction.Type)[] = []) {
         return Effect.andThen(this.correct(corrections), this.#checkGrammar()).pipe(Effect.map(Struct.get('issues')));
     }
+
     correct(corrections: readonly (typeof InDesignText.Correction.Type)[]) {
         const corrected = Effect.forEach(
             Array.sortWith(corrections, Struct.get('startIndex'), Order.flip(Order.Number)),
@@ -142,31 +170,12 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
             return { range, issues: issues.filter(({ startIndex }) => startIndex >= range.index && startIndex < range.index + range.length) };
         });
     }
-    #readSettings() {
-        const { text } = this;
-        const view = new InDesignObject({ object: text });
-        const page = Option.liftPredicate(text, InDesign.is.Text).pipe(
-            Option.flatMap(({ parentTextFrames }) => Array.head(parentTextFrames)),
-            Option.flatMapNullishOr((frame) => (InDesign.is.PageItem(frame) ? frame : frame.parent).parentPage),
-        );
-        return Effect.gen(function* () {
-            const [{ app }, context] = yield* Effect.all([InDesign, view.read(TextSettings.AlignmentContext, () => ({ side: Effect.succeed(Option.map(page, Struct.get('side'))) }))]);
-            const codec = TextSettings.codecFor(context);
-            const owners = { paragraph: text, character: text, preferences: Option.getOrElse(view.document, () => app).textPreferences };
-            const stored = yield* Fields.read(codec.stored, `settings of ${text.toSpecifier()}`, () => Record.map(codec.schema.fields, ({ fields }: { readonly fields: Record.ReadonlyRecord<string, Schema.Top> }, group) => Record.map(fields, () => owners[group])));
-            const {
-                paragraph,
-                character: { glyphs, ...character },
-                preferences,
-            } = yield* Effect.orDie(codec.decode(stored));
-            return { context, stored, settings: TextSettings.make({ paragraph, character: { ...character, ...glyphs, ...preferences } }) };
-        });
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeGrammarIssues = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(GrammarIssue)));
+
 const flatten = (grouped: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown>>>): Record.ReadonlyRecord<string, unknown> => Record.fromEntries(Record.values(grouped).flatMap(Record.values).flatMap(Record.toEntries));
 
 // --- [EXPORTS] -------------------------------------------------------------------------

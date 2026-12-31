@@ -7,11 +7,14 @@ import { Effect, FileSystem, Layer, Option, Schema } from 'effect';
 import { FetchHttpClient, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, Multipart } from 'effect/http';
 import { samplePdf } from '#/sample-pdf';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Json = Schema.fromJsonString(Schema.Unknown);
-const encode = Schema.encodeEffect(Json);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decode = Schema.decodeEffect(Json);
+const encode = Schema.encodeEffect(Json);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -19,7 +22,9 @@ const refusals = new Map([
     ['overloaded.docx', { status: 503, expected: 'Unavailable' }],
     ['broken.docx', { status: 400, expected: 'Malformed' }],
 ]);
+
 const form = HttpServerRequest.schemaBodyMultipart(Schema.StructWithRest(Schema.Struct({ files: Schema.NonEmptyArray(Multipart.PersistedFileSchema) }), [Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Array(Schema.String), Multipart.FilesSchema]))]));
+
 const peer = HttpRouter.add(
     'POST',
     '/forms/libreoffice/convert',
@@ -39,6 +44,7 @@ const peer = HttpRouter.add(
             : Effect.succeed(HttpServerResponse.empty({ status: refusal.status }));
     }),
 );
+
 const openOffice = HttpServer.addressFormattedWith((address) => OfficeConversion.make(new URL(address)));
 
 // --- [TESTS] ---------------------------------------------------------------------------

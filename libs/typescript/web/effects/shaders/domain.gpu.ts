@@ -7,9 +7,9 @@ import { Stage } from '#/shaders/stage.gpu';
 
 const PARAMS = { center: [0.5, 0.5], scale: 1, pitch: 0, rotation: 0, tilt: [0, 0], horizon: 0.35, bend: [0, 0], polar: 0, twist: 0, warp: 0, warpScale: 1, warpSpeed: 0, warpRounds: 1 } as const;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const layout = tgpu.bindGroupLayout({ domainValues: { uniform: Stage.uniforms(PARAMS) } });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const seat = (share: d.v2f) => {
     'use gpu';

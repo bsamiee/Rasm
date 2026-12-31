@@ -16,8 +16,9 @@ const URI_ESCAPE = /[\t\n\r"#%<>\\^`\{\|\}]/gv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const PaintAttribute = Schema.Literals(['fill', 'stroke']);
 const Dimension = Length.Css.check(Schema.makeFilter(({ value }) => value > 0, { expected: 'positive length' }));
+const PaintAttribute = Schema.Literals(['fill', 'stroke']);
+
 const Finding = Schema.TaggedUnion({
     ScriptElement: {},
     EventHandler: { attribute: Schema.NonEmptyString },
@@ -42,8 +43,6 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
 }) {
     static readonly Finding = Finding;
 
-    static readonly serialize = (root: Xml.Element): Effect.Effect<string> => Stream.fromArray(Xml.toEvents({ ...root, attributes: { xmlns: NAMESPACE, ...root.attributes } })).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.orDie);
-
     static readonly parse = (input: string | Uint8Array, { sourcePath = Option.none(), opticalSize = Option.none() }: Partial<Pick<Master, 'sourcePath' | 'opticalSize'>> = {}): Result.Result<Master, IconographyError> =>
         Result.gen(function* () {
             const subject = Option.getOrElse(sourcePath, () => 'svg');
@@ -62,15 +61,20 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
             return Master.make({ source, root, ...dimensions, viewBox: Option.getOrElse(viewBox, () => Box.make({ x: 0, y: 0, ...size })), sourcePath, opticalSize });
         });
 
+    static readonly serialize = (root: Xml.Element): Effect.Effect<string> => Stream.fromArray(Xml.toEvents({ ...root, attributes: { xmlns: NAMESPACE, ...root.attributes } })).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString, Effect.orDie);
+
     get subject(): string {
         return Option.getOrElse(this.sourcePath, () => 'svg');
     }
+
     get title(): Option.Option<string> {
         return Xml.child(this.root, `{${NAMESPACE}}title`).pipe(Option.map(flow(Xml.text, String.trim)), Option.filter(String.isNonEmpty));
     }
+
     get classes(): readonly string[] {
         return Array.sort(Array.dedupe(describeElements(this).flatMap(Struct.get('classes'))), Order.String);
     }
+
     get colors(): { readonly current: boolean; readonly fixed: readonly string[] } {
         const declarations = describeElements(this).flatMap(({ element, paints }) => (element.localName === 'style' ? CssPaints.ofStyles(Xml.text(element), 'stylesheet').declarations : paints));
         return { current: declarations.some(({ colors, fixed }) => colors.length > fixed.length), fixed: Array.dedupe(declarations.flatMap(({ fixed }) => fixed.map((node) => generate(node)))) };
@@ -90,20 +94,12 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         ];
     }
 
-    removeScripts(): Xml.Element {
-        return removeScripts(this.root);
-    }
-
-    elements(): readonly Xml.Element[] {
-        return descendants(this.root);
-    }
-
     get size(): Box['size'] {
         return this.#naturalSize();
     }
 
-    #naturalSize(dpi?: number): Box['size'] {
-        return Option.getOrElse(Length.natural({ width: this.width, height: this.height, viewBox: Option.some(this.viewBox) }, dpi), () => this.viewBox.size);
+    elements(): readonly Xml.Element[] {
+        return descendants(this.root);
     }
 
     design(size: Box['size']): Option.Option<Transform> {
@@ -113,6 +109,10 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
     canvas(dpi?: number): { readonly viewBox: Box; readonly size: Box['size'] } {
         const size = this.#naturalSize(dpi);
         return { size, viewBox: Option.match(this.design(size), { onNone: () => this.viewBox, onSome: (matrix) => Box.make({ x: 0, y: 0, ...size }).transform(matrix) }) };
+    }
+
+    removeScripts(): Xml.Element {
+        return removeScripts(this.root);
     }
 
     optimize({ plugins = [], ...config }: Pick<Config, 'floatPrecision' | 'js2svg' | 'plugins'> = {}): Result.Result<Master, IconographyError> {
@@ -125,16 +125,21 @@ class Master extends Schema.Class<Master, { readonly brand: unique symbol }>('Ma
         return this.#rewrite({ plugins: [mapAttributes('normalizePaints', (attributes, isRoot) => ({ ...(isRoot && { viewBox }), ...(String.hasNonWhitespace(attributes['class'] ?? '') ? attributes : normalizePaints(attributes)) }))] });
     }
 
-    #rewrite({ plugins = [], ...config }: Config): Result.Result<Master, IconographyError> {
-        const removeExecutable = ['removeScripts' as const, mapAttributes('removeExecutableAttributes', (attributes) => Record.filter(attributes, (value, name) => executableFindings(name, value).length === 0))];
-        return Result.try({ try: () => optimize(this.source, { multipass: true, ...config, plugins: [...removeExecutable, ...plugins] }).data, catch: IconographyError.from({ _tag: 'Optimize' }, this.subject) }).pipe(Result.flatMap((source) => Master.parse(source, this)));
-    }
-
     toDataUri(): string {
         return `data:image/svg+xml,${this.source.trim().replaceAll(URI_ESCAPE, encodeURIComponent)}`;
     }
+
     toCssUrl(): string {
         return `url("${this.toDataUri()}")`;
+    }
+
+    #naturalSize(dpi?: number): Box['size'] {
+        return Option.getOrElse(Length.natural({ width: this.width, height: this.height, viewBox: Option.some(this.viewBox) }, dpi), () => this.viewBox.size);
+    }
+
+    #rewrite({ plugins = [], ...config }: Config): Result.Result<Master, IconographyError> {
+        const removeExecutable = ['removeScripts' as const, mapAttributes('removeExecutableAttributes', (attributes) => Record.filter(attributes, (value, name) => executableFindings(name, value).length === 0))];
+        return Result.try({ try: () => optimize(this.source, { multipass: true, ...config, plugins: [...removeExecutable, ...plugins] }).data, catch: IconographyError.from({ _tag: 'Optimize' }, this.subject) }).pipe(Result.flatMap((source) => Master.parse(source, this)));
     }
 }
 
@@ -154,13 +159,13 @@ const executableFindings = (attribute: string, value: string): readonly (typeof 
     return findingsWhere([/^on/iv.test(attribute), { _tag: 'EventHandler', attribute }], [/^(?:java|vb)script:$/v.test(link?.protocol ?? '') || media?.isHTML() === true || media?.isXML() === true, { _tag: 'ExecutableUrl', scheme: link?.protocol.slice(0, -1) ?? '' }]);
 };
 
+const linkedImages = ({ localName, attributes }: Pick<Xml.Element, 'localName' | 'attributes'>): readonly string[] => (/image$/iv.test(localName ?? '') ? Record.values(Record.filter(attributes, (_, name) => /(?:^|:)href$/v.test(name))).map(String.trim) : []);
+
 const removeScripts = (element: Xml.Element): Xml.Element => ({
     ...element,
     attributes: Record.filter(element.attributes, (value, name) => executableFindings(name, value).length === 0),
     children: element.children.filter((child) => Predicate.isString(child) || child.localName !== 'script').map((child) => (Predicate.isString(child) ? child : removeScripts(child))),
 });
-
-const linkedImages = ({ localName, attributes }: Pick<Xml.Element, 'localName' | 'attributes'>): readonly string[] => (/image$/iv.test(localName ?? '') ? Record.values(Record.filter(attributes, (_, name) => /(?:^|:)href$/v.test(name))).map(String.trim) : []);
 
 const mapAttributes = (name: string, map: (attributes: Readonly<Record<string, string>>, isRoot: boolean) => Readonly<Record<string, string>>): PluginConfig => ({
     name,

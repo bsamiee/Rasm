@@ -16,7 +16,43 @@ import { InstalledShell } from '#/installed-shell';
 
 const BrowserLoad = Schema.fromJsonString(Schema.Struct({ reached: Schema.Array(Schema.String), left: Schema.Array(Schema.String), syntax: Schema.Unknown }));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const unit = Arbitrary.schema(
+    Schema.Union([
+        Schema.Literals(["'", '"', '$', '`', '\\', '\n', '\nEOF\n', 'EOF', ' ', '\t', '\n\t', '*', '?', '[', ']', '~', '!', '{', '}', ',', '..', '#', ';', '&', '|', '<', '>', '(', ')', '=', '-', '+', '%', '^', 'a', 'é', '𝄞', `\${x}`, '\\\n', 'y=1']),
+        Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1)),
+    ]).check(Schema.makeFilter((text) => !text.includes('\0') && text.isWellFormed())),
+);
+
+const value = Arbitrary.map(Arbitrary.array(unit, { maxLength: 12 }), (units) => units.join(''));
+const bareBraceValue = Arbitrary.map(Arbitrary.array(Arbitrary.schema(Schema.Literals([',', '..', '.', 'a', '1', '-', '+', '/', '@', ':', '_'])), { maxLength: 6 }), (units) => units.join(''));
+const expressions = { content: value, other: value, same: Schema.Boolean };
+const heredocBody = Arbitrary.filter(value, (text) => !`<${text}>`.split('\n').some((line) => line === 'EOF' || line.startsWith('\t')));
+
+const template = (...call: Parameters<ReturnType<Shell['Service']['script']>>) => call;
+
+const heredocs = [
+    { opening: "<<'EOF'", closing: 'EOF', prefix: '', source: (text: string) => template`rec <<'EOF'\n<${text}>\nEOF\n` },
+    { opening: '<<EOF', closing: 'EOF', prefix: '', source: (text: string) => template`rec <<EOF\n<${text}>\nEOF\n` },
+    { opening: "<<-'EOF'", closing: '\tEOF', prefix: '\t', source: (text: string) => template`rec <<-'EOF'\n\t<${text}>\n\tEOF\n` },
+    { opening: '<<-EOF', closing: '\tEOF', prefix: '\t', source: (text: string) => template`rec <<-EOF\n\t<${text}>\n\tEOF\n` },
+    { opening: "<<$'EOF'", closing: 'EOF', prefix: '', source: (text: string) => template`rec <<$'EOF'\n<${text}>\nEOF\n` },
+] as const;
+
+const expectText = Effect.fnUntraced(function* (charset: keyof typeof InstalledShell.charsets, command: ReturnType<Script['argv']>, heredoc: Script, body: string, args: readonly string[], input?: string) {
+    const { run } = yield* InstalledShell;
+    const observed = yield* Effect.forEach([command, heredoc.argv()], (argv) => run(argv, InstalledShell.charsets[charset]), { concurrency: 'unbounded' });
+    assert.deepStrictEqual(
+        observed.map(({ exit, records }) => [exit, records.map((record) => Struct.pick(record, ['args', 'input']))]),
+        [
+            [0, [{ args, input: input ?? '' }]],
+            [0, [{ args: [], input: `<${body}>\n` }]],
+        ],
+    );
+});
+
+const recorded = ({ program = 'rec', args, input = '' }: { readonly program?: string; readonly args: readonly string[]; readonly input?: string }) => ({ program, args, input });
 
 const recordStream = <E, R>(source: Stream.Stream<Result.Result<Script, ShellError>, E, R>) =>
     source.pipe(
@@ -33,40 +69,6 @@ const recordStream = <E, R>(source: Stream.Stream<Result.Result<Script, ShellErr
         Stream.runCollect,
         Effect.map((events) => events.flat()),
     );
-const recorded = ({ program = 'rec', args, input = '' }: { readonly program?: string; readonly args: readonly string[]; readonly input?: string }) => ({ program, args, input });
-
-const expectText = Effect.fnUntraced(function* (charset: keyof typeof InstalledShell.charsets, command: ReturnType<Script['argv']>, heredoc: Script, body: string, args: readonly string[], input?: string) {
-    const { run } = yield* InstalledShell;
-    const observed = yield* Effect.forEach([command, heredoc.argv()], (argv) => run(argv, InstalledShell.charsets[charset]), { concurrency: 'unbounded' });
-    assert.deepStrictEqual(
-        observed.map(({ exit, records }) => [exit, records.map((record) => Struct.pick(record, ['args', 'input']))]),
-        [
-            [0, [{ args, input: input ?? '' }]],
-            [0, [{ args: [], input: `<${body}>\n` }]],
-        ],
-    );
-});
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const unit = Arbitrary.schema(
-    Schema.Union([
-        Schema.Literals(["'", '"', '$', '`', '\\', '\n', '\nEOF\n', 'EOF', ' ', '\t', '\n\t', '*', '?', '[', ']', '~', '!', '{', '}', ',', '..', '#', ';', '&', '|', '<', '>', '(', ')', '=', '-', '+', '%', '^', 'a', 'é', '𝄞', `\${x}`, '\\\n', 'y=1']),
-        Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1)),
-    ]).check(Schema.makeFilter((text) => !text.includes('\0') && text.isWellFormed())),
-);
-const value = Arbitrary.map(Arbitrary.array(unit, { maxLength: 12 }), (units) => units.join(''));
-const heredocBody = Arbitrary.filter(value, (text) => !`<${text}>`.split('\n').some((line) => line === 'EOF' || line.startsWith('\t')));
-const bareBraceValue = Arbitrary.map(Arbitrary.array(Arbitrary.schema(Schema.Literals([',', '..', '.', 'a', '1', '-', '+', '/', '@', ':', '_'])), { maxLength: 6 }), (units) => units.join(''));
-const expressions = { content: value, other: value, same: Schema.Boolean };
-const template = (...call: Parameters<ReturnType<Shell['Service']['script']>>) => call;
-const heredocs = [
-    { opening: "<<'EOF'", closing: 'EOF', prefix: '', source: (text: string) => template`rec <<'EOF'\n<${text}>\nEOF\n` },
-    { opening: '<<EOF', closing: 'EOF', prefix: '', source: (text: string) => template`rec <<EOF\n<${text}>\nEOF\n` },
-    { opening: "<<-'EOF'", closing: '\tEOF', prefix: '\t', source: (text: string) => template`rec <<-'EOF'\n\t<${text}>\n\tEOF\n` },
-    { opening: '<<-EOF', closing: '\tEOF', prefix: '\t', source: (text: string) => template`rec <<-EOF\n\t<${text}>\n\tEOF\n` },
-    { opening: "<<$'EOF'", closing: 'EOF', prefix: '', source: (text: string) => template`rec <<$'EOF'\n<${text}>\nEOF\n` },
-] as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -189,8 +191,6 @@ layer(InstalledDialects.layer, { excludeTestServices: true })('shell', (it) => {
             assert.deepStrictEqual(reason, { _tag: 'Interpolation', expression: 0, kind: 'Braces' });
         }),
     );
-
-    // --- [REFUSALS]
 
     it.effect.each([
         { name: 'binary arithmetic test', dialect: 'bash', source: template`[[ ${'3'} -eq 1 ]]` },

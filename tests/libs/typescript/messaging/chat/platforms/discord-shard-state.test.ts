@@ -7,8 +7,8 @@ import { TestConsole } from 'effect/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const resume = { resumeUrl: 'wss://gateway.discord.gg', sequence: 41, sessionId: 'session-1' };
 const offline = Effect.fail(new Persistence.PersistenceError({ message: 'store offline' }));
+const resume = { resumeUrl: 'wss://gateway.discord.gg', sequence: 41, sessionId: 'session-1' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

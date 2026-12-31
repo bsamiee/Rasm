@@ -18,7 +18,6 @@ import { AppShellCases } from '#/navigation/app-shell.cases';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Page = Route.union({ First: Route.make('/'), Slow: Route.make('/slow') });
-
 const Message = UiSchema.TaggedEnum({ Navigated: { page: Page }, Answered: {}, Hurried: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -38,19 +37,14 @@ const openShellThen = Effect.fnUntraced(function* <A>(state: keyof typeof AppShe
     return yield* answer;
 });
 
+const main = page.getByRole('main');
 const sheets = page.getByRole('navigation', { name: 'Sheets', includeHidden: true });
-
 const trigger = page.getByRole('banner').getByRole('button', { name: 'Sheets' });
 
 const click = (locator: ReturnType<typeof page.getByRole>) => Effect.promise(() => userEvent.click(locator));
-
-const measures = (locator: ReturnType<typeof page.getByRole>, width: number) => Effect.promise(() => expect.poll(() => Math.round(locator.element().getBoundingClientRect().width)).toBe(width));
-
 const isOverlay = () => sheets.element().matches(':popover-open');
-
+const measures = (locator: ReturnType<typeof page.getByRole>, width: number) => Effect.promise(() => expect.poll(() => Math.round(locator.element().getBoundingClientRect().width)).toBe(width));
 const scan = (container: Element) => Effect.promise(() => scanAccessibility(container));
-
-const main = page.getByRole('main');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -176,7 +170,6 @@ it.live(
         const heading = page.getByRole('heading', { name: 'Roof' });
         yield* Effect.promise(() => expect.element(heading).toHaveFocus());
         yield* Effect.promise(() => expect.poll(() => heading.element().getBoundingClientRect().top - bar.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(-1));
-
         const measuresBar = () => expect.poll(() => Number.parseFloat(document.documentElement.style.scrollPaddingBlockStart) - bar.getBoundingClientRect().height).toBeCloseTo(0, 0);
         yield* Effect.promise(measuresBar);
 
@@ -306,7 +299,6 @@ it.live(
             yield* click(page.getByRole('link', { name: 'Slow' }));
             yield* Effect.promise(() => expect.element(line).toBeInTheDocument());
             yield* click(page.getByRole('button', { name: 'Answer' }));
-
             yield* Effect.promise(() => expect.element(line).not.toBeInTheDocument());
         },
         Effect.provide(Layer.merge(Router.memory({ routes: Page }), AtomRegistry.layer)),

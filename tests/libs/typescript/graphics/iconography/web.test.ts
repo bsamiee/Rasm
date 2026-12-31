@@ -12,8 +12,8 @@ import { decode } from 'fast-png';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const REQUEST = { theme: IconTheme.of(AdaptiveColor.of(Color.black, Color.white)), background: Color.white, base: '/static/', sizes: { favicon: [16, 32], touch: 180, any: [192], maskable: [64], monochrome: [192] } } as const;
 const MARK = Effect.fromResult(IconFamily.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="2" width="20" height="20"/></svg>'));
+const REQUEST = { theme: IconTheme.of(AdaptiveColor.of(Color.black, Color.white)), background: Color.white, base: '/static/', sizes: { favicon: [16, 32], touch: 180, any: [192], maskable: [64], monochrome: [192] } } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

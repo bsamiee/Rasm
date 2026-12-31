@@ -6,8 +6,10 @@ import { PageCondition } from '#/page-condition';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RELOAD_ON_CLOSE = "() => addEventListener('pagehide', () => chrome.runtime.reload())";
+const EXPANDED_COMBOBOX = '[role=combobox][aria-expanded=true]';
 const NAVIGATION_TIMEOUT = ['--timeout', `${Duration.toMillis(Duration.minutes(1))}`] as const;
+const RELOAD_ON_CLOSE = "() => addEventListener('pagehide', () => chrome.runtime.reload())";
+
 const INSTALL = [
     `ask() { said=$(chrome-devtools "$@") || { printf '%s\\n' "$said" >&2; exit 1; }; }`,
     'ask install_extension "$1"',
@@ -16,7 +18,6 @@ const INSTALL = [
     `ask evaluate_script "${RELOAD_ON_CLOSE}" --pageId "$page" --waitForStableDom false`,
     'ask close_page "$page"',
 ].join('; ');
-const EXPANDED_COMBOBOX = '[role=combobox][aria-expanded=true]';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,14 +35,20 @@ class AccessibilityNode extends Schema.Opaque<AccessibilityNode>()(
     }),
 ) {}
 
+const Pages = Schema.Struct({ id: Schema.Int, url: Schema.String, selected: Schema.Boolean }).pipe(Schema.Array, Schema.optionalKey);
+
 class DevTools extends Data.Class<{ readonly id: number; readonly url: string }> {
     static readonly daemon = { status: ['chrome-devtools', 'status'], autoConnectFlag: '--auto-connect', start: ['chrome-devtools', 'start', '--autoConnect', '--categoryExtensions', '--experimentalIncludeAllPages', '--experimentalDevtools', '--workspace=/'] } as const;
+
     static readonly invoke = Effect.fnUntraced(function* (...argv: readonly [string, ...string[]]) {
         const { stdout } = yield* runProcess(['chrome-devtools', ...argv, '--output-format', 'json']);
         return yield* Effect.mapError(decodeOutput(stdout), ExtensionError.from({ _tag: 'Undecodable' }, `chrome-devtools ${argv.join(' ')}`));
     });
+
     static readonly connect = Effect.flatMap(runProcess(DevTools.daemon.status), ({ stdout }) => (stdout.includes(DevTools.daemon.autoConnectFlag) ? Effect.void : runProcess(DevTools.daemon.start)));
+
     static readonly flatten = (node: AccessibilityNode): Array.NonEmptyReadonlyArray<AccessibilityNode> => [node, ...(node.children ?? []).flatMap(DevTools.flatten)];
+
     static readonly open = (url: string) =>
         Effect.acquireRelease(
             Effect.flatMap(DevTools.invoke('new_page', url, '--background', ...NAVIGATION_TIMEOUT), ({ pages = [], extensionPages = [] }) =>
@@ -52,6 +59,7 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
             ),
             ({ id }) => Effect.ignore(DevTools.invoke('close_page', `${id}`)),
         );
+
     static readonly install = Effect.fnUntraced(function* (folder: string) {
         const { message = '' } = yield* DevTools.invoke('install_extension', folder);
         const id = yield* Effect.fromOption(
@@ -62,6 +70,7 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
         yield* DevTools.invoke('evaluate_script', RELOAD_ON_CLOSE, '--pageId', `${page.id}`, '--waitForStableDom', 'false');
         return id;
     }, Effect.scoped);
+
     static readonly installCommand = (folder: string) => ['sh', '-c', INSTALL, 'sh', folder] as const;
 
     get snapshot() {
@@ -113,9 +122,8 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Pages = Schema.Struct({ id: Schema.Int, url: Schema.String, selected: Schema.Boolean }).pipe(Schema.Array, Schema.optionalKey);
-const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ message: Schema.optionalKey(Schema.String), pages: Pages, extensionPages: Pages, snapshot: Schema.optionalKey(AccessibilityNode) })));
 const decodeInstalled = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Extension installed. Id: ', Schema.String]));
+const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ message: Schema.optionalKey(Schema.String), pages: Pages, extensionPages: Pages, snapshot: Schema.optionalKey(AccessibilityNode) })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

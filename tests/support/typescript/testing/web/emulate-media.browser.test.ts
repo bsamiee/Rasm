@@ -14,14 +14,12 @@ it.effect.each([
     'holds $query until its scope ends',
     Effect.fnUntraced(function* ({ features, query }) {
         const list = matchMedia(query);
-
         yield* Effect.scoped(
             Effect.andThen(
                 emulateMedia(features),
                 Effect.sync(() => assert.isTrue(list.matches)),
             ),
         );
-
         assert.isFalse(list.matches);
     }),
 );
@@ -35,7 +33,6 @@ it.effect(
         scheme.addEventListener('change', ({ matches }) => {
             MutableRef.update(heard, Array.append(matches));
         });
-
         yield* Effect.scoped(
             Effect.gen(function* () {
                 yield* emulateMedia({ colorScheme: 'dark' });
@@ -49,7 +46,6 @@ it.effect(
                 assert.deepStrictEqual([MutableRef.get(heard), motion.matches], [[true, false, true], false]);
             }),
         );
-
         assert.deepStrictEqual(MutableRef.get(heard), [true, false, true, false]);
     }),
 );

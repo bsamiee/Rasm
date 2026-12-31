@@ -9,9 +9,7 @@ import { TuiTheme } from '#/theme';
 
 class PressableBox extends BoxRenderable {
     clicks = false;
-
     through = false;
-
     #pressed: Pick<MouseEvent, 'button' | 'x' | 'y'> | undefined;
 
     override processMouseEvent(event: MouseEvent): void {

@@ -6,7 +6,7 @@ import type { Plugin, Rolldown } from 'vite';
 const DEPENDENCY_CODES: ReadonlySet<Rolldown.RolldownLog['code']> = new Set(['CIRCULAR_DEPENDENCY', 'EVAL', 'MODULE_LEVEL_DIRECTIVE']);
 const NODE_MODULES = /(?:^|[\/\\])node_modules(?:[\/\\]|$)/v;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const buildDefaults = ({ allow = () => false }: { readonly allow?: ((log: Rolldown.RolldownLog) => boolean) | undefined } = {}): Plugin => {
     const plugin: Plugin = {

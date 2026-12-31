@@ -4,8 +4,8 @@ import { SchemaFormat } from '#/format';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const dialects = { 'draft-2020-12': { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_2020_12, definitions: '$defs', convert: identity<JsonSchema.Document<'draft-2020-12'>> }, 'draft-07': { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_07, definitions: 'definitions', convert: JsonSchema.toDocumentDraft07 } };
 const annotations = new Set(['confluent:tags', 'confluent:rules']);
+const dialects = { 'draft-2020-12': { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_2020_12, definitions: '$defs', convert: identity<JsonSchema.Document<'draft-2020-12'>> }, 'draft-07': { $schema: JsonSchema.META_SCHEMA_URI_DRAFT_07, definitions: 'definitions', convert: JsonSchema.toDocumentDraft07 } };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

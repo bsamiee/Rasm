@@ -28,6 +28,7 @@ interface Delivery<A> {
     readonly event: A;
     readonly credentialInUrl: boolean;
 }
+
 interface Policy<S extends Schema.Top, E, R> {
     readonly endpoint: Endpoint<S>;
     readonly verifier: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<Verifier, E | CryptoError.CryptoError, R>;

@@ -10,7 +10,16 @@ import { storageCases } from '#/storage-cases';
 
 class Root extends Context.Service<Root, string>()('@rasm/test-object-storage/providers/directory.test/Root') {}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const platform = Layer.merge(layer, Path.layer);
+
+const temporaryRoot = Layer.effect(
+    Root,
+    FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()),
+);
+
+const directory = Layer.unwrap(Root.useSync((path) => DirectoryProvider.layer({ root: path }))).pipe(Layer.provideMerge(temporaryRoot), Layer.provideMerge(platform));
 
 const observe = Effect.fnUntraced(function* (prefix: string) {
     const [fs, path, root] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Root]);
@@ -18,15 +27,6 @@ const observe = Effect.fnUntraced(function* (prefix: string) {
     const files = yield* Effect.filter(names, (name) => Effect.map(fs.stat(path.join(root, prefix, name)), ({ type }) => type === 'File'));
     return yield* Effect.forEach(files, (name) => Effect.map(fs.readFile(path.join(root, prefix, name)), (body) => ({ key: `${prefix}${name}`, body })));
 }, Effect.orDie);
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const platform = Layer.merge(layer, Path.layer);
-const temporaryRoot = Layer.effect(
-    Root,
-    FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()),
-);
-const directory = Layer.unwrap(Root.useSync((path) => DirectoryProvider.layer({ root: path }))).pipe(Layer.provideMerge(temporaryRoot), Layer.provideMerge(platform));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -108,11 +108,13 @@ it.layer(directory, { buildPerTest: true })('DirectoryProvider over files it did
             const [fs, path, read] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Ref.make(Array.empty<string>())]);
             const root = yield* Root;
             const recorded = { ...fs, readDirectoryEntries: (folder: string) => Effect.andThen(Ref.update(read, Array.append(path.relative(root, folder))), fs.readDirectoryEntries(folder)) };
+
             const keys = yield* Effect.gen(function* () {
                 const storage = yield* ObjectStorage;
                 yield* Effect.forEach(['plans/level-1/a.svg', 'plans/level-1/rooms/b.svg', 'plans/level-2/c.svg', 'photos/2026/d.jpg', 'plans.txt'], (key) => storage.put(key, key), { discard: true });
                 return yield* storage.list({ prefix: 'plans/level-1' }).pipe(Stream.map(Struct.get('key')), Stream.runCollect);
             }).pipe(Effect.provide(DirectoryProvider.layer({ root })), Effect.provideService(FileSystem.FileSystem, recorded));
+
             assert.deepStrictEqual(keys, ['plans/level-1/a.svg', 'plans/level-1/rooms/b.svg']);
             assert.deepStrictEqual(yield* Ref.get(read), ['', 'plans', 'plans/level-1', 'plans/level-1/rooms']);
         }),

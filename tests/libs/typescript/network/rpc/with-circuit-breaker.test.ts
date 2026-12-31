@@ -15,9 +15,14 @@ import { Socket, SocketServer } from 'effect/socket';
 import { TestClock } from 'effect/testing';
 import { TestPeer } from '#/transport/test-peer';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const outcome = Effect.match({ onFailure: ({ reason }: RpcError | RpcClientError.RpcClientError) => ({ _tag: reason._tag, ...('retryAfter' in reason && { retryAfter: reason.retryAfter }) }), onSuccess: Function.identity });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const Catalog = RpcGroup.make(Rpc.make('read', { success: Schema.String, error: RpcError }), Rpc.make('write', { success: Schema.String, error: RpcError }), Rpc.make('watch', { success: Schema.Int, error: RpcError, stream: true }));
+const unavailable = RpcError.of({ _tag: 'Unavailable' }, 'catalog');
 
 const connect = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>) {
     const server = yield* make({ port: 0, host: '127.0.0.1' });
@@ -25,23 +30,6 @@ const connect = Effect.fnUntraced(function* <Rpcs extends Rpc.Any>(group: RpcGro
     yield* RpcServer.layer(group, { disableFatalDefects: true }).pipe(Layer.provide(RpcServer.layerProtocolSocketServer), Layer.provide(Layer.succeed(SocketServer.SocketServer, server)), Layer.build);
     return yield* RpcClient.layerProtocolSocket({ pingInterval: Duration.infinity }).pipe(Layer.provide(layerNet({ host: '127.0.0.1', port: server.address.port })), Layer.build);
 }, Effect.provide(RpcSerialization.layerNdjson));
-
-const peerClient = Effect.gen(function* () {
-    const { listener, url } = yield* TestPeer.listen(PeerRegistry.make(Catalog, { path: TestPeer.path }));
-    yield* PeerRegistry.dial(Catalog, { url }).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal), Effect.forkScoped);
-    return (yield* listener.waitFor(Function.constTrue)).client;
-}).pipe(Effect.provide(RpcSerialization.layerJson));
-
-const duplexClient = Effect.gen(function* () {
-    const { near, far } = TestPeer.link();
-    const join = <Local extends Rpc.Any, Remote extends Rpc.Any>(local: RpcGroup.RpcGroup<Local>, remote: RpcGroup.RpcGroup<Remote>, end: Socket.InputTransformStream) =>
-        Duplex.make({ local, remote, retryPolicy: Schedule.recurs(0) }).pipe(Effect.provideServiceEffect(Socket.Socket, Socket.fromTransformStream(Effect.succeed(end))));
-    yield* join(Catalog, RpcGroup.make(), far);
-    const { client } = yield* join(RpcGroup.make(), Catalog, near);
-    return client;
-}).pipe(Effect.provide(RpcSerialization.layerNdjson));
-
-const unavailable = RpcError.of({ _tag: 'Unavailable' }, 'catalog');
 
 const answering = Effect.fnUntraced(function* ({ replies = [], streams = [], key }: { readonly replies?: readonly Effect.Effect<string, RpcError>[]; readonly streams?: readonly Stream.Stream<number, RpcError>[]; readonly key?: ((method: string) => string) | undefined }) {
     const [unary, streaming] = yield* Effect.all([Queue.unbounded<(typeof replies)[number]>(), Queue.unbounded<(typeof streams)[number]>()]);
@@ -53,7 +41,20 @@ const answering = Effect.fnUntraced(function* ({ replies = [], streams = [], key
     return RpcMetrics.measure(withCircuitBreaker(Catalog, client, { breaker, key }));
 });
 
-const outcome = Effect.match({ onFailure: ({ reason }: RpcError | RpcClientError.RpcClientError) => ({ _tag: reason._tag, ...('retryAfter' in reason && { retryAfter: reason.retryAfter }) }), onSuccess: Function.identity });
+const duplexClient = Effect.gen(function* () {
+    const { near, far } = TestPeer.link();
+    const join = <Local extends Rpc.Any, Remote extends Rpc.Any>(local: RpcGroup.RpcGroup<Local>, remote: RpcGroup.RpcGroup<Remote>, end: Socket.InputTransformStream) =>
+        Duplex.make({ local, remote, retryPolicy: Schedule.recurs(0) }).pipe(Effect.provideServiceEffect(Socket.Socket, Socket.fromTransformStream(Effect.succeed(end))));
+    yield* join(Catalog, RpcGroup.make(), far);
+    const { client } = yield* join(RpcGroup.make(), Catalog, near);
+    return client;
+}).pipe(Effect.provide(RpcSerialization.layerNdjson));
+
+const peerClient = Effect.gen(function* () {
+    const { listener, url } = yield* TestPeer.listen(PeerRegistry.make(Catalog, { path: TestPeer.path }));
+    yield* PeerRegistry.dial(Catalog, { url }).pipe(Effect.provide(Socket.layerWebSocketConstructorGlobal), Effect.forkScoped);
+    return (yield* listener.waitFor(Function.constTrue)).client;
+}).pipe(Effect.provide(RpcSerialization.layerJson));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

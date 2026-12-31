@@ -9,7 +9,7 @@ import { writeVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
 import { createWriter, getWriterBufferNoCopy, writeSignature, writeUint16 } from 'ag-psd/dist/psdWriter.js';
 import { Effect, HashMap, Option, Path, Record, Schema } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const readShortcuts = Effect.fnUntraced(function* (settings: Parameters<typeof temporaryFolder>[0], shipped: Parameters<typeof temporaryFolder>[0] = {}) {
     const path = yield* Path.Path;
@@ -17,8 +17,6 @@ const readShortcuts = Effect.fnUntraced(function* (settings: Parameters<typeof t
     const url = yield* path.toFileUrl(path.join(library, 'Adobe Photoshop (Beta).app/'));
     return yield* PhotoshopProduct.tools({ url, urlSchemes: Option.some(['adobe+phxs']), version: Option.none(), build: Option.none(), channel: Option.some('beta') }).pipe(Effect.provide(AdobeInstallation.layer({ library })));
 });
-
-// --- [FIXTURES] ------------------------------------------------------------------------
 
 const toolbarFile = (signature: string, groups: readonly (readonly number[])[]) => {
     const writer = createWriter();
@@ -77,17 +75,6 @@ it.layer(layer)('PhotoshopProduct', (suite) => {
     );
 
     suite.effect(
-        'shows no dialog while a script runs through the script command, and shows them again after it throws',
-        Effect.fnUntraced(function* () {
-            const app = { displayDialogs: 'all' };
-            const script = yield* PhotoshopProduct.script.compiler.compile('throw { message: app.displayDialogs };');
-            const failed = yield* Effect.flip(script.decode(Schema.Json)(runEcmaScript(script.source.text, 3, { app, DialogModes: { NO: 'none' } })));
-            assert.instanceOf(failed, ObjectModelError);
-            assert.deepStrictEqual([failed.subject, app.displayDialogs], ['Run throw { message: app.displayDialogs };: none', 'all']);
-        }),
-    );
-
-    suite.effect(
         'lists the tools of each slot of the toolbar in order, by their character ids',
         Effect.fnUntraced(function* () {
             const { toolbar } = yield* readShortcuts({ 'Adobe Photoshop (Beta) Settings/Toolbar Customization.psp': toolbarFile('8BPF', [[0x61_72_77_54, 0x41_72_74_54], [0x72_67_6d_74]]) });
@@ -103,6 +90,17 @@ it.layer(layer)('PhotoshopProduct', (suite) => {
         Effect.fnUntraced(function* ({ file }) {
             const failed = yield* Effect.flip(readShortcuts({ 'Adobe Photoshop (Beta) Settings/Toolbar Customization.psp': file }));
             assert.instanceOf(failed, Schema.SchemaError);
+        }),
+    );
+
+    suite.effect(
+        'shows no dialog while a script runs through the script command, and shows them again after it throws',
+        Effect.fnUntraced(function* () {
+            const app = { displayDialogs: 'all' };
+            const script = yield* PhotoshopProduct.script.compiler.compile('throw { message: app.displayDialogs };');
+            const failed = yield* Effect.flip(script.decode(Schema.Json)(runEcmaScript(script.source.text, 3, { app, DialogModes: { NO: 'none' } })));
+            assert.instanceOf(failed, ObjectModelError);
+            assert.deepStrictEqual([failed.subject, app.displayDialogs], ['Run throw { message: app.displayDialogs };: none', 'all']);
         }),
     );
 });

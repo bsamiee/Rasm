@@ -27,6 +27,7 @@ class ThreadRunner extends Context.Service<ThreadRunner>()('@rasm/chat/thread-ru
                         Effect.flatMap((turn) => (turn.isOpen() ? Effect.succeedNone : Effect.asSome(work({ stopSignal: turn.await, isStopped: Effect.sync(() => turn.isOpen()) })))),
                     ),
                 ),
+
             stop: (thread: ChatThread.ChatThread) => Effect.flatMap(readCurrentTurn(thread), Option.match({ onNone: () => Effect.succeed(false), onSome: Latch.open })),
             isRunning: (thread: ChatThread.ChatThread) => Effect.map(readCurrentTurn(thread), Option.isSome),
         };

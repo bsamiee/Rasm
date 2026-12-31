@@ -2,8 +2,8 @@ import { Schema, SchemaTransformation, String } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const TAG_LENGTH = 4;
 const TAG = /^[\u{21}-\u{7E}]+ *$/v;
+const TAG_LENGTH = 4;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

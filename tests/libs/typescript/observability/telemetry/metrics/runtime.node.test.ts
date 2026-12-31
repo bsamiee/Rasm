@@ -11,22 +11,24 @@ import { Array, ByteSize, Cause, Effect, Layer, Logger, Metric, PlatformError, Q
 
 const isMajorCollection = Schema.is(Schema.Struct({ detail: Schema.Struct({ kind: Schema.Literal(constants.NODE_PERFORMANCE_GC_MAJOR) }) }));
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const allDisabled = { process: false } as const;
+
+const transfer = { bytes: ByteSize.bytes(1200), packets: 10, errors: 1, drops: 2 };
+
+const statistics: SystemStatistics['Service'] = {
+    interfaces: Effect.succeed([{ name: 'en0', traffic: { receive: transfer, transmit: { ...transfer, bytes: ByteSize.bytes(3400) } } }]),
+    memory: Effect.succeed({ available: ByteSize.bytes(4096), paging: { faults: 101, majorFaults: 7, swapins: 44, swapouts: 55 } }),
+    process: Effect.succeed({ threads: 17, virtual: ByteSize.bytes(8192), descriptors: 19, disk: { read: ByteSize.bytes(500), write: ByteSize.bytes(900) } }),
+};
+
 const readMetrics = Effect.map(Metric.snapshot, (entries) =>
     entries.flatMap((entry) => {
         const { unit: _, ...attributes } = entry.attributes ?? {};
         return entry.type === 'Counter' || entry.type === 'Gauge' ? [{ id: entry.id, attributes, value: entry.type === 'Counter' ? entry.state.count : entry.state.value }] : [];
     }),
 );
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const transfer = { bytes: ByteSize.bytes(1200), packets: 10, errors: 1, drops: 2 };
-const statistics: SystemStatistics['Service'] = {
-    interfaces: Effect.succeed([{ name: 'en0', traffic: { receive: transfer, transmit: { ...transfer, bytes: ByteSize.bytes(3400) } } }]),
-    memory: Effect.succeed({ available: ByteSize.bytes(4096), paging: { faults: 101, majorFaults: 7, swapins: 44, swapouts: 55 } }),
-    process: Effect.succeed({ threads: 17, virtual: ByteSize.bytes(8192), descriptors: 19, disk: { read: ByteSize.bytes(500), write: ByteSize.bytes(900) } }),
-};
-const allDisabled = { process: false } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

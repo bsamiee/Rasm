@@ -7,9 +7,11 @@ import { assert, describe, it } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LADDER = Schema.decodeSync(Ladder)({ widths: { _tag: 'Layout', slots: [{ minimum: 16, maximum: 16 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] });
-const THUMBHASH_COLOR_ERROR = 0.06;
 const GRAIN_MEAN = (96 + 31.5) / 255;
+const THUMBHASH_COLOR_ERROR = 0.06;
+
+const LADDER = Schema.decodeSync(Ladder)({ widths: { _tag: 'Layout', slots: [{ minimum: 16, maximum: 16 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] });
+
 const PHOTOGRAPHS = [
     { width: 1200, height: 800 },
     { width: 6000, height: 4000 },

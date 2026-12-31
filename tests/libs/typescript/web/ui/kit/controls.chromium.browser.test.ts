@@ -7,9 +7,8 @@ import { ControlsCases } from '#/kit/controls.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const scrollEnd = Stream.runHead(Stream.fromEventListener(document, 'scrollend'));
-
 const finger = DeviceInput.touch(page.getByTestId('opacity'));
+const scrollEnd = Stream.runHead(Stream.fromEventListener(document, 'scrollend'));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

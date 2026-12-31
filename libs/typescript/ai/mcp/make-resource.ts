@@ -6,46 +6,16 @@ import { McpSchema, McpServer } from 'effect/ai';
 type Params<Schemas extends readonly Schema.Constraint[]> = {
     readonly [K in keyof McpServer.ResourceCompletions<Schemas>]: McpServer.ResourceCompletions<Schemas>[K] extends (...args: never) => Effect.Effect<readonly (infer Value)[], unknown, unknown> ? Value : never;
 };
+
 type ResourceOptions<A, R> = Omit<typeof McpServer.registerResource extends { (options: infer Options): unknown; (...template: never): unknown } ? Options : never, 'uri' | 'content'> & { readonly schema: Schema.Codec<A, unknown>; readonly changes?: Stream.Stream<unknown, never, R> | undefined };
 type StaticOptions<A, E extends Error, R> = ResourceOptions<A, R> & { readonly content: Effect.Effect<A, E, R> };
+
 type TemplateOptions<Schemas extends readonly Schema.Codec<unknown, unknown>[], A, E extends Error, R> = ResourceOptions<A, R> & {
     readonly completion?: { readonly [K in keyof Params<Schemas>]?: (input: string, args: Partial<Params<Schemas>>) => Effect.Effect<readonly Params<Schemas>[K][], Error, R> } | undefined;
     readonly content: (uri: string, ...params: { readonly [K in keyof Schemas]: Schemas[K]['Type'] }) => Effect.Effect<A, E, R>;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const track = Effect.fnUntraced(function* <A, R>({ schema, changes = Stream.empty, staticUri, ...descriptor }: ResourceOptions<A, R> & { readonly staticUri?: string }) {
-    const [server, services, store] = yield* Effect.all([McpServer.McpServer, Effect.context<R>(), Ref.make(HashMap.empty<string, { readonly read: Effect.Effect<A, Error>; readonly value: A }>())]);
-    const body = schema.pipe(
-        Schema.toCodecJson,
-        Result.liftPredicate((json: Schema.Codec<A, Schema.Json>): json is Schema.Codec<A, string> => SchemaAST.isString(SchemaAST.toEncoded(json.ast)), Schema.fromJsonString),
-        Result.match({ onFailure: (codec) => ({ codec, mimeType: descriptor.mimeType ?? 'application/json' }), onSuccess: (codec) => ({ codec, mimeType: descriptor.mimeType }) }),
-    );
-    const encode = flow(Schema.encodeEffect(body.codec), Effect.orDie);
-    const notify = (uri: string) => server.notifications['notifications/resources/updated']({ uri });
-    const provide = <X, E>(effect: Effect.Effect<X, E, R>) => Effect.updateContext(effect, (request: Context.Context<never>) => Context.merge(services, request));
-    const settle = (uri: string, next: Option.Option<{ readonly read: Effect.Effect<A, Error>; readonly value: A }>) =>
-        Ref.modify(store, (entries) => [HashMap.get(entries, uri).pipe(Option.exists((entry) => !Option.exists(next, ({ value }) => Equal.equals(entry.value, value)))), HashMap.modifyAt(entries, uri, Function.constant(next))]).pipe(Effect.flatMap((changed) => (changed ? notify(uri) : Effect.void)));
-    const record = <E extends Error>(uri: string, read: Effect.Effect<A, E>) =>
-        read.pipe(
-            Effect.tap((value) => settle(uri, Option.some({ read, value }))),
-            Effect.tapError((error) => (Cause.isNoSuchElementError(error) ? settle(uri, Option.none()) : Effect.void)),
-        );
-    yield* changes.pipe(
-        Stream.mapEffect(() => Ref.get(store)),
-        Stream.tap((entries) => (staticUri !== undefined && !HashMap.has(entries, staticUri) ? notify(staticUri) : Effect.void)),
-        Stream.flattenIterable,
-        Stream.mapEffect(([uri, { read }]) => record(uri, read).pipe(Effect.catchNoSuchElement, Effect.ignoreCause({ log: 'Error' })), { concurrency: 'unbounded' }),
-        Stream.runDrain,
-        Effect.forkScoped,
-    );
-    return {
-        descriptor: { ...descriptor, mimeType: body.mimeType, description: descriptor.description ?? SchemaAST.resolveDescription(schema.ast) },
-        provide,
-        read: <E extends Error>(uri: string, content: Effect.Effect<A, E, R>) => Effect.filterOrElse(record(uri, provide(content)), (value): value is A & Uint8Array => Predicate.isUint8Array(value), encode),
-    };
-});
 
 const makeResource = <Self>(serverUri: Effect.Effect<(path: string) => string, never, Self>) => {
     function resource<A, E extends Error, R>(options: StaticOptions<A, E, R>): Layer.Layer<never, never, McpServer.McpServer | Self | R>;
@@ -88,6 +58,38 @@ const makeResource = <Self>(serverUri: Effect.Effect<(path: string) => string, n
     }
     return resource;
 };
+
+const track = Effect.fnUntraced(function* <A, R>({ schema, changes = Stream.empty, staticUri, ...descriptor }: ResourceOptions<A, R> & { readonly staticUri?: string }) {
+    const [server, services, store] = yield* Effect.all([McpServer.McpServer, Effect.context<R>(), Ref.make(HashMap.empty<string, { readonly read: Effect.Effect<A, Error>; readonly value: A }>())]);
+    const body = schema.pipe(
+        Schema.toCodecJson,
+        Result.liftPredicate((json: Schema.Codec<A, Schema.Json>): json is Schema.Codec<A, string> => SchemaAST.isString(SchemaAST.toEncoded(json.ast)), Schema.fromJsonString),
+        Result.match({ onFailure: (codec) => ({ codec, mimeType: descriptor.mimeType ?? 'application/json' }), onSuccess: (codec) => ({ codec, mimeType: descriptor.mimeType }) }),
+    );
+    const encode = flow(Schema.encodeEffect(body.codec), Effect.orDie);
+    const notify = (uri: string) => server.notifications['notifications/resources/updated']({ uri });
+    const provide = <X, E>(effect: Effect.Effect<X, E, R>) => Effect.updateContext(effect, (request: Context.Context<never>) => Context.merge(services, request));
+    const settle = (uri: string, next: Option.Option<{ readonly read: Effect.Effect<A, Error>; readonly value: A }>) =>
+        Ref.modify(store, (entries) => [HashMap.get(entries, uri).pipe(Option.exists((entry) => !Option.exists(next, ({ value }) => Equal.equals(entry.value, value)))), HashMap.modifyAt(entries, uri, Function.constant(next))]).pipe(Effect.flatMap((changed) => (changed ? notify(uri) : Effect.void)));
+    const record = <E extends Error>(uri: string, read: Effect.Effect<A, E>) =>
+        read.pipe(
+            Effect.tap((value) => settle(uri, Option.some({ read, value }))),
+            Effect.tapError((error) => (Cause.isNoSuchElementError(error) ? settle(uri, Option.none()) : Effect.void)),
+        );
+    yield* changes.pipe(
+        Stream.mapEffect(() => Ref.get(store)),
+        Stream.tap((entries) => (staticUri !== undefined && !HashMap.has(entries, staticUri) ? notify(staticUri) : Effect.void)),
+        Stream.flattenIterable,
+        Stream.mapEffect(([uri, { read }]) => record(uri, read).pipe(Effect.catchNoSuchElement, Effect.ignoreCause({ log: 'Error' })), { concurrency: 'unbounded' }),
+        Stream.runDrain,
+        Effect.forkScoped,
+    );
+    return {
+        descriptor: { ...descriptor, mimeType: body.mimeType, description: descriptor.description ?? SchemaAST.resolveDescription(schema.ast) },
+        provide,
+        read: <E extends Error>(uri: string, content: Effect.Effect<A, E, R>) => Effect.filterOrElse(record(uri, provide(content)), (value): value is A & Uint8Array => Predicate.isUint8Array(value), encode),
+    };
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

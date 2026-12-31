@@ -1,14 +1,15 @@
 import { Array, Function, Option, Order, Schema } from 'effect';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const boundaries = { start: '^', line: String.raw`(?<=^|\n)`, word: String.raw`(?<=^|[\s\p{Ps}\p{Pi}"'\uFFFC])`, anywhere: '' };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Rule = Schema.Struct({ sign: Schema.NonEmptyString, position: Schema.optionalKey(Schema.Literals(['start', 'line', 'word', 'anywhere'])), characters: Schema.optionalKey(Schema.String), maxWords: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))), maxLength: Schema.optionalKey(Schema.Natural) });
-
 const Match = Schema.Struct({ sign: Schema.String, query: Schema.String, start: Schema.Natural, end: Schema.Natural });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const boundaries = { start: '^', line: String.raw`(?<=^|\n)`, word: String.raw`(?<=^|[\s\p{Ps}\p{Pi}"'\uFFFC])`, anywhere: '' };
 
 const compile = Function.memoize(({ sign, position = 'word', characters = String.raw`\p{L}\p{N}\p{M}_\-.`, maxWords = 1, maxLength }: typeof Rule.Type) => {
     const word = `[${characters}]+`;

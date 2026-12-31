@@ -11,13 +11,11 @@ const Root = Html.ref('InputErrorSummary', 'div');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Issues = Schema.Array(Schema.Struct({ ...Schema.StandardSchemaV1FailureResult.fields.issues.value.fields, label: Schema.optional(Schema.String) }));
 const Path = Schema.Array(Schema.PropertyKey);
 
-const Issues = Schema.Array(Schema.Struct({ ...Schema.StandardSchemaV1FailureResult.fields.issues.value.fields, label: Schema.optional(Schema.String) }));
-
-const Message = UiSchema.TaggedEnum({ Shown: {}, Selected: { path: Path } });
-
 const Events = UiSchema.TaggedEnum({ Selected: { path: Path } });
+const Message = UiSchema.TaggedEnum({ Shown: {}, Selected: { path: Path } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

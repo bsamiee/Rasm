@@ -51,6 +51,8 @@ const MODULE_CONTENT_TYPES = {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Workers = Record.ReadonlyRecord<string, Effect.Success<ReturnType<typeof readWorker>>>;
+
 interface Target {
     readonly app: App;
     readonly environment: keyof typeof App.environments;
@@ -58,20 +60,16 @@ interface Target {
     readonly options: CustomResourceOptions;
 }
 
-type Workers = Record.ReadonlyRecord<string, Effect.Success<ReturnType<typeof readWorker>>>;
-
 const Properties = Schema.Record(Schema.String, Schema.Unknown);
+
 const stagedFields = {
     modules: Schema.StructWithRest(Schema.Struct({ name: Schema.NonEmptyString, contentFile: Schema.optionalKey(Schema.String) }), [Properties]).pipe(Schema.Array, Schema.optionalKey),
     assets: Schema.StructWithRest(Schema.Struct({ directory: Schema.optionalKey(Schema.String) }), [Properties]).pipe(Schema.NullOr, Schema.optionalKey),
 };
+
 const PreviousVersion = Schema.StructWithRest(Schema.Struct({ id: Schema.NonEmptyString, inputs: Schema.StructWithRest(Schema.Struct({ ...stagedFields, workerId: Schema.NonEmptyString }), [Properties]), outputs: Schema.StructWithRest(Schema.Struct(stagedFields), [Properties]) }), [Properties]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodePreviousVersion = Schema.decodeUnknownEffect(PreviousVersion);
-
-const decodeVersionModules = HttpClientResponse.schemaBodyJson(Schema.Struct({ result: Schema.Struct({ modules: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, content_base64: Schema.Uint8ArrayFromBase64 })) }) }));
 
 const decodePostgresUrl = Schema.decodeEffect(
     Schema.URLFromString.pipe(
@@ -100,26 +98,16 @@ const decodePostgresUrl = Schema.decodeEffect(
     ),
 );
 
+const decodePreviousVersion = Schema.decodeUnknownEffect(PreviousVersion);
+const decodeVersionModules = HttpClientResponse.schemaBodyJson(Schema.Struct({ result: Schema.Struct({ modules: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, content_base64: Schema.Uint8ArrayFromBase64 })) }) }));
 const isUnsupportedBinding = Schema.is(Schema.Struct({ type: Schema.Union([Schema.Literals(['agent-memory', 'analytics-sql', 'federated-credential', 'logfwdr', 'oidc-token', 'otlp', 'realtime-kit', 'stream']), Schema.TemplateLiteral(['unsafe:', Schema.String])]) }));
-
-const refuse = (subject: string, fields: readonly string[]) => Array.match(fields, { onEmpty: () => Effect.void, onNonEmpty: (unsupportedFields) => Effect.fail(HostingError.of({ _tag: 'Unsupported', fields: unsupportedFields }, subject)) });
 
 const buildFailure = (root: string) => (cause: unknown) => {
     const { code, unknownFields = [] } = cause instanceof BuildOutputError ? cause : { code: 'invalid' };
     return HostingError.of(Array.isReadonlyArrayNonEmpty(unknownFields) ? { _tag: 'Unsupported', fields: Array.map(unknownFields, ({ file, path }) => `${file}:${path}`) } : { _tag: code === 'not-found' ? 'Missing' : 'Invalid' }, root, cause);
 };
 
-const indexByName = <B extends { readonly type: string; readonly name?: string | undefined }>(bindings: readonly B[], setting: (binding: B) => unknown) =>
-    Effect.all(
-        Record.map(
-            Array.groupBy(bindings, ({ name }) => name ?? ''),
-            (group) => {
-                const last = Array.lastNonEmpty(group);
-                const conflict = group.find((item) => item.name === undefined || !Equal.equals(setting(item), setting(last)));
-                return conflict === undefined ? Effect.succeed(last) : HostingError.of({ _tag: 'Invalid' }, `${conflict.type}.${conflict.name ?? 'name'}`);
-            },
-        ),
-    );
+const refuse = (subject: string, fields: readonly string[]) => Array.match(fields, { onEmpty: () => Effect.void, onNonEmpty: (unsupportedFields) => Effect.fail(HostingError.of({ _tag: 'Unsupported', fields: unsupportedFields }, subject)) });
 
 const downloadModules = (accountId: string, { id, inputs: { workerId } }: (typeof PreviousVersion)['Type']) =>
     Config.Redacted('CLOUDFLARE_API_TOKEN').pipe(
@@ -158,7 +146,6 @@ const stageWorker = Effect.fnUntraced(function* ({ config, bundleDir, assetsDir 
     ];
     yield* fs.remove(modulesDir, { recursive: true, force: true }).pipe(Effect.mapError(unavailable));
     yield* Effect.forEach(modules, ({ name, source }) => writeModule(name, (file) => fs.copyFile(source, file)), { concurrency: 'unbounded', discard: true });
-
     const relocateVersion = Effect.fnUntraced(function* ([resource, ...children]: readonly Record.ReadonlyRecord<string, unknown>[]) {
         const version = yield* decodePreviousVersion(resource).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, `${workerName}.state`)));
         const names = new Set((version.inputs.modules ?? []).flatMap(({ name, contentFile }) => (contentFile === undefined ? [] : [name])));
@@ -176,7 +163,6 @@ const stageWorker = Effect.fnUntraced(function* ({ config, bundleDir, assetsDir 
         yield* version.inputs.assets?.directory === undefined ? Effect.void : fs.makeDirectory(stagedAssetsDir, { recursive: true }).pipe(Effect.mapError(unavailable));
         return Equal.equals(relocatedVersion, version) ? undefined : { newState: [relocatedVersion, ...children] };
     });
-
     return { modules: Array.match(modules, { onEmpty: () => undefined, onNonEmpty: Array.map(({ name, contentType }) => ({ name, contentType, contentFile: path.join(modulesDir, name) })) }), assets, stateMigration: (({ oldState }) => Effect.runPromiseWith(context)(relocateVersion(oldState))) satisfies StateMigration };
 });
 
@@ -213,6 +199,18 @@ const readWorker = Effect.fnUntraced(function* (worker: BuildOutputWorker, folde
     const secrets = yield* Effect.all(Record.fromEntries(bindings.flatMap(([variable, { type }]) => (type === 'secret' && !App.Binding.$is('Webhook')(app.env[variable]) ? [[variable, Config.Redacted(variable)] as const] : []))));
     return { ...(yield* stageWorker(worker, folder, { accountId, workerName: name })), config, name, exports, triggers, bindings, domains, workersDev, previewUrls, secrets };
 });
+
+const indexByName = <B extends { readonly type: string; readonly name?: string | undefined }>(bindings: readonly B[], setting: (binding: B) => unknown) =>
+    Effect.all(
+        Record.map(
+            Array.groupBy(bindings, ({ name }) => name ?? ''),
+            (group) => {
+                const last = Array.lastNonEmpty(group);
+                const conflict = group.find((item) => item.name === undefined || !Equal.equals(setting(item), setting(last)));
+                return conflict === undefined ? Effect.succeed(last) : HostingError.of({ _tag: 'Invalid' }, `${conflict.type}.${conflict.name ?? 'name'}`);
+            },
+        ),
+    );
 
 const readPostgres = Effect.fnUntraced(function* (variable: string) {
     const { searchParams, ...origin } = yield* Config.Redacted(variable).pipe(Effect.flatMap(flow(Redacted.value, decodePostgresUrl, Effect.mapError(HostingError.from({ _tag: 'Invalid' }, variable)))));
@@ -286,6 +284,8 @@ const createStores = Effect.fnUntraced(function* (workers: Workers, { app, envir
     return { d1, kv, queues, variables, dependsOn };
 });
 
+const workersDevUrl = ({ subdomain }: Worker) => subdomain.apply(({ enabled, url }) => (enabled && String.isNonEmpty(url) ? url : undefined));
+
 const createAccess = (allowedEmails: readonly string[], { domains, previewUrls, script }: Pick<Workers[string], 'domains' | 'previewUrls'> & { readonly script: Worker }, { app, environment, accountId, options }: Target) => {
     const name = app.resourceName(environment);
     const hosts = domains.flatMap(({ hostname, production, previews }) => [...(production ? [hostname] : []), ...(previews === true ? [`*.${hostname}`] : [])]);
@@ -300,8 +300,6 @@ const createAccess = (allowedEmails: readonly string[], { domains, previewUrls, 
     const application = new ZeroTrustAccessApplication(name, { accountId, name, type: 'self_hosted', destinations, policies: [{ id: policy.id, precedence: 1 }], httpOnlyCookieAttribute: true, sameSiteCookieAttribute: 'lax' }, options);
     return output({ _tag: 'CloudflareAccess' as const, teamDomain: getZeroTrustOrganizationOutput({ accountId }, invokeOutputOptionsFromResourceOptions(options)).authDomain, audience: application.aud });
 };
-
-const workersDevUrl = ({ subdomain }: Worker) => subdomain.apply(({ enabled, url }) => (enabled && String.isNonEmpty(url) ? url : undefined));
 
 const versionBindings = (
     { config, secrets, bindings }: Workers[string],

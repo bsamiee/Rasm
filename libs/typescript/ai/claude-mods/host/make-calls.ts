@@ -18,17 +18,17 @@ type Host = Omit<CoreEngineInterface, 'clock' | 'env' | 'plugin' | 'session' | '
     readonly tool: Omit<CoreEngineInterface['tool'], 'call'>;
     readonly ui: Omit<CoreEngineInterface['ui'], 'render' | 'resolve'>;
 };
+
 type Answering<M, R> = { [K in keyof M]: M[K] extends (...args: never[]) => infer A ? ([A] extends [R] ? K : never) : never }[keyof M];
 type Nouns<R> = { readonly [N in keyof Host as Answering<Host[N], R> extends never ? never : N]: Pick<Host[N], Answering<Host[N], R>> };
+type Cancellable<R> = R | ((signal: AbortSignal) => R);
+type Event = readonly [noun: string, method: string];
+type Failure<E> = (cause: unknown, event: Event, first: unknown) => E;
 
 const Refusal = Schema.Union([Schema.Struct({ deny: Schema.String }), Schema.Struct({ drop: Schema.String }), Schema.Struct({ isDelivered: Schema.Literal(false), reason: Schema.String })]);
-type Cancellable<R> = R | ((signal: AbortSignal) => R);
 type Answer<R, E> = R extends AsyncGenerator<infer C, infer O> ? Channel.Channel<C, E, O> : R extends Promise<infer V> ? Effect.Effect<Exclude<V, typeof Refusal.Type>, E> : Effect.Effect<R, E>;
 type Lifted<A extends readonly unknown[], R, E> = (...args: A) => Answer<R, E>;
 type Overloads<F, E> = F extends { (...args: infer A): infer V; (...args: infer B): infer W; (...args: infer C): infer X; (...args: infer D): infer Y; (...args: infer G): infer Z } ? Lifted<A, V, E> & Lifted<B, W, E> & Lifted<C, X, E> & Lifted<D, Y, E> & Lifted<G, Z, E> : never;
-
-type Event = readonly [noun: string, method: string];
-type Failure<E> = (cause: unknown, event: Event, first: unknown) => E;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -52,6 +52,7 @@ function lift<R>(calls: Record.ReadonlyRecord<string, Record.ReadonlyRecord<stri
 const begin = <R>(call: Cancellable<R>, signal: AbortSignal) => (Predicate.isFunction(call) ? call(signal) : call);
 const either = (signal: AbortSignal, own: AbortSignal | undefined) => AbortSignal.any([signal, ...Array.fromNullishOr(own)]);
 const nameIn = (first: unknown) => [first, ...NAMES.map((name) => (Predicate.hasProperty(first, name) ? first[name] : undefined))].flat().find(Predicate.isString);
+
 const refusalIn = flow(
     Schema.decodeUnknownOption(Refusal),
     Option.flatMapNullishOr((refusal) => Object.values(refusal).find(Predicate.isString)),
@@ -59,15 +60,16 @@ const refusalIn = flow(
 
 // --- [FAILURES]
 
-const systemFailure: Failure<PlatformError.PlatformError> = (cause, [module, method], first) => {
-    const description = Error.isError(cause) && cause.message !== '' ? cause.message : Formatter.format(cause);
-    const { code, refusal } = ERRNO.exec(description)?.groups ?? {};
-    return systemError({ module, method, pathOrDescriptor: nameIn(first), description, code: refusal === undefined ? code : 'EACCES' })(cause);
-};
 const modFailure: Failure<ModError> = (cause, [noun, method], first) => {
     const event = `${noun}.${method}`;
     const detail = Error.isError(cause) ? DENIAL.exec(cause.message)?.groups?.['detail'] : Option.getOrUndefined(refusalIn(cause));
     return ModError.of(detail === undefined ? { _tag: 'Failed', event } : { _tag: 'Denied', event, detail }, nameIn(first) ?? event, cause);
+};
+
+const systemFailure: Failure<PlatformError.PlatformError> = (cause, [module, method], first) => {
+    const description = Error.isError(cause) && cause.message !== '' ? cause.message : Formatter.format(cause);
+    const { code, refusal } = ERRNO.exec(description)?.groups ?? {};
+    return systemError({ module, method, pathOrDescriptor: nameIn(first), description, code: refusal === undefined ? code : 'EACCES' })(cause);
 };
 
 // --- [RESPONSES]
@@ -76,6 +78,7 @@ const ask =
     <E>(fail: Failure<E>) =>
     <V>(start: () => Cancellable<Promise<V>>, event: Event, first: unknown) =>
         Effect.tryPromise({ try: (signal) => begin(start(), signal), catch: (cause) => fail(cause, event, first) });
+
 const pull =
     <E>(fail: Failure<E>) =>
     (start: () => Cancellable<HookStream<object, unknown>>, event: Event, first: unknown) =>
@@ -86,6 +89,7 @@ const pull =
                 return Channel.fromAsyncIterable(stream, (cause) => fail(cause, event, first));
             }),
         );
+
 const converse = <V>(start: () => Cancellable<Promise<V>>, event: Event, first: unknown) => {
     const subject = Predicate.isString(first) ? undefined : first;
     return Effect.filterOrElse(
@@ -121,12 +125,14 @@ function makeCalls($: EngineInterface) {
             signal: (signal) => $.process.signal(signal),
         },
     })(ask(systemFailure));
+
     const resources = lift<Pick<Nouns<Promise<unknown>>, 'env' | 'mcp' | 'settings' | 'store'>>({
         env: { BAGGAGE: () => $.env.get('BAGGAGE'), CLAUDE_CODE_DISABLE_AUTO_MEMORY: () => $.env.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY'), CLAUDE_CODE_SAFE_MODE: () => $.env.get('CLAUDE_CODE_SAFE_MODE'), PATH: () => $.env.get('PATH'), TRACEPARENT: () => $.env.get('TRACEPARENT') },
         mcp: { call: (server, tool, args, options) => $.mcp.call(server, tool, args, options), connect: (server) => $.mcp.connect(server) },
         settings: { read: (args) => $.settings.read(args) },
         store: { delete: (key, options) => $.store.delete(key, options), get: (key, options) => $.store.get(key, options), keys: () => $.store.keys(), set: (key, value, options) => $.store.set(key, value, options) },
     })(ask(modFailure));
+
     const requests = lift<Omit<Nouns<Promise<unknown>>, 'env' | 'fs' | 'mcp' | 'process' | 'settings' | 'store'>>({
         agent: { call: (args, options) => (signal) => $.agent.call(args, { signal: either(signal, options?.signal) }), limits: () => $.agent.limits(), list: () => $.agent.list(), register: (spec) => $.agent.register(spec), spawn: (args) => $.agent.spawn(args) },
         audio: { play: (clip, options) => (signal) => $.audio.play(clip, { ...options, signal: either(signal, options?.signal) }), speak: (text, options) => (signal) => $.audio.speak(text, { ...options, signal: either(signal, options?.signal) }) },
@@ -178,15 +184,19 @@ function makeCalls($: EngineInterface) {
         vcs: { detect: (input) => $.vcs.detect(input), diff: (input) => $.vcs.diff(input), isolate: (input) => $.vcs.isolate(input), list: (input) => $.vcs.list(input), release: (input) => $.vcs.release(input), status: (input) => $.vcs.status(input) },
         wasm: { compile: (source) => $.wasm.compile(source) },
     })(converse);
+
     const notifications = lift<Nouns<void>>({
         session: { waitUntil: (work, options) => $.session.waitUntil(work, options) },
         ui: { invalidate: (event, loop) => $.ui.invalidate(event, loop), log: (text, options) => $.ui.log(text, options), notice: (call, text) => $.ui.notice(call, text), status: (text) => $.ui.status(text), toast: (text, options) => $.ui.toast(text, options) },
     })((start) => Effect.sync(start));
+
     const { process } = lift<Pick<Nouns<AsyncGenerator>, 'process'>>({ process: { spawn: (request) => $.process.spawn(request) } })(pull(systemFailure));
+
     const streams = lift<Omit<Nouns<AsyncGenerator>, 'process'>>({
         http: { stream: (url, init, options) => (signal) => $.http.stream(url, init, { ...options, signal: either(signal, options?.signal) }) },
         model: { stream: (request, options) => (signal) => $.model.stream(request, { signal: either(signal, options?.signal) }) },
     })(pull(modFailure));
+
     return {
         ...machine,
         ...resources,

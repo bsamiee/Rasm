@@ -104,7 +104,6 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const digits = (value: number) => value.toFixed(8);
-
 const rangeOf = (space: ColorSpace) => Record.values(space.coords).map(({ range = [-Infinity, Infinity] }) => range);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -5,6 +5,7 @@ import { Sample } from '#/sample';
 
 const Positive = Schema.Int.check(Schema.isGreaterThan(0));
 const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
 const withDefault = <S extends typeof Positive | typeof NonNegative>(schema: S, fallback: number, description: string) => schema.annotate({ description, default: fallback }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)), Schema.withConstructorDefault(Effect.succeed(fallback)));
 
 class Thresholds extends Schema.Class<Thresholds, { readonly brand: unique symbol }>('Thresholds')({

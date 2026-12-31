@@ -6,8 +6,9 @@ import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const project = { 'marker/project.json': '{ "name": "marker" }' };
 const independent = { projects: ['*'], projectsRelationship: 'independent' };
+const project = { 'marker/project.json': '{ "name": "marker" }' };
+
 const test = Workspace.it.extend('graph', { scope: 'file' }, ({ fileWorkspace }) => fileWorkspace.write(project).graph({}));
 
 // --- [TESTS] ---------------------------------------------------------------------------

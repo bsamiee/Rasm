@@ -12,18 +12,17 @@ const mediaType = /^(?<family>[^\s\/;]+)\/(?:[^\s+;]*\+)?(?<subtype>[^\s+;]+)/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Mask = Schema.TaggedStruct('Mask', { url: Schema.String });
-
 interface Folder<A> {
     readonly collapsed: A;
     readonly expanded: A;
 }
 
+const Mask = Schema.TaggedStruct('Mask', { url: Schema.String });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isSpriteSymbol = Schema.is(SpriteSymbol);
-
 const isMask = Schema.is(Mask);
+const isSpriteSymbol = Schema.is(SpriteSymbol);
 
 const getBroaderTypes = (type: string): readonly string[] => {
     const { family = '', subtype = '' } = mediaType.exec(type)?.groups ?? {};

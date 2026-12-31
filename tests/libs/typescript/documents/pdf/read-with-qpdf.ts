@@ -5,10 +5,6 @@ import { Effect, Option, Predicate, Record, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeReport = Schema.decodeEffect(
-    Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ qpdf: Schema.Tuple([Schema.Unknown, Schema.Record(Schema.String, Schema.Union([Schema.Struct({ value: Schema.Unknown }), Schema.Struct({ stream: Schema.Struct({ dict: Schema.Unknown }) })]))]) }), [Schema.Record(Schema.String, Schema.Unknown)])),
-);
-
 const readWithQpdf = Effect.fnUntraced(function* (source: PdfDocument | Uint8Array, password = '') {
     const bytes = source instanceof PdfDocument ? yield* source.save() : source;
     const run = Effect.fnUntraced(function* (mode: '--check' | '--json=2') {
@@ -34,6 +30,10 @@ const readWithQpdf = Effect.fnUntraced(function* (source: PdfDocument | Uint8Arr
             { ...sections, trailer: Option.getOrUndefined(object('trailer')) },
         );
 }, Effect.orDie);
+
+const decodeReport = Schema.decodeEffect(
+    Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ qpdf: Schema.Tuple([Schema.Unknown, Schema.Record(Schema.String, Schema.Union([Schema.Struct({ value: Schema.Unknown }), Schema.Struct({ stream: Schema.Struct({ dict: Schema.Unknown }) })]))]) }), [Schema.Record(Schema.String, Schema.Unknown)])),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

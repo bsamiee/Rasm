@@ -5,10 +5,6 @@ import { Button } from 'effect/ui/kit';
 import type { Localized } from '#/localized';
 import { Part } from '#/part';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const texts = translate('en', { cancel: 'Cancel', cancelLabel: ({ label }: { readonly label: string }) => `Cancel ${label}` }, { ar: { cancel: 'إلغاء', cancelLabel: ({ label }) => `إلغاء ${label}` }, fa: { cancel: 'لغو', cancelLabel: ({ label }) => `لغو ${label}` } });
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 interface Segment {
@@ -37,10 +33,11 @@ interface Options<Msg> extends Part<'FeedbackProgress'> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const texts = translate('en', { cancel: 'Cancel', cancelLabel: ({ label }: { readonly label: string }) => `Cancel ${label}` }, { ar: { cancel: 'إلغاء', cancelLabel: ({ label }) => `إلغاء ${label}` }, fa: { cancel: 'لغو', cancelLabel: ({ label }) => `لغو ${label}` } });
+
 const isSegments = (value: Options<never>['value']): value is readonly Segment[] => Array.isArray(value);
 
 const toAmount = (value: number) => (globalThis.Number.isFinite(value) ? Math.max(0, value) : 0);
-
 const toFraction = (value: number, limit: number) => (limit > 0 ? value / limit : 0);
 
 const toRanges = (segments: readonly Segment[], limit: number, maximum: number) => {

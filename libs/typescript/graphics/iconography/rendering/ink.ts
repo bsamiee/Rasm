@@ -11,15 +11,14 @@ import { IconTheme } from '#/rendering/theme';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Paint = Schema.TaggedUnion({ Current: {}, Part: { name: IconTheme.PartName }, Fixed: { color: Color }, Server: { kind: Schema.Literals(['linearGradient', 'radialGradient', 'pattern', 'image']) } });
-
 const Surface = { region: Region, paint: Paint, opacity: Color.UnitInterval };
-
 const Layer = Schema.TaggedUnion({ Fill: Surface, Stroke: { path: Path, stroke: Stroke, paint: Paint, opacity: Color.UnitInterval }, Text: Surface });
 
 class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ canvas: Box.NonEmpty, layers: Schema.Array(Layer), tolerance: Box.Extent.pipe(Schema.withConstructorDefault(Effect.succeed(0))) }) {
     static readonly Paint = Paint;
     static readonly Layer = Layer;
     static readonly Metrics = Schema.Struct({ bounds: Box, centroid: Point, radius: Box.Extent });
+
     static readonly regionOf = Layer.matchOrElse({ Stroke: ({ path, stroke }) => stroke.outline(path) }, ({ region }) => region);
 
     get roundoff(): number {
@@ -29,10 +28,12 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ 
     outline(): Region {
         return outlineOf(this);
     }
+
     metrics(): Option.Option<typeof Ink.Metrics.Type> {
         const outline = this.outline();
         return Option.all({ bounds: outline.bounds(), moments: outline.moments() }).pipe(Option.flatMap(({ bounds, moments: { centroid } }) => Option.map(outline.path.farthest(centroid), ({ distance }) => ({ bounds, centroid, radius: distance }))));
     }
+
     density(): number {
         return this.outline().area() / this.canvas.area;
     }
@@ -40,6 +41,7 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ 
     outlineStrokes(): Ink {
         return mapStrokeLayers(this, ({ path, stroke, paint, opacity }) => Layer.cases.Fill.make({ region: stroke.outline(path), paint, opacity }));
     }
+
     mapStrokes(f: (stroke: Stroke) => Stroke): Ink {
         return mapStrokeLayers(this, Struct.evolve({ stroke: f }));
     }
@@ -52,10 +54,7 @@ class Ink extends Schema.Class<Ink, { readonly brand: unique symbol }>('Ink')({ 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const outlineOf = Function.memoize((ink: Ink): Region => Region.unionAll(ink.layers.map(Ink.regionOf)));
-
 const mapStrokeLayers = (ink: Ink, f: (layer: typeof Layer.cases.Stroke.Type) => typeof Layer.Type): Ink => Ink.make({ ...ink, layers: ink.layers.map((layer) => (Layer.guards.Stroke(layer) ? f(layer) : layer)) });
-
-const paintAttributes = (property: 'fill' | 'stroke', paint: typeof Paint.Type): Record<string, string> => Paint.matchOrElse(paint, { Part: ({ name }) => ({ [property]: 'currentColor', class: name }), Fixed: ({ color }) => ({ [property]: IconTheme.toRgba(color) }) }, () => ({ [property]: 'currentColor' }));
 
 const element = (layer: typeof Layer.Type, precision: number | undefined): Xml.Element =>
     Layer.matchOrElse(
@@ -70,6 +69,7 @@ const element = (layer: typeof Layer.Type, precision: number | undefined): Xml.E
         ({ region, paint, opacity }) => ({ name: 'path', attributes: { d: region.path.toSvg({ digits: precision }), 'fill-rule': region.fillRule, ...paintAttributes('fill', paint), opacity: `${opacity}` }, children: [] }),
     );
 
+const paintAttributes = (property: 'fill' | 'stroke', paint: typeof Paint.Type): Record<string, string> => Paint.matchOrElse(paint, { Part: ({ name }) => ({ [property]: 'currentColor', class: name }), Fixed: ({ color }) => ({ [property]: IconTheme.toRgba(color) }) }, () => ({ [property]: 'currentColor' }));
 const encodeStroke = Schema.encodeResult(Stroke.Attributes);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

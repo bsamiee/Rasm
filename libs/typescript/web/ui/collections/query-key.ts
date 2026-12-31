@@ -5,9 +5,11 @@ import { CollectionQuery } from '#/collections/query';
 
 const fields = { Queried: { query: CollectionQuery } };
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 const Message = UiSchema.TaggedEnum(fields);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const QueryKey = Object.assign(Component.sharedKey({ name: 'Collection', schema: CollectionQuery, message: Message, receives: ['Queried'] }), { fields, Message, Queried: Message.Queried });
 

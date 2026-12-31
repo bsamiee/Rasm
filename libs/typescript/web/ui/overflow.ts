@@ -8,17 +8,14 @@ const sizeProperty = '--overflow-size';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Row = Schema.Struct({ keep: Schema.optionalKey(Schema.Literals(['first', 'last', 'both'])) });
+type RowSizes = { readonly sizes: readonly number[]; readonly gap: number; readonly availableSize: number };
 
 const Layouts = Schema.Struct({ layouts: Schema.NonEmptyArray(Schema.String), axis: Schema.optionalKey(Schema.Literals(['inline', 'block', 'both'])) });
-
 const Lines = Schema.Struct({ lines: Schema.Literals(['balanced', 'equal']) });
-
+const Row = Schema.Struct({ keep: Schema.optionalKey(Schema.Literals(['first', 'last', 'both'])) });
 const Options = Schema.Union([Layouts, Lines, Row]);
 
 const Message = UiSchema.TaggedEnum({ Fitted: { visibleCount: Schema.Int }, Arranged: { layout: Schema.String } });
-
-type RowSizes = { readonly sizes: readonly number[]; readonly gap: number; readonly availableSize: number };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -54,14 +51,11 @@ const applyOptions = Function.memoize((node: HTMLElement) => {
         widths.set(child, width);
         return width;
     };
-
     const parsePixels = (length: string) => Option.getOrElse(Number.parse(length.replace('px', '')), () => 0);
-
     const measureRow = (children: readonly Element[]): RowSizes => {
         const { columnGap, paddingInlineStart, paddingInlineEnd } = getComputedStyle(node);
         return { sizes: children.map(measureWidth), gap: parsePixels(columnGap), availableSize: node.clientWidth - parsePixels(paddingInlineStart) - parsePixels(paddingInlineEnd) };
     };
-
     return Match.type<typeof Options.Type>().pipe(
         Match.when({ layouts: Match.defined }, ({ layouts, axis = 'inline' }) => {
             const isFitting = (layout: string) => {

@@ -12,12 +12,14 @@ const Radius = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }));
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { Fill, Stroke, Disk } = HitTest.Mark.cases;
+
 const DRAWN = {
     frame: Fill.make({ path: Path.concat(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 40 }), Path.fromShape({ _tag: 'Rect', x: 10, y: 10, width: 20, height: 20 })), fillRule: 'evenodd' }),
     nothing: Fill.make({ path: Path.empty }),
     rule: Stroke.make({ path: Path.fromShape({ _tag: 'Line', x1: 0, y1: 5, x2: 80, y2: 5 }), width: 4 }),
     dot: Disk.make({ center: Point.of(5, 5), radius: 3 }),
 };
+
 const MARKS = HitTest.of(Struct.keys(DRAWN), (name) => DRAWN[name]);
 
 // --- [TESTS] ---------------------------------------------------------------------------

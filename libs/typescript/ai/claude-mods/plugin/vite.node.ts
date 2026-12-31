@@ -13,7 +13,6 @@ import { PluginLayout } from '#/plugin/layout';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const { resolve } = createRequire(import.meta.url);
 const HOOKS = posix.dirname(PluginLayout.hooks);
 const PACKAGE = 'package.json';
 const SHELL_PARSERS = { 'sh-syntax': 'lib/common.js', 'sh-syntax/sync': 'lib/sync/processor.js' };
@@ -24,11 +23,15 @@ const HooksManifest = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const { resolve } = createRequire(import.meta.url);
+
 const encodeHooks = Schema.encodeEffect(HooksManifest);
+
 const read = <A>(file: string, content: Schema.Codec<A, string>) => {
     const decode = Schema.decodeEffect(content);
     return (root: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(join(root, file))).pipe(Effect.flatMap(decode));
 };
+
 const readHooks = read(PluginLayout.hooks, HooksManifest);
 const readPlugin = read(PluginLayout.manifest, Schema.fromJsonString(Schema.Struct({ types: Schema.optionalKey(Schema.NonEmptyString) })));
 const readPackage = read(PACKAGE, Schema.fromJsonString(Schema.Struct({ files: Schema.String.pipe(Schema.Array, Schema.optionalKey) })));
@@ -38,6 +41,7 @@ const readFiles = (root: string) =>
         Effect.map((manifest) => manifest.files ?? []),
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([])),
     );
+
 const readEntries = (root: string) =>
     readHooks(root).pipe(
         Effect.map(({ modules }) => modules.map((module) => posix.join(HOOKS, module))),

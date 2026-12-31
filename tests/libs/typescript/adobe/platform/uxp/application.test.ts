@@ -10,13 +10,8 @@ import { TestClock } from 'effect/testing';
 import sharp from 'sharp';
 import { fakeUxpRuntime } from '#/fake-uxp-runtime';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-const samplePng = Effect.promise(() =>
-    sharp({ create: { width: 5, height: 3, channels: 4, background: { r: 34, g: 56, b: 78, alpha: 1 } } })
-        .png()
-        .toBuffer(),
-);
 const recordSteps = Effect.sync(() => {
     const log = MutableRef.make<readonly unknown[]>([]);
     const write = (entry: unknown) => {
@@ -36,6 +31,12 @@ const recordSteps = Effect.sync(() => {
         },
     };
 });
+
+const samplePng = Effect.promise(() =>
+    sharp({ create: { width: 5, height: 3, channels: 4, background: { r: 34, g: 56, b: 78, alpha: 1 } } })
+        .png()
+        .toBuffer(),
+);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

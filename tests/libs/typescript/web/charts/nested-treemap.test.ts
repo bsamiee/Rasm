@@ -8,12 +8,6 @@ import { compileScene } from '#/fixtures/compile-scene';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Leaf = Schema.Struct({ folder: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3 })), letters: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 18 })), size: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 })) });
-
-const tree = (rows: readonly { readonly path: string; readonly size: number }[], { root, levels = Infinity }: { readonly root?: string; readonly levels?: number } = {}) => nestedTreemap(Hierarchy.of(rows, { path: ({ path }) => path, value: 'size' }).open(root), { theme: ChartTheme.make({}), levels });
-
-const boxesOf = ({ leaves }: ReturnType<typeof compileScene>) => new Map(leaves.flatMap(({ node }) => (node.kind === 'rect' ? [[node.key, node] as const] : [])));
-
 const files = [
     { path: 'app/home', size: 60 },
     { path: 'app/editor', size: 90 },
@@ -23,13 +17,17 @@ const files = [
     { path: 'icons', size: 20 },
 ];
 
+const Leaf = Schema.Struct({ folder: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3 })), letters: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 18 })), size: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 })) });
+
+const boxesOf = ({ leaves }: ReturnType<typeof compileScene>) => new Map(leaves.flatMap(({ node }) => (node.kind === 'rect' ? [[node.key, node] as const] : [])));
+const tree = (rows: readonly { readonly path: string; readonly size: number }[], { root, levels = Infinity }: { readonly root?: string; readonly levels?: number } = {}) => nestedTreemap(Hierarchy.of(rows, { path: ({ path }) => path, value: 'size' }).open(root), { theme: ChartTheme.make({}), levels });
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.prop('keeps each box in its branch and each name whole in its own box', { rows: Schema.Array(Leaf).check(Schema.isBetweenLength(1, 24)) }, ({ rows }) => {
     const compiled = compileScene(tree(rows.map(({ folder, letters, size }, index) => ({ path: `folder ${folder}/${index}${'n'.repeat(letters)}`, size }))), { width: 520, height: 340 });
     const boxes = boxesOf(compiled);
     const labels = compiled.leaves.flatMap(({ node }) => (node.kind === 'label' && node.pointOwner !== undefined ? [{ key: node.pointOwner.key, x: node.x, y: node.y, right: node.x + node.text.length * 7.2, bottom: node.y + 12 }] : []));
-
     compiled.scene.points
         .filter(({ key }) => boxes.has(key))
         .forEach(({ key, datum }) => {
@@ -45,7 +43,6 @@ it.prop('keeps each box in its branch and each name whole in its own box', { row
 
 it('reads a branch on its strip and a file on its tile', () => {
     const { scene } = compileScene(tree(files), { width: 640, height: 400 });
-
     assert.deepStrictEqual(
         scene.points.map(({ x, y }) => findNearestPoint(scene, x, y, 0)?.xValue),
         scene.points.map(({ xValue }) => xValue),
@@ -64,7 +61,6 @@ it('opens a branch over the whole plot in the color it had among the others', ()
     const closed = compileScene(tree(files, { levels: 1 }), size);
     const opened = compileScene(tree(files, { root: '/vendor', levels: 1 }), size);
     const colorOf = (id: string) => closed.scene.points.find(({ datum }) => datum.data.id === id)?.color;
-
     assert.deepStrictEqual(
         Array.map(closed.scene.points, ({ xValue }) => xValue),
         ['vendor', 'app', 'icons'],
@@ -85,7 +81,6 @@ it.each([
 ])('fills the plot with $opened', ({ mark }) => {
     const compiled = compileScene(mark, { width: 640, height: 400 });
     const { scene, names } = compiled;
-
     assert.deepStrictEqual(
         Array.map(scene.points, ({ xValue, yValue }) => [xValue, yValue]),
         [['icons', 20]],

@@ -5,11 +5,11 @@ import { listen } from '#/listen';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class ExtensionStorage<S extends Schema.Struct<Record.ReadonlyRecord<string, Schema.Top & Record<'DecodingServices' | 'EncodingServices', never>>>> {
-    readonly #area: chrome.storage.AreaName;
-    readonly #names;
     readonly schema: S;
     readonly get;
     readonly set;
+    readonly #area: chrome.storage.AreaName;
+    readonly #names;
 
     constructor({ area, schema }: { readonly area: chrome.storage.AreaName; readonly schema: S }) {
         this.#area = area;

@@ -9,8 +9,8 @@ import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const PROGRAM = [process.execPath, fileURLToPath(new URL('print-settings.ts', import.meta.url))] as const;
 const ENV = { INGEST_HOST: 'prefixed', HOST: 'plain', PORT: '9000', REGION_NAME: 'plain', regionName: 'literal', literalName: 'literal' };
+const PROGRAM = [process.execPath, fileURLToPath(new URL('print-settings.ts', import.meta.url))] as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

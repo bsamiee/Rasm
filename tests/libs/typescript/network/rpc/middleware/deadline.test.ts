@@ -6,7 +6,16 @@ import { Headers } from 'effect/http';
 import { Rpc, RpcGroup, RpcTest } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const HEADER = 'rpc-timeout-ms';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const Jobs = RpcGroup.make(Rpc.make('wait', { error: RpcError }), Rpc.make('watch', { success: Schema.Never, error: RpcError, stream: true }), Rpc.make('received', { success: Schema.Option(Schema.String), error: RpcError })).middleware(Deadline);
+const unlimited = Layer.succeed(Deadline, Function.identity);
+
+const connect = (server: Layer.Layer<Deadline>, wait: Effect.Effect<never> = Effect.never) => RpcTest.makeClient(Jobs).pipe(Effect.provide([Jobs.toLayer({ wait: () => wait, watch: () => Stream.never, received: (_, { headers }) => Effect.succeed(Headers.get(headers, HEADER)) }), server]));
 
 const expiresAt = Effect.fnUntraced(function* <A>(call: Effect.Effect<A, RpcError>, deadline: Duration.Duration) {
     const failed = yield* call.pipe(Effect.flip, Effect.forkChild);
@@ -15,16 +24,6 @@ const expiresAt = Effect.fnUntraced(function* <A>(call: Effect.Effect<A, RpcErro
     yield* TestClock.adjust(Duration.millis(1));
     assert.deepStrictEqual((yield* Fiber.join(failed)).reason, { _tag: 'DeadlineExceeded', duration: deadline });
 });
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const HEADER = 'rpc-timeout-ms';
-
-const Jobs = RpcGroup.make(Rpc.make('wait', { error: RpcError }), Rpc.make('watch', { success: Schema.Never, error: RpcError, stream: true }), Rpc.make('received', { success: Schema.Option(Schema.String), error: RpcError })).middleware(Deadline);
-
-const unlimited = Layer.succeed(Deadline, Function.identity);
-
-const connect = (server: Layer.Layer<Deadline>, wait: Effect.Effect<never> = Effect.never) => RpcTest.makeClient(Jobs).pipe(Effect.provide([Jobs.toLayer({ wait: () => wait, watch: () => Stream.never, received: (_, { headers }) => Effect.succeed(Headers.get(headers, HEADER)) }), server]));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

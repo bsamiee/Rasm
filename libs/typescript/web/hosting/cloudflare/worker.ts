@@ -11,9 +11,8 @@ const SYNC = Context.make(Scheduler.Scheduler, new Scheduler.MixedScheduler('syn
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class PendingTasks extends Context.Service<PendingTasks, Set<Promise<unknown>>>()('@rasm/web-hosting/cloudflare/worker/PendingTasks') {}
-
 class FetchHandler extends Context.Service<FetchHandler, ReturnType<typeof HttpEffect.toWebHandler>>()('@rasm/web-hosting/cloudflare/worker/FetchHandler') {}
+class PendingTasks extends Context.Service<PendingTasks, Set<Promise<unknown>>>()('@rasm/web-hosting/cloudflare/worker/PendingTasks') {}
 
 class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContext>()('@rasm/web-hosting/cloudflare/worker/CloudflareWorker') {
     static readonly handler = <R, E, AF = never, EF = never, HE = never, HGE = never, ES = never, EQ = never, S extends Schema.Decoder<unknown, R> = Schema.Decoder<unknown, never>, ET = never, EE = never>(

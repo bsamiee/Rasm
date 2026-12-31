@@ -4,6 +4,7 @@ import { AutomationToolsError } from '@rasm/automation-tools/errors';
 import { Target } from '@rasm/automation-tools/target';
 import { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
+import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import type { Handle } from '@rasm/mcp/handle';
@@ -11,17 +12,25 @@ import { Array, Deferred, Effect, Fiber, Layer, Option, Record, Ref, Result, Str
 import { KeyValueStore } from 'effect/persistence';
 import { FakeApplication } from '#/fake-application';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const current = Effect.scoped(Target.use(Struct.get('current')));
 const currentTarget = Target.use(Struct.get('currentOption'));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const using = (id: Instance['instance']) => Target.use(({ lease }) => lease([{ _tag: 'using', instance: id }]));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { installation, instance, open, window, withSupervisor } = FakeApplication;
+const { container, installation, instance, open, window, withSupervisor } = FakeApplication;
+
 const target = Target.use(({ set }) => set(installation, instance.instance));
 const unwatched = Instance.make({ instance: instance.instance, identifier: installation.identifier, name: installation.name, url: installation.url, state: instance.state, listeningPorts: Result.succeed([]) });
+
+const application = (name: string, fields: Partial<Installation> = {}) => Installation.make({ url: new URL(`file:///Applications/${name}.app/`), identifier: `test.${name.toLowerCase()}`, name, activationPolicy: 'regular', ...fields });
+const hostState = (isTroubled = false) => Target.use((service) => service.hostState([instance.instance], isTroubled));
+
 const reopened = Effect.gen(function* () {
     const store = Layer.succeedContext(yield* Layer.build(KeyValueStore.layerMemory));
     const { handle } = yield* open({ store }).pipe(
@@ -30,13 +39,13 @@ const reopened = Effect.gen(function* () {
     );
     return (options: Parameters<typeof open>[0] = {}) => open({ ...options, store, handle });
 });
-const application = (name: string, fields: Partial<Installation> = {}) => Installation.make({ url: new URL(`file:///Applications/${name}.app/`), identifier: `test.${name.toLowerCase()}`, name, activationPolicy: 'regular', ...fields });
+
 const runs = ({ identifier, name, url }: Installation, id: string, runningState: Pick<typeof Instance.State.cases.running.Type, 'windows' | 'statusItems'>) =>
     Instance.Watched.make(Struct.assign(instance, { instance: Instance.fields.instance.make(id), identifier, name, url, state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, ...runningState }) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-// --- [TARGETS]
+// --- [SELECTION]
 
 it.effect('names, while no target is held, the running applications that show a window or a status item', () =>
     Effect.gen(function* () {
@@ -91,18 +100,81 @@ it.effect('clears a restored target whose process is gone, and reports it gone',
 
 // --- [WATCHES]
 
-it.effect('watches an attached but untargeted application passively before promoting it to active', () =>
+it.effect.each([
+    { scope: 'the original session still held by a borrower', referenceScope: instance.referenceScope },
+    { scope: 'a new session', referenceScope: '00000000-0000-4000-8000-000000000043' },
+])('retires both handles before an uncertain release and ignores the old read after returning to $scope', ({ referenceScope }) =>
+    withSupervisor(function* (settle) {
+        const [other, entered, finish, release, answer] = yield* Effect.all([Ref.make(Option.none<string>()), Deferred.make<void>(), Deferred.make<void>(), Deferred.make<void>(), Deferred.make<void>()]);
+        const watched = yield* Ref.make(instance);
+        const old = { sequence: 90, elements: [container(1, 'old', { title: 'Old', children: [] })] };
+        const fresh = { sequence: 1, elements: [container(1, 'new', { title: 'New', children: [] })] };
+        const reads = yield* Ref.make(Effect.as(Effect.andThen(Deferred.succeed(entered, undefined), Deferred.await(finish)), old));
+        const { run, list } = yield* open({ read: () => Effect.flatten(Ref.get(reads)), client: { watch: () => Ref.get(watched), release: () => Effect.andThen(Deferred.succeed(release, undefined), Deferred.await(answer)).pipe(Effect.andThen(AutomationError.of({ _tag: 'unanswered' }, 'release'))) } });
+        const first = (yield* run(target)).value;
+        const second = (yield* run(target, other)).value;
+        assert.deepStrictEqual(first.association, second.association);
+        yield* settle;
+        const late = yield* Effect.forkChild(run(Effect.flip(first.read())));
+        yield* Deferred.await(entered);
+        const releasing = yield* Effect.forkChild(run(AutomationClient.use((client) => Effect.flip(client.release({ instance: instance.instance })))));
+        yield* Deferred.await(release);
+        assert.isFalse((yield* run(first.isAttached)).value);
+        assert.isFalse((yield* run(second.isAttached, other)).value);
+        yield* Deferred.succeed(answer, undefined);
+        assert.strictEqual((yield* Fiber.join(releasing)).value.message, 'release unanswered');
+        const replacement = Instance.Watched.make(Struct.assign(instance, { referenceScope }));
+        yield* Ref.set(watched, replacement);
+        yield* Ref.set(reads, Effect.succeed(fresh));
+        yield* list([replacement]);
+        const next = (yield* run(current)).value;
+        assert.strictEqual(next.connection, first.connection);
+        assert.notStrictEqual(next.watch, first.watch);
+        assert.deepStrictEqual((yield* run(current, other)).value.association, next.association);
+        yield* run(next.read());
+        const dispatch = () => Effect.die('sent a request from a retired handle');
+        assert.isTrue(AutomationError.hasReason('ended')((yield* run(Effect.flip(first.request(dispatch)))).value));
+        assert.isTrue(AutomationError.hasReason('ended')((yield* run(Effect.flip(second.request(dispatch)), other)).value));
+        yield* Deferred.succeed(finish, undefined);
+        assert.isTrue(AutomationError.hasReason('ended')((yield* Fiber.join(late)).value));
+        assert.deepStrictEqual(Option.map((yield* run(next.current())).value, Struct.get('tree')), Option.some(fresh));
+    }),
+);
+
+it.effect('restores the selected process on a new client without restoring the old watch', () =>
     Effect.gen(function* () {
+        const store = Layer.succeedContext(yield* Layer.build(KeyValueStore.layerMemory));
+        const { handle, association } = yield* Effect.scoped(
+            Effect.gen(function* () {
+                const { call, run } = yield* open({ store });
+                const selection = yield* call('applications', { action: 'open', application: instance.instance });
+                return { handle: selection.handle, association: (yield* run(current)).value.association };
+            }),
+        );
+        const { run } = yield* open({ store, handle });
+        const restored = (yield* run(current)).value;
+        assert.strictEqual(restored.connection, association.connection);
+        assert.strictEqual(restored.watched.referenceScope, association.referenceScope);
+        assert.notStrictEqual(restored.watch, association.watch);
+        assertNone((yield* run(restored.current())).value);
+    }),
+);
+
+it.effect('keeps the same watch across a temporary lease, its release and a later selection', () =>
+    withSupervisor(function* (settle) {
         const { run, watches } = yield* open();
-        const awaitWatch = (mode: typeof Instance.ObservationMode.Type) =>
-            SubscriptionRef.changes(watches).pipe(
-                Stream.filter((requests) => requests.some((each) => each.mode === mode)),
-                Stream.runHead,
-            );
-        yield* run(Target.use(({ find }) => find('Sketchbook')));
-        assertSome(yield* awaitWatch('passive'), [{ instance: instance.instance, mode: 'passive' }]);
-        yield* run(target);
-        assertSome(Option.map(yield* awaitWatch('active'), Array.map(Struct.get('mode'))), ['passive', 'active']);
+        const association = AutomationClient.useSync((client) => client.watchId(instance.instance));
+        yield* run(Target.use(({ find }) => find(installation.name)));
+        yield* settle;
+        const first = (yield* run(association)).value;
+        assert.isTrue(Option.isSome(first));
+        const during = yield* run(using(instance.instance).pipe(Effect.andThen(settle), Effect.andThen(association), Effect.scoped));
+        yield* settle;
+        assert.deepStrictEqual(during.value, first);
+        assert.deepStrictEqual((yield* run(association)).value, first);
+        const selected = yield* run(target);
+        assertSome(first, selected.value.association);
+        assert.deepStrictEqual((yield* SubscriptionRef.get(watches)).map(Struct.get('mode')), ['passive', 'active', 'passive', 'active']);
     }),
 );
 
@@ -204,10 +276,10 @@ it.effect('waits for the first watch of a restored target, and fails where the p
 
 // --- [CONDITIONS]
 
-const hostState = (isTroubled = false) => Target.use((service) => service.hostState([instance.instance], isTroubled));
-
 it.effect.each([
     { session: 'is ordinary', loginSession: AutomationRpcs.LoginSession.make({ onConsole: true, locked: false, asleep: false }), expected: {} },
+    { session: 'has no reported lock state', loginSession: AutomationRpcs.LoginSession.make({ onConsole: true, asleep: false }), expected: {} },
+    { session: 'has secure input without a known owner', loginSession: AutomationRpcs.LoginSession.make({ onConsole: true, asleep: false, secureInput: {} }), expected: { session: { onConsole: true, asleep: false, secureInput: {} } } },
     { session: 'is locked', loginSession: AutomationRpcs.LoginSession.make({ onConsole: true, locked: true, asleep: false }), expected: { session: { onConsole: true, locked: true, asleep: false } } },
 ])('states what departs from an ordinary session where it $session', ({ loginSession, expected }) =>
     Effect.gen(function* () {

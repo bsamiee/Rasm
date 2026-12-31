@@ -17,6 +17,7 @@ interface SignatureScheme<K = never, out R = unknown> {
         CryptoError.CryptoError,
         R
     >;
+
     loadVerifier(
         secrets: Array.NonEmptyReadonlyArray<K>,
     ): Effect.Effect<

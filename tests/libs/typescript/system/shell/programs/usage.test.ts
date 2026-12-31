@@ -9,6 +9,7 @@ import { processor } from 'sh-syntax/sync';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const digits = Object.assign(/\d+/gv, { lastIndex: 1 });
+
 const programs: readonly (typeof Usage.Encoded)[] = [
     {
         name: 'paint',
@@ -52,7 +53,9 @@ const bindingLayer = Layer.provide(Shell.layer({ processor, programs }), [
         ChildProcessSpawner.make(() => PlatformError.systemError({ _tag: 'NotFound', module: 'ChildProcess', method: 'spawn' })),
     ),
 ]);
+
 const request = { dialect: Dialect.of('sh', { environment: {} }), cwd: '/' };
+
 const analyze = Effect.fnUntraced(function* (source: string) {
     const { parse } = yield* Shell;
     const script = yield* parse(source, request);
@@ -61,8 +64,6 @@ const analyze = Effect.fnUntraced(function* (source: string) {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-// --- [SPELLINGS]
-
 it.each([
     { flags: '-a|--all -a=', inherited: '' },
     { flags: '-a|--all', inherited: '-a=' },
@@ -70,8 +71,6 @@ it.each([
     const usage = Schema.decodeOption(Usage)({ name: 'paint', flags, inherited, commands: [{ name: 'blend', flags: '-a=' }] });
     assert.isTrue(Option.isNone(usage));
 });
-
-// --- [BINDINGS]
 
 layer(bindingLayer)('arguments', (suite) => {
     suite.effect.each([

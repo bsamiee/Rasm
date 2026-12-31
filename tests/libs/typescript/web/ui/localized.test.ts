@@ -11,7 +11,6 @@ import { Locator, TestHost } from 'effect/ui/testing';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const CloseLabel = Html.component({ name: 'CloseLabel', model: Schema.Null, message: Schema.Never, reads: Localized.reads }).make({ init: () => null, update: ($) => $.model, view: (h) => h.span(Localized.text(h.reads.locale).close) });
-
 const Loading = Component.lazy('Loading', () => Promise.resolve(CloseLabel));
 
 const Article = Html.component({ name: 'Article', model: Schema.Null, message: Schema.Never, reads: Localized.reads }).make({
@@ -35,7 +34,6 @@ it.effect(
     'speaks the language of a region wherever a component draws in it, and the language of the page around it',
     Effect.fnUntraced(function* () {
         const play = yield* HtmlPlay.make(Page, {});
-
         yield* play.expect(Locator.attr('id', 'region')).toHaveAttributes({ lang: 'fa', dir: 'rtl' });
         yield* play.expect(Locator.attr('id', 'region')).toHaveText('۱۲بستن۱۲بستنبستن');
         yield* play.expect(Locator.attr('id', 'before')).toHaveText('12Close');

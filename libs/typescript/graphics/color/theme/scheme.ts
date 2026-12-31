@@ -28,7 +28,6 @@ const TONE_ROLES = {
 } as const satisfies Record<string, Role>;
 
 const RESOLUTION = 2 ** -11;
-
 const FINENESS = 16;
 
 const HEADERS = { selector: /^\s*[^\s;\{\}][^;\{\}]*$/v, layer: /^-?[A-Z_a-z][\w\-]*(?:\.-?[A-Z_a-z][\w\-]*)*$/v };
@@ -36,35 +35,28 @@ const HEADERS = { selector: /^\s*[^\s;\{\}][^;\{\}]*$/v, layer: /^-?[A-Z_a-z][\w
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Role = { readonly requirement?: keyof typeof Color.contrastRequirements; readonly backdrops?: 'fills' | 'tints'; readonly tint?: keyof (typeof Settings)['Type']['steps']['tint']; readonly tone?: string };
-
 type Mode = keyof typeof LIGHTNESS_LIMITS;
-
 type Block = { readonly media: readonly string[]; readonly values: Record.ReadonlyRecord<string, string> };
-
 type Side = ReturnType<typeof prepare>['sides'][Mode];
+type Options<Name extends string> = Omit<typeof Settings.Encoded, 'tones'> & { readonly tones?: Readonly<Record<Name, Color | string>> | undefined; readonly viewing?: ColorScheme['viewing'] | undefined };
+
+interface Toned<Name extends string> {
+    readonly colors: Readonly<Record<`${Name}-${(typeof ToneRole)['Type']}`, AdaptiveColor>>;
+}
 
 const ElevatedBackground = Schema.Literals(['overlay', 'elevated']);
-
 const Background = Schema.Literals(['canvas', 'surface', 'panel', ...ElevatedBackground.literals]);
-
 const ToneRole = Schema.Literals(Struct.keys(TONE_ROLES));
-
 const ScaleName = Schema.Literals(['categorical', 'sequential', 'diverging']);
-
 const Variant = Schema.TaggedUnion({ Fidelity: {}, Tonal: { source: Schema.optionalKey(Color.Input) }, Vibrant: {}, Monochrome: {} });
-
 const Contrast = Schema.TaggedUnion({ Standard: {}, High: {} });
-
-const seed = (lightness: number, chroma: number, hue: number) => Color.Input.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(Color.of(spaces.OKLCH, [lightness, chroma, hue]))));
-
-const amount = (schema: typeof Schema.Finite, value: number) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)));
-
 const Step = Schema.Finite.check(Schema.isGreaterThan(0));
 
+const seed = (lightness: number, chroma: number, hue: number) => Color.Input.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(Color.of(spaces.OKLCH, [lightness, chroma, hue]))));
+const amount = (schema: typeof Schema.Finite, value: number) => schema.pipe(Schema.withDecodingDefaultKey(Effect.succeed(value)));
+
 const Tones = Schema.Struct({ accent: seed(0.6, 0.18, 32), success: seed(0.6, 0.16, 148), warning: seed(0.7, 0.16, 80), danger: seed(0.58, 0.2, 25) });
-
 const Tone = Schema.Literals(Struct.keys(Tones.fields));
-
 const Token = Schema.Literals([...Background.literals, ...Struct.keys(ROLES), ...Array.cartesianWith(['neutral', ...Tone.literals] as const, ToneRole.literals, (tone, channel) => `${tone}-${channel}` as const)]);
 
 const Settings = Schema.Struct({
@@ -88,12 +80,6 @@ const Settings = Schema.Struct({
         separation: Schema.Struct({ normal: amount(Step, 0.15), deficient: amount(Step, 0.08) }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
     }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 });
-
-type Options<Name extends string> = Omit<typeof Settings.Encoded, 'tones'> & { readonly tones?: Readonly<Record<Name, Color | string>> | undefined; readonly viewing?: ColorScheme['viewing'] | undefined };
-
-interface Toned<Name extends string> {
-    readonly colors: Readonly<Record<`${Name}-${(typeof ToneRole)['Type']}`, AdaptiveColor>>;
-}
 
 class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique symbol }>('ColorScheme')({
     ...Settings.fields,
@@ -121,6 +107,21 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         return Result.flatMap(decodeSettings(options), (settings) => ColorScheme.#derive(prepare(settings, viewing)));
     }
 
+    static solve<const Name extends string = never>(mode: Mode, options?: Options<Name>): Result.Result<ColorScheme & Toned<Name>, ColorError>;
+    static solve(mode: Mode, { viewing, ...options }: Options<string> = {}): Result.Result<ColorScheme, ColorError> {
+        return Result.flatMap(decodeSettings(options), (settings) =>
+            Result.orElse(ColorScheme.#derive(prepare(settings, viewing)), (refusal) => {
+                const canvas = settings.canvas[mode];
+                const candidate = Color.solve(
+                    (lightness) => prepare({ ...settings, canvas: { ...settings.canvas, [mode]: canvas.withOklch({ lightness: Function.constant(lightness) }, Color.gamuts[settings.gamut].space) } }, viewing),
+                    ({ sides }) => Result.isSuccess(arrange(sides[mode])),
+                    { start: canvas.to(spaces.OKLCH).coords[0] ?? 0, end: LIGHTNESS_LIMITS[mode] },
+                );
+                return Option.match(candidate, { onNone: () => Result.fail(refusal), onSome: ColorScheme.#derive });
+            }),
+        );
+    }
+
     static #derive({ settings, viewing, sides }: ReturnType<typeof prepare>): Result.Result<ColorScheme, ColorError> {
         return Result.gen(function* () {
             const { light, dark } = yield* Result.all(Record.map(sides, solveSide));
@@ -140,21 +141,6 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
                 { disableChecks: true },
             );
         });
-    }
-
-    static solve<const Name extends string = never>(mode: Mode, options?: Options<Name>): Result.Result<ColorScheme & Toned<Name>, ColorError>;
-    static solve(mode: Mode, { viewing, ...options }: Options<string> = {}): Result.Result<ColorScheme, ColorError> {
-        return Result.flatMap(decodeSettings(options), (settings) =>
-            Result.orElse(ColorScheme.#derive(prepare(settings, viewing)), (refusal) => {
-                const canvas = settings.canvas[mode];
-                const candidate = Color.solve(
-                    (lightness) => prepare({ ...settings, canvas: { ...settings.canvas, [mode]: canvas.withOklch({ lightness: Function.constant(lightness) }, Color.gamuts[settings.gamut].space) } }, viewing),
-                    ({ sides }) => Result.isSuccess(arrange(sides[mode])),
-                    { start: canvas.to(spaces.OKLCH).coords[0] ?? 0, end: LIGHTNESS_LIMITS[mode] },
-                );
-                return Option.match(candidate, { onNone: () => Result.fail(refusal), onSome: ColorScheme.#derive });
-            }),
-        );
     }
 
     // --- [ROLES]
@@ -190,7 +176,7 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
         });
     }
 
-    // --- [CSS]
+    // --- [SERIALIZATION]
 
     toCss({ selector = ':root', layer, declarations = 'registered' }: { readonly selector?: string | undefined; readonly layer?: string | undefined; readonly declarations?: 'registered' | 'unregistered' | undefined } = {}): Result.Result<string, ColorError> {
         const headers = Struct.keys(HEADERS).flatMap((subject) =>
@@ -218,35 +204,18 @@ class ColorScheme extends Schema.Class<ColorScheme, { readonly brand: unique sym
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isBackground = Schema.is(Background);
-
-const isElevated = Schema.is(ElevatedBackground);
-
-const decodeSettings = flow(Schema.decodeUnknownResult(Settings, { onExcessProperty: 'error' }), Result.mapError(ColorError.from({ _tag: 'Parse' }, 'scheme')));
-
-const decodeColors = Schema.decodeUnknownSync(Schema.toType(ColorScheme.fields.colors));
-
 const standard = Function.memoize((scheme: typeof ColorScheme) => Result.getOrThrow(scheme.derive()));
 
 const requirementsFor = ({ contrastRequirements, contrast }: Pick<ColorScheme, 'contrastRequirements' | 'contrast'>) =>
     Contrast.match(contrast, { Standard: () => contrastRequirements, High: () => ({ ui: contrastRequirements.large, large: contrastRequirements.text, text: contrastRequirements.body, body: contrastRequirements.body }) });
 
-const roles = Function.memoize(({ tones, categorical }: ColorScheme): Record.ReadonlyRecord<string, Role> => ({
-    ...ROLES,
-    ...Record.fromEntries(Array.cartesianWith(['neutral', ...Record.keys(tones)], Record.toEntries(TONE_ROLES), (tone, [channel, role]) => [`${tone}-${channel}`, { ...role, tone }] as const)),
-    ...Record.fromEntries(categorical.map((_pair, index) => [`categorical-${index + 1}`, { requirement: 'ui' }] as const)),
-    'neutral-text': { requirement: 'body', backdrops: 'tints' },
-}));
+const stateToken = (role: string, state: string) => (state === 'rest' ? role : `${role}-${state}`);
 
-const layersBehind = ({ tones, steps }: ColorScheme, { backdrops, tone }: Role): readonly (readonly string[])[] => {
-    const states = ['rest', ...Struct.keys(steps.fill)];
-    const tints = backdrops === 'tints' ? Array.cartesianWith(tone === undefined ? ['neutral', ...Record.keys(tones)] : Array.dedupe(['neutral', 'accent', tone]), states, (name, state) => stateToken(`${name}-tint`, state)) : [];
-    return backdrops === 'fills' ? states.map((state) => [stateToken(`${tone}-fill`, state)]) : [...Background.literals.map((background) => [background]), ...Array.cartesian(tints, Background.literals)];
-};
+// --- [SOLVING]
 
-const roleOf = (scheme: ColorScheme, token: string): Role => roles(scheme)[token] ?? {};
-
-// --- [PREPARATION]
+const decodeSettings = flow(Schema.decodeUnknownResult(Settings, { onExcessProperty: 'error' }), Result.mapError(ColorError.from({ _tag: 'Parse' }, 'scheme')));
+const decodeColors = Schema.decodeUnknownSync(Schema.toType(ColorScheme.fields.colors));
+const isElevated = Schema.is(ElevatedBackground);
 
 const prepare = (settings: typeof Settings.Type, viewing: ColorScheme['viewing'] | undefined) => {
     const { space } = Color.gamuts[settings.gamut];
@@ -266,8 +235,6 @@ const prepare = (settings: typeof Settings.Type, viewing: ColorScheme['viewing']
     const side = { ...settings, contrastRequirements: requirementsFor(settings), tones, lines: Record.map(tones, (tone) => conditions.light.correlates(tone)) };
     return { settings, viewing: conditions, sides: { light: { ...side, mode: 'light' as const, canvas: light, oppositeCanvas: dark, viewing: conditions.light }, dark: { ...side, mode: 'dark' as const, canvas: dark, oppositeCanvas: light, viewing: conditions.dark } } };
 };
-
-// --- [BACKGROUNDS]
 
 const arrange = ({ mode, canvas: page, oppositeCanvas, tones, contrastRequirements, steps, distinction, gamut, viewing }: Side): Result.Result<Array.NonEmptyReadonlyArray<Color>, ColorError> => {
     const { space } = Color.gamuts[gamut];
@@ -322,10 +289,6 @@ const arrange = ({ mode, canvas: page, oppositeCanvas, tones, contrastRequiremen
     const placeLegibly = (attempt: Parameters<typeof place>[0]) => Result.flatMap(place(attempt), (surfaces) => Option.match(findIllegible(surfaces), { onNone: () => Result.succeed(surfaces), onSome: (reading) => Result.fail(unsolved('neutral-text on backgrounds', reading)) }));
     return others.reduce((surfaces, attempt) => Result.orElse(surfaces, () => placeLegibly(attempt)), placeLegibly(first));
 };
-
-// --- [COLORS]
-
-const stateToken = (role: string, state: string) => (state === 'rest' ? role : `${role}-${state}`);
 
 const solveSide = (side: Side) =>
     Result.flatMap(arrange(side), (surfaces) => {
@@ -415,6 +378,25 @@ const solveSide = (side: Side) =>
             diverging: Array.appendAll(Array.append(Array.reverse(complementary), border), sequential),
         }));
     });
+
+// --- [ROLES]
+
+const isBackground = Schema.is(Background);
+
+const roles = Function.memoize(({ tones, categorical }: ColorScheme): Record.ReadonlyRecord<string, Role> => ({
+    ...ROLES,
+    ...Record.fromEntries(Array.cartesianWith(['neutral', ...Record.keys(tones)], Record.toEntries(TONE_ROLES), (tone, [channel, role]) => [`${tone}-${channel}`, { ...role, tone }] as const)),
+    ...Record.fromEntries(categorical.map((_pair, index) => [`categorical-${index + 1}`, { requirement: 'ui' }] as const)),
+    'neutral-text': { requirement: 'body', backdrops: 'tints' },
+}));
+
+const roleOf = (scheme: ColorScheme, token: string): Role => roles(scheme)[token] ?? {};
+
+const layersBehind = ({ tones, steps }: ColorScheme, { backdrops, tone }: Role): readonly (readonly string[])[] => {
+    const states = ['rest', ...Struct.keys(steps.fill)];
+    const tints = backdrops === 'tints' ? Array.cartesianWith(tone === undefined ? ['neutral', ...Record.keys(tones)] : Array.dedupe(['neutral', 'accent', tone]), states, (name, state) => stateToken(`${name}-tint`, state)) : [];
+    return backdrops === 'fills' ? states.map((state) => [stateToken(`${tone}-fill`, state)]) : [...Background.literals.map((background) => [background]), ...Array.cartesian(tints, Background.literals)];
+};
 
 // --- [SERIALIZATION]
 

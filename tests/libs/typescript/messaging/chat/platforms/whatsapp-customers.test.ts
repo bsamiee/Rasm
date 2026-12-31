@@ -9,15 +9,13 @@ import { TestClock, TestConsole } from 'effect/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Step = Schema.TaggedUnion({ Message: { customer: Schema.Natural }, Refusal: { customer: Schema.Natural }, Delivered: { customer: Schema.Natural }, NewUserId: { customer: Schema.Natural }, NewPhone: { customer: Schema.Natural }, PhoneTaken: { phone: Schema.Natural } });
-const Sent = Schema.Struct({ type: Schema.String, to: Schema.optionalKey(Schema.String), recipient: Schema.optionalKey(Schema.String) });
-
 interface Person {
     readonly userId?: string;
     readonly phone: string;
     readonly lastMessage: number;
     readonly lastRefusal: number;
 }
+
 interface World {
     readonly now: number;
     readonly people: readonly Person[];
@@ -25,15 +23,19 @@ interface World {
     readonly news: readonly { readonly time: number; readonly era: number; readonly report: WhatsAppUpdate.WhatsAppUpdate | { readonly _tag: 'Inbound'; readonly thread: ReturnType<typeof threadOf>; readonly timestamp: DateTime.Utc } }[];
 }
 
+const Sent = Schema.Struct({ type: Schema.String, to: Schema.optionalKey(Schema.String), recipient: Schema.optionalKey(Schema.String) });
+const Step = Schema.TaggedUnion({ Message: { customer: Schema.Natural }, Refusal: { customer: Schema.Natural }, Delivered: { customer: Schema.Natural }, NewUserId: { customer: Schema.Natural }, NewPhone: { customer: Schema.Natural }, PhoneTaken: { phone: Schema.Natural } });
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const threadOf = (user: string) => WhatsAppChat.thread({ phoneNumberId: '123', user });
-const hour = (time: number) => DateTime.makeUnsafe(Date.UTC(2026, 0, 1, time));
-const addressOf = ({ userId, phone }: Person) => userId ?? phone;
-const template = { name: 'order_status', language: 'en_US' };
-const userIdChanged = (thread: string, previous: Partial<WhatsAppUpdate.UserIdChanged>) => WhatsAppUpdate.UserIdChanged.make({ thread: threadOf(thread), id: thread, change: 'user_changed_user_id', userId: thread, raw: {}, ...previous });
-const statusOf = (userId: string, phone: string, status: 'sent' | 'delivered' | 'read' = 'delivered') => WhatsAppUpdate.Status.make({ thread: threadOf(userId), phone, userId, messageId: 'wamid.1', status, raw: {} });
 const outsideWindow = new ChatError.Forbidden({ detail: WhatsAppChat.outsideWindow });
+const template = { name: 'order_status', language: 'en_US' };
+
+const threadOf = (user: string) => WhatsAppChat.thread({ phoneNumberId: '123', user });
+const statusOf = (userId: string, phone: string, status: 'sent' | 'delivered' | 'read' = 'delivered') => WhatsAppUpdate.Status.make({ thread: threadOf(userId), phone, userId, messageId: 'wamid.1', status, raw: {} });
+const userIdChanged = (thread: string, previous: Partial<WhatsAppUpdate.UserIdChanged>) => WhatsAppUpdate.UserIdChanged.make({ thread: threadOf(thread), id: thread, change: 'user_changed_user_id', userId: thread, raw: {}, ...previous });
+
+// --- [LAYERS]
 
 const openGraph = Effect.fnUntraced(function* ({ refusal }: { readonly refusal?: number } = {}) {
     const posts = yield* Ref.make(Array.empty<readonly [address: string | undefined, type: string]>());
@@ -49,7 +51,6 @@ const openGraph = Effect.fnUntraced(function* ({ refusal }: { readonly refusal?:
     );
     return { posts, graph: WhatsAppChat.layer({ accessToken: Redacted.make('token'), phoneNumberId: '123' }).pipe(Layer.provideMerge(Chat.layer), Layer.provide(Layer.succeed(HttpClient.HttpClient, http))) };
 });
-const customers = (options?: Parameters<typeof WhatsAppCustomers.layer>[0]) => Effect.map(openGraph(), ({ graph }) => WhatsAppCustomers.layer(options).pipe(Layer.provide(graph), Layer.provide(Persistence.layerMemory))).pipe(Layer.unwrap);
 
 const openStore = Effect.fnUntraced(function* ({ outageEvery = Infinity, storesFirst = false }: { readonly outageEvery?: number; readonly storesFirst?: boolean } = {}) {
     const writes = yield* Ref.make(0);
@@ -67,11 +68,20 @@ const openStore = Effect.fnUntraced(function* ({ outageEvery = Infinity, storesF
     return { writes, store: Persistence.layer.pipe(Layer.provide(backing)) };
 });
 
+const customers = (options?: Parameters<typeof WhatsAppCustomers.layer>[0]) => Effect.map(openGraph(), ({ graph }) => WhatsAppCustomers.layer(options).pipe(Layer.provide(graph), Layer.provide(Persistence.layerMemory))).pipe(Layer.unwrap);
+
+// --- [MODEL]
+
 const initialPeople: readonly Person[] = [
     { userId: 'US.0', phone: '15550000000', lastMessage: -24, lastRefusal: -24 },
     { phone: '15550000001', lastMessage: -24, lastRefusal: -24 },
 ];
+
+const addressOf = ({ userId, phone }: Person) => userId ?? phone;
+const hour = (time: number) => DateTime.makeUnsafe(Date.UTC(2026, 0, 1, time));
+const usersOf = ({ userId, phone }: Person) => [...Array.fromNullishOr(userId), phone];
 const deliveryOf = (time: number, person: Person) => WhatsAppUpdate.Status.make({ thread: threadOf(addressOf(person)), messageId: `wamid.${time}`, status: 'delivered', ...Struct.pick(person, ['phone', 'userId']), timestamp: hour(time), raw: {} });
+
 const changeOf = (time: number, person: Person, next: Person) =>
     WhatsAppUpdate.UserIdChanged.make({
         thread: threadOf(addressOf(next)),
@@ -83,7 +93,6 @@ const changeOf = (time: number, person: Person, next: Person) =>
         timestamp: hour(time),
         raw: {},
     });
-const usersOf = ({ userId, phone }: Person) => [...Array.fromNullishOr(userId), phone];
 
 const live = ({ now, people, holders, news }: World, step: typeof Step.Type): World => {
     const time = now + 5;

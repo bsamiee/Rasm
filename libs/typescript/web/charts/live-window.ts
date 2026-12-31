@@ -6,6 +6,17 @@ import { Array, DateTime, Duration, Number, Predicate, Record, Schema } from 'ef
 
 type KeyOf<Row, Value> = { readonly [Key in keyof Row]-?: Row[Key] extends Value ? Key : never }[keyof Row];
 
+interface Feed<Row> {
+    readonly rows: readonly Row[];
+    readonly x: KeyOf<NoInfer<Row>, Date>;
+    readonly y: KeyOf<NoInfer<Row>, number>;
+    readonly series?: KeyOf<NoInfer<Row>, string> | ((row: Row) => string);
+    readonly window: Duration.Input;
+    readonly tolerance?: Duration.Input;
+    readonly limits?: (extent: readonly [low: number, high: number]) => readonly [low: number, high: number];
+    readonly trend?: { readonly readings?: number; readonly deviations?: number };
+}
+
 const State = Schema.Struct({
     pace: Schema.Literals(['moving', 'scrolling', 'stepping', 'resting']),
     time: Schema.NullOr(Schema.Finite),
@@ -21,32 +32,16 @@ const State = Schema.Struct({
     latest: Schema.Record(Schema.String, Schema.Struct({ value: MotionValue, trend: Schema.Literals([-1, 0, 1]) })),
 });
 
-interface Feed<Row> {
-    readonly rows: readonly Row[];
-    readonly x: KeyOf<NoInfer<Row>, Date>;
-    readonly y: KeyOf<NoInfer<Row>, number>;
-    readonly series?: KeyOf<NoInfer<Row>, string> | ((row: Row) => string);
-    readonly window: Duration.Input;
-    readonly tolerance?: Duration.Input;
-    readonly limits?: (extent: readonly [low: number, high: number]) => readonly [low: number, high: number];
-    readonly trend?: { readonly readings?: number; readonly deviations?: number };
-}
-
 class LiveWindow<Row> {
     static readonly State = State;
 
+    static readonly nowOf = ({ time, clock, lag }: Pick<typeof State.Type, 'time' | 'clock' | 'lag'>): number => clock - lag.sample(time ?? 0).value;
     static readonly pause = (state: typeof State.Type, now: number): typeof State.Type => ({ ...state, paused: state.paused ?? (state.time === null ? now : state.time + state.stopped), pace: 'resting' });
 
-    static readonly nowOf = ({ time, clock, lag }: Pick<typeof State.Type, 'time' | 'clock' | 'lag'>): number => clock - lag.sample(time ?? 0).value;
-
     readonly #feed: Feed<Row>;
-
     readonly #window: number;
-
     readonly #tolerance: number;
-
     readonly #newest: number | null;
-
     readonly #lines: Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<Row>>;
 
     constructor(feed: Feed<Row>) {
@@ -119,6 +114,12 @@ class LiveWindow<Row> {
         };
     }
 
+    #extent(visibleLines: Record.ReadonlyRecord<string, readonly Row[]>): readonly [low: number, high: number] {
+        const { limits = roomy } = this.#feed;
+        const values = Object.values(visibleLines).flatMap((line) => line.map((row) => this.#value(row)));
+        return values.length === 0 ? [0, 1] : limits([Number.ReducerMin.combineAll(values), Number.ReducerMax.combineAll(values)]);
+    }
+
     #settle(state: typeof State.Type, time: number, { transition, hasMotion }: { readonly transition: Transition; readonly hasMotion: boolean }): typeof State.Type {
         const visibleLines = this.#since(state.clock - this.#window);
         const [low, high] = this.#extent(visibleLines);
@@ -134,6 +135,18 @@ class LiveWindow<Row> {
         return State.make({ ...state, ...axes, latest, pace: settled ? running : 'moving' });
     }
 
+    #since(since: number): Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<Row>> {
+        return Record.map(this.#lines, (line) => {
+            const from = line.findLastIndex((row) => this.#time(row) <= since);
+            const visibleRows = line.slice(Math.max(0, from));
+            return Array.isReadonlyArrayNonEmpty(visibleRows) ? visibleRows : line;
+        });
+    }
+
+    #time(row: Row): number {
+        return globalThis.Number(row[this.#feed.x]);
+    }
+
     #trend(line: readonly Row[], previous: -1 | 0 | 1 = 0): -1 | 0 | 1 {
         const { trend } = this.#feed;
         const { readings = 10, deviations = 2.58 } = trend ?? {};
@@ -144,26 +157,8 @@ class LiveWindow<Row> {
         return direction === previous || Math.abs(riseCount) > deviations * Math.sqrt((length * (length - 1) * (2 * length + 5)) / 18) ? direction : 0;
     }
 
-    #time(row: Row): number {
-        return globalThis.Number(row[this.#feed.x]);
-    }
-
     #value(row: Row): number {
         return globalThis.Number(row[this.#feed.y]);
-    }
-
-    #since(since: number): Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<Row>> {
-        return Record.map(this.#lines, (line) => {
-            const from = line.findLastIndex((row) => this.#time(row) <= since);
-            const visibleRows = line.slice(Math.max(0, from));
-            return Array.isReadonlyArrayNonEmpty(visibleRows) ? visibleRows : line;
-        });
-    }
-
-    #extent(visibleLines: Record.ReadonlyRecord<string, readonly Row[]>): readonly [low: number, high: number] {
-        const { limits = roomy } = this.#feed;
-        const values = Object.values(visibleLines).flatMap((line) => line.map((row) => this.#value(row)));
-        return values.length === 0 ? [0, 1] : limits([Number.ReducerMin.combineAll(values), Number.ReducerMax.combineAll(values)]);
     }
 }
 

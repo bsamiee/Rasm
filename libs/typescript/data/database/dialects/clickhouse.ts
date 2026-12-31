@@ -11,27 +11,28 @@ import { SqlDialect } from '#/sql-dialect';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const skipIndexTypes: Partial<Record.ReadonlyRecord<TableDefinition['indexes'][number]['method'], string>> = { brin: 'minmax', gin: 'bloom_filter' };
+
 const tableElements = {
     INDEX: { source: 'data_skipping_indices', stored: true, definition: "concat(expr, ' TYPE ', type_full, ' GRANULARITY ', toString(granularity))" },
     PROJECTION: { source: 'projections', stored: true, definition: "concat('(', query, ')')" },
     CONSTRAINT: { source: 'constraints', stored: false, definition: "concat(toString(type), ' ', expression)" },
 } as const;
+
 const integerWidths = [8n, 16n, 32n, 64n, 128n, 256n] as const;
 const boundEdges = { '>': { lower: true, round: Math.floor, step: 1n }, '>=': { lower: true, round: Math.ceil, step: 0n }, '<': { lower: false, round: Math.ceil, step: -1n }, '<=': { lower: false, round: Math.floor, step: 0n } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type MatchedTable = Reconciliation<typeof ObservedTable.Type & { readonly references: readonly never[] }>['matched'][number];
 interface ScalarCodec {
     readonly type: string;
     readonly castText?: (sql: SqlClient.SqlClient, column: Column, text: Statement.Fragment) => Statement.Fragment;
     readonly read?: (sql: SqlClient.SqlClient, column: Column, target: Statement.Fragment) => Statement.Fragment;
 }
-type PlannedTable = Pick<MatchedTable, 'declared' | 'create' | 'identity'> & { readonly desiredElements: readonly ((typeof TableMetadata.Type)['parts'][number] & { readonly parts: readonly string[]; readonly body: Statement.Fragment })[] };
 
 const TableElement = Schema.Struct({ kind: Schema.Literals(Struct.keys(tableElements)), name: Schema.String, digest: Schema.String, columns: Schema.Array(Schema.String) });
 const MergeTree = Schema.Struct({ key: Schema.Array(Schema.String), version: Schema.optionalKey(Schema.String), partition: Schema.optionalKey(Schema.String) });
 const TableMetadata = ObjectIdentity.mapFields(Struct.assign({ mergeTree: MergeTree, expires: Schema.optionalKey(Schema.Int), codecs: Schema.Record(Schema.String, Schema.NonEmptyArray(Schema.String)), parts: Schema.Array(TableElement) }));
+
 const ObservedTable = Schema.Struct({
     name: Schema.String,
     identity: TableMetadata.pipe(
@@ -46,24 +47,30 @@ const ObservedTable = Schema.Struct({
     elements: Schema.Array(Schema.Struct({ kind: TableElement.fields.kind, name: Schema.String, definition: Schema.String })),
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+type MatchedTable = Reconciliation<typeof ObservedTable.Type & { readonly references: readonly never[] }>['matched'][number];
+type PlannedTable = Pick<MatchedTable, 'declared' | 'create' | 'identity'> & { readonly desiredElements: readonly ((typeof TableMetadata.Type)['parts'][number] & { readonly parts: readonly string[]; readonly body: Statement.Fragment })[] };
 
-// --- [COLUMNS]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const escapeIdentifier = Statement.defaultEscape('"');
 const identifier = (name: string) => Statement.fragment([Statement.identifier(name)]);
 const escapeLiteral = (text: string) => Reconciliation.quoteLiteral(text).replaceAll('\\', '$&$&');
 const stringLiteral = (sql: SqlClient.SqlClient, text: string) => sql.literal(escapeLiteral(text));
+
+// --- [COLUMNS]
+
 const collectionType: (collection: Option.Option.Value<Column['collection']>) => string = Column.Collection.$match({
     Scalar: ({ kind }) => scalarCodecs[kind].type,
     Array: ({ element }) => `Array(${collectionType(element)})`,
     Map: ({ value }) => `Map(String, ${collectionType(value)})`,
     Structs: ({ members }) => `Array(Tuple(${Record.collect(members, (name, member) => [escapeIdentifier(name), collectionType(member)].join(' ')).join(', ')}))`,
 });
+
 const toIntegerBound = Match.type<Column['bounds'][number]>().pipe(
     Match.when({ _tag: 'Compare', subject: 'value', value: Predicate.or(Predicate.isBigInt, Predicate.isNumber) }, ({ op, value }) => ({ lower: boundEdges[op].lower, value: (Predicate.isBigInt(value) ? value : BigInt(boundEdges[op].round(value))) + boundEdges[op].step })),
     Match.result,
 );
+
 const baseType = ({ collection, kind, bounds }: Pick<Column, 'collection' | 'kind' | 'bounds'>) =>
     Option.match(collection, {
         onSome: collectionType,
@@ -82,7 +89,9 @@ const baseType = ({ collection, kind, bounds }: Pick<Column, 'collection' | 'kin
                 Match.orElse(() => scalarCodecs[kind].type),
             ),
     });
+
 const columnType: SqlDialect['Service']['ddl']['type'] = (entry) => (entry.nullable ? `Nullable(${baseType(entry)})` : baseType(entry));
+
 const scalarCodecs: Record.ReadonlyRecord<Column['kind'], ScalarCodec> = {
     text: { type: 'String' },
     decimal: { type: 'String' },
@@ -104,69 +113,10 @@ const scalarCodecs: Record.ReadonlyRecord<Column['kind'], ScalarCodec> = {
     },
 };
 
-// --- [RECONCILIATION]
+// --- [DDL]
 
-const inspectCatalog = SqlSchema.findOne({
-    Request: Schema.Array(Schema.String),
-    Result: Schema.Struct({ tables: Schema.Array(ObservedTable), staging: Schema.Array(Schema.String) }),
-    execute: (staging) =>
-        SqlClient.SqlClient.use(
-            (sql) => sql`
-            SELECT groupArrayIf(CAST((t.name, t.comment, c.columns, e.elements), 'Tuple(name String, identity String, columns Array(Tuple(name String, comment String, type String, defaultExpression Nullable(String), definition String, codec String, copied UInt8)), elements Array(Tuple(kind String, name String, definition String)))'), NOT has(${staging}, t.name)) AS tables,
-                groupArrayIf(t.name, has(${staging}, t.name)) AS staging
-            FROM system.tables t
-            LEFT JOIN (SELECT table, groupArray((name, comment, type, if(default_kind = 'DEFAULT', default_expression, NULL), concat(type, ' ', default_kind, ' ', default_expression), compression_codec, default_kind IN ('', 'DEFAULT'))) AS columns FROM system.columns WHERE database = currentDatabase() GROUP BY table) c ON c.table = t.name
-            LEFT JOIN (SELECT table, groupArray((kind, name, definition)) AS elements FROM (${sql.join(' UNION ALL ', false)(Record.collect(tableElements, (kind, { source, definition }) => sql`SELECT table, ${kind} AS kind, name, ${sql.literal(definition)} AS definition FROM system.${sql.literal(source)} WHERE database = currentDatabase()`))}) GROUP BY table) e ON e.table = t.name
-            WHERE t.database = currentDatabase() AND NOT t.is_temporary`,
-        ),
-});
 const expirySeconds = (after: Duration.Duration) => Math.ceil(Duration.toSeconds(after));
 const formatTtl = (sql: SqlClient.SqlClient, { column, after }: Option.Option.Value<TableDefinition['mergeTree']['ttl']>) => sql`TTL toDateTime(${sql(column)}) + INTERVAL ${sql.literal(expirySeconds(after).toString())} SECOND`;
-const alterStatement = (sql: SqlClient.SqlClient, target: Statement.Fragment, clauses: readonly Statement.Fragment[]) => Array.match(clauses, { onEmpty: Array.empty, onNonEmpty: (present) => [sql`ALTER TABLE ${target} ${sql.csv(present)}`] });
-const compileElements = Effect.fnUntraced(function* <E extends Pick<MatchedTable, 'declared' | 'definitions' | 'indexes'>>(entry: E) {
-    const sql = yield* SqlClient.SqlClient;
-    const maps = new Map(entry.declared.columns.filter(({ collection }) => Option.exists(collection, Column.Collection.$is('Map'))).map(({ name }) => [name, sql`mapKeys(${sql(name)})`]));
-    const checks = entry.definitions.flatMap(({ column, check }) => Option.toArray(check).map(({ name, parts, condition }) => ({ kind: 'CONSTRAINT' as const, name, parts, columns: [column.name], body: sql`CHECK ifNull(${condition}, 1)` })));
-    const indexElements = entry.indexes.flatMap(({ name, parts, declared }) =>
-        Option.toArray(declared).map(({ keys, include, method }) => {
-            const key = sql.csv(keys.map(({ column, casefold }) => (casefold ? ddl.casefold(sql, column) : (maps.get(column) ?? identifier(column)))));
-            const element = { name, parts, columns: [...keys.map(Struct.get('column')), ...include] };
-            return UndefinedOr.match(skipIndexTypes[method], {
-                onUndefined: () => ({ ...element, kind: 'PROJECTION' as const, body: sql`(SELECT ${sql.csv(['_part_offset', ...include.map(identifier)])} ORDER BY ${key})` }),
-                onDefined: (type) => ({ ...element, kind: 'INDEX' as const, body: sql`(${key}) TYPE ${sql.literal(type)}` }),
-            });
-        }),
-    );
-    return { ...entry, desiredElements: yield* Effect.forEach([...checks, ...indexElements], (element) => Effect.map(Reconciliation.digest(sql`${element.body}`.compile(true)[0]), (digest) => ({ ...element, digest })), { concurrency: 'unbounded' }) };
-});
-const buildTableMetadata = ({ declared: { key, mergeTree }, identity, desiredElements }: PlannedTable): typeof TableMetadata.Type => ({
-    ...identity,
-    mergeTree: { key, ...Record.getSomes({ version: mergeTree.version, partition: Option.map(mergeTree.ttl, Struct.get('column')) }) },
-    ...Record.getSomes({ expires: Option.map(mergeTree.ttl, ({ after }) => expirySeconds(after)) }),
-    codecs: mergeTree.codecs,
-    parts: desiredElements.map(Struct.pick(['kind', 'name', 'digest', 'columns'])),
-});
-const alterCodecs = (sql: SqlClient.SqlClient, { columns, mergeTree }: Pick<TableDefinition, 'columns' | 'mergeTree'>, recordedCodecs: (typeof TableMetadata.Type)['codecs']) =>
-    Array.filterMap(columns, ({ name }) => {
-        const codec = Record.get(mergeTree.codecs, name);
-        return Equal.equals(codec, Record.get(recordedCodecs, name)) ? Result.failVoid : Result.succeed(sql`MODIFY COLUMN ${sql(name)} ${sql.literal(Option.match(codec, { onNone: () => 'REMOVE CODEC', onSome: (chain) => `CODEC(${chain.join(', ')})` }))}`);
-    });
-const buildTable = (
-    sql: SqlClient.SqlClient,
-    entry: PlannedTable,
-    { target, fields = [], undeclared = [], columns = [] }: { readonly target: Statement.Fragment; readonly fields?: MatchedTable['fields']; readonly undeclared?: (typeof ObservedTable.Type)['elements']; readonly columns?: readonly Statement.Fragment[] },
-) => [
-    entry.create({
-        target: () => target,
-        elements: [...columns, ...entry.desiredElements.map(({ kind, name, body }) => sql`${sql.literal(kind)} ${sql(name)} ${body}`), ...undeclared.map(({ kind, name, definition }) => sql`${sql.literal(kind)} ${sql(name)} ${sql.literal(definition)}`)],
-        claimed: { identity: buildTableMetadata(entry), fields },
-    }),
-    ...alterStatement(sql, target, alterCodecs(sql, entry.declared, {})),
-];
-const hasDomainDrift = ({ definition, liveRow, recordedDigest }: MatchedTable['fields'][number]) =>
-    Option.isNone(definition.column.generated) && Option.exists(recordedDigest, (digest) => digest !== definition.digest) && Option.exists(liveRow, ({ type, defaultExpression }) => type === definition.type && Equal.equals(defaultExpression, definition.defaultSql));
-
-// --- [DDL]
 
 const ddl: SqlDialect['Service']['ddl'] = {
     identifier: ([, ...parts]) => parts.join('_'),
@@ -205,6 +155,73 @@ const ddl: SqlDialect['Service']['ddl'] = {
         ];
     },
 };
+
+// --- [RECONCILIATION]
+
+const inspectCatalog = SqlSchema.findOne({
+    Request: Schema.Array(Schema.String),
+    Result: Schema.Struct({ tables: Schema.Array(ObservedTable), staging: Schema.Array(Schema.String) }),
+    execute: (staging) =>
+        SqlClient.SqlClient.use(
+            (sql) => sql`
+            SELECT groupArrayIf(CAST((t.name, t.comment, c.columns, e.elements), 'Tuple(name String, identity String, columns Array(Tuple(name String, comment String, type String, defaultExpression Nullable(String), definition String, codec String, copied UInt8)), elements Array(Tuple(kind String, name String, definition String)))'), NOT has(${staging}, t.name)) AS tables,
+                groupArrayIf(t.name, has(${staging}, t.name)) AS staging
+            FROM system.tables t
+            LEFT JOIN (SELECT table, groupArray((name, comment, type, if(default_kind = 'DEFAULT', default_expression, NULL), concat(type, ' ', default_kind, ' ', default_expression), compression_codec, default_kind IN ('', 'DEFAULT'))) AS columns FROM system.columns WHERE database = currentDatabase() GROUP BY table) c ON c.table = t.name
+            LEFT JOIN (SELECT table, groupArray((kind, name, definition)) AS elements FROM (${sql.join(' UNION ALL ', false)(Record.collect(tableElements, (kind, { source, definition }) => sql`SELECT table, ${kind} AS kind, name, ${sql.literal(definition)} AS definition FROM system.${sql.literal(source)} WHERE database = currentDatabase()`))}) GROUP BY table) e ON e.table = t.name
+            WHERE t.database = currentDatabase() AND NOT t.is_temporary`,
+        ),
+});
+
+const alterStatement = (sql: SqlClient.SqlClient, target: Statement.Fragment, clauses: readonly Statement.Fragment[]) => Array.match(clauses, { onEmpty: Array.empty, onNonEmpty: (present) => [sql`ALTER TABLE ${target} ${sql.csv(present)}`] });
+
+const compileElements = Effect.fnUntraced(function* <E extends Pick<MatchedTable, 'declared' | 'definitions' | 'indexes'>>(entry: E) {
+    const sql = yield* SqlClient.SqlClient;
+    const maps = new Map(entry.declared.columns.filter(({ collection }) => Option.exists(collection, Column.Collection.$is('Map'))).map(({ name }) => [name, sql`mapKeys(${sql(name)})`]));
+    const checks = entry.definitions.flatMap(({ column, check }) => Option.toArray(check).map(({ name, parts, condition }) => ({ kind: 'CONSTRAINT' as const, name, parts, columns: [column.name], body: sql`CHECK ifNull(${condition}, 1)` })));
+    const indexElements = entry.indexes.flatMap(({ name, parts, declared }) =>
+        Option.toArray(declared).map(({ keys, include, method }) => {
+            const key = sql.csv(keys.map(({ column, casefold }) => (casefold ? ddl.casefold(sql, column) : (maps.get(column) ?? identifier(column)))));
+            const element = { name, parts, columns: [...keys.map(Struct.get('column')), ...include] };
+            return UndefinedOr.match(skipIndexTypes[method], {
+                onUndefined: () => ({ ...element, kind: 'PROJECTION' as const, body: sql`(SELECT ${sql.csv(['_part_offset', ...include.map(identifier)])} ORDER BY ${key})` }),
+                onDefined: (type) => ({ ...element, kind: 'INDEX' as const, body: sql`(${key}) TYPE ${sql.literal(type)}` }),
+            });
+        }),
+    );
+    return { ...entry, desiredElements: yield* Effect.forEach([...checks, ...indexElements], (element) => Effect.map(Reconciliation.digest(sql`${element.body}`.compile(true)[0]), (digest) => ({ ...element, digest })), { concurrency: 'unbounded' }) };
+});
+
+const buildTableMetadata = ({ declared: { key, mergeTree }, identity, desiredElements }: PlannedTable): typeof TableMetadata.Type => ({
+    ...identity,
+    mergeTree: { key, ...Record.getSomes({ version: mergeTree.version, partition: Option.map(mergeTree.ttl, Struct.get('column')) }) },
+    ...Record.getSomes({ expires: Option.map(mergeTree.ttl, ({ after }) => expirySeconds(after)) }),
+    codecs: mergeTree.codecs,
+    parts: desiredElements.map(Struct.pick(['kind', 'name', 'digest', 'columns'])),
+});
+
+const alterCodecs = (sql: SqlClient.SqlClient, { columns, mergeTree }: Pick<TableDefinition, 'columns' | 'mergeTree'>, recordedCodecs: (typeof TableMetadata.Type)['codecs']) =>
+    Array.filterMap(columns, ({ name }) => {
+        const codec = Record.get(mergeTree.codecs, name);
+        return Equal.equals(codec, Record.get(recordedCodecs, name)) ? Result.failVoid : Result.succeed(sql`MODIFY COLUMN ${sql(name)} ${sql.literal(Option.match(codec, { onNone: () => 'REMOVE CODEC', onSome: (chain) => `CODEC(${chain.join(', ')})` }))}`);
+    });
+
+const buildTable = (
+    sql: SqlClient.SqlClient,
+    entry: PlannedTable,
+    { target, fields = [], undeclared = [], columns = [] }: { readonly target: Statement.Fragment; readonly fields?: MatchedTable['fields']; readonly undeclared?: (typeof ObservedTable.Type)['elements']; readonly columns?: readonly Statement.Fragment[] },
+) => [
+    entry.create({
+        target: () => target,
+        elements: [...columns, ...entry.desiredElements.map(({ kind, name, body }) => sql`${sql.literal(kind)} ${sql(name)} ${body}`), ...undeclared.map(({ kind, name, definition }) => sql`${sql.literal(kind)} ${sql(name)} ${sql.literal(definition)}`)],
+        claimed: { identity: buildTableMetadata(entry), fields },
+    }),
+    ...alterStatement(sql, target, alterCodecs(sql, entry.declared, {})),
+];
+
+const hasDomainDrift = ({ definition, liveRow, recordedDigest }: MatchedTable['fields'][number]) =>
+    Option.isNone(definition.column.generated) && Option.exists(recordedDigest, (digest) => digest !== definition.digest) && Option.exists(liveRow, ({ type, defaultExpression }) => type === definition.type && Equal.equals(defaultExpression, definition.defaultSql));
+
 const plan: SqlDialect['Service']['plan'] = Effect.fnUntraced(
     function* (sql: SqlClient.SqlClient, database: ReturnType<Database['define']>) {
         const compiled = yield* Reconciliation.compile(sql, ddl, database);
@@ -306,6 +323,7 @@ const makeLoggerClass = (services: Context.Context<never>) => {
         readonly error = write('Debug');
     };
 };
+
 const make = Effect.fnUntraced(function* (config: ClickhouseClient.ClickhouseClientConfig) {
     return yield* ClickhouseClient.make({ ...config, log: { LoggerClass: makeLoggerClass(yield* Effect.context<never>()), ...config.log } });
 });

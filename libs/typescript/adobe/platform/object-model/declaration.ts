@@ -6,9 +6,10 @@ const Flag = Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(fa
 const Text = Schema.String.pipe(Schema.OptionFromOptionalKey, Schema.withConstructorDefault(Effect.succeedNone));
 const NamedFields = { name: Schema.String, description: Text };
 const TypedFields = { ...NamedFields, type: Text, optional: Flag, ...Struct.Record(['minimum', 'maximum'], Schema.Finite.pipe(Schema.OptionFromOptionalKey, Schema.withConstructorDefault(Effect.succeedNone))) };
-const Parameter = Schema.Struct(TypedFields);
 const Field = Schema.Struct({ ...TypedFields, version: Text, static: Flag, async: Flag, readonly: Schema.Boolean });
+const Parameter = Schema.Struct(TypedFields);
 const Method = Schema.Struct({ ...Struct.omit(Field.fields, ['readonly', 'optional']), parameters: Schema.Array(Parameter) });
+
 const Declaration = Object.assign(
     Schema.TaggedUnion({
         Index: Struct.Record(['classes', 'enumerations'], Schema.Array(Schema.String)),

@@ -6,11 +6,14 @@ import { Option, Result, Schema, SchemaIssue } from 'effect';
 import { Endpoint } from '#/endpoint';
 import { HeaderScheme } from '#/signing/header-scheme';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { http } = ProtocolBinding;
-const toSchemaError = ({ message }: CloudEventError) => new Schema.SchemaError(new SchemaIssue.InvalidValue({ message }));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const single = (events: readonly CloudEvent[]) => (events.length === 1 ? events[0] : undefined);
+const toSchemaError = ({ message }: CloudEventError) => new Schema.SchemaError(new SchemaIssue.InvalidValue({ message }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

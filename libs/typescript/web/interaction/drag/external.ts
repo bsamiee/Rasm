@@ -14,24 +14,22 @@ const untyped: ReadonlySet<string> = new Set(['', 'application/x-moz-file']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Operation = Schema.Literals(allowed.all);
-
-const Received = Schema.Struct({ items: ClipboardItems.Items, files: Schema.Array(Schema.Struct({ file: Schema.instanceOf(File), path: Schema.String })), ...Struct.Record(['rejected', 'surplus', 'unreadable'], Schema.Array(Schema.String)) });
-
-const Args = Schema.Struct({ accept: ClipboardItems.Accept, directories: Schema.optional(Schema.Boolean), multiple: Schema.optional(Schema.Boolean), operation: Schema.optional(Operation), disabled: Schema.optional(Schema.Boolean) });
-
-const Event = UiSchema.TaggedEnum({ Targeted: { count: Schema.Option(Schema.Natural) }, Exited: {}, Received: Received.fields });
-
-type Entry = Data.TaggedEnum<{ readonly Read: (typeof Received.Type)['files'][number]; readonly Rejected: { readonly path: string }; readonly Unreadable: { readonly path: string } }>;
-
 interface Hover<Over> {
     readonly entered: readonly EventTarget[];
     readonly offer: Option.Option<Over>;
 }
 
+const Operation = Schema.Literals(allowed.all);
+const Received = Schema.Struct({ items: ClipboardItems.Items, files: Schema.Array(Schema.Struct({ file: Schema.instanceOf(File), path: Schema.String })), ...Struct.Record(['rejected', 'surplus', 'unreadable'], Schema.Array(Schema.String)) });
+const Args = Schema.Struct({ accept: ClipboardItems.Accept, directories: Schema.optional(Schema.Boolean), multiple: Schema.optional(Schema.Boolean), operation: Schema.optional(Operation), disabled: Schema.optional(Schema.Boolean) });
+const Event = UiSchema.TaggedEnum({ Targeted: { count: Schema.Option(Schema.Natural) }, Exited: {}, Received: Received.fields });
+
+type Entry = Data.TaggedEnum<{ readonly Read: (typeof Received.Type)['files'][number]; readonly Rejected: { readonly path: string }; readonly Unreadable: { readonly path: string } }>;
+const Entry = Data.taggedEnum<Entry>();
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Entry = Data.taggedEnum<Entry>();
+// --- [MATCHING]
 
 const matches = (accept: readonly string[], { name, type }: Pick<File, 'name' | 'type'>): boolean =>
     accept.length === 0 ||
@@ -67,9 +65,8 @@ const children = (directory: FileSystemDirectoryEntry): Stream.Stream<FileSystem
         return Stream.fromEffectRepeat(fromCallbacks<readonly FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject))).pipe(Stream.takeWhile(Array.isReadonlyArrayNonEmpty), Stream.flattenIterable);
     });
 
-const isFile = (entry: FileSystemEntry | File): entry is FileSystemFileEntry => !(entry instanceof File) && entry.isFile;
-
 const isDirectory = (entry: FileSystemEntry | File): entry is FileSystemDirectoryEntry => !(entry instanceof File) && entry.isDirectory;
+const isFile = (entry: FileSystemEntry | File): entry is FileSystemFileEntry => !(entry instanceof File) && entry.isFile;
 
 const read =
     (args: typeof Args.Type) =>
@@ -99,12 +96,10 @@ const take = (transfer: DataTransfer, args: typeof Args.Type): Effect.Effect<typ
     );
 };
 
-// --- [DRAGGING]
+// --- [TRACKING]
 
 const keepConnected = (entered: readonly EventTarget[]): readonly EventTarget[] => entered.filter((target) => target instanceof Node && target.isConnected);
-
 const enterTarget = (entered: readonly EventTarget[], { target }: globalThis.Event): readonly EventTarget[] => [...keepConnected(entered), ...Array.fromNullishOr(target)];
-
 const leaveTarget = (entered: readonly EventTarget[], { target }: globalThis.Event): readonly EventTarget[] => keepConnected(entered).filter((other) => other !== target);
 
 const follow = <Context, Out>(

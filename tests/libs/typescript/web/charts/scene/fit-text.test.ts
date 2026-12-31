@@ -11,7 +11,6 @@ it.prop(
         const letters = (text: string) => text.replaceAll(/[\s…]/gv, '');
         const { text, whole } = fitText(words.join(' '), { width, lines, measure: ({ length }) => length });
         const rows = text.split('\n');
-
         assert.isAtMost(rows.length, lines);
         rows.forEach((row) => assert.isAtMost(row.length, width));
         assert.isTrue(letters(words.join('')).startsWith(letters(text)));
@@ -19,8 +18,6 @@ it.prop(
         assert.strictEqual(text.endsWith('…'), !whole && text !== '');
     },
 );
-
-// --- [LINES]
 
 it.each([
     { language: 'words into even lines', text: 'Nord Süd Ost West', width: 12, expected: 'Nord Süd\nOst West' },

@@ -9,10 +9,14 @@ import { cacheDirectoryForWorkspace, resolveSharedDataLocation } from 'nx/src/ut
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
 import { NxRuntime } from '#/runtime';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 const Target = Schema.Struct({ ...Struct.Record(['project', 'target'], Schema.String), configuration: Schema.optionalKey(Schema.String) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodePlan = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ tasks: Schema.Struct({ dependencies: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ id: Schema.String }))), tasks: Schema.Record(Schema.String, Schema.Struct({ target: Target })) }) })));
+
 const isWithin = (base: string, path: string) => path === base || path.startsWith(`${base}${sep}`);
 
 const environmentIn = ({ root, tree }: { readonly root: string; readonly tree: string }) =>

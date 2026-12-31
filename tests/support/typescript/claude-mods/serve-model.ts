@@ -3,24 +3,48 @@ import { Array, Context, Effect, Layer, MutableRef, Predicate, Queue, Schema, St
 import { Sse } from 'effect/encoding';
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const usage = { input_tokens: 3, output_tokens: 7, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+type Answer = { readonly thinking?: readonly { readonly thinking: string; readonly signature: string }[]; readonly text?: readonly string[]; readonly toolUses?: readonly { readonly name: string; readonly input: Schema.Json }[] };
+type Request = { readonly body: Schema.Json; readonly unanswered: string };
 
 const Text = Schema.Struct({ text: Schema.optionalKey(Schema.String) });
 const Block = Text.pipe(Schema.fieldsAssign({ content: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Text)])) }));
 const Body = Schema.Struct({ model: Schema.String, stream: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))), messages: Schema.Array(Schema.Struct({ role: Schema.String, content: Schema.Union([Schema.String, Schema.Array(Block)]) })) });
 
-type Request = { readonly body: Schema.Json; readonly unanswered: string };
-type Answer = { readonly thinking?: readonly { readonly thinking: string; readonly signature: string }[]; readonly text?: readonly string[]; readonly toolUses?: readonly { readonly name: string; readonly input: Schema.Json }[] };
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const serveModel = Effect.fnUntraced(function* (answer: (request: Request) => Effect.Effect<Answer> | undefined) {
+    const requests = yield* Queue.unbounded<Request>();
+    const turns = MutableRef.make(0);
+    const reply = Effect.gen(function* () {
+        const body = yield* HttpServerRequest.HttpServerRequest.use(({ json }) => Effect.flatMap(json, decodeJson));
+        const decoded = yield* decodeBody(body);
+        const { messages } = decoded;
+        const since = messages.findLastIndex(({ role }) => role === 'assistant') + 1;
+        const request = {
+            body,
+            unanswered: messages
+                .slice(since)
+                .map(({ content }) => toText(content))
+                .join('\n'),
+        };
+        yield* Queue.offer(requests, request);
+        return respond(decoded, MutableRef.getAndIncrement(turns), yield* answer(request) ?? Effect.succeed({ text: ['noted'] }));
+    });
+    const context = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(HttpRouter.add('POST', '/v1/messages', reply), { disableListenLog: true, disableLogger: true }), Layer.fresh(layerTest)));
+    return { env: { ANTHROPIC_BASE_URL: HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address) }, requests };
+});
 
 const decodeBody = Schema.decodeUnknownEffect(Body);
 const decodeJson = Schema.decodeUnknownEffect(Schema.Json);
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 
 const toText = (content: string | readonly (typeof Block.Type)[]): string => (Predicate.isString(content) ? content : content.map((block) => block.text ?? toText(block.content ?? '')).join('\n'));
-
-const usage = { input_tokens: 3, output_tokens: 7, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
 
 const respond = ({ model, stream }: typeof Body.Type, turn: number, { thinking = [], text = [], toolUses = [] }: Answer) => {
     const blocks = [
@@ -52,28 +76,6 @@ const respond = ({ model, stream }: typeof Body.Type, turn: number, { thinking =
           )
         : HttpServerResponse.jsonUnsafe({ ...message, ...ending, content: blocks.map(({ block }) => block) });
 };
-
-const serveModel = Effect.fnUntraced(function* (answer: (request: Request) => Effect.Effect<Answer> | undefined) {
-    const requests = yield* Queue.unbounded<Request>();
-    const turns = MutableRef.make(0);
-    const reply = Effect.gen(function* () {
-        const body = yield* HttpServerRequest.HttpServerRequest.use(({ json }) => Effect.flatMap(json, decodeJson));
-        const decoded = yield* decodeBody(body);
-        const { messages } = decoded;
-        const since = messages.findLastIndex(({ role }) => role === 'assistant') + 1;
-        const request = {
-            body,
-            unanswered: messages
-                .slice(since)
-                .map(({ content }) => toText(content))
-                .join('\n'),
-        };
-        yield* Queue.offer(requests, request);
-        return respond(decoded, MutableRef.getAndIncrement(turns), yield* answer(request) ?? Effect.succeed({ text: ['noted'] }));
-    });
-    const context = yield* Layer.build(Layer.provideMerge(HttpRouter.serve(HttpRouter.add('POST', '/v1/messages', reply), { disableListenLog: true, disableLogger: true }), Layer.fresh(layerTest)));
-    return { env: { ANTHROPIC_BASE_URL: HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address) }, requests };
-});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

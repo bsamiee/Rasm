@@ -10,6 +10,11 @@ import { spaces } from 'colorjs.io/fn';
 import { Array, Record, Result, Schema } from 'effect';
 import { deviations } from '#/deviations';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const encodeQuestion = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeAnswer = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ error: Schema.String, samples: Schema.Array(Schema.Array(Schema.Finite)) })));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const SAMPLES = [
@@ -19,12 +24,7 @@ const SAMPLES = [
 ] as const;
 
 const halfGreen = ({ space, coords: [red, green, blue] }: Color) => Color.of(space, [red, (green ?? 0) / 2, blue]);
-
 const mixed = ({ space, coords: [red, green, blue] }: Color) => Color.of(space, [0.8 * (red ?? 0) + 0.2 * (green ?? 0), green, 0.7 * (blue ?? 0) + 0.3 * (red ?? 0)]);
-
-const encodeQuestion = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-
-const decodeAnswer = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ error: Schema.String, samples: Schema.Array(Schema.Array(Schema.Finite)) })));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

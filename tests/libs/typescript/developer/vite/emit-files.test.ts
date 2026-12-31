@@ -36,6 +36,8 @@ const it = test.extend('assets', async ({ project: { root, add, bundle } }, { on
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [BUILD]
+
 it.for([
     { environment: 'client', ssr: false, expected: { 'download/labels.txt': '696e6b', 'download/nested/profile.icc': '00ff800a' } },
     { environment: 'server', ssr: true, expected: {} },
@@ -57,6 +59,8 @@ it.for([
 ])('fails a build over $missing', async ({ root, include, unmatched }, { project: { root: project }, assets: { emitted } }) => {
     await expect(emitted({ plugins: [emitFiles({ files: [{ include: ['fonts/*'] }, { root, include }] })] })).rejects.toThrow(`no file under ${project}/${root} matches ["${unmatched}"]`);
 });
+
+// --- [SERVER]
 
 it('serves the selected files alone under the base and destination, uncached and with their MIME types', async ({ project: { root, add }, assets: { serve } }) => {
     const mimeTypes = { icc: 'application/vnd.iccprofile' };
@@ -87,7 +91,6 @@ it('serves the files of every selection beside the pages of the project', async 
             }),
         ],
     });
-
     const [page, ...files] = await get(['', 'labels.txt', 'download/labels.txt', 'download/titles.woff2']);
 
     expect(page?.body).toContain('<title>Colors</title>');
@@ -97,7 +100,6 @@ it('serves the files of every selection beside the pages of the project', async 
 it('leaves the import of a selected file to Vite, and serves the file itself', async ({ project: { add }, assets: { serve } }) => {
     await add({ 'inks.json': '{"cyan":100}' });
     const get = await serve({ plugins: [emitFiles({ files: { include: ['inks.json'] } })] });
-
     const [module, file] = await get(['inks.json?import', 'inks.json']);
 
     expect(module?.type).toBe('text/javascript');

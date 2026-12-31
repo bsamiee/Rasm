@@ -17,7 +17,6 @@ const focusButton = (name: string) =>
     });
 
 const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
-
 const shows = (text: string) => Effect.promise(() => expect.element(field).toHaveValue(text));
 
 // --- [TESTS] ---------------------------------------------------------------------------

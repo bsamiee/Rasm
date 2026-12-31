@@ -8,12 +8,10 @@ import { Case } from 'effect/ui/testing';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Code = Schema.Redacted(Schema.String);
-
+const CodeProps = Schema.Struct({ code: Schema.String, length: Schema.Int, groupEvery: Schema.Int, accept: Schema.optional(Schema.String) });
 const Message = UiSchema.TaggedEnum({ Updated: { code: Code }, Completed: { code: Code }, Checked: {}, Refused: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const CodeProps = Schema.Struct({ code: Schema.String, length: Schema.Int, groupEvery: Schema.Int, accept: Schema.optional(Schema.String) });
 
 const SignIn = Html.component({ name: 'SignIn', props: CodeProps, model: Schema.Struct({ code: Code, isChecking: Schema.Boolean, isRefused: Schema.Boolean, completedCodes: Schema.Array(Schema.String) }), message: Message, reads: Localized.reads }).make({
     init: ({ props: { code } }) => ({ code: Redacted.make(code), isChecking: false, isRefused: false, completedCodes: [] }),

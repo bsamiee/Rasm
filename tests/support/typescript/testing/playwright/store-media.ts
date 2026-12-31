@@ -9,39 +9,13 @@ import { waitForPaint } from '#/playwright/wait-for-paint';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MESSAGE_KEY = /^__MSG_(?<key>\w+)__$/v;
+
 const TILES = [
     { name: 'small-promo-tile', width: 440, height: 280, axis: 'column', markScale: 3 / 7 },
     { name: 'marquee-promo-tile', width: 1400, height: 560, axis: 'row', markScale: 1 / 2 },
 ] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodeManifest = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, default_locale: Schema.optionalKey(Schema.NonEmptyString) })));
-const decodeMessages = Schema.decodeSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ message: Schema.String }))));
-
-const filePath = ({ pathname }: URL) => fileURLToPath(new URL(pathname, 'file:///'));
-
-const openPage = async (page: Page, url: string, body: string, { width, height, scale }: { readonly width: number; readonly height: number; readonly scale: number }) => {
-    const context = page.context();
-    await context.route(
-        (requested) => statSync(filePath(requested), { throwIfNoEntry: false })?.isFile() === true,
-        (route) => route.fulfill({ path: filePath(new URL(route.request().url())) }),
-    );
-    await context.route(url, (route) => route.fulfill({ contentType: 'text/html', body }));
-    await page.setViewportSize({ width: width / scale, height: height / scale });
-    await page.goto(url);
-};
-
-const waitForPictures = (page: Page) =>
-    Promise.all(
-        page.frames().map(async (frame) => {
-            await frame.evaluate(async () => {
-                await document.fonts.ready;
-                await Promise.all([...document.images].filter((image) => image.currentSrc !== '').map((image) => image.decode()));
-            });
-            await waitForPaint(frame);
-        }),
-    );
 
 const storeMedia = (
     { folder, mark: icon, color, font }: { readonly folder: string; readonly mark: string; readonly color: string; readonly font: string },
@@ -97,6 +71,33 @@ const storeMedia = (
         }),
     );
 };
+
+const decodeManifest = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ name: Schema.NonEmptyString, default_locale: Schema.optionalKey(Schema.NonEmptyString) })));
+const decodeMessages = Schema.decodeSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ message: Schema.String }))));
+
+const filePath = ({ pathname }: URL) => fileURLToPath(new URL(pathname, 'file:///'));
+
+const openPage = async (page: Page, url: string, body: string, { width, height, scale }: { readonly width: number; readonly height: number; readonly scale: number }) => {
+    const context = page.context();
+    await context.route(
+        (requested) => statSync(filePath(requested), { throwIfNoEntry: false })?.isFile() === true,
+        (route) => route.fulfill({ path: filePath(new URL(route.request().url())) }),
+    );
+    await context.route(url, (route) => route.fulfill({ contentType: 'text/html', body }));
+    await page.setViewportSize({ width: width / scale, height: height / scale });
+    await page.goto(url);
+};
+
+const waitForPictures = (page: Page) =>
+    Promise.all(
+        page.frames().map(async (frame) => {
+            await frame.evaluate(async () => {
+                await document.fonts.ready;
+                await Promise.all([...document.images].filter((image) => image.currentSrc !== '').map((image) => image.decode()));
+            });
+            await waitForPaint(frame);
+        }),
+    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

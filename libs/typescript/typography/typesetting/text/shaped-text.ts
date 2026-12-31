@@ -19,11 +19,15 @@ import { TextTransform } from '#/text/transform';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const BUFFER = new Buffer();
-const INVISIBLE = /^\p{Cf}+$/v;
-const IGNORABLE = CodePointSetData.createDefaultIgnorableCodePoint();
 const BLANK = CodePointSetData.createWhiteSpace();
+const BUFFER = new Buffer();
+const FLAG_NAMES = Struct.keys(Struct.omit(GlyphFlag, ['DEFINED']));
+const FLAGS = Array.makeBy(GlyphFlag.DEFINED + 1, (mask) => FLAG_NAMES.filter((flag) => (mask & GlyphFlag[flag]) !== 0));
+const IGNORABLE = CodePointSetData.createDefaultIgnorableCodePoint();
+const INVISIBLE = /^\p{Cf}+$/v;
 const LETTERS = { lower: { points: CodePointSetData.createChangesWhenUppercased(), folding: 'uppercase' }, upper: { points: CodePointSetData.createChangesWhenLowercased(), folding: 'lowercase' } } as const;
+const UNPLACED = { size: Point.of(1, 1), offset: Point.zero };
+
 const CAPITALS = {
     normal: { letters: [], fallback: [] },
     'small-caps': { letters: ['lower'], fallback: [] },
@@ -33,14 +37,12 @@ const CAPITALS = {
     unicase: { letters: ['upper'], fallback: [{ caps: 'small-caps', foldedCase: 'upper' }] },
     'titling-caps': { letters: [], fallback: [] },
 } as const satisfies Record<CharacterStyle['caps'], { readonly letters: readonly Letter[]; readonly fallback: readonly { readonly caps: CharacterStyle['caps']; readonly foldedCase?: Letter }[] }>;
-const FLAG_NAMES = Struct.keys(Struct.omit(GlyphFlag, ['DEFINED']));
-const FLAGS = Array.makeBy(GlyphFlag.DEFINED + 1, (mask) => FLAG_NAMES.filter((flag) => (mask & GlyphFlag[flag]) !== 0));
-const UNPLACED = { size: Point.of(1, 1), offset: Point.zero };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Letter = keyof typeof LETTERS;
 type Glyph = Record.ReadonlyRecord<'glyph' | 'cluster' | 'xAdvance' | 'yAdvance' | 'xOffset' | 'yOffset', number> & { readonly scale: Point; readonly class: keyof typeof GlyphClass; readonly flags: readonly (typeof FLAG_NAMES)[number][] };
+type Letter = keyof typeof LETTERS;
+
 type Setting = {
     readonly features: readonly { readonly tag: string; readonly value: number; readonly start?: number; readonly end?: number }[];
     readonly kerns: readonly { readonly index: number; readonly length: number; readonly kerning: number; readonly metricsKerning?: number; readonly baselineShift?: number }[];
@@ -48,6 +50,7 @@ type Setting = {
     readonly clusterLevel: Exclude<keyof typeof ClusterLevel, 'DEFAULT'>;
     readonly flags: readonly Exclude<keyof typeof BufferFlag, 'DEFAULT' | 'DEFINED'>[];
 };
+
 type Options = Partial<Omit<Setting, 'features'> & { readonly features: readonly (string | Setting['features'][number])[]; readonly span: Span; readonly script: string; readonly direction: TextDirection }>;
 
 class ShapedText extends Data.Class<Setting & { readonly font: FontInstance; readonly text: string; readonly span: Span; readonly script: string; readonly direction: TextDirection; readonly glyphs: readonly Glyph[] }> {
@@ -73,32 +76,45 @@ class ShapedText extends Data.Class<Setting & { readonly font: FontInstance; rea
     get size() {
         return this.font.character.size;
     }
+
+    get drawing() {
+        const { font, size, span, text } = this;
+        return new Drawing({ items: [Drawing.Item.Glyphs({ font, text: span.slice(text), glyphs: this.placedGlyphs().map(({ glyph, cluster, pen, xOffset, yOffset, scale }) => ({ glyph, cluster: cluster - span.start, x: pen.x + xOffset, y: pen.y + yOffset, scale: Point.scale(scale, size) })) })] });
+    }
+
     clusters() {
         return CLUSTERS(this).all;
     }
+
     isUnsafeToBreak(offset: number) {
         const cluster = CLUSTERS(this).located.at(offset);
         return this.span.start < offset && offset < this.span.end && !Option.exists(cluster, ({ span, glyphs }) => span.start === offset && !glyphs.some((glyph) => glyph.flags.includes('UNSAFE_TO_BREAK')));
     }
+
     slice(span: Span): ShapedText {
         const indices = CLUSTERS(this).located.overlapping(span).flatMap(Struct.get('indices'));
         return this.isUnsafeToBreak(span.start) || this.isUnsafeToBreak(span.end)
             ? this.reshape({ span })
             : new ShapedText({ ...this, span, kerns: this.kerns.filter(({ index }) => span.contains(index - 1)), glyphs: indices.length === 0 ? [] : this.glyphs.slice(Number.ReducerMin.combineAll(indices), Number.ReducerMax.combineAll(indices) + 1) });
     }
+
     reshape(change: Options & { readonly text?: string; readonly font?: FontInstance }): ShapedText {
         const { font, text, glyphs: _, ...options } = { ...this, ...change };
         return ShapedText.of(font, text, { ...options, kerns: options.kerns.filter(({ index }) => options.span.contains(index - 1)) });
     }
+
     missing(): readonly string[] {
         return Array.dedupe(this.clusters().flatMap(({ span, glyphs }) => (glyphs.some(({ glyph }) => glyph === 0) ? Array.fromIterable(span.slice(this.text)) : [])));
     }
+
     advance() {
         return Math.sumPrecise(this.glyphs.map(({ xAdvance, yAdvance }) => xAdvance - yAdvance));
     }
+
     placedGlyphs(origin: Point = Point.zero) {
         return Array.mapAccum(this.glyphs, origin, (pen, glyph) => [Point.of(pen.x + glyph.xAdvance, pen.y + glyph.yAdvance), { ...glyph, pen }] as const)[1];
     }
+
     extents() {
         return Box.fromPoints(
             this.placedGlyphs().flatMap(({ glyph, pen, xOffset, yOffset, scale }) =>
@@ -109,10 +125,7 @@ class ShapedText extends Data.Class<Setting & { readonly font: FontInstance; rea
             ),
         );
     }
-    get drawing() {
-        const { font, size, span, text } = this;
-        return new Drawing({ items: [Drawing.Item.Glyphs({ font, text: span.slice(text), glyphs: this.placedGlyphs().map(({ glyph, cluster, pen, xOffset, yOffset, scale }) => ({ glyph, cluster: cluster - span.start, x: pen.x + xOffset, y: pen.y + yOffset, scale: Point.scale(scale, size) })) })] });
-    }
+
     space(rows: readonly (readonly [offset: number, amount: number])[]): ShapedText {
         const trailing = new Map((rows.length === 0 ? [] : this.clusters()).map(({ span, indices }) => [span.end, Array.lastNonEmpty(indices)] as const));
         const added = Map.groupBy(rows, ([offset]) => trailing.get(offset));
@@ -129,8 +142,10 @@ const CLUSTERS = Function.memoize(({ glyphs, span, direction, vertical }: Shaped
     const all = groups.map((group, index) => ({ span: Span.between(Array.headNonEmpty(group).cluster, groups[index + 1]?.[0].cluster ?? span.end), glyphs: Array.map(group, Struct.get('glyph')), indices: Array.map(group, Struct.get('index')) }));
     return { all, located: Span.locate(all) };
 });
+
 const FEATURES = Record.map({ plain: false, tracked: true }, (isTracked) => Function.memoize((style: CharacterStyle) => Record.collect(style.resolveFeatures(isTracked), (tag, value) => new Feature(tag, value))));
 const PLAIN = Function.memoize((style: CharacterStyle) => CharacterStyle.make({ ...style, position: 'normal' }));
+
 const transformed = (font: FontInstance, text: string, options: Options): Omit<Options, 'features'> & Pick<Setting, 'features'> & { readonly font: FontInstance; readonly text: string; readonly span: Span } => {
     const { character } = font;
     const { transform, numberingSystem } = character;
@@ -149,6 +164,7 @@ const transformed = (font: FontInstance, text: string, options: Options): Omit<O
     };
     return transform.case === 'none' && !transform.fullWidth && !transform.fullSizeKana && Option.isNone(numberingSystem) ? { ...options, font, text, span, features } : mapped();
 };
+
 const capitals = ({ text, font: { face, character: style }, script }: Pick<ShapedText, 'text' | 'font' | 'script'>, scripts: readonly ScriptRun[]) => {
     const { letters, fallback } = CAPITALS[style.caps];
     const units = scripts.flatMap((owner) => {
@@ -175,6 +191,7 @@ const capitals = ({ text, font: { face, character: style }, script }: Pick<Shape
         };
     });
 };
+
 const position = (
     setting: Omit<ConstructorParameters<typeof ShapedText>[0], 'glyphs'>,
     segments: readonly { readonly span: Span; readonly script: string; readonly style: CharacterStyle; readonly scale: number; readonly points: readonly { readonly point: number; readonly cluster: number }[] }[],
@@ -241,6 +258,7 @@ const position = (
         },
     });
 };
+
 const shifted = ({ font, kerns, vertical }: Pick<ShapedText, 'font' | 'kerns' | 'vertical'>, glyphs: readonly Glyph[]): readonly Glyph[] => {
     const { marks, size } = font.character;
     const rises = new Map(kerns.flatMap(({ index, length, baselineShift = 0 }) => (baselineShift === 0 ? [] : Array.makeBy(length, (step) => [index + step, baselineShift * size] as const))));

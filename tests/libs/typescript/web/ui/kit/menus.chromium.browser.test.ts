@@ -6,9 +6,11 @@ import { Effect } from 'effect';
 import { page } from 'vitest/browser';
 import { MenusCases } from '#/kit/menus.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const filter = page.getByRole('searchbox', { name: 'Filter' });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const command = (name: string) => page.getByRole('menuitem', { name, exact: true });
 

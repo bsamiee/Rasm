@@ -12,13 +12,15 @@ import { Case } from 'effect/ui/testing';
 import { examplePage } from '#/fixtures/example-page.browser';
 import { quotes } from '#/fixtures/quotes.browser';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const curve = d3Curve(curveMonotoneX);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Quotes = Schema.Struct({ quotes: Schema.Array(Schema.Struct({ at: Schema.Date, price: Schema.Finite, market: Schema.String })), seconds: Schema.Finite });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const curve = d3Curve(curveMonotoneX);
 
 const LiveLineChart = chart({
     name: 'LiveLineChart',

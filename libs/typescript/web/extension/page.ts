@@ -39,16 +39,6 @@ class ExtensionPage {
         return new ExtensionPage(tab, id, frame);
     });
 
-    static run<A, E>(program: Effect.Effect<A, E, Scope.Scope>) {
-        document.title ||= browser.runtime.getManifest().name;
-        localize(document.documentElement);
-        const fiber = Effect.runFork(Effect.scoped(program));
-        const leave = ({ persisted }: PageTransitionEvent) => (persisted ? undefined : fiber.interruptUnsafe());
-        globalThis.addEventListener('pagehide', leave);
-        fiber.addObserver(() => globalThis.removeEventListener('pagehide', leave));
-        return fiber;
-    }
-
     get isEmbedded() {
         return this.#frame !== undefined;
     }
@@ -63,8 +53,14 @@ class ExtensionPage {
               );
     }
 
-    resize(blockSize: number) {
-        return this.#frame?.send(ExtensionPage.Message.cases.Resized.make({ blockSize })) ?? Effect.void;
+    static run<A, E>(program: Effect.Effect<A, E, Scope.Scope>) {
+        document.title ||= browser.runtime.getManifest().name;
+        localize(document.documentElement);
+        const fiber = Effect.runFork(Effect.scoped(program));
+        const leave = ({ persisted }: PageTransitionEvent) => (persisted ? undefined : fiber.interruptUnsafe());
+        globalThis.addEventListener('pagehide', leave);
+        fiber.addObserver(() => globalThis.removeEventListener('pagehide', leave));
+        return fiber;
     }
 
     mount<Name extends string, Props, Model, Msg, Events, R, V extends View.Elements, L, RP = never, E = never, RE = never>(
@@ -89,6 +85,10 @@ class ExtensionPage {
             Effect.scoped,
             Effect.onError((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : this.close)),
         );
+    }
+
+    resize(blockSize: number) {
+        return this.#frame?.send(ExtensionPage.Message.cases.Resized.make({ blockSize })) ?? Effect.void;
     }
 
     #present(show: (typed: string) => Effect.Effect<void>) {

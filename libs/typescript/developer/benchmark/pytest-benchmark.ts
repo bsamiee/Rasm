@@ -9,21 +9,9 @@ const MachineInfo = Schema.Struct({
     python_compiler: Schema.String,
     cpu: Schema.optionalKey(Schema.Struct({ flags: Schema.String.pipe(Schema.Array, Schema.optionalKey) })),
 });
+
 const Case = Schema.Struct({ name: Schema.NonEmptyString, fullname: Schema.optionalKey(Schema.NonEmptyString), stats: Schema.Struct({ data: Schema.NonEmptyArray(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))) }), extra_info: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) });
 const Report = Schema.Struct({ version: Schema.optionalKey(Schema.NonEmptyString), machine_info: Schema.optionalKey(MachineInfo), benchmarks: Schema.NonEmptyArray(Case) });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const filterFinite = Filter.fromPredicate(Schema.is(Schema.Finite));
-
-const budgetOf = Match.type<string>().pipe(
-    Match.when('instructions', () => 'instructions' as const),
-    Match.when(
-        (metric) => /(?:^|_)(?:leaked_objects|live_bytes|retain_release_delta)$/v.test(metric),
-        () => 'zero-tolerance' as const,
-    ),
-    Match.orElse(() => 'ceiling' as const),
-);
 
 const toMeasurement = ({ benchmarks, machine_info: machine, version }: typeof Report.Type): (typeof Suite.Measurement)['Encoded'] => ({
     ...(machine !== undefined && {
@@ -37,6 +25,19 @@ const toMeasurement = ({ benchmarks, machine_info: machine, version }: typeof Re
 });
 
 const PytestBenchmark = Schema.fromJsonString(Report).pipe(Schema.decodeTo(Suite.Measurement, { decode: SchemaGetter.transform(toMeasurement), encode: SchemaGetter.forbidden(() => 'a measurement keeps no pytest-benchmark report') }));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const filterFinite = Filter.fromPredicate(Schema.is(Schema.Finite));
+
+const budgetOf = Match.type<string>().pipe(
+    Match.when('instructions', () => 'instructions' as const),
+    Match.when(
+        (metric) => /(?:^|_)(?:leaked_objects|live_bytes|retain_release_delta)$/v.test(metric),
+        () => 'zero-tolerance' as const,
+    ),
+    Match.orElse(() => 'ceiling' as const),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

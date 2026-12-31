@@ -4,9 +4,8 @@ import { memo, progress } from 'motion-utils';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
-
 const Exponent = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(2));
+const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
 class Momentum extends Schema.Class<Momentum, { readonly brand: unique symbol }>('Momentum')({
     velocity: Schema.Finite,

@@ -6,26 +6,27 @@ import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
 import { Effect, Schema } from 'effect';
 import { fakeInstallation } from '#/fake-installation';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const CUSTOM_CHOSEN = { 'Adobe Illustrator Prefs': '/plugin { /KBSCShortcutFile { /IsPreset 0 /FileName [ 6 4d7953657473 ] } }' };
+const PRESET_CHOSEN = { 'Adobe Illustrator Prefs': '/plugin { /KBSCShortcutFile { /IsPreset 1 /FileName [ 6 4d7953657473 ] } }' };
+
+const readHeaders = Effect.fnUntraced(function* (plugin: string) {
+    const { application, library } = yield* fakeInstallation({ 'Adobe Illustrator Prefs': `/plugin { ${plugin} }` });
+    return yield* IllustratorProduct.server.headers(application).pipe(Effect.provide(AdobeInstallation.layer({ library })));
+});
 
 const readTools = Effect.fnUntraced(function* (...files: Parameters<typeof fakeInstallation>) {
     const { application, library } = yield* fakeInstallation(...files);
     const { tools } = yield* IllustratorProduct.tools(application).pipe(Effect.provide(AdobeInstallation.layer({ library })));
     return [...tools];
 });
-const readHeaders = Effect.fnUntraced(function* (plugin: string) {
-    const { application, library } = yield* fakeInstallation({ 'Adobe Illustrator Prefs': `/plugin { ${plugin} }` });
-    return yield* IllustratorProduct.server.headers(application).pipe(Effect.provide(AdobeInstallation.layer({ library })));
-});
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const PRESET_CHOSEN = { 'Adobe Illustrator Prefs': '/plugin { /KBSCShortcutFile { /IsPreset 1 /FileName [ 6 4d7953657473 ] } }' };
-const CUSTOM_CHOSEN = { 'Adobe Illustrator Prefs': '/plugin { /KBSCShortcutFile { /IsPreset 0 /FileName [ 6 4d7953657473 ] } }' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer)('IllustratorProduct', (suite) => {
+    // --- [TOOLS]
+
     suite.effect.each([
         { chosen: 'preset of an application whose set nobody chose', settings: { 'Adobe Illustrator Prefs': '/plugin {}' }, tool: 'Default' },
         { chosen: 'installed preset', settings: { ...PRESET_CHOSEN, 'MySets.kys': '/Tools { /Custom { /Modifiers 0 /Key 90 } }' }, tool: 'Installed' },

@@ -18,38 +18,14 @@ import { storageCases } from '#/storage-cases';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BUCKET = 'objects';
-const PROJECT = { projectId: 'test-project' };
 const PORT = 4443;
+const PROJECT = { projectId: 'test-project' };
+
+const { GetObject, PutObject, UploadPart } = PresignedUrl.Request.cases;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Server extends Context.Service<Server, Storage>()('@rasm/test-object-storage/providers/gcs.test/Server') {}
-
-const { GetObject, PutObject, UploadPart } = PresignedUrl.Request.cases;
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const anonymous = (apiEndpoint: string): StorageOptions => ({ ...PROJECT, apiEndpoint, authClient: new PassThroughClient(), retryOptions: { autoRetry: false } });
-const emulator = Layer.effect(
-    Server,
-    Effect.gen(function* () {
-        const { origin } = yield* Container.http(PORT, '/_internal/healthcheck', () => new GenericContainer(manifest.nx.metadata.docker.images.fakeGcsServer).withCommand(['-scheme', 'http', '-port', `${PORT}`, '-backend', 'memory']));
-        const storage = new Storage(anonymous(origin));
-        yield* Effect.promise(() => storage.createBucket(BUCKET));
-        return storage;
-    }),
-);
-const gcs = Layer.unwrap(Server.useSync((storage) => Gcs.layer({ bucket: BUCKET, storage, digestMetadataKey: 'sha256' }))).pipe(Layer.provideMerge(emulator));
-const signer = Layer.unwrap(
-    Effect.gen(function* () {
-        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const account = path.join(yield* fs.makeTempDirectoryScoped(), 'account.json');
-        const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { format: 'pem', type: 'spki' }, privateKeyEncoding: { format: 'pem', type: 'pkcs8' } });
-        yield* fs.writeFileString(account, Formatter.formatJson({ type: 'service_account', client_email: `signer@${PROJECT.projectId}.iam.gserviceaccount.com`, private_key: privateKey }));
-        vi.stubEnv('GOOGLE_APPLICATION_CREDENTIALS', account);
-        return Gcs.layer({ bucket: BUCKET, options: PROJECT });
-    }),
-).pipe(Layer.provide(layer));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -63,6 +39,33 @@ const observe = Effect.fnUntraced(function* (prefix: string) {
         ),
     );
 });
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const anonymous = (apiEndpoint: string): StorageOptions => ({ ...PROJECT, apiEndpoint, authClient: new PassThroughClient(), retryOptions: { autoRetry: false } });
+
+const emulator = Layer.effect(
+    Server,
+    Effect.gen(function* () {
+        const { origin } = yield* Container.http(PORT, '/_internal/healthcheck', () => new GenericContainer(manifest.nx.metadata.docker.images.fakeGcsServer).withCommand(['-scheme', 'http', '-port', `${PORT}`, '-backend', 'memory']));
+        const storage = new Storage(anonymous(origin));
+        yield* Effect.promise(() => storage.createBucket(BUCKET));
+        return storage;
+    }),
+);
+
+const gcs = Layer.unwrap(Server.useSync((storage) => Gcs.layer({ bucket: BUCKET, storage, digestMetadataKey: 'sha256' }))).pipe(Layer.provideMerge(emulator));
+
+const signer = Layer.unwrap(
+    Effect.gen(function* () {
+        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const account = path.join(yield* fs.makeTempDirectoryScoped(), 'account.json');
+        const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { format: 'pem', type: 'spki' }, privateKeyEncoding: { format: 'pem', type: 'pkcs8' } });
+        yield* fs.writeFileString(account, Formatter.formatJson({ type: 'service_account', client_email: `signer@${PROJECT.projectId}.iam.gserviceaccount.com`, private_key: privateKey }));
+        vi.stubEnv('GOOGLE_APPLICATION_CREDENTIALS', account);
+        return Gcs.layer({ bucket: BUCKET, options: PROJECT });
+    }),
+).pipe(Layer.provide(layer));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -4,9 +4,11 @@ import { Point } from '@rasm/vector/primitives/point';
 import { Snapping } from '@rasm/web-ui/pan-zoom/snapping';
 import { Option } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const { Points, Edges, Lattice } = Snapping.cases;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const item = { size: { width: 20, height: 10 }, scale: 1, excludedIds: ['self'], targetId: Option.none<string>() };
 

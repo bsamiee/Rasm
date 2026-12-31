@@ -19,41 +19,40 @@ import { page, userEvent } from 'vitest/browser';
 import { samplePdf } from '#/sample-pdf.browser';
 import { PdfReaderCases } from '#/view/pdf/reader.cases';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const LibraryMessage = UiSchema.TaggedEnum({ Chosen: {}, Toggled: { shown: Schema.Boolean } });
+const PageRoute = Route.union({ Document: Route.make('/'), Index: Route.make('/index') });
+const RoutedMessage = UiSchema.TaggedEnum({ Navigated: { route: PageRoute } });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isDocument = (value: object | null): value is PDFDocumentProxy => Predicate.hasProperty(value, 'getData');
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const style = 'display: flex; inline-size: 800px; block-size: 600px;';
 
-const region = page.getByRole('region', { name: 'Document' });
-const query = page.getByRole('textbox', { name: 'Find' });
-const field = page.getByRole('spinbutton', { name: 'Page', exact: false });
 const button = (name: string) => page.getByRole('button', { name, exact: true });
+const field = page.getByRole('spinbutton', { name: 'Page', exact: false });
+const query = page.getByRole('textbox', { name: 'Find' });
+const region = page.getByRole('region', { name: 'Document' });
 
 const act = (run: () => Promise<unknown>) => Effect.promise(run);
+const enter = (text: string) => act(() => userEvent.fill(field, text).then(() => userEvent.keyboard('{Enter}')));
+const open = (state: Parameters<typeof openCase>[0]) => openCase(state, { style }).pipe(Effect.tap(() => act(() => expect.element(button('Zoom in')).toBeVisible())));
 const sees = (text: string) => act(() => expect.element(page.getByText(text, { exact: true })).toBeVisible());
 
-const open = (state: Parameters<typeof openCase>[0]) => openCase(state, { style }).pipe(Effect.tap(() => act(() => expect.element(button('Zoom in')).toBeVisible())));
-
-const enter = (text: string) => act(() => userEvent.fill(field, text).then(() => userEvent.keyboard('{Enter}')));
-
-const isDocument = (value: object | null): value is PDFDocumentProxy => Predicate.hasProperty(value, 'getData');
-
 const longPdf = await samplePdf({ pages: ['First document', 'Its second page', 'Its third page'] });
-
 const shortPdf = await samplePdf({ pages: ['Second document'] });
 
 const documentPrototype = Effect.map(Pdfjs.open({ url: shortPdf }, 'sample'), (opened) => Reflect.getPrototypeOf(opened)).pipe(Effect.filterOrFail(isDocument), Effect.orDie, Effect.scoped, Effect.provide(AtomRegistry.layer));
-
-const LibraryMessage = UiSchema.TaggedEnum({ Chosen: {}, Toggled: { shown: Schema.Boolean } });
 
 const Library = Html.component({ name: 'Library', model: Schema.Struct({ url: Schema.String, shown: Schema.Boolean }), message: LibraryMessage }).make({
     init: () => ({ url: longPdf, shown: true }),
     update: { Chosen: ($) => $.evolve({ url: shortPdf }), Toggled: ($, { shown }) => $.evolve({ shown }) },
     view: (h, model) => h.div.style({ display: 'flex', blockSize: '600px' }).children(h.button.on('click', LibraryMessage.Chosen()).children('Next document'), model.shown ? PdfReader(h, { props: { source: { url: model.url }, page: 2, mode: PdfReader.Mode.cases.Full.make({}) } }) : undefined),
 });
-
-const PageRoute = Route.union({ Document: Route.make('/'), Index: Route.make('/index') });
-
-const RoutedMessage = UiSchema.TaggedEnum({ Navigated: { route: PageRoute } });
 
 const RoutedLibrary = Html.component({ name: 'RoutedLibrary', model: Schema.Struct({ route: PageRoute }), message: RoutedMessage }).make({
     init: () => ({ route: PageRoute.Document() }),

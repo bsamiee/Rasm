@@ -1,18 +1,5 @@
 import { Array, Number, Option, Order, Record, Schema, UndefinedOr } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const digitsOf = (value: number): { readonly significant: number; readonly decimals: number } => {
-    const [mantissa = '', exponent = '0'] = Math.abs(value).toExponential().split('e');
-    const digits = mantissa.replace('.', '').length;
-    return { significant: digits, decimals: Number.max(0, digits - 1 - globalThis.Number(exponent)) };
-};
-
-const roundToStep = (base: number, count: number, step: number): number => {
-    const digits = Number.max(digitsOf(base).decimals, digitsOf(count).decimals + digitsOf(step).decimals);
-    return Number.round(base + count * step, Number.min(100, digits));
-};
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const positive = Schema.Finite.check(Schema.isGreaterThan(0));
@@ -25,8 +12,6 @@ class NumericScale extends Schema.Class<NumericScale, { readonly NumericScale: u
         Schema.makeFilter(({ minimum = -Infinity, maximum = Infinity, detents }) => detents === undefined || detents.values.every(Number.between({ minimum, maximum })) || 'detents between minimum and maximum'),
     ),
 ) {
-    // --- [LIMITS]
-
     get lowest(): number {
         return this.minimum ?? -Infinity;
     }
@@ -49,16 +34,6 @@ class NumericScale extends Schema.Class<NumericScale, { readonly NumericScale: u
 
     // --- [TICKS]
 
-    #neighbors(value: number): { readonly below: number; readonly above: number } {
-        const index = Number.round((value - (this.minimum ?? 0)) / (this.step ?? this.increment), 6);
-        return { below: Math.floor(index), above: Math.ceil(index) };
-    }
-
-    #tick(index: number): number {
-        const { minimum = 0, step = this.increment } = this;
-        return this.clamp(roundToStep(minimum, index, step));
-    }
-
     nearestTick(value: number, direction = 1): number {
         const target = this.clamp(value);
         const { below, above } = this.#neighbors(target);
@@ -72,6 +47,16 @@ class NumericScale extends Schema.Class<NumericScale, { readonly NumericScale: u
     ticks(most: number): readonly number[] {
         const count = this.step === undefined || this.minimum === undefined || this.maximum === undefined ? 0 : this.#neighbors(this.maximum).above + 1;
         return count <= most ? Array.makeBy(count, (index) => this.#tick(index)).slice(0, count) : [];
+    }
+
+    #neighbors(value: number): { readonly below: number; readonly above: number } {
+        const index = Number.round((value - (this.minimum ?? 0)) / (this.step ?? this.increment), 6);
+        return { below: Math.floor(index), above: Math.ceil(index) };
+    }
+
+    #tick(index: number): number {
+        const { minimum = 0, step = this.increment } = this;
+        return this.clamp(roundToStep(minimum, index, step));
     }
 
     // --- [ADJUSTMENT]
@@ -137,6 +122,19 @@ class NumericScale extends Schema.Class<NumericScale, { readonly NumericScale: u
         return Option.all({ minimum: Option.fromUndefinedOr(this.minimum), maximum: Option.fromUndefinedOr(this.maximum) });
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const digitsOf = (value: number): { readonly significant: number; readonly decimals: number } => {
+    const [mantissa = '', exponent = '0'] = Math.abs(value).toExponential().split('e');
+    const digits = mantissa.replace('.', '').length;
+    return { significant: digits, decimals: Number.max(0, digits - 1 - globalThis.Number(exponent)) };
+};
+
+const roundToStep = (base: number, count: number, step: number): number => {
+    const digits = Number.max(digitsOf(base).decimals, digitsOf(count).decimals + digitsOf(step).decimals);
+    return Number.round(base + count * step, Number.min(100, digits));
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

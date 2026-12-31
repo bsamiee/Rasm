@@ -11,8 +11,10 @@ import { Assert, TestClock } from 'effect/testing';
 
 const DEADLINE = Duration.seconds(1);
 const TOKEN = Redacted.make('synthetic-token');
-const sh = (script: string, ...words: readonly CommandLine.Word[]) => ['/bin/sh', '-c', script, 'sh', ...words] as const;
+
 const processId = Schema.decodeEffect(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(1)));
+const sh = (script: string, ...words: readonly CommandLine.Word[]) => ['/bin/sh', '-c', script, 'sh', ...words] as const;
+
 const signal = (pid: number, name: 'SIGKILL' | 0) =>
     Effect.try({ try: () => process.kill(pid, name), catch: (cause) => ({ pid, signal: name, cause }) }).pipe(
         Effect.catchIf(
@@ -21,6 +23,7 @@ const signal = (pid: number, name: 'SIGKILL' | 0) =>
         ),
         Effect.orDie,
     );
+
 const watch = (line: string) => Effect.acquireRelease(processId(line), (pid, outcome) => (Exit.isFailure(outcome) ? signal(pid, 'SIGKILL') : Effect.void));
 
 const runPastDeadline = Effect.fnUntraced(

@@ -62,7 +62,6 @@ const transfer = Effect.fn('transfer')(function* (
         yield* directory !== undefined && link !== undefined ? follow(link, directory) : Effect.void;
         return output.join(yield* to.fs.makeTempDirectoryScoped({ directory: output.dirname(destination) }), output.basename(destination));
     });
-
     const walk = Effect.fnUntraced(function* (source: string, target: string, path: string, ancestors: readonly (readonly [string, string])[], parent: Effect.Effect<unknown, PlatformError.PlatformError>): Effect.fn.Return<boolean, PlatformError.PlatformError> {
         const info = yield* permits.withPermit(read(source));
         const selected = path === '' || !PathFilter.excludes(rules, path, { directory: info.type === 'Directory' });
@@ -73,7 +72,6 @@ const transfer = Effect.fn('transfer')(function* (
             ),
         );
         const preserve = Effect.suspend(() => (preserveTimestamps && Option.isSome(info.atime) && Option.isSome(info.mtime) ? to.fs.utimes(target, info.atime.value, info.mtime.value) : Effect.void));
-
         const write = Effect.fnUntraced(function* (found: FileSystem.File.Type | undefined) {
             yield* info.type === 'File' || info.type === 'SymbolicLink' ? Effect.void : refuse(`cannot copy ${info.type}: ${source}`);
             yield* found === undefined || found === 'File' || found === 'SymbolicLink' ? Effect.void : refuse(`cannot replace ${found}: ${target}`);
@@ -100,7 +98,6 @@ const transfer = Effect.fn('transfer')(function* (
             yield* info.type === 'File' ? Effect.andThen(preserve, () => onFile?.(path, written) ?? Effect.void) : Effect.void;
             return true;
         }, Effect.scoped);
-
         const descend = Effect.gen(function* () {
             const [key, directory] = yield* Effect.all([from.fs.realPath(source), isSameFileSystem ? resolve(target) : Effect.succeed(target)], { concurrency: 'unbounded' });
             yield* ancestors.some(([ancestor]) => ancestor === key) ? refuse(`symbolic link cycle at ${source}`) : Effect.void;

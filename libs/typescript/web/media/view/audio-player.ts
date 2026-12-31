@@ -14,14 +14,6 @@ import { Playback } from '#/view/playback';
 
 const Track = Html.ref('AudioTrack', 'audio');
 
-const formatDuration = (seconds: number, format: Format) => format.duration(Duration.seconds(Math.trunc(seconds)), { style: 'long', fractionalDigits: 0 });
-
-const localization = translate(
-    'en',
-    { position: 'Playback position', progress: ({ time, total }: { readonly time: number; readonly total: number }, format: Format) => `${formatDuration(time, format)} of ${formatDuration(total, format)}` },
-    { fa: { position: 'موقعیت پخش', progress: ({ time, total }, format) => `${formatDuration(time, format)} از ${formatDuration(total, format)}` }, ar: { position: 'موضع التشغيل', progress: ({ time, total }, format) => `${formatDuration(time, format)} من ${formatDuration(total, format)}` } },
-);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const position = { time: Schema.Finite };
@@ -29,6 +21,14 @@ const stepSize = Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))
 const Message = UiSchema.TaggedEnum({ ...LoadState.cases, Revealed: {}, Heard: { event: Playback }, Progressed: position, Dragged: position, Released: position, EndedDrag: {}, Arrived: position });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const formatDuration = (seconds: number, format: Format) => format.duration(Duration.seconds(Math.trunc(seconds)), { style: 'long', fractionalDigits: 0 });
+
+const localization = translate(
+    'en',
+    { position: 'Playback position', progress: ({ time, total }: { readonly time: number; readonly total: number }, format: Format) => `${formatDuration(time, format)} of ${formatDuration(total, format)}` },
+    { fa: { position: 'موقعیت پخش', progress: ({ time, total }, format) => `${formatDuration(time, format)} از ${formatDuration(total, format)}` }, ar: { position: 'موضع التشغيل', progress: ({ time, total }, format) => `${formatDuration(time, format)} من ${formatDuration(total, format)}` } },
+);
 
 const outline = Function.memoize((peaks: Uint8Array) => {
     const levels = Array.fromIterable(peaks);
@@ -45,13 +45,6 @@ const Seek = Command.make('AudioSeek', { args: position, mode: 'switch' }, ({ ti
     ),
 );
 
-const WaveformDrag = Mount.makeStream('WaveformDrag', { args: { isDragging: Schema.Boolean } }, (_node: HTMLElement, _args, changes) =>
-    changes.pipe(
-        Stream.filter(({ isDragging }) => !isDragging),
-        Stream.as(Message.EndedDrag()),
-    ),
-);
-
 const AudioPlayback = Mount.makeStream('AudioPlayback', { args: { active: Schema.Boolean } }, (node: HTMLAudioElement, _args, changes) =>
     SynchronousStream.merge<typeof Message.Type>([
         Stream.as(LoadState.firstReveal(node), Message.Revealed()),
@@ -63,6 +56,13 @@ const AudioPlayback = Mount.makeStream('AudioPlayback', { args: { active: Schema
         ).pipe(Stream.drain),
         LoadState.failed(node),
     ]),
+);
+
+const WaveformDrag = Mount.makeStream('WaveformDrag', { args: { isDragging: Schema.Boolean } }, (_node: HTMLElement, _args, changes) =>
+    changes.pipe(
+        Stream.filter(({ isDragging }) => !isDragging),
+        Stream.as(Message.EndedDrag()),
+    ),
 );
 
 const AudioPlayer = Html.component({

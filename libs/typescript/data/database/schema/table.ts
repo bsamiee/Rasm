@@ -13,6 +13,17 @@ type OneOrMany<A> = A | Array.NonEmptyReadonlyArray<A>;
 type Constant<F extends Fields, K extends keyof F> = Extract<F[K]['Encoded'], string | number>;
 type Where<F extends Fields> = { readonly [K in keyof F & string]?: null | OneOrMany<Constant<F, K>> | { readonly not: null | OneOrMany<Constant<F, K>> } };
 type NonNullKey<F extends Fields> = (string extends keyof F ? string : { readonly [K in keyof F]: null extends F[K]['Encoded'] ? never : K }[keyof F]) & keyof F & string;
+type UnknownOptions<O> = Readonly<Record<Exclude<keyof O, keyof TableOptions>, never>>;
+type Declared<F extends Fields, O, Option extends string> = Option extends keyof O ? keyof O[Option] & keyof F & string : never;
+type KeyRow<F extends Fields, O> = Schema.Struct.Type<Pick<F, keyof F & (O extends { readonly key: Array.NonEmptyReadonlyArray<infer Part> } ? Part : 'id')>>;
+type InsertRow<F extends Fields, O> = Schema.Struct.Type<Omit<F, Declared<F, O, 'generated' | 'defaults'>>> & Partial<Schema.Struct.Type<Pick<F, Declared<F, O, 'defaults'>>>>;
+
+type Selection<F extends Fields> = {
+    readonly [K in keyof F & string]?: OneOrMany<F[K]['Type']> | (Partial<Record.ReadonlyRecord<keyof typeof TableDefinition.comparisons, Exclude<F[K]['Type'], null>>> & { readonly not?: OneOrMany<F[K]['Type']>; readonly between?: readonly [Exclude<F[K]['Type'], null>, Exclude<F[K]['Type'], null>] });
+};
+
+type SelectOptions<F extends Fields> = { readonly order?: readonly ((keyof F & string) | { readonly descending: keyof F & string })[] } & ({ readonly limit?: number; readonly offset?: number; readonly per?: never } | { readonly limit: number; readonly offset?: number; readonly per: keyof F & string });
+
 interface TableOptions<F extends Fields = Fields> {
     readonly key?: Array.NonEmptyReadonlyArray<NonNullKey<F>>;
     readonly defaults?: { readonly [K in keyof F]?: Exclude<F[K]['Encoded'], Uint8Array | ArrayBuffer | readonly number[]> };
@@ -31,23 +42,18 @@ interface TableOptions<F extends Fields = Fields> {
     readonly retired?: readonly string[];
     readonly retiredIndexes?: readonly Array.NonEmptyReadonlyArray<string>[];
 }
-type UnknownOptions<O> = Readonly<Record<Exclude<keyof O, keyof TableOptions>, never>>;
-type Declared<F extends Fields, O, Option extends string> = Option extends keyof O ? keyof O[Option] & keyof F & string : never;
-type KeyRow<F extends Fields, O> = Schema.Struct.Type<Pick<F, keyof F & (O extends { readonly key: Array.NonEmptyReadonlyArray<infer Part> } ? Part : 'id')>>;
-type InsertRow<F extends Fields, O> = Schema.Struct.Type<Omit<F, Declared<F, O, 'generated' | 'defaults'>>> & Partial<Schema.Struct.Type<Pick<F, Declared<F, O, 'defaults'>>>>;
-type Selection<F extends Fields> = {
-    readonly [K in keyof F & string]?: OneOrMany<F[K]['Type']> | (Partial<Record.ReadonlyRecord<keyof typeof TableDefinition.comparisons, Exclude<F[K]['Type'], null>>> & { readonly not?: OneOrMany<F[K]['Type']>; readonly between?: readonly [Exclude<F[K]['Type'], null>, Exclude<F[K]['Type'], null>] });
-};
-type SelectOptions<F extends Fields> = { readonly order?: readonly ((keyof F & string) | { readonly descending: keyof F & string })[] } & ({ readonly limit?: number; readonly offset?: number; readonly per?: never } | { readonly limit: number; readonly offset?: number; readonly per: keyof F & string });
 
 const Scalar = Schema.Union([Schema.String, Schema.Finite]);
 
 class Table<const Shape extends Fields = Fields, Options = object> {
     static readonly Tokenizer = Data.taggedEnum<Option.Option.Value<TableDefinition['fulltext']>['tokenizer']>();
+
     static readonly Bytes = Schema.Union([Schema.Uint8Array, Schema.instanceOf(ArrayBuffer, { expected: ArrayBuffer.name }), Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xff })))]).pipe(
         Schema.decodeTo(Schema.Uint8Array, { decode: SchemaGetter.transform((bytes) => (Predicate.isUint8Array(bytes) ? bytes : new Uint8Array(bytes))), encode: SchemaGetter.passthroughSubtype() }),
     );
+
     static readonly Uuid = Schema.String.check(Schema.isUUID(7), Schema.isLowercased());
+
     static readonly make = <const F extends Fields, const O extends TableOptions<F> = object>(name: string, fields: F, ...[options]: 'id' extends NonNullKey<F> ? readonly [options?: O & UnknownOptions<O>] : readonly [options: O & UnknownOptions<O> & { readonly key: Array.NonEmptyReadonlyArray<NonNullKey<F>> }]) =>
         new Table<F, O>(name, Schema.Struct(fields), options ?? {});
 
@@ -58,21 +64,30 @@ class Table<const Shape extends Fields = Fields, Options = object> {
     #inferred: Record.ReadonlyRecord<keyof Shape & string, ReturnType<typeof Column.infer>> | undefined;
     #queries: ReturnType<typeof compileQueries<Shape, Options>> | undefined;
     declare readonly '~options': Options;
+
     private constructor(name: string, schema: Schema.Struct<Shape>, options: TableOptions<Shape>) {
         this.name = name;
         this.schema = schema;
         this.key = options.key ?? ['id'];
         this.#options = options;
     }
+
+    get statement() {
+        return this.#compiled.statement;
+    }
+
     get #stored() {
         return (this.#inferred ??= Record.map<keyof Shape & string, Shape[keyof Shape & string], ReturnType<typeof Column.infer>>(this.schema.fields, Column.infer));
     }
+
     get #compiled() {
         return (this.#queries ??= compileQueries<Shape, Options>(this.schema, this.define(), this.#options));
     }
+
     #traced<A, E, R>(operation: string, effect: Effect.Effect<A, E, R>) {
         return Effect.withSpan(effect, `Table.${operation}`, { attributes: { table: this.name } });
     }
+
     #invalidateAfter<A extends readonly unknown[], E, R>(operation: string, rows: Effect.Effect<A, E, R>) {
         return this.#traced(
             operation,
@@ -80,58 +95,59 @@ class Table<const Shape extends Fields = Fields, Options = object> {
         );
     }
 
-    // --- [WRITES]
+    // --- [ROWS]
 
     insert(rows: Array.NonEmptyReadonlyArray<InsertRow<Shape, Options>>) {
         return this.#invalidateAfter('insert', this.#compiled.insert(rows));
     }
+
     upsert(rows: Array.NonEmptyReadonlyArray<InsertRow<Shape, Options>>, { keep = [] }: { readonly keep?: readonly (keyof InsertRow<Shape, Options> & string)[] | undefined } = {}) {
         return this.#invalidateAfter('upsert', this.#compiled.upsert(rows, keep));
     }
+
     ensure(rows: Array.NonEmptyReadonlyArray<InsertRow<Shape, Options>>) {
         return this.#invalidateAfter('ensure', this.#compiled.ensure(rows));
     }
+
     update(where: Selection<Shape>, patch: Partial<InsertRow<Shape, Options>>) {
         return this.#invalidateAfter('update', this.#compiled.update(where, patch));
     }
+
     delete(where: Selection<Shape>) {
         return this.#invalidateAfter('delete', this.#compiled.delete(where));
     }
 
-    // --- [READS]
-
     resolver(): RequestResolver.RequestResolver<SqlResolver.SqlRequest<KeyRow<Shape, Options>, Schema.Struct.Type<Shape>, SqlError.SqlError | Cause.NoSuchElementError | Schema.SchemaError, SqlDialect | SqlClient.SqlClient | Schema.Struct<Shape>['DecodingServices']>> {
         return this.#compiled.resolver;
     }
+
     get(key: KeyRow<Shape, Options>) {
         return this.#traced('get', Effect.catchNoSuchElement(SqlResolver.request(key, this.resolver())));
     }
+
     select(where: Selection<Shape> = {}, options: SelectOptions<Shape> = {}) {
         return this.#traced('select', this.#compiled.select(where, options));
     }
+
     count(where: Selection<Shape> = {}) {
         return this.#traced('count', this.#compiled.count(where));
     }
+
     exists(where: Selection<Shape> = {}) {
         return this.#traced('exists', this.#compiled.exists(where));
     }
+
     stream(where: Selection<Shape> = {}, options: SelectOptions<Shape> = {}) {
         return Stream.withSpan(this.#compiled.stream(where, options), 'Table.stream', { attributes: { table: this.name } });
     }
+
     watch(where: Selection<Shape> = {}, options: SelectOptions<Shape> = {}) {
         return Stream.unwrap(SqlClient.SqlClient.useSync((sql) => sql.reactive([this.name], this.select(where, options)))).pipe(Stream.withSpan('Table.watch', { attributes: { table: this.name } }));
     }
+
     search(this: Table<Shape, Pick<Options, Extract<keyof Options, 'key'>> & { readonly fulltext: object }>, request: { readonly text: string; readonly limit: number; readonly where?: Selection<Shape>; readonly marks?: { readonly open: string; readonly close: string } }) {
         return this.#traced('search', this.#compiled.search(request));
     }
-
-    // --- [STATEMENTS]
-
-    get statement() {
-        return this.#compiled.statement;
-    }
-
-    // --- [TENANCY]
 
     withTenant<Tenant extends keyof Shape & string, A, E, R>(this: Table<Shape, Options & { readonly tenant: { readonly column: Tenant } }>, id: Shape[Tenant]['Type'], effect: Effect.Effect<A, E, R>) {
         return this.#traced(
@@ -146,12 +162,6 @@ class Table<const Shape extends Fields = Fields, Options = object> {
 
     // --- [DECLARATION]
 
-    jsonPaths() {
-        return Array.filterMap(
-            this.define().columns,
-            Filter.fromPredicateOption(({ generated }) => Option.filter(generated, Column.Generated.$is('Path')).pipe(Option.map(Struct.get('jsonPath')))),
-        );
-    }
     define(rename: (name: string) => string = Function.identity): TableDefinition {
         const { defaults, generated, indexes = [], references = [], fulltext, withoutRowid = false, tenant, mergeTree: { ttl, version, codecs = {} } = {}, previousNames, renamedFrom, retype = [], retired = [], retiredIndexes = [] } = this.#options;
         const key = Array.map(this.key, rename);
@@ -196,11 +206,19 @@ class Table<const Shape extends Fields = Fields, Options = object> {
             retired: { columns: retiredColumns, indexes: retiredIndexes.map((parts) => parts.map(rename)) },
         });
     }
+
+    jsonPaths() {
+        return Array.filterMap(
+            this.define().columns,
+            Filter.fromPredicateOption(({ generated }) => Option.filter(generated, Column.Generated.$is('Path')).pipe(Option.map(Struct.get('jsonPath')))),
+        );
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeCount = Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ count: Schema.Union([Schema.Int, Schema.FiniteFromString]) })]));
+
 const compileQueries = <F extends Fields, O>(
     schema: Schema.Struct<F>,
     definition: TableDefinition,
@@ -217,7 +235,6 @@ const compileQueries = <F extends Fields, O>(
     const pickKey = Struct.pick<Record.ReadonlyRecord<string, unknown>, readonly string[]>(key);
     const defaultRow = Record.getSomes(Record.map(defaults, (encoded, field) => Option.flatMap(definition.column(field), (column) => Schema.decodeUnknownOption(column.schema)(encoded))));
     const withDefaults = <Row extends object>(rows: Array.NonEmptyReadonlyArray<Row>) => Array.map(rows, (row) => ({ ...defaultRow, ...row }));
-
     const Batch = Schema.Array(Schema.Struct(writableWires));
     const Selected = Schema.Struct(
         Record.map(wires, (wire) => {
@@ -229,7 +246,6 @@ const compileQueries = <F extends Fields, O>(
         }),
     );
     const Request = Schema.Struct({ where: Selected, order: Schema.optional(Schema.Array(Schema.Union([Schema.String, Schema.Struct({ descending: Schema.String })]))), limit: Schema.optional(Schema.Natural), offset: Schema.optional(Schema.Natural), per: Schema.optional(Schema.String) });
-
     const documents = Record.filter(previousSchemas, Predicate.isNotUndefined);
     const documentNames = Record.keys(documents);
     const previousColumn = (name: string) => `#${name}`;

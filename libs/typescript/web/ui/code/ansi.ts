@@ -3,6 +3,13 @@ import { Array, Chunk, Match, Number, Option, String, Struct } from 'effect';
 import { Markdown } from 'effect/ui/html';
 import type { CodeLine } from '#/code/line';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Style = { readonly fg: string | null; readonly bg: string | null; readonly fg_truecolor: string | null; readonly bg_truecolor: string | null; readonly decorations: readonly string[]; readonly link: string };
+type Token = (typeof CodeLine.Type)[number];
+type Cursor = { readonly line: Chunk.Chunk<Token>; readonly length: number; readonly column: number; readonly style: Style };
+type Step = (cursor: Cursor) => Cursor;
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 const cubeLevels = [0, 95, 135, 175, 215, 255];
@@ -18,19 +25,11 @@ const defaultColors: Readonly<Record<string, string>> = {
     white: 'var(--color-neutral-text)',
 };
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Token = (typeof CodeLine.Type)[number];
-
-type Style = { readonly fg: string | null; readonly bg: string | null; readonly fg_truecolor: string | null; readonly bg_truecolor: string | null; readonly decorations: readonly string[]; readonly link: string };
-
-type Cursor = { readonly line: Chunk.Chunk<Token>; readonly length: number; readonly column: number; readonly style: Style };
-
-type Step = (cursor: Cursor) => Cursor;
-
 const defaultStyle: Style = { fg: null, bg: null, fg_truecolor: null, bg_truecolor: null, decorations: [], link: '' };
 
-// --- [COLORS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [COLORS]
 
 const toCssColor = (name: string, direct: string | null): string =>
     Match.value(name).pipe(
@@ -53,11 +52,10 @@ const createToken = (text: string, { fg, bg, fg_truecolor, bg_truecolor, decorat
     return Struct.keys(tokenStyle).length === 0 ? [text] : [text, tokenStyle];
 };
 
-// --- [CURSOR] --------------------------------------------------------------------------
-
-const sliceTokens = (line: Iterable<Token>, from: number, to: number): readonly Token[] => Array.mapAccum(line, 0, (offset, [text, ...tokenStyle]): readonly [number, Token] => [offset + text.length, [text.slice(Math.max(0, from - offset), Math.max(0, to - offset)), ...tokenStyle]])[1].filter(([text]) => text !== '');
+// --- [CURSOR]
 
 const createBlank = (width: number): readonly Token[] => (width > 0 ? [[' '.repeat(width)]] : []);
+const sliceTokens = (line: Iterable<Token>, from: number, to: number): readonly Token[] => Array.mapAccum(line, 0, (offset, [text, ...tokenStyle]): readonly [number, Token] => [offset + text.length, [text.slice(Math.max(0, from - offset), Math.max(0, to - offset)), ...tokenStyle]])[1].filter(([text]) => text !== '');
 
 const write =
     (input: string): Step =>
@@ -122,7 +120,7 @@ const renderLine = (input: string, from: Style, applyStyle: (codes: string) => S
     return [...writeText(first), ...segments.flatMap((segment) => readSequence(segment, applyStyle))].reduce<Cursor>((cursor, step) => step(cursor), { line: Chunk.empty(), length: 0, column: 0, style: from });
 };
 
-// --- [CODES] ---------------------------------------------------------------------------
+// --- [CODES]
 
 const normalizeStyleCodes = (codes: string): string =>
     codes

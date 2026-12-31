@@ -11,8 +11,8 @@ import { withDefault } from '#/with-default';
 
 type Nonces = NonNullable<Parameters<typeof ContentSecurityPolicy.format>[1]>;
 
-const DictionaryKey = Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'RFC 8941 dictionary key' }));
 const AllowlistKeyword = Schema.Literals(['self', '*']);
+const DictionaryKey = Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'RFC 8941 dictionary key' }));
 
 class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: unique symbol }>('ResponsePolicy')({
     frameOptions: withDefault(Schema.Literals(['DENY', 'SAMEORIGIN', false]), 'DENY'),
@@ -29,7 +29,6 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
     nonceStyles: withDefault(Schema.Boolean, false),
 }) {
     static readonly layer = (policy: ConstructorParameters<typeof ResponsePolicy>[0]): Layer.Layer<never, never, HttpRouter.HttpRouter> => HttpRouter.middleware(ResponsePolicy.make(policy).middleware(), { global: true });
-
     static readonly layerConfig = (policy: Config.Config<ResponsePolicy>): Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter> => policy.pipe(Effect.map(ResponsePolicy.layer), Layer.unwrap);
 
     static readonly clearSiteData = (kinds: readonly ('cache' | 'clientHints' | 'cookies' | 'executionContexts' | 'prefetchCache' | 'prerenderCache' | 'storage' | '*')[] = ['cookies', 'storage', 'cache']) => HttpServerResponse.setHeader('Clear-Site-Data', serializeList(kinds.map((kind) => [kind, new Map()])));
@@ -76,11 +75,11 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const secondsOf = Schema.encodeSync(DeltaSeconds);
+const generateNonce = SecureRandom.SecureRandom.use(({ randomBytes }) => randomBytes(16)).pipe(Effect.map((bytes) => ContentSecurityPolicy.Nonce.make(Base64.encode(bytes))));
 
 const schemeOf = (request: HttpServerRequest.HttpServerRequest) => (Option.exists(HttpServerRequest.toURL(request), ({ protocol }) => protocol === 'https:') ? 'https' : 'http');
 
-const generateNonce = SecureRandom.SecureRandom.use(({ randomBytes }) => randomBytes(16)).pipe(Effect.map((bytes) => ContentSecurityPolicy.Nonce.make(Base64.encode(bytes))));
+const secondsOf = Schema.encodeSync(DeltaSeconds);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

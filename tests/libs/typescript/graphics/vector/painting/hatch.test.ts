@@ -7,18 +7,23 @@ import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { Region } from '@rasm/vector/region';
 import { Array, Result, Schema } from 'effect';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const PATTERNS = { ANSI31: Hatch.make({ description: 'Iron and brick', families: [{ angle: Math.PI / 4, origin: Point.of(1, 2), offset: Point.of(-0.25, 0.5), dashes: [2, -1, 0] }] }) };
-
-const Whole = Schema.Int.check(Schema.isBetween({ minimum: -30, maximum: 30 }));
-const Spacing = Schema.Literals([-2, -1, 1, 2]);
 const Length = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 4 }));
-const FIELD = Region.of(Path.fromBox(Box.make({ x: -20, y: -15, width: 40, height: 30 })));
+const Spacing = Schema.Literals([-2, -1, 1, 2]);
+const Whole = Schema.Int.check(Schema.isBetween({ minimum: -30, maximum: 30 }));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const phase = (position: number, period: number) => {
     const rest = ((position % period) + period) % period;
     return period - rest < 1e-6 ? 0 : rest;
 };
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const FIELD = Region.of(Path.fromBox(Box.make({ x: -20, y: -15, width: 40, height: 30 })));
+const PATTERNS = { ANSI31: Hatch.make({ description: 'Iron and brick', families: [{ angle: Math.PI / 4, origin: Point.of(1, 2), offset: Point.of(-0.25, 0.5), dashes: [2, -1, 0] }] }) };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

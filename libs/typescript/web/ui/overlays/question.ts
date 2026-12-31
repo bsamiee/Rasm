@@ -12,13 +12,7 @@ import { OverlayDialog } from '#/overlays/dialog';
 import { OverlayPopover } from '#/overlays/popover';
 import { Part } from '#/part';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const texts = translate('en', { pending: 'Wait until this is done', failed: 'That did not work' }, { ar: { pending: 'انتظر حتى ينتهي هذا', failed: 'لم ينجح ذلك' }, fa: { pending: 'تا پایان کار صبر کنید', failed: 'انجام نشد' } });
-
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const Message = UiSchema.TaggedEnum({ Pressed: { index: Schema.Int }, Answered: { value: Schema.Any }, Failed: { error: Schema.NullOr(Schema.String) }, Dismissed: { reason: PopoverDismissReason }, Settled: { open: Schema.Boolean } });
 
 interface Question<Answer, Leave = { readonly value?: never; readonly effect?: never }> {
     readonly title: string;
@@ -29,9 +23,12 @@ interface Question<Answer, Leave = { readonly value?: never; readonly effect?: n
     readonly dismissValue?: Answer | undefined;
 }
 
+const Message = UiSchema.TaggedEnum({ Pressed: { index: Schema.Int }, Answered: { value: Schema.Any }, Failed: { error: Schema.NullOr(Schema.String) }, Dismissed: { reason: PopoverDismissReason }, Settled: { open: Schema.Boolean } });
 const QuestionSchema = Schema.declare((value: unknown): value is Question<unknown> => Predicate.hasProperty(value, 'answers'));
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate('en', { pending: 'Wait until this is done', failed: 'That did not work' }, { ar: { pending: 'انتظر حتى ينتهي هذا', failed: 'لم ينجح ذلك' }, fa: { pending: 'تا پایان کار صبر کنید', failed: 'انجام نشد' } });
 
 const RunAnswer = Command.make('QuestionAnswer', { args: { effect: Schema.Any } }, ({ effect }: { readonly effect: Effect.Effect<unknown, string> }) =>
     effect.pipe(
@@ -92,8 +89,6 @@ const QuestionView = Html.component({
     },
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const ask = <Answer>({ dismissValue, ...question }: Question<Answer>) =>
     Overlay.open<Answer>((h, { open, answer, onOpen, onSettled }) => QuestionView(h, { props: { open, question }, onEmit: { Answered: ({ value }: { readonly value: Answer }) => answer(value), Dismissed: ({ reason }) => onOpen(false, reason), Settled: (event) => onSettled(event.open) } }), {
         dismiss: dismissValue === undefined ? undefined : () => Effect.succeedSome(dismissValue),
@@ -114,6 +109,8 @@ const command = <Msg>({ dismissValue, ...question }: Question<Msg>) => AskQuesti
 
 const drawQuestion = <Answer, Msg>(h: Html.H<Msg>, { key, onAnswer, ...question }: Omit<Question<Answer, never>, 'anchor' | 'dismissValue'> & { readonly key?: string | undefined; readonly onAnswer: (value: Answer) => Msg }) =>
     QuestionView(h, { key, props: { question }, onEmit: { Answered: ({ value }: { readonly value: Answer }) => onAnswer(value), Dismissed: () => undefined, Settled: () => undefined } });
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Question = Object.assign(drawQuestion, { ask, command, layer: AskQuestion.layer });
 

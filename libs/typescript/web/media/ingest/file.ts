@@ -17,7 +17,9 @@ const Input = Schema.Union([mediaType(image.fields), mediaType(video.fields), me
 
 const classify = Schema.decodeUnknownEffect(Input);
 const isHighTransfer = Schema.is(High.fields.transfer);
+
 const loadTimedMedia = Effect.tryPromise({ try: () => import('#/ingest/timed-media'), catch: WebMediaError.from({ _tag: 'Unavailable' }, 'mediabunny') });
+
 const readDynamicRange = ({ transfer }: VideoColorSpaceInit) => (isHighTransfer(transfer) ? High.make({ transfer }) : Standard.make({}));
 
 const decodeColorSpace = Effect.fnUntraced(function* (file: File, type: string) {

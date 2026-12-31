@@ -14,18 +14,14 @@ import { ComparisonCases } from '#/view/comparison.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
+const orange = [255, 160, 0];
 const teal = [0, 128, 128];
 
-const orange = [255, 160, 0];
-
 const comparison = page.getByRole('group', { name: 'Facade before and after' });
-
 const divider = page.getByRole('slider', { name: 'Divider' });
 
-const press = (name: string) => Effect.promise(() => page.getByRole('button', { name }).click());
-
 const open = (state: Parameters<typeof openCase>[0], style = '') => openCase(state, { style: `inline-size: 400px; ${style}` }).pipe(Effect.tap(({ container }) => Effect.promise(() => expect.poll(() => container.querySelectorAll('[data-status="pending"]').length).toBe(0))));
-
+const press = (name: string) => Effect.promise(() => page.getByRole('button', { name }).click());
 const shown = (at: number) => Effect.map(pixelsOf(comparison.element()), (pixels) => pixels.at(at, 30));
 
 // --- [TESTS] ---------------------------------------------------------------------------

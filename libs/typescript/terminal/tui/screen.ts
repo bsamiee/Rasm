@@ -18,8 +18,9 @@ interface Reservation {
     readonly extent: number;
 }
 
-const viewport = Atom.make<Size>({ width: 0, height: 0 }).pipe(Atom.keepAlive);
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
+const viewport = Atom.make<Size>({ width: 0, height: 0 }).pipe(Atom.keepAlive);
 const reservations = Atom.make<readonly Reservation[]>([]).pipe(Atom.keepAlive);
 
 const safeArea = Atom.make((get): OpenTui.Rect => {
@@ -28,8 +29,6 @@ const safeArea = Atom.make((get): OpenTui.Rect => {
     const { left, right, top, bottom } = Record.map(EXTENTS, (_, side) => Number.sumAll((bySide[side] ?? []).values().map(Struct.get('extent'))));
     return { x: left, y: top, width: Math.max(0, width - left - right), height: Math.max(0, height - top - bottom) };
 });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const measure = Mount.makeStream('@rasm/tui/Screen/Measure', {}, (node: BoxRenderable) =>
     Stream.callback<BoxRenderable>((queue) => {
@@ -71,7 +70,6 @@ const TuiScreen = {
     },
 
     measure,
-
     pathToRoot,
 
     reserve: Mount.make('@rasm/tui/Screen/Reserve', { args: { side: Schema.Literals(Struct.keys(EXTENTS)) } }, (node: BoxRenderable, { side }) =>

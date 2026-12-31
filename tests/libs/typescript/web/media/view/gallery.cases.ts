@@ -40,7 +40,6 @@ const still = (text: string, width: number) =>
     Picture.Still.make({ image: { mime: 'image/svg+xml', width, height: 160 }, src: `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="160"><rect width="${width}" height="160" fill="teal"/></svg>`)}`, sources: [], alt: Alt.cases.Described.make({ text }) });
 
 const items = [still('Quay', 240), still('Section', 320), still('Reading room', 200), still('Stair', 240), still('Roof', 320), still('Joint', 200)] as const;
-
 const locale = new Intl.Locale('en');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -3,10 +3,17 @@ import { UiSchema } from 'effect/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+interface Rules {
+    readonly ids: readonly string[];
+    readonly behavior: 'replace' | 'toggle';
+    readonly limit?: number;
+    readonly required?: boolean;
+    readonly exists?: (id: string) => boolean;
+    readonly isLocked?: (id: string) => boolean;
+}
+
 const Ids = Schema.HashSet(Schema.String);
-
 const Row = Schema.Option(Schema.String);
-
 const State = Schema.Struct({ selected: Ids, anchor: Row, lead: Row, focused: Row, baseline: Schema.Option(Ids) });
 
 const Event = UiSchema.TaggedEnum({
@@ -21,34 +28,22 @@ const Event = UiSchema.TaggedEnum({
     Reconciled: { previous: Schema.Array(Schema.String) },
 });
 
-interface Rules {
-    readonly ids: readonly string[];
-    readonly behavior: 'replace' | 'toggle';
-    readonly limit?: number;
-    readonly required?: boolean;
-    readonly exists?: (id: string) => boolean;
-    readonly isLocked?: (id: string) => boolean;
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const range = (ids: readonly string[], from: string, to: string): readonly string[] => {
-    const start = ids.indexOf(from);
-    const end = ids.indexOf(to);
-    const between = start <= end ? ids.slice(start, end + 1) : ids.slice(end, start + 1).toReversed();
-    return start === -1 || end === -1 ? [] : between;
-};
-
-const replacementFor = (previous: readonly string[], ids: ReadonlySet<string>, id: string): Option.Option<string> => {
-    const index = previous.indexOf(id);
-    const neighbors = index === -1 ? [] : [...previous.slice(index + 1), ...previous.slice(0, index).toReversed()];
-    return Array.findFirst([id, ...neighbors], (other) => ids.has(other));
-};
-
 class ListSelection extends Schema.Class<ListSelection, { readonly ListSelection: unique symbol }>('ListSelection')(State) {
     static readonly Event = Event;
 
     static readonly empty = ListSelection.make({ selected: HashSet.empty(), anchor: Option.none(), lead: Option.none(), focused: Option.none(), baseline: Option.none() });
+
+    static readonly ofMove = ({ id, shift, keepSelection }: { readonly id: string; readonly shift: boolean; readonly keepSelection: boolean }, { behavior }: Pick<Rules, 'behavior'>): typeof Event.Type => {
+        const isAdditive = behavior === 'toggle' || keepSelection;
+        const event = isAdditive ? Event.Focused({ id }) : Event.Replaced({ ids: [id] });
+        return shift ? Event.Extended({ id, isAdditive, from: 'focus' }) : event;
+    };
+
+    static readonly ofPress = (id: string, { shift, ctrl = false, meta = false, pointerType = '' }: { readonly shift: boolean; readonly ctrl?: boolean; readonly meta?: boolean; readonly pointerType?: string }, { behavior }: Pick<Rules, 'behavior'>): typeof Event.Type => {
+        const isAdditive = behavior === 'toggle' || ctrl !== meta;
+        const choose = isAdditive || pointerType === 'touch' || pointerType === '' ? Event.Toggled : Event.Replaced;
+        return shift ? Event.Extended({ id, isAdditive, from: 'anchor' }) : choose({ ids: [id] });
+    };
 
     transition(event: typeof Event.Type, { ids, limit = Infinity, required = false, exists = Function.constFalse, isLocked = Function.constFalse }: Rules): ListSelection {
         const { selected, anchor, lead, focused, baseline } = this;
@@ -107,19 +102,22 @@ class ListSelection extends Schema.Class<ListSelection, { readonly ListSelection
         };
         return ListSelection.make(required && HashSet.isEmpty(next.selected) && !HashSet.isEmpty(selected) ? selectFallback() : next);
     }
-
-    static readonly ofPress = (id: string, { shift, ctrl = false, meta = false, pointerType = '' }: { readonly shift: boolean; readonly ctrl?: boolean; readonly meta?: boolean; readonly pointerType?: string }, { behavior }: Pick<Rules, 'behavior'>): typeof Event.Type => {
-        const isAdditive = behavior === 'toggle' || ctrl !== meta;
-        const choose = isAdditive || pointerType === 'touch' || pointerType === '' ? Event.Toggled : Event.Replaced;
-        return shift ? Event.Extended({ id, isAdditive, from: 'anchor' }) : choose({ ids: [id] });
-    };
-
-    static readonly ofMove = ({ id, shift, keepSelection }: { readonly id: string; readonly shift: boolean; readonly keepSelection: boolean }, { behavior }: Pick<Rules, 'behavior'>): typeof Event.Type => {
-        const isAdditive = behavior === 'toggle' || keepSelection;
-        const event = isAdditive ? Event.Focused({ id }) : Event.Replaced({ ids: [id] });
-        return shift ? Event.Extended({ id, isAdditive, from: 'focus' }) : event;
-    };
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const range = (ids: readonly string[], from: string, to: string): readonly string[] => {
+    const start = ids.indexOf(from);
+    const end = ids.indexOf(to);
+    const between = start <= end ? ids.slice(start, end + 1) : ids.slice(end, start + 1).toReversed();
+    return start === -1 || end === -1 ? [] : between;
+};
+
+const replacementFor = (previous: readonly string[], ids: ReadonlySet<string>, id: string): Option.Option<string> => {
+    const index = previous.indexOf(id);
+    const neighbors = index === -1 ? [] : [...previous.slice(index + 1), ...previous.slice(0, index).toReversed()];
+    return Array.findFirst([id, ...neighbors], (other) => ids.has(other));
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

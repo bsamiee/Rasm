@@ -7,10 +7,8 @@ import { Array, Equal, Formatter, Order, Result, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const BLUE = { _tag: 'Color', color: Color.of(spaces.sRGB, [0.2, 0.4, 0.8]) } as const;
-
 const $value = { colorSpace: 'srgb', components: [0.2, 0.4, 0.8] };
-
+const BLUE = { _tag: 'Color', color: Color.of(spaces.sRGB, [0.2, 0.4, 0.8]) } as const;
 const small = { $type: 'dimension', $value: { value: 4, unit: 'px' } };
 
 const makeSwatches = (...names: readonly string[]) => names.map((name) => Palette.Swatch.make({ name, value: BLUE }));

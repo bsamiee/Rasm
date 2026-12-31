@@ -7,15 +7,13 @@ import { Palette } from '#/theme/palette';
 
 const SPACES = Record.fromIterableBy([spaces.sRGB, spaces.sRGB_Linear, spaces.HSL, spaces.HWB, spaces.Lab, spaces.LCH, spaces.OKLab, spaces.OKLCH, spaces.P3, spaces.A98RGB, spaces.ProPhoto, spaces.REC_2020, spaces.XYZ_D65, spaces.XYZ_D50], ({ cssId }) => cssId);
 
-const { kind: Kind, value: Ink } = Palette.Swatch.fields;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Definition = { readonly content: unknown; readonly type: string | undefined; readonly references: readonly string[] };
-
 type Resolution<A> = Result.Result<A, SchemaIssue.Issue>;
-
 type Node = { readonly document: unknown; readonly definitions: Array.NonEmptyReadonlyArray<Definition>; readonly inValue: boolean };
+
+const { kind: Kind, value: Ink } = Palette.Swatch.fields;
 
 const Component = Schema.Union([Schema.Finite, Schema.Literal('none')]).pipe(Schema.decodeTo(Schema.NullOr(Schema.Finite), SchemaTransformation.transform({ decode: (component) => (component === 'none' ? null : component), encode: (coord) => coord ?? 'none' })));
 
@@ -39,14 +37,12 @@ const Value = Schema.Struct({ colorSpace: Space, components: Schema.Tuple([Compo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const refuse = (expected: string) => new SchemaIssue.InvalidValue({ expected });
+const has = (value: unknown, key: string): value is Readonly<Record<string, unknown>> => Predicate.isObjectOrArray(value) && Object.hasOwn(value, key);
+
 // --- [REFERENCES]
 
 const decodeAlias = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['{', Schema.String, '}']));
-
-const refuse = (expected: string) => new SchemaIssue.InvalidValue({ expected });
-
-const has = (value: unknown, key: string): value is Readonly<Record<string, unknown>> => Predicate.isObjectOrArray(value) && Object.hasOwn(value, key);
-
 const openRoot = (document: unknown, references: readonly string[] = []): Resolution<Node> => Result.map(open(document, { content: document, type: undefined, references }, false), (definitions) => ({ document, definitions, inValue: false }));
 
 const step = ({ document, definitions, inValue: isInside }: Node, key: string): Resolution<Node> => {

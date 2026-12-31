@@ -22,7 +22,6 @@ it.live(
             ),
             Effect.forkChild,
         );
-
         const found = yield* Effect.promise(() => scanAccessibility(dialog));
 
         expect(found.map(({ rule, outcome }) => ({ rule, outcome }))).toStrictEqual([{ rule: 'color-contrast', outcome: 'violations' }]);
@@ -39,7 +38,6 @@ it.live(
         const [fading, late] = page.querySelector('div')?.shadowRoot?.querySelector('div')?.shadowRoot?.querySelectorAll('p') ?? [];
         fading?.animate({ opacity: [0, 1] }, { delay: -30_000, duration: 60_000 });
         yield* nextFrame.pipe(Effect.repeat({ times: 29 }), Effect.andThen(Effect.sync(() => late?.toggleAttribute('data-starting-style', false))), Effect.forkChild);
-
         const found = yield* Effect.promise(() => scanAccessibility(page));
 
         expect(found.map(({ rule, outcome, reasons }) => ({ rule, outcome, reasons }))).toStrictEqual([{ rule: 'color-contrast', outcome: 'violations', reasons: [expect.stringContaining('foreground color: #c0c0c0')] }]);
@@ -51,7 +49,6 @@ it.live(
     Effect.fnUntraced(function* () {
         const page = yield* attachElement('main');
         page.innerHTML = '<div style="position: relative; inline-size: max-content; background: white; color: black"><p style="margin: 0">Harbour Library</p><i style="position: absolute; inset-block: 0; inset-inline: 40% 0; background: navy"></i></div>';
-
         const found = yield* Effect.promise(() => scanAccessibility(page));
 
         expect(found.map(({ rule, outcome }) => ({ rule, outcome }))).toStrictEqual([{ rule: 'color-contrast', outcome: 'incomplete' }]);

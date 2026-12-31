@@ -6,12 +6,15 @@ import { Grammar } from '#/grammar';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BOUNDS = { anywhere: [0, 0], start: [1, 0], word: [1, 1] } as const;
-const KEYBOARD_FORMS: Record.ReadonlyRecord<string, string> = { ٱ: 'ا', ک: 'ك', ہ: 'ه', ە: 'ه', ی: 'ي' };
 const IGNORED = { base: { case: true, marks: true }, accent: { case: true, marks: false }, case: { case: false, marks: true }, variant: { case: false, marks: false } } as const satisfies Record.ReadonlyRecord<NonNullable<Intl.CollatorOptions['sensitivity']>, { readonly case: boolean; readonly marks: boolean }>;
+const KEYBOARD_FORMS: Record.ReadonlyRecord<string, string> = { ٱ: 'ا', ک: 'ك', ہ: 'ه', ە: 'ه', ی: 'ي' };
 const MISSED = Number.Number.NEGATIVE_INFINITY;
 const SCORES = { match: 16, exact: 20, prefix: 12, word: 8, left: 6, right: 4, together: 10, near: 16, gap: -2, ordered: 4 } as const;
-const UNFOUND = Number.Number.POSITIVE_INFINITY;
 const TYPOS = { minimum: 3, maximum: 32 } as const;
+const UNFOUND = Number.Number.POSITIVE_INFINITY;
+
+const RANGE_ORDER = Order.Tuple([Number.Order, Number.Order]);
+
 const PART = /[\p{L}\p{Nd}](?:(?!(?<=\p{Ll})\p{Lu}|\p{Lu}\p{Ll})[\p{L}\p{M}\p{Nd}'’])*/gv;
 const SHAPE_CHANGE = /^(?:\p{L}\p{Nd}|\p{Nd}\p{L}|\p{Ll}\p{Lu})$/v;
 const WITHIN_WORD = /^[\p{L}\p{Nd}]{2}$/v;
@@ -60,6 +63,7 @@ const byLetters =
 
 class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readonly sensitivity?: Intl.CollatorOptions['sensitivity']; readonly scores?: { readonly [K in keyof typeof SCORES]?: number }; readonly typos?: { readonly [K in keyof typeof TYPOS]?: number } }> {
     static readonly default = new SearchMatcher({});
+
     static readonly segments = (text: string, ranges: Iterable<Range>): readonly { readonly text: string; readonly matched: boolean }[] => {
         const bounds = { minimum: 0, maximum: text.length };
         const cuts = mergeRanges(Array.fromIterable(ranges).map(([start, end]) => [Number.clamp(start, bounds), Number.clamp(end, bounds)] as const)).flat();
@@ -76,15 +80,55 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
     readonly #letters = new Map(['', ...'abcdefghijklmnopqrstuvwxyz', 'ae', 'oe', 'ss', 'th', 'σ'].map((letter) => [letter, letter]));
     readonly #equivalence = Equivalence.make((left: string, right: string) => this.#collator.compare(ofKeyboard(left), ofKeyboard(right)) === 0);
 
-    // --- [WORDS]
-
     get equivalence() {
         return this.#equivalence;
     }
 
+    // --- [FOLDING]
+
     fold(text: string): string {
         return this.#cased(this.#unify(text));
     }
+
+    #unify(text: string): string {
+        return /^\p{ASCII}*$/v.test(text) ? text : Digits.fold(text.normalize('NFKD').replaceAll(this.#ignores.marks ? /[\p{Cf}\p{M}]/gv : /\p{Cf}/gv, '')).replaceAll(/[\p{L}--[\p{ASCII}\p{sc=Han}]]/gv, this.#letter);
+    }
+
+    readonly #cased = (text: string) => (this.#ignores.case ? text.toLowerCase().replaceAll('ς', 'σ') : text);
+
+    readonly #letter = (letter: string): string => {
+        const lower = letter.toLowerCase();
+        const baseLetter = this.#letters.get(lower) ?? Option.getOrUndefined(Array.findFirst(this.#letters.values(), (candidate) => this.equivalence(candidate, lower))) ?? lower;
+        this.#letters.set(lower, baseLetter);
+        return letter === lower ? baseLetter : baseLetter.toUpperCase();
+    };
+
+    #toSource(text: FieldText, ranges: readonly Range[]): readonly Range[] {
+        const units = ranges.length === 0 ? undefined : this.#offsets(text)?.source;
+        return mergeRanges(
+            units === undefined
+                ? ranges
+                : ranges.flatMap(([from, to]) => {
+                      const first = units[from];
+                      const last = units[Math.min(units.length, to) - 1];
+                      return first === undefined || last === undefined || from >= to ? [] : [[first[0], last[1]] as const];
+                  }),
+        );
+    }
+
+    #offsets(text: FieldText) {
+        return text.foldedText === text.source && text.lower.length === text.source.length ? undefined : this.#clusters(text);
+    }
+
+    readonly #clusters = Function.memoize(({ source }: FieldText) => {
+        const [, clusters] = Array.mapAccum(this.#graphemes.segment(source), 0, (offset, { index, segment }) => {
+            const { length } = this.fold(segment);
+            return [offset + length, { index, offset, length, range: [index, index + segment.length] as const }] as const;
+        });
+        return { folded: new Map(clusters.map(({ index, offset }) => [index, offset] as const)), source: clusters.flatMap(({ length, range }) => globalThis.Array.from({ length }, () => range)) };
+    });
+
+    // --- [WORDS]
 
     containsWords(phrase: string): Predicate.Predicate<string> {
         const containsSequence = Array.containsWith(Equivalence.Array(Equivalence.mapInput(this.equivalence, ({ word }: { readonly word: string }) => word)));
@@ -189,16 +233,6 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         return matched.flat();
     }
 
-    #start(start: number, boundary: number): number {
-        const { left, match, prefix } = this.#scores;
-        return match + (boundary * left) / 2 + (start === 0 ? prefix : 0);
-    }
-
-    #end(boundary: number, startsWord: boolean): number {
-        const { right, word } = this.#scores;
-        return (boundary * right) / 2 + (startsWord && boundary > 0 ? word : 0);
-    }
-
     #rate({ field: { bound, weight }, foldedText }: FieldText, { ranges, fragments, score }: FieldMatch): number {
         return (
             score ??
@@ -222,6 +256,16 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
                   return weight * (together + Math.max(0, near + between * gap) + sequence);
               })
             : MISSED;
+    }
+
+    #start(start: number, boundary: number): number {
+        const { left, match, prefix } = this.#scores;
+        return match + (boundary * left) / 2 + (start === 0 ? prefix : 0);
+    }
+
+    #end(boundary: number, startsWord: boolean): number {
+        const { right, word } = this.#scores;
+        return (boundary * right) / 2 + (startsWord && boundary > 0 ? word : 0);
     }
 
     // --- [METHODS]
@@ -283,69 +327,25 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         const offsets = this.#offsets(text)?.folded;
         return this.#words(text.source).map((words) => words.map(({ index }) => (offsets === undefined ? index : (offsets.get(index) ?? this.fold(text.source.slice(0, index)).length))));
     });
-
-    // --- [LETTERS]
-
-    readonly #cased = (text: string) => (this.#ignores.case ? text.toLowerCase().replaceAll('ς', 'σ') : text);
-
-    readonly #letter = (letter: string): string => {
-        const lower = letter.toLowerCase();
-        const baseLetter = this.#letters.get(lower) ?? Option.getOrUndefined(Array.findFirst(this.#letters.values(), (candidate) => this.equivalence(candidate, lower))) ?? lower;
-        this.#letters.set(lower, baseLetter);
-        return letter === lower ? baseLetter : baseLetter.toUpperCase();
-    };
-
-    #unify(text: string): string {
-        return /^\p{ASCII}*$/v.test(text) ? text : Digits.fold(text.normalize('NFKD').replaceAll(this.#ignores.marks ? /[\p{Cf}\p{M}]/gv : /\p{Cf}/gv, '')).replaceAll(/[\p{L}--[\p{ASCII}\p{sc=Han}]]/gv, this.#letter);
-    }
-
-    #offsets(text: FieldText) {
-        return text.foldedText === text.source && text.lower.length === text.source.length ? undefined : this.#clusters(text);
-    }
-
-    readonly #clusters = Function.memoize(({ source }: FieldText) => {
-        const [, clusters] = Array.mapAccum(this.#graphemes.segment(source), 0, (offset, { index, segment }) => {
-            const { length } = this.fold(segment);
-            return [offset + length, { index, offset, length, range: [index, index + segment.length] as const }] as const;
-        });
-        return { folded: new Map(clusters.map(({ index, offset }) => [index, offset] as const)), source: clusters.flatMap(({ length, range }) => globalThis.Array.from({ length }, () => range)) };
-    });
-
-    #toSource(text: FieldText, ranges: readonly Range[]): readonly Range[] {
-        const units = ranges.length === 0 ? undefined : this.#offsets(text)?.source;
-        return mergeRanges(
-            units === undefined
-                ? ranges
-                : ranges.flatMap(([from, to]) => {
-                      const first = units[from];
-                      const last = units[Math.min(units.length, to) - 1];
-                      return first === undefined || last === undefined || from >= to ? [] : [[first[0], last[1]] as const];
-                  }),
-        );
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const RANGE_ORDER = Order.Tuple([Number.Order, Number.Order]);
+const afterNext = (text: string, letter: string, from: number) => {
+    const index = text.indexOf(letter, from);
+    return index === -1 ? UNFOUND : index + letter.length;
+};
 
 const best = <A>(values: readonly A[], rate: (value: A, index: number) => number): number => values.reduce((top, value, index) => Math.max(top, rate(value, index)), MISSED);
-
-const rangesOf = (text: string, needle: string): readonly Range[] => Array.unfold(needle === '' ? -1 : text.indexOf(needle), (start) => (start === -1 ? Option.none() : Option.some([[start, start + needle.length] as const, text.indexOf(needle, start + needle.length)] as const)));
-
-const exact = (needle: string): ReturnType<MatchMethod> => ({ isCandidate: ({ lower }) => lower.includes(needle), locate: ({ lower }) => ({ ranges: rangesOf(lower, needle) }) });
 
 const breakAt = (text: string, offset: number) => {
     const pair = text.slice(Math.max(0, offset - 1), offset + 1);
     return WITHIN_WORD.test(pair) ? Number.Number(SHAPE_CHANGE.test(pair)) : 2;
 };
 
-const inOrder = (matches: Occurrences) => matches.reduce((offset, { ranges }) => ranges.find(([start]) => start >= offset)?.[1] ?? UNFOUND, 0) !== UNFOUND;
+const exact = (needle: string): ReturnType<MatchMethod> => ({ isCandidate: ({ lower }) => lower.includes(needle), locate: ({ lower }) => ({ ranges: rangesOf(lower, needle) }) });
 
-const afterNext = (text: string, letter: string, from: number) => {
-    const index = text.indexOf(letter, from);
-    return index === -1 ? UNFOUND : index + letter.length;
-};
+const inOrder = (matches: Occurrences) => matches.reduce((offset, { ranges }) => ranges.find(([start]) => start >= offset)?.[1] ?? UNFOUND, 0) !== UNFOUND;
 
 const mergeRanges = (ranges: readonly Range[]): readonly Range[] => {
     const sorted = Array.sort(
@@ -358,6 +358,8 @@ const mergeRanges = (ranges: readonly Range[]): readonly Range[] => {
 };
 
 const ofKeyboard = (text: string) => text.normalize('NFKD').replaceAll(/\p{sc=Arabic}/gv, (letter) => KEYBOARD_FORMS[letter] ?? letter);
+
+const rangesOf = (text: string, needle: string): readonly Range[] => Array.unfold(needle === '' ? -1 : text.indexOf(needle), (start) => (start === -1 ? Option.none() : Option.some([[start, start + needle.length] as const, text.indexOf(needle, start + needle.length)] as const)));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

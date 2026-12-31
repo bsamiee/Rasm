@@ -18,7 +18,7 @@ import { StackedBarCases } from '#/stacked-bar.cases';
 import { SunburstCases } from '#/sunburst.cases';
 import { TreemapCases } from '#/treemap.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const march = 'Mar | Desktop €5,800 | Mobile €4,900 | Partner €4,000';
 
@@ -355,6 +355,33 @@ it.live(
     }),
 );
 
+it.live(
+    'rings the reading of a line it tells, and no other',
+    Effect.fnUntraced(function* () {
+        const { container, keys, surface } = yield* drawChart(LineCases.fine);
+        const rings = () => container.querySelectorAll('svg circle').length;
+        const before = rings();
+        surface.focus();
+        yield* keys('{End}');
+
+        assert.deepStrictEqual([before, rings()], [0, 1]);
+    }),
+);
+
+it.live(
+    'keeps its tooltip inside the plot for a reading beyond the range of its axis',
+    Effect.fnUntraced(function* () {
+        const { container, keys, surface, tooltips } = yield* drawChart(BarsCases.cut);
+        const tooltip = yield* Effect.fromNullishOr(container.querySelector('.part-Chart-tooltip'));
+        surface.focus();
+        yield* keys('{End}');
+        yield* animationsOf(container).finish;
+
+        assert.include(tooltips()[0], '130');
+        assert.isAtLeast(tooltip.getBoundingClientRect().top, surface.getBoundingClientRect().top - 1);
+    }),
+);
+
 // --- [INTERVALS]
 
 it.live(
@@ -427,32 +454,5 @@ it.live(
         yield* act(() => userEvent.click(west));
 
         assert.strictEqual(reported(), 'Toggled West');
-    }),
-);
-
-it.live(
-    'rings the reading of a line it tells, and no other',
-    Effect.fnUntraced(function* () {
-        const { container, keys, surface } = yield* drawChart(LineCases.fine);
-        const rings = () => container.querySelectorAll('svg circle').length;
-        const before = rings();
-        surface.focus();
-        yield* keys('{End}');
-
-        assert.deepStrictEqual([before, rings()], [0, 1]);
-    }),
-);
-
-it.live(
-    'keeps its tooltip inside the plot for a reading beyond the range of its axis',
-    Effect.fnUntraced(function* () {
-        const { container, keys, surface, tooltips } = yield* drawChart(BarsCases.cut);
-        const tooltip = yield* Effect.fromNullishOr(container.querySelector('.part-Chart-tooltip'));
-        surface.focus();
-        yield* keys('{End}');
-        yield* animationsOf(container).finish;
-
-        assert.include(tooltips()[0], '130');
-        assert.isAtLeast(tooltip.getBoundingClientRect().top, surface.getBoundingClientRect().top - 1);
     }),
 );

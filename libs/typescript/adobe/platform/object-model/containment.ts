@@ -7,17 +7,19 @@ import { Specifier } from '#/specifier';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Selector = typeof Specifier.Selector.Type;
-interface Miss {
-    readonly subject: string;
-    readonly candidates?: readonly string[];
-}
 type Kind = { is?(value: object): boolean; owner?(value: object): unknown; property?(owner: object): unknown; find?(owner: object, selector: Selector, kind: string): Effect.Effect<object, Miss>; select?(owner: object, value: object): Option.Option<Selector> };
+
 interface Collection<O extends object, T extends object, K extends string> {
     items(owner: O): ArrayLike<T> | { readonly length: number } | null | undefined | PromiseLike<ArrayLike<T> | null | undefined>;
     readonly key?: Readonly<Record<K, (value: T) => unknown>>;
     readonly by?: Readonly<Partial<Record<NoInfer<K>, (owner: O, value: number | string) => unknown>>>;
     readonly base?: number;
     readonly nested?: boolean;
+}
+
+interface Miss {
+    readonly subject: string;
+    readonly candidates?: readonly string[];
 }
 
 class Containment<const Name extends string = string> {
@@ -89,10 +91,8 @@ class Containment<const Name extends string = string> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeKey = Schema.decodeUnknownOption(Specifier.Selector.cases.Key);
-
 const readProperty = UndefinedOr.liftThrowable((value: unknown, key: PropertyKey): unknown => (Predicate.isObjectKeyword(value) ? Reflect.get(value, key) : undefined));
-const formatKey = (value: unknown): Option.Option<string> => Option.fromNullishOr(value).pipe(Option.flatMap(Option.liftThrowable((present): unknown => Reflect.apply(present.toString, present, []))), Option.filter(Predicate.isString));
+
 const readTypeName = (value: object): string =>
     Option.getOrElse(
         Array.findFirst([['typename'], ['constructor', 'name']], (path) => Option.liftPredicate(Array.reduce(path, value, readProperty), Predicate.isString)),
@@ -104,11 +104,16 @@ const readHost = <A>(read: () => A | PromiseLike<A>): Effect.Effect<A | undefine
         const value = UndefinedOr.liftThrowable(read)();
         return Predicate.isPromiseLike(value) ? Effect.orElseSucceed(Effect.tryPromise({ try: () => value, catch: ObjectModelError.refused('host promise') }), Function.constUndefined) : Effect.succeed(value);
     });
+
 const runNow = <A, E>(effect: Effect.Effect<A, E>): A | Promise<A> => {
     const fiber = Effect.runFork(effect, { scheduler: new Scheduler.MixedScheduler('sync') });
     fiber.currentDispatcher.flush();
     return UndefinedOr.match(fiber.pollUnsafe(), { onDefined: (exit): A | Promise<A> => Effect.runSync(exit), onUndefined: () => Effect.runPromise(Fiber.join(fiber)) });
 };
+
+const decodeKey = Schema.decodeUnknownOption(Specifier.Selector.cases.Key);
+const formatKey = (value: unknown): Option.Option<string> => Option.fromNullishOr(value).pipe(Option.flatMap(Option.liftThrowable((present): unknown => Reflect.apply(present.toString, present, []))), Option.filter(Predicate.isString));
+
 const selectFrom = <O extends object, T extends object, K extends string>({ items, key, by, base = 0, nested = false }: Collection<O, T, K>) => {
     const readers: Record.ReadonlyRecord<string, (value: T) => unknown> = { ...key };
     const lookups: Record.ReadonlyRecord<string, ((owner: O, value: number | string) => unknown) | undefined> = { ...by };

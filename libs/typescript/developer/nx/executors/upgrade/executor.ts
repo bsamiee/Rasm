@@ -10,13 +10,14 @@ import { ExecutorCommand } from '#/executor-command';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const VARIABLE = /^(?<name>[^=]+)=(?<value>.*)$/sv;
 const EPHEMERAL = new Set(['TMPDIR', 'TEMP', 'TMP', 'NIX_BUILD_TOP']);
+const VARIABLE = /^(?<name>[^=]+)=(?<value>.*)$/sv;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Options = Schema.Record(Schema.String, Schema.Unknown);
 const Step = Schema.Struct({ executor: Schema.NonEmptyString, options: Options.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))) });
+
 const Move = Schema.Struct({
     apply: ExecutorCommand.fields.command,
     preview: ExecutorCommand.fields.command.pipe(Schema.optionalKey),
@@ -70,7 +71,7 @@ const step = Effect.fnUntraced(function* (entry: typeof Step.Type, dryRun: boole
           );
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const upgradeExecutor = executor(
     Schema.Struct({

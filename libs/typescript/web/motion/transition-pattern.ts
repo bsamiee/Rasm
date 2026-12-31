@@ -4,7 +4,6 @@ import type { Html } from 'effect/ui/html';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Pattern = Schema.Literals(['container-transform', 'fade-through', 'layout', 'shared-axis']);
-
 const Direction = Schema.Literals(['forward', 'backward']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

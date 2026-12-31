@@ -5,18 +5,22 @@ import { ProcessTable } from '#/table';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class ProcessTree extends Data.Class<{ readonly processes: Effect.Success<ProcessTable['Service']['processes']> }> {
-    readonly #byPid: ReadonlyMap<number, ProcessTree['processes'][number]>;
-
-    static readonly read = ProcessTable.use(Struct.get('processes')).pipe(
-        Effect.map((processes) => new ProcessTree({ processes })),
-        Effect.withSpan('ProcessTree.read'),
+    static readonly #index = Function.memoize((tree: ProcessTree) =>
+        Graph.fromSnapshot({ type: 'directed', nodes: tree.processes.map((entry) => ({ index: entry.pid, data: entry })), edges: tree.processes.flatMap(({ pid, parentPid }) => (parentPid !== pid && tree.#byPid.has(parentPid) ? [{ index: pid, source: parentPid, target: pid, data: undefined }] : [])) }),
     );
+
+    readonly #byPid: ReadonlyMap<number, ProcessTree['processes'][number]>;
 
     constructor({ processes }: Pick<ProcessTree, 'processes'>) {
         const byPid = new Map(processes.values().map((entry) => [entry.pid, entry] as const));
         super({ processes: Array.sortWith(byPid.values(), Struct.get('pid'), Order.Number) });
         this.#byPid = byPid;
     }
+
+    static readonly read = ProcessTable.use(Struct.get('processes')).pipe(
+        Effect.map((processes) => new ProcessTree({ processes })),
+        Effect.withSpan('ProcessTree.read'),
+    );
 
     // --- [TRAVERSAL]
 
@@ -32,15 +36,11 @@ class ProcessTree extends Data.Class<{ readonly processes: Effect.Success<Proces
         return Option.flatMap(this.get(pid), () => Iterable.findFirst(Iterable.drop(this.#walk(pid, 'incoming', options), 1), predicate));
     }
 
-    static readonly #index = Function.memoize((tree: ProcessTree) =>
-        Graph.fromSnapshot({ type: 'directed', nodes: tree.processes.map((entry) => ({ index: entry.pid, data: entry })), edges: tree.processes.flatMap(({ pid, parentPid }) => (parentPid !== pid && tree.#byPid.has(parentPid) ? [{ index: pid, source: parentPid, target: pid, data: undefined }] : [])) }),
-    );
-
     #walk(pid: number, direction: Graph.Direction, options?: Pick<Graph.SearchConfig, 'radius'>) {
         return Graph.values(Graph.dfs(ProcessTree.#index(this), { ...options, start: [pid], direction }));
     }
 
-    // --- [LIVE_PROCESSES]
+    // --- [SYSTEM]
 
     cpuTime() {
         return ProcessTable.use((table) => table.cpuTime(this.processes)).pipe(Effect.withSpan('ProcessTree.cpuTime'));

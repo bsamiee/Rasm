@@ -2,10 +2,14 @@ import { Array, Effect, FileSystem, Option, Order, Path, Record, Result, Schema,
 import { IconographyError } from '#/errors';
 import { Master } from '#/source/master';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BY_SIZE = Order.Struct({ size: Order.Struct({ width: Order.Number, height: Order.Number }), source: Order.String });
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Size = Schema.Int.check(Schema.isGreaterThan(0));
-const isSized = Schema.is(Schema.TemplateLiteral([Schema.String, '-', Size]));
+
 const FileName = Schema.Union([Schema.TemplateLiteralParser([Schema.NonEmptyString, '-', Size, '.svg']), Schema.TemplateLiteralParser([Schema.NonEmptyString, '.svg'])]).pipe(
     Schema.decodeTo(
         Schema.Struct({ stem: Schema.NonEmptyString, size: Schema.Option(Size) }).check(Schema.makeFilter(({ stem, size }) => Option.isSome(size) || !isSized(stem), { expected: 'a size beside a stem that ends in one' })),
@@ -17,9 +21,7 @@ class IconFamily extends Schema.Class<IconFamily, { readonly brand: unique symbo
     static readonly FileName = FileName;
 
     static readonly of = (...masters: Array.NonEmptyReadonlyArray<Master>): IconFamily => IconFamily.make({ masters: Array.sort(masters, BY_SIZE) });
-
     static readonly parse = (svg: string | Uint8Array): Result.Result<IconFamily, IconographyError> => Result.map(Master.parse(svg), (master) => IconFamily.of(master));
-
     static readonly fromFiles = (...files: Array.NonEmptyReadonlyArray<string>) => Effect.map(Effect.forEach(files, readMaster, { concurrency: 'unbounded' }), (masters) => IconFamily.of(...masters));
 
     static readonly findFiles = Effect.fn('IconFamily.findFiles')(function* (directory: string) {
@@ -65,8 +67,7 @@ class IconFamily extends Schema.Class<IconFamily, { readonly brand: unique symbo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const BY_SIZE = Order.Struct({ size: Order.Struct({ width: Order.Number, height: Order.Number }), source: Order.String });
-
+const isSized = Schema.is(Schema.TemplateLiteral([Schema.String, '-', Size]));
 const readName = Schema.decodeUnknownOption(FileName);
 
 const readMaster = Effect.fnUntraced(function* (file: string) {

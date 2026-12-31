@@ -24,6 +24,7 @@ const Anthropic = Schema.Struct({
     documentTitle: Schema.optional(Schema.NullOr(Schema.String)),
     info: Schema.optional(Schema.Union([Schema.Struct({ type: Schema.Literal('thinking'), signature: Schema.String }), Schema.Struct({ type: Schema.Literal('redacted_thinking'), redactedData: Schema.String })])),
 });
+
 const Reply = Schema.Union([
     Schema.Struct({ type: Schema.Literal('text'), text: Schema.String }),
     Schema.Struct({ type: Schema.Literal('thinking'), thinking: Schema.String, signature: Schema.String }),
@@ -176,6 +177,7 @@ const make = Effect.fnUntraced(function* (options: Partial<Omit<ModelCompleteReq
     const target = from === undefined ? modelOptions : { ...options, from };
     const isNamed = from === undefined && model !== undefined;
     const mapRefusal = ({ message }: ModError) => (isNamed ? invalidRequest(message) : invalidInput(message));
+
     const readShape = Effect.fnUntraced(function* ({ prompt, responseFormat, toolChoice, tools: offered }: LanguageModel.ProviderOptions) {
         const messages = yield* Effect.forEach(prompt.content, readMessage);
         const tools = toolChoice === 'none' ? [] : offered;
@@ -187,6 +189,7 @@ const make = Effect.fnUntraced(function* (options: Partial<Omit<ModelCompleteReq
         const schema = responseFormat.type === 'json' ? AnthropicStructuredOutput.toCodecAnthropic(responseFormat.schema).jsonSchema : undefined;
         return { messages, tools, schema, schemaPrompt: Array.fromNullishOr(schema).map((shape) => `Reply with JSON alone, matching this schema:\n${encodeJson(shape)}`) };
     });
+
     const toRequest = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions, modelRequest: NonNullable<typeof target>) {
         const { schema, schemaPrompt, tools, messages: prompt } = yield* readShape(request);
         const [conversation, system] = Array.partition(prompt, (message) => (message.role === 'system' ? Result.fail(message.system) : Result.succeed(message)));
@@ -199,6 +202,7 @@ const make = Effect.fnUntraced(function* (options: Partial<Omit<ModelCompleteReq
             ...(Array.isReadonlyArrayNonEmpty(tools) && { tools: tools.map((tool) => ({ name: String(tool.name), description: Tool.getDescription(tool) ?? String(tool.name), inputSchema: Tool.getJsonSchema(tool) })) }),
         };
     }, provide);
+
     const fork = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions) {
         const { messages, schemaPrompt } = yield* readShape(request);
         const texts = yield* Effect.forEach(messages, (message) =>
@@ -211,15 +215,18 @@ const make = Effect.fnUntraced(function* (options: Partial<Omit<ModelCompleteReq
         );
         return yield* Effect.mapError(engine.model.fork({ prompt: [...texts.flat(), ...schemaPrompt].join('\n\n'), ...(effort !== undefined && { effort }) }), mapRefusal);
     });
+
     const toAnswer = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions, reply: ModelForkResult) {
         const result = yield* toAnsweredResult(reply);
         const content = toContent(request, result);
         return { content, ending: toEnding(result, content, target?.maxTokens) };
     });
+
     const generate = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions) {
         const reply = yield* target === undefined ? fork(request) : Effect.mapError(engine.model.complete(yield* toRequest(request, target)), mapRefusal);
         return yield* toAnswer(request, reply);
     });
+
     const stream = Effect.fnUntraced(function* (request: LanguageModel.ProviderOptions) {
         const finish = (reply: ModelForkResult) => Effect.map(toAnswer(request, reply), ({ content, ending }): Array.NonEmptyArray<Response.StreamPartEncoded> => [{ type: 'text-end', ...TEXT_PART }, ...content.filter((part) => part.type === 'tool-call'), ...ending]);
         return target === undefined || thinking
@@ -232,6 +239,7 @@ const make = Effect.fnUntraced(function* (options: Partial<Omit<ModelCompleteReq
                   Stream.prepend<Response.StreamPartEncoded>([{ type: 'text-start', ...TEXT_PART }]),
               );
     });
+
     return yield* LanguageModel.make({ codecTransformer: AnthropicStructuredOutput.toCodecAnthropic, generateText: (request) => Effect.map(generate(request), ({ content, ending }): Response.PartEncoded[] => [...content, ...ending]), streamText: (request) => Stream.unwrap(stream(request)) });
 });
 

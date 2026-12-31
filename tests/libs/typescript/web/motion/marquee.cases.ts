@@ -7,7 +7,6 @@ import { Case } from 'effect/ui/testing';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Props = Schema.Struct({ ...Marquee.Props.fields, extent: Schema.Finite, direction: Schema.optionalKey(Schema.Literals(['ltr', 'rtl'])), held: Schema.optionalKey(Schema.Boolean), linked: Schema.optionalKey(Schema.Boolean) });
-
 const Message = UiSchema.TaggedEnum({ Started: {}, Paced: {}, Followed: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------

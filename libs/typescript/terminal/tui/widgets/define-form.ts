@@ -14,6 +14,9 @@ const BODY = OpenTui.ref('form-body', 'scrollbox');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Text<F> = F extends { readonly schema: infer S extends Schema.Codec<unknown, string> } ? S : Schema.String;
+type FieldValue<F> = F extends { readonly secret: true } ? Schema.RedactedFromValue<Text<F>> : Text<F>;
+
 interface Field extends Pick<Validation.FieldOptions<Schema.String, Record.ReadonlyRecord<string, string>>, 'required' | 'rules'> {
     readonly label: string;
     readonly placeholder?: string | undefined;
@@ -23,22 +26,15 @@ interface Field extends Pick<Validation.FieldOptions<Schema.String, Record.Reado
     readonly choices?: Record.ReadonlyRecord<string, string> | undefined;
 }
 
-type Text<F> = F extends { readonly schema: infer S extends Schema.Codec<unknown, string> } ? S : Schema.String;
-
-type FieldValue<F> = F extends { readonly secret: true } ? Schema.RedactedFromValue<Text<F>> : Text<F>;
-
 interface FieldSchema extends Struct.Lambda {
     (field: Field): Schema.Constraint;
     readonly '~lambda.out': this['~lambda.in'] extends { readonly required: string } ? FieldValue<this['~lambda.in']> : Schema.OptionFromOptionalKey<FieldValue<this['~lambda.in']>>;
 }
 
 const Answer = Schema.Struct({ label: Schema.String, detail: Schema.optional(Schema.String), keywords: Schema.String.pipe(Schema.Array, Schema.optional), tone: Schema.optional(ColorScheme.Tone), ...Struct.Record(['checked', 'disabled'], Schema.optional(Schema.Boolean)) });
-
 const Message = UiSchema.TaggedEnum({ Edited: { name: Schema.String, value: Schema.String }, Focused: { index: Schema.Int }, Scrolled: { pages: Schema.Finite }, Submitted: {}, Answered: { index: Schema.Int }, Cancelled: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const issues = SchemaIssue.makeFormatterStandardSchemaV1();
 
 const column = Struct.lambda<FieldSchema>(({ required, secret, schema = Schema.String }) => {
     const text = secret === true ? Schema.RedactedFromValue(schema) : schema;
@@ -46,6 +42,8 @@ const column = Struct.lambda<FieldSchema>(({ required, secret, schema = Schema.S
 });
 
 const optionalText = Struct.lambda<Struct.Lambda & { (field: Field): Schema.optional<Schema.String>; readonly '~lambda.out': Schema.optional<Schema.String> }>(() => Schema.optional(Schema.String));
+
+const issues = SchemaIssue.makeFormatterStandardSchemaV1();
 
 const toListItems = Function.memoize((answers: readonly (typeof Answer.Type)[]) => answers.map(({ tone: _, ...answer }, index) => ({ ...answer, id: String.String(index) })));
 

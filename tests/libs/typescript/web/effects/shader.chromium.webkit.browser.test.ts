@@ -24,19 +24,17 @@ const COLORS = ':root { --color-accent-fill: rgb(255 0 0); --color-accent-tint: 
 
 const fallback = [Paint.Solid({ color: 'success-fill' })] as const;
 
-const flat = [[{ color: 'accent-fill' }]] as const;
-
 const clear = [[{ color: 'accent-fill', alpha: 0 }, { color: 'accent-fill' }]] as const;
-
+const flat = [[{ color: 'accent-fill' }]] as const;
 const gray = [[{ color: 'neutral-text' }, { color: 'canvas' }]] as const;
 
 const corner = [0.25, 0.25] as const;
 
-const until = (test: () => boolean) => Effect.sync(test).pipe(Effect.repeat({ until: Boolean, schedule: Schedule.spaced('16 millis') }), Effect.timeout('10 seconds'), Effect.orDie);
-
 const unlimitedRates = Layer.succeed(Pacing.Tiers)(Record.map({ nominal: 0, fair: 0, serious: 0, critical: 0 }, () => ({ rate: Number.POSITIVE_INFINITY, scale: 1 })));
 
 const split = (left: string, right: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='320' height='256'><rect width='160' height='256' fill='${left}'/><rect x='160' width='160' height='256' fill='${right}'/></svg>`)}`;
+
+const until = (test: () => boolean) => Effect.sync(test).pipe(Effect.repeat({ until: Boolean, schedule: Schedule.spaced('16 millis') }), Effect.timeout('10 seconds'), Effect.orDie);
 
 const shown = Effect.fnUntraced(function* (look: Omit<Parameters<typeof Shader.make>[0], 'program' | 'fallback'> & { readonly program?: Parameters<typeof Shader.make>[0]['program'] }, pictures: readonly string[] = [], css = '') {
     yield* attachElement('style', { textContent: `${COLORS}${css}` });
@@ -79,6 +77,8 @@ const settled = (page: Element) => Effect.andThen(picture(page), rests);
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(Layer.merge(RenderingContext.layer, unlimitedRates), { excludeTestServices: true })((test) => {
+    // --- [RENDERING]
+
     test.effect.each(
         Record.keys(ShaderCases)
             .filter((state) => state !== 'pointerRipples')
@@ -132,6 +132,8 @@ layer(Layer.merge(RenderingContext.layer, unlimitedRates), { excludeTestServices
             assert.strictEqual(colors.size, levels);
         }),
     );
+
+    // --- [PROGRAMS]
 
     test.effect.each([
         { fit: 'cover', place: '0% 50%', left: [255, 0, 0, 255], right: [255, 0, 0, 255] },
@@ -268,6 +270,8 @@ layer(Layer.merge(RenderingContext.layer, unlimitedRates), { excludeTestServices
         }),
     );
 
+    // --- [INTERACTION]
+
     test.effect(
         'lights what lies under a fixed point of a wide box',
         Effect.fnUntraced(function* () {
@@ -340,6 +344,8 @@ layer(Layer.merge(RenderingContext.layer, unlimitedRates), { excludeTestServices
         }),
     );
 
+    // --- [PACING]
+
     test.effect(
         'draws a still picture once, and again only once something it reads has changed',
         Effect.fnUntraced(function* () {
@@ -355,32 +361,6 @@ layer(Layer.merge(RenderingContext.layer, unlimitedRates), { excludeTestServices
             yield* until(() => calls.length > once);
             yield* rests;
             assert.isBelow(calls.length, once + 4);
-        }),
-    );
-
-    test.effect(
-        'keeps the page and says why once the machine refuses one shader, and draws the others',
-        Effect.fnUntraced(function* () {
-            const logged = yield* Queue.unbounded<unknown>();
-            const [pass] = Noise.passes;
-            const broken = { ...Noise, passes: Array.fromNullishOr(pass).map((held) => ({ ...held, fragment: `#version 300 es\nrefused();` })) };
-            const page = yield* shown({ program: broken }).pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => Queue.offerUnsafe(logged, message))])));
-            const other = yield* shown({ ramp: flat });
-            assert.include(Formatter.format(yield* Queue.take(logged)), 'refused');
-            assert.deepStrictEqual((yield* picture(other)).at(20, 20), [255, 0, 0, 255]);
-            assert.strictEqual(page.querySelector('a')?.textContent, 'Harbour Library');
-            assert.notProperty(page.querySelector('canvas')?.dataset, 'drawn');
-        }),
-    );
-
-    test.effect(
-        'fills a box longer than the machine can draw',
-        Effect.fnUntraced(function* () {
-            const page = yield* shown({ ramp: flat, maxPixelRatio: 1 }, [], 'section { block-size: 40000px !important }');
-            const canvas = yield* Effect.fromNullishOr(page.querySelector('canvas'));
-            yield* until(() => 'drawn' in canvas.dataset);
-            const painter = yield* Effect.fromNullishOr(canvas.getContext('2d'));
-            assert.deepStrictEqual([...painter.getImageData(canvas.width - 1, canvas.height - 1, 1, 1, { colorSpace: 'srgb' }).data], [255, 0, 0, 255]);
         }),
     );
 
@@ -406,6 +386,7 @@ layer(Layer.merge(RenderingContext.layer, unlimitedRates), { excludeTestServices
                 class {
                     readonly observe = Function.constant(Promise.resolve());
                     readonly disconnect = Function.constVoid;
+
                     constructor(report: (records: readonly { readonly state: string }[]) => void) {
                         Queue.offerUnsafe(reports, report);
                     }
@@ -450,6 +431,34 @@ layer(Layer.merge(RenderingContext.layer, unlimitedRates), { excludeTestServices
             assert.strictEqual(calls.length, 0);
             page.scrollIntoView();
             yield* until(() => calls.length > 0);
+        }),
+    );
+
+    // --- [RESILIENCE]
+
+    test.effect(
+        'keeps the page and says why once the machine refuses one shader, and draws the others',
+        Effect.fnUntraced(function* () {
+            const logged = yield* Queue.unbounded<unknown>();
+            const [pass] = Noise.passes;
+            const broken = { ...Noise, passes: Array.fromNullishOr(pass).map((held) => ({ ...held, fragment: `#version 300 es\nrefused();` })) };
+            const page = yield* shown({ program: broken }).pipe(Effect.provide(Logger.layer([Logger.make(({ message }) => Queue.offerUnsafe(logged, message))])));
+            const other = yield* shown({ ramp: flat });
+            assert.include(Formatter.format(yield* Queue.take(logged)), 'refused');
+            assert.deepStrictEqual((yield* picture(other)).at(20, 20), [255, 0, 0, 255]);
+            assert.strictEqual(page.querySelector('a')?.textContent, 'Harbour Library');
+            assert.notProperty(page.querySelector('canvas')?.dataset, 'drawn');
+        }),
+    );
+
+    test.effect(
+        'fills a box longer than the machine can draw',
+        Effect.fnUntraced(function* () {
+            const page = yield* shown({ ramp: flat, maxPixelRatio: 1 }, [], 'section { block-size: 40000px !important }');
+            const canvas = yield* Effect.fromNullishOr(page.querySelector('canvas'));
+            yield* until(() => 'drawn' in canvas.dataset);
+            const painter = yield* Effect.fromNullishOr(canvas.getContext('2d'));
+            assert.deepStrictEqual([...painter.getImageData(canvas.width - 1, canvas.height - 1, 1, 1, { colorSpace: 'srgb' }).data], [255, 0, 0, 255]);
         }),
     );
 });

@@ -7,22 +7,11 @@ import { ProcessTree } from '@rasm/process/tree';
 import { ByteSize, DateTime, Duration, Effect, FileSystem, Layer, Option, Stream, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const READY = 'echo ready >&2; read -r line';
 
-const start = Effect.fnUntraced(function* (script: string, ...words: readonly string[]) {
-    const child = yield* ChildProcess.make('/bin/sh', ['-c', script, 'sh', ...words], { detached: true, stdin: 'pipe', forceKillAfter: '1 second' });
-    assertSome(yield* child.stderr.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead), 'ready');
-    return child;
-});
-
-const cpuMicros = () => {
-    const { user, system } = process.cpuUsage();
-    return user + system;
-};
-
-// --- [TESTS] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const processTableCases = <E>(table: Layer.Layer<ProcessTable, E, NodeServices>) =>
     it.layer(Layer.provideMerge(table, layer), { excludeTestServices: true })('process table contract', (suite) => {
@@ -37,12 +26,10 @@ const processTableCases = <E>(table: Layer.Layer<ProcessTable, E, NodeServices>)
                 const entry = Option.getOrThrow(tree.get(child.pid));
                 const parent = Option.getOrThrow(tree.ancestor(child.pid));
                 const { instance, cpuTime } = yield* ProcessTable;
-
                 assert.strictEqual(parent.pid, process.pid);
                 assert.strictEqual(entry.commandLine, ['/bin/sh', '-c', READY, 'sh', ...words].join(' '));
                 assertSome(yield* instance(child.pid), entry.instance);
                 assert.isTrue(DateTime.between(entry.started, { minimum: DateTime.subtractDuration(before, '2 seconds'), maximum: DateTime.addDuration(after, '2 seconds') }));
-
                 const stale = { ...parent, instance: `${parent.instance}:previous` };
                 const initial = cpuMicros();
                 const measured = Duration.toMicros(yield* cpuTime([stale, parent, parent]));
@@ -72,7 +59,6 @@ const processTableCases = <E>(table: Layer.Layer<ProcessTable, E, NodeServices>)
                 const entry = Option.getOrThrow(tree.get(child.pid));
                 const { filesOpenForWrite, instance } = yield* ProcessTable;
                 const olderFile = { pid: child.pid, path: older, modified: DateTime.makeUnsafe(1000), size: ByteSize.bytes(1) };
-
                 assert.deepStrictEqual(
                     (yield* tree.filesOpenForWrite()).filter(({ path }) => path.startsWith(folder)),
                     [{ pid: child.pid, path: newer, modified: DateTime.makeUnsafe(2000), size: ByteSize.bytes(3) }, olderFile],
@@ -109,6 +95,17 @@ const processTableCases = <E>(table: Layer.Layer<ProcessTable, E, NodeServices>)
             }),
         );
     });
+
+const cpuMicros = () => {
+    const { user, system } = process.cpuUsage();
+    return user + system;
+};
+
+const start = Effect.fnUntraced(function* (script: string, ...words: readonly string[]) {
+    const child = yield* ChildProcess.make('/bin/sh', ['-c', script, 'sh', ...words], { detached: true, stdin: 'pipe', forceKillAfter: '1 second' });
+    assertSome(yield* child.stderr.pipe(Stream.decodeText, Stream.splitLines, Stream.runHead), 'ready');
+    return child;
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

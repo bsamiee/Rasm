@@ -6,21 +6,19 @@ import { Array, Effect } from 'effect';
 import { page, userEvent } from 'vitest/browser';
 import { ChoicesCases } from '#/kit/choices.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const fruit = page.getByRole('combobox', { name: 'Fruit' });
-
+const popup = page.getByRole('dialog');
 const search = page.getByRole('combobox', { name: 'Search' });
 
-const popup = page.getByRole('dialog');
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const option = (name: string) => page.getByRole('option', { name, exact: true });
 
-const shows = (name: string) => Effect.promise(() => expect.element(option(name)).toBeVisible());
-
-const highlights = (name: string) => Effect.promise(() => expect.element(option(name)).toHaveAttribute('data-highlighted'));
-
 const expectSearchText = (text: string) => Effect.promise(() => expect.element(search).toHaveValue(text));
+const highlights = (name: string) => Effect.promise(() => expect.element(option(name)).toHaveAttribute('data-highlighted'));
+const shows = (name: string) => Effect.promise(() => expect.element(option(name)).toBeVisible());
 
 const lists = (...names: readonly string[]) =>
     Effect.promise(() =>

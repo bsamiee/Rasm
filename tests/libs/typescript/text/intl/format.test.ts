@@ -3,10 +3,8 @@ import { Format } from '@rasm/intl/format';
 import { BigDecimal, ByteSize, DateTime, Duration, Option, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const english = new Format({ locales: 'en' });
-const files = { one: 'file', other: 'files' };
 const COUNTS = new Map<unknown, number>([
     ['second', 60],
     ['minute', 60],
@@ -16,13 +14,21 @@ const COUNTS = new Map<unknown, number>([
     ['month', 12],
     ['year', Infinity],
 ]);
+
 const KINDS = { decimal: {}, percent: { style: 'percent' }, money: { style: 'currency', currency: 'USD' }, compact: { notation: 'compact' } } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const attempt = Option.liftThrowable((show: () => string) => show());
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const english = new Format({ locales: 'en' });
+const files = { one: 'file', other: 'files' };
+
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [NUMBERS]
 
 it.each([
     { size: '0 B', formatted: '0B' },
@@ -140,13 +146,7 @@ it('keeps formatters of two locale objects apart', () => {
     assert.deepStrictEqual(formatted, ['123', '١٢٣']);
 });
 
-it.each([
-    { options: undefined, formatted: 'a, b, or c' },
-    { options: { type: 'conjunction' as const }, formatted: 'a, b, and c' },
-    { options: { style: 'narrow' as const, type: 'unit' as const }, formatted: 'a b c' },
-])('joins a list as $formatted when the call asks for $options over a configured disjunction', ({ options, formatted }) => {
-    assert.strictEqual(new Format({ locales: 'en', listFormat: { type: 'disjunction' } }).list(['a', 'b', 'c'], options), formatted);
-});
+// --- [TIMES]
 
 it.each([
     { elapsed: Duration.zero, formatted: '0 sec' },
@@ -173,16 +173,20 @@ it.each([
     assert.strictEqual(english.relativeTime(offset), formatted);
 });
 
+it.prop('counts an offset just short of a larger unit in numbers below it', { unit: Schema.Literals(['1 minute', '1 hour', '1 day', '1 week', '730 hours', '365 days']), share: Schema.Finite.check(Schema.isBetween({ minimum: 0.97, maximum: 1 })) }, ({ unit, share }) => {
+    const formatted = /^in (?<count>\d+) (?<unit>[a-z]+?)s?$/v.exec(english.relativeTime(Duration.times(Duration.fromInputUnsafe(unit), share)))?.groups;
+    assert.isBelow(Number(formatted?.['count']), COUNTS.get(formatted?.['unit']) ?? 0);
+});
+
+it('shows an amount of time in the form one call asks for', () => {
+    assert.deepStrictEqual([english.duration(Duration.seconds(125), { style: 'digital' }), english.relativeTime(Duration.days(-1), { numeric: 'auto' })], ['0:02:05', 'yesterday']);
+});
+
 it.each([
     { start: DateTime.makeUnsafe('2026-03-10T00:00:00Z'), end: DateTime.makeUnsafe('2026-03-15T00:00:00Z'), formatted: 'Mar 10 – 15, 2026' },
     { start: Temporal.PlainDate.from('2026-03-10'), end: Temporal.PlainDate.from('2026-03-15'), formatted: 'Mar 10 – 15, 2026' },
 ])('shows the dates from $start to $end as $formatted', ({ start, end, formatted }) => {
     assert.strictEqual(new Format({ locales: 'en-US', dateTimeFormat: { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' } }).dateRange(start, end), formatted);
-});
-
-it.prop('counts an offset just short of a larger unit in numbers below it', { unit: Schema.Literals(['1 minute', '1 hour', '1 day', '1 week', '730 hours', '365 days']), share: Schema.Finite.check(Schema.isBetween({ minimum: 0.97, maximum: 1 })) }, ({ unit, share }) => {
-    const formatted = /^in (?<count>\d+) (?<unit>[a-z]+?)s?$/v.exec(english.relativeTime(Duration.times(Duration.fromInputUnsafe(unit), share)))?.groups;
-    assert.isBelow(Number(formatted?.['count']), COUNTS.get(formatted?.['unit']) ?? 0);
 });
 
 it.prop('shows any zoned time at the hour of its zone, as Effect does', { instant: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4e12 })), zone: Schema.Literals(['Asia/Tehran', 'America/Chicago', 'Pacific/Kiritimati', '+05:45']) }, ({ instant, zone }) => {
@@ -201,14 +205,20 @@ it.each([
     assert.deepStrictEqual([format.date(instant, { dateStyle: 'medium', timeStyle: 'short', ...options }), format.dateRange(instant, DateTime.add(instant, { hours: 1 }), { timeStyle: 'short', ...options })], [formatted, range]);
 });
 
-it('shows an amount of time in the form one call asks for', () => {
-    assert.deepStrictEqual([english.duration(Duration.seconds(125), { style: 'digital' }), english.relativeTime(Duration.days(-1), { numeric: 'auto' })], ['0:02:05', 'yesterday']);
-});
-
 it('shows a date under the options of one call over those of the format', () => {
     const format = new Format({ locales: 'en-US', dateTimeFormat: { timeZone: 'UTC', dateStyle: 'long' } });
     const start = DateTime.makeUnsafe('2026-03-10T00:00:00Z');
     assert.deepStrictEqual([format.date(start), format.date(start, { dateStyle: 'short' }), format.dateRange(start, DateTime.add(start, { days: 5 }), { dateStyle: 'medium' })], ['March 10, 2026', '3/10/26', 'Mar 10 – 15, 2026']);
+});
+
+// --- [WORDS]
+
+it.each([
+    { options: undefined, formatted: 'a, b, or c' },
+    { options: { type: 'conjunction' as const }, formatted: 'a, b, and c' },
+    { options: { style: 'narrow' as const, type: 'unit' as const }, formatted: 'a b c' },
+])('joins a list as $formatted when the call asks for $options over a configured disjunction', ({ options, formatted }) => {
+    assert.strictEqual(new Format({ locales: 'en', listFormat: { type: 'disjunction' } }).list(['a', 'b', 'c'], options), formatted);
 });
 
 it.each([

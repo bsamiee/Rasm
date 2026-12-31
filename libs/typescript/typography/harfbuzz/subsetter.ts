@@ -4,6 +4,10 @@ import { MemoryMode, type SubsetSets } from '#/engine/types';
 import { Memory } from '#/memory';
 import { Symbols } from '#/symbols';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ENCODER = new TextEncoder();
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type SubsetMemory = Memory<(typeof Symbols.reactor)[number]>;
@@ -12,9 +16,10 @@ class Owned {
     static readonly #registry = new FinalizationRegistry<DisposableStack>((resources) => {
         resources.dispose();
     });
-    readonly #resources = new DisposableStack();
-    protected readonly memory: SubsetMemory;
+
     readonly ptr: number;
+    protected readonly memory: SubsetMemory;
+    readonly #resources = new DisposableStack();
 
     constructor(memory: SubsetMemory, ptr: number, release: Extract<(typeof Symbols.reactor)[number], `${string}_destroy`>) {
         this.memory = memory;
@@ -93,8 +98,6 @@ class SubsetInput extends Owned {
         return calls.hb_subset_input_override_name_table(this.ptr, name, platform, encoding, language, Memory.adopt(scope, this.memory.write(bytes), calls.free), bytes.byteLength) !== 0;
     }
 
-    // --- [AXES]
-
     pinAllAxesToDefault(face: SubsetFace): boolean {
         return this.memory.calls.hb_subset_input_pin_all_axes_to_default(this.ptr, face.ptr) !== 0;
     }
@@ -172,8 +175,6 @@ class Subsetter {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const ENCODER = new TextEncoder();
 
 const decodeTable = Schema.decodeUnknownSync(Schema.Struct({ __indirect_function_table: Schema.instanceOf(WebAssembly.Table) }));
 

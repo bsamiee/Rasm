@@ -8,18 +8,18 @@ import { TestClock } from 'effect/testing';
 import { page } from 'vitest/browser';
 import { AnchoredCases } from '#/kit/anchored.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const SIZES = `
     .positioner { width: var(--positioner-width); height: var(--positioner-height); transition: linear var(--pace, 0s); transition-property: left, right, top, bottom }
     .popup { width: var(--popup-width, auto); height: var(--popup-height, auto); transition: linear var(--pace, 0s); transition-property: width, height }
 `;
 
-const button = (name: string) => page.getByRole('button', { name, exact: true });
-
-const toPoint = (x: number, y: number) => ({ coords: { x, y } });
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const advanceClock = (time: Duration.Input) => Effect.all([nextFrame, TestClock.adjust(time), nextFrame], { discard: true });
+const button = (name: string) => page.getByRole('button', { name, exact: true });
+const toPoint = (x: number, y: number) => ({ coords: { x, y } });
 
 const open = Effect.fnUntraced(function* (state: keyof typeof AnchoredCases, style?: string) {
     const openedCase = yield* openCase(AnchoredCases[state]);

@@ -16,9 +16,8 @@ import { TestApp } from '#/test-app';
 
 const STAGE = { width: 30, height: 3, theme: {} };
 
-const tenths = (value: number) => ({ _tag: 'Determinate', value, max: 10 }) as const;
-
 const determinateSamples = (sample: { readonly value: number; readonly max: number; readonly valueText?: string }) => Stream.concat(Stream.succeed({ _tag: 'Determinate', ...sample } as const), Stream.never);
+const tenths = (value: number) => ({ _tag: 'Determinate', value, max: 10 }) as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

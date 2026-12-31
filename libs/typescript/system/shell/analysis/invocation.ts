@@ -28,16 +28,6 @@ class Invocation extends Data.Class<{
     readonly background: boolean;
     readonly loop: Option.Option<{ readonly script: Script; readonly clause: Node; readonly condition: boolean }>;
 }> {
-    [Hash.symbol](): number {
-        return Hash.structureKeys(this, ['stmt', 'words']);
-    }
-
-    [Equal.symbol](that: Equal.Equal): boolean {
-        return that instanceof Invocation && Struct.keys<Invocation>(this).every((key) => key === 'arguments' || Equal.equals(this[key], that[key]));
-    }
-
-    // --- [PROGRAM]
-
     get name(): Option.Option<string> {
         return 'name' in this.program ? Option.some(this.program.name) : Option.none();
     }
@@ -54,12 +44,6 @@ class Invocation extends Data.Class<{
         return this.host._tag === 'Local' ? this.host.cwd.text : Option.none();
     }
 
-    runs(...names: readonly string[]): boolean {
-        return Option.exists(this.name, (name) => names.includes(name));
-    }
-
-    // --- [WORDS]
-
     get span(): Option.Option<readonly [Word, Word]> {
         return Option.all([Option.flatMap(Array.head(this.words), ({ node }) => node), Option.flatMap(Array.last(this.words), ({ node }) => node)]);
     }
@@ -72,11 +56,37 @@ class Invocation extends Data.Class<{
         return Option.all(this.words.values().drop(1).map(Struct.get('text')));
     }
 
+    get reads(): readonly Field[] {
+        return [...this.arguments.reads, ...this.#targets('read')];
+    }
+
+    get writes(): readonly Field[] {
+        return [...this.arguments.writes, ...this.#targets('write')];
+    }
+
+    get deletes(): readonly Field[] {
+        return this.arguments.deletes;
+    }
+
+    // --- [IDENTITY]
+
+    [Hash.symbol](): number {
+        return Hash.structureKeys(this, ['stmt', 'words']);
+    }
+
+    [Equal.symbol](that: Equal.Equal): boolean {
+        return that instanceof Invocation && Struct.keys<Invocation>(this).every((key) => key === 'arguments' || Equal.equals(this[key], that[key]));
+    }
+
+    // --- [QUERIES]
+
+    runs(...names: readonly string[]): boolean {
+        return Option.exists(this.name, (name) => names.includes(name));
+    }
+
     operand(index = 0): Option.Option<string> {
         return Option.flatMap(Array.get(this.arguments.operands, index), ({ word }) => word.text);
     }
-
-    // --- [FLAGS]
 
     hasFlag(...spellings: readonly string[]): boolean {
         const supplied = Arguments.supplied(this.arguments.flags);
@@ -91,26 +101,12 @@ class Invocation extends Data.Class<{
         return this.arguments.flags.filter(Arguments.spells(...spellings)).flatMap(Struct.get('values'));
     }
 
-    // --- [EFFECTS]
-
-    get reads(): readonly Field[] {
-        return [...this.arguments.reads, ...this.#targets('read')];
-    }
-
-    get writes(): readonly Field[] {
-        return [...this.arguments.writes, ...this.#targets('write')];
-    }
-
-    get deletes(): readonly Field[] {
-        return this.arguments.deletes;
+    feeds({ stdin }: Invocation): boolean {
+        return stdin._tag === 'Piped' && this.pipes.some(({ script, pipeline, index }) => script === stdin.script && pipeline === stdin.pipeline && index === stdin.index);
     }
 
     #targets(mode: 'read' | 'write'): readonly Field[] {
         return this.redirections.flatMap(({ modes, target }) => (modes.includes(mode) ? Option.toArray(target) : []));
-    }
-
-    feeds({ stdin }: Invocation): boolean {
-        return stdin._tag === 'Piped' && this.pipes.some(({ script, pipeline, index }) => script === stdin.script && pipeline === stdin.pipeline && index === stdin.index);
     }
 }
 

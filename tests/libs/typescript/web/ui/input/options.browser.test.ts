@@ -14,14 +14,11 @@ import { OptionsCases } from '#/input/options.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const material = page.getByRole('combobox', { name: 'Material' });
-
 const tags = page.getByRole('combobox', { name: 'Tags' });
 
-const option = (name: string) => page.getByRole('option', { name });
-
-const press = (locator: Locator) => Effect.promise(() => userEvent.click(locator));
-
 const lists = (...names: readonly string[]) => Effect.promise(() => expect.poll(() => Array.map(page.getByRole('option').elements(), ({ textContent }) => textContent)).toStrictEqual(names));
+const option = (name: string) => page.getByRole('option', { name });
+const press = (locator: Locator) => Effect.promise(() => userEvent.click(locator));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -170,7 +167,6 @@ it.live(
         yield* expectStatus('Highlighted', 'matt');
         yield* keyboard('lime');
         yield* Effect.promise(() => expect.poll(() => page.getByRole('option').elements().length).toBe(1));
-
         const findings = yield* Effect.promise(() => scanAccessibility(container));
 
         expect(findings.filter(({ outcome }) => outcome === 'violations')).toStrictEqual([]);

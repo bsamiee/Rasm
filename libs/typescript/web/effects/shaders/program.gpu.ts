@@ -8,9 +8,7 @@ import { Stage } from '#/shaders/stage.gpu';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Values = Parameters<typeof Stage.uniforms>[0];
-
 type Draw<Params extends Values, Result> = (p: d.v2f, params: d.InferGPU<ReturnType<typeof Stage.uniforms<Params>>>, before: d.InferGPU<ReturnType<typeof Stage.uniforms<Params>>>) => Result;
-
 type StageOptions<Params extends Values> = Omit<(typeof Pass)['~type.make.in'], 'fragment'> & { readonly draw: Draw<Params, d.v4f> };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

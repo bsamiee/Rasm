@@ -19,18 +19,19 @@ import { system } from '#/sample-plugin/hooks/system';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const perform = runOperation<Label | ToolCalls>({ ...session, ...system, Engine, Ui });
 const broken = (part: string) => new Cause.UnknownError('upstream', `${part} broke`);
+const perform = runOperation<Label | ToolCalls>({ ...session, ...system, Engine, Ui });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-const lifetime = Layer.effectDiscard(Effect.acquireRelease(Effect.flatMap(Effect.option(Config.String('SAMPLE_REFUSAL')), Option.match({ onNone: () => Effect.logInfo('layer opened'), onSome: broken })), () => Effect.logInfo('layer closed')));
 
 const doubles = Toolkit.make(
     Tool.make('double', { description: 'Doubles a count', parameters: Schema.Struct({ count: Schema.Int }), success: Schema.Struct({ doubled: Schema.Int }), failure: Schema.String, dependencies: [CurrentToolCall] })
         .annotate(Tool.Title, 'Double')
         .annotate(Tool.Readonly, true),
 );
+
+const lifetime = Layer.effectDiscard(Effect.acquireRelease(Effect.flatMap(Effect.option(Config.String('SAMPLE_REFUSAL')), Option.match({ onNone: () => Effect.logInfo('layer opened'), onSome: broken })), () => Effect.logInfo('layer closed')));
+
 const tools = doubles.toLayer({
     double: ({ count }) =>
         count > 100

@@ -8,17 +8,17 @@ const sides = { inline: ['left', 'right'], block: ['top', 'bottom'] } as const;
 
 type Box = Pick<DOMRectReadOnly, (typeof sides)[keyof typeof sides][number]>;
 
+interface Extent {
+    readonly near: number;
+    readonly far: number;
+}
+
 interface Search {
     readonly boxes: readonly Box[];
     readonly origin: Box;
     readonly view?: Box;
     readonly rtl?: boolean;
     readonly wrap?: boolean;
-}
-
-interface Extent {
-    readonly near: number;
-    readonly far: number;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -29,9 +29,7 @@ const extentOf = (box: Box, axis: keyof typeof sides, sign: 1 | -1 = 1): Extent 
 };
 
 const half = (one: Extent, other: Extent): number => Number.min(one.far - one.near, other.far - other.near) / 2;
-
 const follows = (one: Extent, other: Extent): boolean => one.near - other.far >= -half(one, other);
-
 const gapBetween = (one: Extent, other: Extent): number => Number.max(one.near, other.near) - Number.min(one.far, other.far);
 
 const isSameRow = (one: Box, other: Box): boolean => {

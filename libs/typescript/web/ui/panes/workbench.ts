@@ -26,7 +26,7 @@ interface Options<Msg, R> {
     readonly defaultLayout?: WorkbenchLayout;
 }
 
-// --- [VALUES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const text = translate(
     'en',
@@ -148,13 +148,9 @@ const text = translate(
     },
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const Frame = Part(PanesFrame);
-
-const TabStrip = Part(Tabs);
-
 const Drag = Part(TabDrag);
+const Frame = Part(PanesFrame);
+const TabStrip = Part(Tabs);
 
 const dropTabs = (layout: WorkbenchLayout, { ids, isTab, destination }: typeof TabDrag.Event.cases.Dropped.Type): WorkbenchLayout =>
     ids.reduce((previous, id, index) => {

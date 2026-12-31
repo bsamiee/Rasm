@@ -107,6 +107,8 @@ const attached = (settings?: ConstructorParameters<typeof FakeExtendScriptDebugg
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suite) => {
+    // --- [ATTACH]
+
     suite.effect(
         'attaches to the named engine of a running application as the one thread',
         Effect.fnUntraced(function* () {
@@ -143,6 +145,8 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
             assert.deepInclude(yield* session.request('stackTrace', { startFrame: 2 }), { totalFrames: 2 });
         }),
     );
+
+    // --- [BREAKPOINTS]
 
     suite.effect(
         'sends each breakpoint at the host line of the next statement for zero-based client lines, and says why one stays unverified',
@@ -209,6 +213,8 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
         }),
     );
 
+    // --- [EXECUTION]
+
     suite.effect(
         'relays prints as written and stops of its own engine in its own application alone',
         Effect.fnUntraced(function* () {
@@ -223,6 +229,26 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
             assert.deepStrictEqual(yield* session.stopped(), { reason: 'breakpoint', threadId: 1 });
         }),
     );
+
+    suite.effect.each([
+        { command: 'continue', hostCommand: 'continue', stop: 'breakpoint' },
+        { command: 'next', hostCommand: 'stepover', stop: 'step' },
+        { command: 'pause', hostCommand: 'break', stop: 'pause' },
+    ])(
+        'relays $command as $hostCommand, drops the exception and variables of the old stop, and reports the next break as $stop',
+        Effect.fnUntraced(function* ({ command, hostCommand, stop }) {
+            const session = yield* attached({ frames: [{ file: 'draw.jsx', line: 4, name: 'draw' }], properties: { '': {} } });
+            yield* session.stopped({ error: 'Failed' });
+            const [{ variablesReference }] = yield* session.scopes();
+            yield* session.request(command);
+            assert.lengthOf(session.host.sent(hostCommand), 1);
+            assert.match((yield* session.refusal('exceptionInfo')) ?? '', /exception at stop: unavailable/v);
+            assert.match((yield* session.refusal('variables', { variablesReference })) ?? '', /variables reference \d+ at stop: unavailable/v);
+            assert.deepStrictEqual(yield* session.stopped(), { reason: stop, threadId: 1 });
+        }),
+    );
+
+    // --- [INSPECTION]
 
     suite.effect(
         'reports the breakpoint a stop hit by its id, and lists its frame, scopes and locals with one command to the host',
@@ -303,19 +329,6 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
         }),
     );
 
-    suite.effect.each([
-        { text: 'wid', column: 4, targets: ['width'], start: 0, length: 3 },
-        { text: 'alert(app.do + 1)', column: 13, targets: ['documents', 'doScript'], start: 10, length: 2 },
-    ])(
-        'completes $text at column $column to $targets while a stop is held',
-        Effect.fnUntraced(function* ({ text, column, targets, start, length }) {
-            const object = { type: 'Object', value: '' };
-            const session = yield* attached({ frames: [{ file: 'art.jsx', line: 3, name: 'draw' }], properties: { '': { width: object, height: object }, '$.global': { width: object, 'wid th': object }, app: { documents: object, doScript: object, name: object } } });
-            yield* session.stopped();
-            assert.deepStrictEqual(yield* session.request('completions', { text, column, frameId: 0 }), { targets: targets.map((label) => ({ label, start, length })) });
-        }),
-    );
-
     suite.effect(
         'reads the locals of the frame asked for, the receiver of the top frame alone, and selects a frame only where another is selected',
         Effect.fnUntraced(function* () {
@@ -342,6 +355,21 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
         }),
     );
 
+    // --- [EVALUATION]
+
+    suite.effect.each([
+        { text: 'wid', column: 4, targets: ['width'], start: 0, length: 3 },
+        { text: 'alert(app.do + 1)', column: 13, targets: ['documents', 'doScript'], start: 10, length: 2 },
+    ])(
+        'completes $text at column $column to $targets while a stop is held',
+        Effect.fnUntraced(function* ({ text, column, targets, start, length }) {
+            const object = { type: 'Object', value: '' };
+            const session = yield* attached({ frames: [{ file: 'art.jsx', line: 3, name: 'draw' }], properties: { '': { width: object, height: object }, '$.global': { width: object, 'wid th': object }, app: { documents: object, doScript: object, name: object } } });
+            yield* session.stopped();
+            assert.deepStrictEqual(yield* session.request('completions', { text, column, frameId: 0 }), { targets: targets.map((label) => ({ label, start, length })) });
+        }),
+    );
+
     suite.effect(
         'answers an evaluation with its host value, and refuses one the host threw on or cannot resolve with the reason it gave',
         Effect.fnUntraced(function* () {
@@ -363,6 +391,8 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
             assert.isEmpty(session.host.sent('eval'));
         }),
     );
+
+    // --- [LIFECYCLE]
 
     suite.effect(
         'follows a renamed engine for prints, threads, and the breakpoints and continue it sends on disconnect',
@@ -402,23 +432,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugAdapter', (suit
         }),
     );
 
-    suite.effect.each([
-        { command: 'continue', hostCommand: 'continue', stop: 'breakpoint' },
-        { command: 'next', hostCommand: 'stepover', stop: 'step' },
-        { command: 'pause', hostCommand: 'break', stop: 'pause' },
-    ])(
-        'relays $command as $hostCommand, drops the exception and variables of the old stop, and reports the next break as $stop',
-        Effect.fnUntraced(function* ({ command, hostCommand, stop }) {
-            const session = yield* attached({ frames: [{ file: 'draw.jsx', line: 4, name: 'draw' }], properties: { '': {} } });
-            yield* session.stopped({ error: 'Failed' });
-            const [{ variablesReference }] = yield* session.scopes();
-            yield* session.request(command);
-            assert.lengthOf(session.host.sent(hostCommand), 1);
-            assert.match((yield* session.refusal('exceptionInfo')) ?? '', /exception at stop: unavailable/v);
-            assert.match((yield* session.refusal('variables', { variablesReference })) ?? '', /variables reference \d+ at stop: unavailable/v);
-            assert.deepStrictEqual(yield* session.stopped(), { reason: stop, threadId: 1 });
-        }),
-    );
+    // --- [LAUNCH]
 
     suite.effect.each([
         { extension: 'jsx', source: 'var a = 1; var b = 2;\nthrow new Error("marked");', linesStartAt1: true, breakpoint: 2, hostLine: 2, clientLine: 2, stopOnEntry: true },

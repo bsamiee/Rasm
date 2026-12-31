@@ -11,10 +11,9 @@ import { ChartInspection } from '#/inspection';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Font = Schema.Struct({ family: Schema.String, size: Schema.Finite, weight: Schema.String, style: Schema.String, spacing: Schema.Finite });
-
 const Room = Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite });
-
 const Zoom = Schema.Struct({ wheelSpeed: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))), room: Schema.Struct({ x: Room, y: Room }) });
+const Args = Schema.Struct({ axes: ChartInspection.Axes, zoom: Schema.NullOr(Zoom), inside: Schema.NullOr(Schema.String) });
 
 const messages = {
     Measured: { width: Schema.Finite, height: Schema.Finite, font: Font },
@@ -29,9 +28,12 @@ const messages = {
 
 const Message = UiSchema.TaggedEnum(messages);
 
-const Args = Schema.Struct({ axes: ChartInspection.Axes, zoom: Schema.NullOr(Zoom), inside: Schema.NullOr(Schema.String) });
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const fontOf = (node: HTMLElement) => {
+    const { fontFamily, fontSize, fontWeight, fontStyle, letterSpacing } = getComputedStyle(node);
+    return { family: fontFamily, size: Number.parseFloat(fontSize), weight: fontWeight, style: fontStyle, spacing: Number.parseFloat(letterSpacing) || 0 };
+};
 
 const whileGiven = <A, B>(values: Stream.Stream<A | null>, run: (first: A, next: Stream.Stream<A>) => Stream.Stream<B>) =>
     values.pipe(
@@ -51,10 +53,7 @@ const zooms = (node: HTMLElement, first: typeof Zoom.Type, changes: Stream.Strea
     return PanZoom.stream(node, options(first), Stream.map(changes, options)).pipe(Stream.map(reports), Stream.flattenIterable);
 };
 
-const fontOf = (node: HTMLElement) => {
-    const { fontFamily, fontSize, fontWeight, fontStyle, letterSpacing } = getComputedStyle(node);
-    return { family: fontFamily, size: Number.parseFloat(fontSize), weight: fontWeight, style: fontStyle, spacing: Number.parseFloat(letterSpacing) || 0 };
-};
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ChartControl = Object.assign(
     Mount.makeStream('ChartControl', { args: Args }, (node: HTMLElement, args, changes) => {

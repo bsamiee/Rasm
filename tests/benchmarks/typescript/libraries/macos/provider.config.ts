@@ -3,15 +3,12 @@ import { nodeProvider } from '@rasm/bench/node-provider';
 import { Processes } from '@rasm/darwin/processes';
 import { Effect, ManagedRuntime, Option } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const usage = () => runtime.runPromise(Processes.use((processes) => Effect.flatMap(processes.instance(pid), processes.resourceUsage)));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const runtime = ManagedRuntime.make(Processes.layer);
+const usage = () => runtime.runPromise(Processes.use((processes) => Effect.flatMap(processes.instance(pid), processes.resourceUsage)));
 
-const provider = nodeProvider(
+export default nodeProvider(
     Option.some(() => usage().then(({ ri_instructions }) => Number(ri_instructions))),
     async ({ cold, measure }) => {
         const before = await usage();
@@ -21,7 +18,3 @@ const provider = nodeProvider(
         return { ...pass, metrics: { p_core_ratio: { samples: [share], ...(!cold && { budget: 'residency' }) } } };
     },
 );
-
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-export default provider;

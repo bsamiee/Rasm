@@ -9,8 +9,8 @@ import { ChildProcessSpawner } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const QUIET = '5 seconds';
+const SIGNALS: readonly NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -42,6 +42,7 @@ const describe = (state: FiberDiagnostics.FiberState): string => {
     });
     return `#${state.fiber.id} ${state.fiber.getRef(References.CurrentStackFrame)?.name ?? 'unnamed'}: ${waits}`;
 };
+
 const diagnostics = Effect.tap(FiberDiagnostics.make(), FiberDiagnostics.watch({ quietFor: QUIET, onStall: (states) => emitPluginWorkerLog('warn', states.map(describe).join('\n')) })).pipe(Effect.when(Effect.sync(() => process.env['NX_VERBOSE_LOGGING'] === 'true')));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -72,19 +73,24 @@ const logger = Logger.layer([
         emitPluginWorkerLog(LogLevel.isGreaterThanOrEqualTo(logLevel, 'Error') ? 'error' : channel, [...lines, Cause.pretty(cause)].filter(String.isNonEmpty).join('\n'));
     }),
 ]);
+
 const baseServices = Effect.promise(() => Promise.all([import('@effect/platform-node/NodeServices'), import('effect/http'), import('effect/crypto')])).pipe(
     Effect.map(([{ layer }, { FetchHttpClient }, { SecureRandom }]) => Layer.mergeAll(layer, logger, FetchHttpClient.layer, SecureRandom.layerWebCrypto)),
     Layer.unwrap,
 );
+
 const services = trackedSpawner.pipe(Layer.provideMerge(baseServices));
 
 const managed = ManagedRuntime.make(Layer.merge(services, Layer.effect(Cancellation, Cancellation.make)));
+
 const execution = Effect.gen(function* () {
     const signal = yield* Cancellation.use(RcRef.get);
     const cancelled = Effect.flatMap(Fiber.join(signal), (name) => new Cause.UnknownError(name, `task cancelled by ${name}`));
     return { cancelled, watching: yield* diagnostics };
 });
+
 const task = <A, E>(effect: Effect.Effect<A, E, NxRuntime['Services']>) => effect.pipe(Effect.mapError(normalizeError), Effect.scoped, Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()));
+
 const batch = <A, E>(stream: Stream.Stream<A, E, Layer.Success<typeof services>>): ReadableStream<A> =>
     Stream.toReadableStream(
         Effect.gen(function* () {
@@ -94,12 +100,14 @@ const batch = <A, E>(stream: Stream.Stream<A, E, Layer.Success<typeof services>>
             return Stream.provideContext(Option.match(watching, { onNone: () => tasks, onSome: (supervisor) => Stream.provide(tasks, Supervisor.layer(supervisor)) }), context);
         }).pipe(Stream.unwrap),
     );
+
 const run = <A, E>(effect: Effect.Effect<A, E, NxRuntime['Services']>) =>
     Effect.gen(function* () {
         const { cancelled, watching } = yield* execution;
         const work = task(effect);
         return yield* Effect.raceFirst(Option.match(watching, { onNone: () => work, onSome: (supervisor) => Effect.withSupervisor(work, supervisor) }), cancelled);
     }).pipe(Effect.scoped, managed.runPromise);
+
 const NxRuntime = Object.assign(run, {
     layer: services,
     provide: <A, E>(effect: Effect.Effect<A, E, NxRuntime['Services']>) => Effect.flatMap(managed.contextEffect, (context) => Effect.provideContext(task(effect), context)),

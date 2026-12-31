@@ -17,17 +17,16 @@ import { Span } from '#/text/span';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MARK = 0.5;
-const UNMARKED = /^[\p{Cc}\p{Cf}\p{Cn}\p{P}\p{Z}]$/v;
 const SYMBOLS = new Set('#%‰‱٪؉؊&⁊@§¶⁋⁓〽');
-const MARKS = { over: (metrics: FontMetrics) => metrics.content().ascender - metrics.emBox().descender * MARK, under: (metrics: FontMetrics) => metrics.content().descender - metrics.emBox().ascender * MARK };
+const UNMARKED = /^[\p{Cc}\p{Cf}\p{Cn}\p{P}\p{Z}]$/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Sides = Record.ReadonlyRecord<'start' | 'end', number>;
-type Place = { readonly level: number; readonly source: number; readonly span: Span };
-type Run = Data.TaggedEnum<{ Shaped: Place & { readonly shaped: ShapedText; readonly ratios: Record.ReadonlyRecord<keyof ParagraphStyle['spacing'], number> }; Inline: Place & { readonly box: Record.ReadonlyRecord<'width' | 'ascent' | 'descent', number> & { readonly overhang?: Sides; readonly drawing?: Drawing } } }>;
 type Caret = Record.ReadonlyRecord<'offset' | 'x' | 'level', number>;
+type Place = { readonly level: number; readonly source: number; readonly span: Span };
+type Sides = Record.ReadonlyRecord<'start' | 'end', number>;
 
+type Run = Data.TaggedEnum<{ Shaped: Place & { readonly shaped: ShapedText; readonly ratios: Record.ReadonlyRecord<keyof ParagraphStyle['spacing'], number> }; Inline: Place & { readonly box: Record.ReadonlyRecord<'width' | 'ascent' | 'descent', number> & { readonly overhang?: Sides; readonly drawing?: Drawing } } }>;
 const Run = Data.taggedEnum<Run>();
 
 class Line extends Data.Class<
@@ -49,9 +48,15 @@ class Line extends Data.Class<
     get span() {
         return Span.hull(Array.map(this.runs, Struct.get('span')));
     }
+
+    get drawing() {
+        return Drawing.concat(...this.placedRuns().map(({ run, left }) => Run.$match(run, { Shaped: ({ shaped }) => shaped.drawing, Inline: ({ box }) => box.drawing ?? Drawing.empty }).place(Point.of(left, 0))));
+    }
+
     advance() {
         return Math.sumPrecise(this.runs.map(Line.advance));
     }
+
     placedRuns() {
         const order = BidiLevels.reorder(this.runs);
         const visual = Array.map(this.runs, (_, index) => Array.getUnsafe(order, index));
@@ -60,15 +65,13 @@ class Line extends Data.Class<
             return [right, { run, left, right, glyphs: Run.$is('Shaped')(run) ? run.shaped.placedGlyphs(Point.of(left, 0)) : [] }] as const;
         })[1];
     }
+
     extents() {
         return Box.unionAll(
             this.placedRuns()
                 .flatMap(({ run, left, right }) => Run.$match(run, { Shaped: ({ shaped }) => Option.toArray(shaped.extents()).map((box) => Box.make({ ...box, x: box.x + left })), Inline: ({ box: { ascent, descent } }) => [Box.fromBounds({ minX: left, maxX: right, minY: -descent, maxY: ascent })] }))
                 .filter((box) => !box.isEmpty),
         );
-    }
-    get drawing() {
-        return Drawing.concat(...this.placedRuns().map(({ run, left }) => Run.$match(run, { Shaped: ({ shaped }) => shaped.drawing, Inline: ({ box }) => box.drawing ?? Drawing.empty }).place(Point.of(left, 0))));
     }
 
     carets(): Array.NonEmptyReadonlyArray<Caret> {
@@ -97,6 +100,7 @@ class Line extends Data.Class<
         );
         return Array.dedupeWith(stops, (before, after) => before.offset === after.offset && before.level === after.level);
     }
+
     hit(x: number): { readonly offset: number; readonly affinity: 'before' | 'after' } {
         const cells = CELLS(this);
         return Array.match(cells, {
@@ -110,6 +114,7 @@ class Line extends Data.Class<
             },
         });
     }
+
     selection(span: Span): readonly Sides[] {
         const cells = CELLS(this).map(([before, after]) => ({ start: Math.min(before.x, after.x), end: Math.max(before.x, after.x), selected: span.overlaps(Span.between(before.offset, after.offset)) }));
         const visual = Array.sortWith(
@@ -129,6 +134,7 @@ class Line extends Data.Class<
         };
         return this.placedRuns().flatMap(({ run }) => Run.$match(run, { Shaped: markRun, Inline: () => [] }));
     }
+
     placeOnPath(path: Path, { start = 0, side = 'left' }: { readonly start?: number; readonly side?: 'left' | 'right' } = {}) {
         const measure = PathMeasure.of(side === 'left' ? path : path.reverse());
         const frame = (distance: number) => {
@@ -170,7 +176,6 @@ class Line extends Data.Class<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const CELLS = Function.memoize((line: Line) => Array.window(line.carets(), 2).filter(([before, after]) => before.offset < after.offset));
 const caretStops = (shaped: ShapedText, glyphs: ReturnType<ShapedText['placedGlyphs']>, direction: TextDirection) =>
     shaped.clusters().flatMap(({ span, indices }) => {
         const cell = Array.sort(indices, Order.Number).map((index) => Array.getUnsafe(glyphs, index));
@@ -188,6 +193,10 @@ const caretStops = (shaped: ShapedText, glyphs: ReturnType<ShapedText['placedGly
         const carets = ligatureCarets.find((candidates) => candidates.length === graphemes.length - 1) ?? [];
         return graphemes.map((grapheme, index) => ({ offset: grapheme.start, x: carets[index - 1] ?? first + ((last - first) * index) / graphemes.length }));
     });
+
+const CELLS = Function.memoize((line: Line) => Array.window(line.carets(), 2).filter(([before, after]) => before.offset < after.offset));
+
+const MARKS = { over: (metrics: FontMetrics) => metrics.content().ascender - metrics.emBox().descender * MARK, under: (metrics: FontMetrics) => metrics.content().descender - metrics.emBox().ascender * MARK };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

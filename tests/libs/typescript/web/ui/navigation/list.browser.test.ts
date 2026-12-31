@@ -10,13 +10,10 @@ import { NavigationListCases } from '#/navigation/list.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const findLink = (name: string) => page.getByRole('link', { name, exact: true });
-
 const hasCurrent = (name: string, mark: string) => Effect.promise(() => expect.element(findLink(name)).toHaveAttribute('aria-current', mark));
 
 const press = (role: 'button' | 'link', name: string) => Effect.promise(() => userEvent.click(page.getByRole(role, { name, exact: true })));
-
 const waitForScrollEnd = <A>(scroll: () => A | Promise<A>) => Effect.all([Stream.runHead(Stream.fromEventListener(document, 'scrollend')), Effect.promise(async () => scroll())], { concurrency: 'unbounded', discard: true });
-
 const scrollPageTo = (top: number) => waitForScrollEnd(() => globalThis.scrollTo({ top, behavior: 'instant' }));
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -16,7 +16,12 @@ import { HostingError } from '#/errors';
 import { WebHost } from '#/host';
 import { HtmlRenderer } from '#/html/renderer';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const assetsRoot = (path: Path.Path, folder?: string) => path.resolve(folder ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), App.bundle.assets));
+const decodePath = Option.liftThrowable(decodeURIComponent);
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ListenConfig = Config.schema(
     Schema.Struct({ HOST: Schema.optionalKey(Schema.NonEmptyString), PORT: Schema.Port }).check(
@@ -24,14 +29,8 @@ const ListenConfig = Config.schema(
     ),
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const decodePath = Option.liftThrowable(decodeURIComponent);
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
+const cluster = Layer.provideMerge(ClusterWorkflowEngine.layer, SingleRunner.layer({ runnerStorage: 'memory' }));
 const queue = PersistedQueue.layer.pipe(Layer.merge(PersistedQueue.layerCleanup()), Layer.provide(PersistedQueue.layerStoreSql()));
-const assetsRoot = (path: Path.Path, folder?: string) => path.resolve(folder ?? path.join(process.argv[1] === undefined ? process.cwd() : path.dirname(process.argv[1]), App.bundle.assets));
 
 const assetFiles = ({ cache }: App, folder?: string) =>
     Effect.gen(function* () {
@@ -46,8 +45,6 @@ const assetFiles = ({ cache }: App, folder?: string) =>
         const find = ({ method, url }: HttpServerRequest.HttpServerRequest) => (method === 'GET' || method === 'HEAD' ? Option.flatMap(decodePath(String.split(url, '?')[0]), (name) => Record.get(files, name)) : Option.none());
         return HttpRouter.middleware((httpEffect) => HttpServerRequest.HttpServerRequest.use((request) => Option.match(find(request), { onNone: () => httpEffect, onSome: Effect.catchReason('HttpServerError', 'RouteNotFound', () => httpEffect) })), { global: true });
     }).pipe(Layer.unwrap);
-
-const cluster = Layer.provideMerge(ClusterWorkflowEngine.layer, SingleRunner.layer({ runnerStorage: 'memory' }));
 
 const serveApp = Function.flow(
     WebHost.runtime(({ options }) =>

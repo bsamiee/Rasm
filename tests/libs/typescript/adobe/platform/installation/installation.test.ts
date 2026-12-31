@@ -12,20 +12,6 @@ import { Effect, FileSystem, HashMap, Option, Order, Path, Record, Schema, Struc
 const Json = Schema.fromJsonString(Schema.Unknown);
 const Version = Schema.NonEmptyArray(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 999 }))).check(Schema.isMaxLength(4));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const listProducts = Effect.fnUntraced(function* (registration: Parameters<typeof writeRegistry>[1], installations: readonly Installation[]) {
-    const path = yield* Path.Path;
-    const registry = path.join(yield* temporaryFolder({}), 'hdpim.db');
-    yield* Effect.sync(() => writeRegistry(registry, registration));
-    return yield* (yield* AdobeInstallation.make({ registry })).identify(installations);
-}, Effect.provide(layer));
-const readLogs = Effect.fnUntraced(function* (application: { readonly name: string; readonly version: string }, folders: readonly string[]) {
-    const library = yield* temporaryFolder(Record.fromIterableWith(folders, (folder) => [`Logs/Adobe/${folder}/UXPLogs_1.log`, '']));
-    const { logs } = yield* AdobeInstallation.make({ library });
-    return { logs: yield* logs({ name: application.name, version: Option.some(application.version) }), urlOf: (folder: string) => pathToFileURL(`${library}/Logs/Adobe/${folder}`) };
-}, Effect.provide(layer));
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const DRAWING = { InstallDir: '/Applications/Adobe Drawing', AppLaunch: '[InstallDir]/Adobe.app/Contents/MacOS/Adobe', BuildVersion: '30.0.0.12' };
@@ -45,6 +31,7 @@ const makeInstallation = (folder: string, fields: Partial<Pick<Installation, 'na
         appIntents: Option.some([]),
         ...fields,
     });
+
 const writeRegistry = (file: string, products: readonly { readonly code: string; readonly properties: Readonly<Record<string, string>> }[]) => {
     using database = new DatabaseSync(file);
     const rows = Schema.encodeSync(Json)(products);
@@ -53,11 +40,20 @@ const writeRegistry = (file: string, products: readonly { readonly code: string;
     database.prepare("INSERT INTO product_installation_meta_info SELECT product.value ->> 'code', product.key, '64Bit', property.key, property.value FROM json_each(?) AS product, json_each(product.value, '$.properties') AS property").run(rows);
 };
 
-const UNIFIED_PANEL = 'Adobe Sketch.app/Contents/Required/UXP/com.adobe.unifiedpanel/locale';
-const RELEASE = 'Adobe Sketch [Lab] 31.0 Settings/en_US/Beta/.runConfig';
+const listProducts = Effect.fnUntraced(function* (registration: Parameters<typeof writeRegistry>[1], installations: readonly Installation[]) {
+    const path = yield* Path.Path;
+    const registry = path.join(yield* temporaryFolder({}), 'hdpim.db');
+    yield* Effect.sync(() => writeRegistry(registry, registration));
+    return yield* (yield* AdobeInstallation.make({ registry })).identify(installations);
+}, Effect.provide(layer));
+
 const BETA = 'Adobe Sketch [Lab] 31.1 Beta Settings/en_US/Beta/.runConfig';
 const BUNDLE_BETA = 'Adobe Paint [Lab] (Beta) 31.1 Beta Settings/en_US/Beta/.runConfig';
+const RELEASE = 'Adobe Sketch [Lab] 31.0 Settings/en_US/Beta/.runConfig';
 const SETTINGS = [RELEASE, BETA, BUNDLE_BETA, 'Adobe Sketch L 31.0 Settings/en_US/Beta/.runConfig'];
+
+const UNIFIED_PANEL = 'Adobe Sketch.app/Contents/Required/UXP/com.adobe.unifiedpanel/locale';
+const UNVERSIONED = { version: Option.none<string>(), build: Option.none<string>() };
 
 const CATALOGS = [
     {
@@ -74,13 +70,18 @@ const CATALOGS = [
     { meta: { host: 'ilst' }, items: [{ name: 'Paintbrush Tool', itemId: 'Adobe Brush Tool', context: { trigger: 'tool_technique' }, cmHelpXDetail: [{ id: 'illustrator/using/tool-techniques/paintbrush-tool' }] }] },
 ];
 
-const UNVERSIONED = { version: Option.none<string>(), build: Option.none<string>() };
 const installCatalogs = Effect.gen(function* () {
     const encodedCatalogs = yield* Effect.forEach(CATALOGS, (catalog) => Schema.encodeEffect(Json)(catalog));
     const persian = yield* Schema.encodeEffect(Json)({ meta: { host: 'phxs' }, items: [{ name: 'ابزار قلم‌مو', itemId: 'paintbrushTool', context: { trigger: 'tool_technique' } }] });
     const folder = yield* temporaryFolder({ ...Record.fromIterableWith(encodedCatalogs.entries(), ([index, catalog]) => [`${UNIFIED_PANEL}/en/${index}/curatedContent.json`, catalog]), [`${UNIFIED_PANEL}/fa/0/curatedContent.json`]: persian });
     return pathToFileURL(`${folder}/Adobe Sketch.app/`);
 });
+
+const readLogs = Effect.fnUntraced(function* (application: { readonly name: string; readonly version: string }, folders: readonly string[]) {
+    const library = yield* temporaryFolder(Record.fromIterableWith(folders, (folder) => [`Logs/Adobe/${folder}/UXPLogs_1.log`, '']));
+    const { logs } = yield* AdobeInstallation.make({ library });
+    return { logs: yield* logs({ name: application.name, version: Option.some(application.version) }), urlOf: (folder: string) => pathToFileURL(`${library}/Logs/Adobe/${folder}`) };
+}, Effect.provide(layer));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

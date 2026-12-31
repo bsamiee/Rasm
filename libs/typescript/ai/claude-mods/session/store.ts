@@ -17,6 +17,7 @@ class Store extends Context.Service<Store>()('@rasm/claude-mods/session/store', 
             const invalid = (error: Schema.SchemaError) => ModError.of({ _tag: 'InvalidReply', detail: error.message }, key, error);
             return { decode: (value: unknown) => Option.fromUndefinedOr(value).pipe(Option.map(Schema.decodeUnknownEffect(json)), Effect.transposeOption, Effect.mapError(invalid)), encode: (value: A) => Effect.mapError(Schema.encodeEffect(json)(value), invalid) };
         };
+
         return {
             get: <A, I>(key: string, schema: Schema.Codec<A, I>): Effect.Effect<Option.Option<A>, ModError> => Effect.flatMap(store.get(key), codec(key, schema).decode),
             set: <A, I>(key: string, schema: Schema.Codec<A, I>, value: NoInfer<A>): Effect.Effect<void, ModError> => Effect.flatMap(codec(key, schema).encode(value), (encoded) => store.set(key, encoded)),

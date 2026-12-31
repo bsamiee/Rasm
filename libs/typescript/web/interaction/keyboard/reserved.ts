@@ -4,9 +4,8 @@ import { Command, Renderer } from 'effect/ui';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const shared: readonly HotkeyChord[] = ['Mod+N', 'Mod+T', 'Mod+W'];
-
 const quit: readonly HotkeyChord[] = ['Meta+Q'];
+const shared: readonly HotkeyChord[] = ['Mod+N', 'Mod+T', 'Mod+W'];
 
 const reservedHotkeys = {
     chromium: {
@@ -22,7 +21,6 @@ const reservedHotkeys = {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Engine = Schema.Literals(Struct.keys(reservedHotkeys));
-
 const Surface = Schema.Literals(['tab', 'installed', 'fullscreen', 'locked']);
 
 interface Place {

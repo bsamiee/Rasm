@@ -2,9 +2,9 @@
 
 FOGRA39L_coated.icc is an unchanged CC0 profile of a coated press, kept here so the suite reads neither the network nor the host's profiles.
 
-| [INDEX] | [PROFILE]           | [SOURCE]                                  | [SHA_256]                                                          |
-| :-----: | :------------------ | :---------------------------------------- | :----------------------------------------------------------------- |
-|  [01]   | FOGRA39L_coated.icc | [colorprofiles `80e3c6f`][fogra]          | `b35713ef7eff09349d4c3249e5f377736d06d8a2671c54712971a3546bf17c57` |
+| [INDEX] | [PROFILE]           | [SOURCE]                         | [SHA_256]                                                          |
+| :-----: | :------------------ | :------------------------------- | :----------------------------------------------------------------- |
+|  [01]   | FOGRA39L_coated.icc | [colorprofiles `80e3c6f`][fogra] | `b35713ef7eff09349d4c3249e5f377736d06d8a2671c54712971a3546bf17c57` |
 
 [fogra]: https://github.com/norbusan/colorprofiles/blob/80e3c6f3d896e76dbe37186fb4468db742f0f40f/FOGRA39L_coated.icc
 

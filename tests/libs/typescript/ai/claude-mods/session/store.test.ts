@@ -5,6 +5,10 @@ import { Clock, Context, Deferred, Effect, Fiber, Layer, Schema } from 'effect';
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import { PluginSession } from '#/plugin-session';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeLease = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Struct({ value: Schema.Struct({ expiresAtMs: Schema.Finite }) }) }));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 class Neighbors extends Context.Service<Neighbors>()('@rasm/test-claude-mods/session/store.test/Neighbors', {
@@ -15,8 +19,6 @@ class Neighbors extends Context.Service<Neighbors>()('@rasm/test-claude-mods/ses
         return { first, second };
     }),
 }) {}
-
-const decodeLease = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Struct({ value: Schema.Struct({ expiresAtMs: Schema.Finite }) }) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

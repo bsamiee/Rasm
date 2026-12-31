@@ -41,6 +41,7 @@ class SignatureV4 extends Data.Class<{
             const attributeHeaders = ObjectInfo.headers(attributes, { attribute: '', metadata: 'x-amz-meta-' });
             const createOnlyHeader = { ...(!overwrite && { 'if-none-match': '*' }) };
             const contentLength = { ...(size !== undefined && { 'content-length': `${size}` }) };
+
             const {
                 query,
                 headers = {},
@@ -55,6 +56,7 @@ class SignatureV4 extends Data.Class<{
                 CompleteMultipartUpload: ({ uploadId }) => ({ query: { uploadId }, headers: createOnlyHeader }),
                 AbortMultipartUpload: ({ uploadId }) => ({ query: { uploadId } }),
             });
+
             const signer = new AwsV4Signer({
                 method: PresignedUrl.methods[target._tag],
                 url: pipe(bucket, Url.setPathname(joinPath(bucket, segments.join('/'))), Url.setUrlParams({ ...query, 'X-Amz-Expires': lifetime })).href,
@@ -69,6 +71,7 @@ class SignatureV4 extends Data.Class<{
                 signQuery: true,
                 allHeaders: true,
             });
+
             const { url } = yield* Effect.tryPromise({ try: () => signer.sign(), catch: (cause) => ({ _tag: 'Unavailable' as const, cause }) });
             return { url: Url.setSearch(url, url.search.replaceAll('+', '%20')).href, headers };
         }),

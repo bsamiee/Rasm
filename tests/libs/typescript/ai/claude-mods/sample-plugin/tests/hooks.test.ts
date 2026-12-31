@@ -5,7 +5,40 @@ import { it } from '#/sample-plugin/tests/it';
 import { operate } from '#/sample-plugin/tests/operate';
 import { Recorder } from '#/sample-plugin/tests/recorder';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const STEP: TurnStepResult = { turnId: 'turn-4', index: 2, answer: 'blue', toolUses: [], stopReason: 'end_turn', usage: null };
+const STOP = { kind: 'stop', stopReason: 'end_turn', usage: null } as const;
+const TEXT = { kind: 'text', index: 0, text: 'blue' } as const;
+
+const step = ($: Engine, agentId: string, model = 'sample') => $.turn.step({ turnId: 'turn-4', index: 2, model, messageCount: 5, agentId });
+const submit = ($: Engine, text: string) => $.prompt.submit({ text, wait: true, origin: { kind: 'composer' } });
+
+const answerSteps = (on: On, rest: (signal: AbortSignal) => Promise<unknown>) => {
+    const events = new Recorder<'closed' | 'opened'>();
+    on('turn.step', async function* (_, _step, { signal }): AsyncGenerator<Chunk<'turn.step'>, TurnStepResult> {
+        events.add('opened');
+        try {
+            yield TEXT;
+            await rest(signal);
+            yield STOP;
+            return STEP;
+        } finally {
+            events.add('closed');
+        }
+    });
+    return events;
+};
+
+const collect = async (stream: ReturnType<typeof step>) => {
+    const results = new Recorder<TurnStepResult>();
+    const chunks = await globalThis.Array.fromAsync(
+        (async function* () {
+            results.add(yield* stream);
+        })(),
+    );
+    return { chunks, result: results.entries[0] };
+};
 
 const countLogs = (on: On) => {
     const lines = new Recorder<string>();
@@ -15,9 +48,33 @@ const countLogs = (on: On) => {
     });
     return (part: string) => Array.countBy(lines.entries, (line) => line.includes(part));
 };
-const submit = ($: Engine, text: string) => $.prompt.submit({ text, wait: true, origin: { kind: 'composer' } });
 
-// --- [LIFETIME] ------------------------------------------------------------------------
+const hang = (signal: AbortSignal) => {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    signal.addEventListener('abort', () => {
+        resolve();
+    });
+    return promise;
+};
+
+const settler: Plugin = {
+    name: 'settler',
+    tier: 'prepend',
+    register(on) {
+        on('turn.step', {}, async function* (_, e, next) {
+            const stream = next(e);
+            await (e.model === 'read' || (e.model === 'awaited' && e.agentId !== 'thinker') ? stream.next() : undefined);
+            const waiting = e.model === 'awaited' ? stream.next() : undefined;
+            waiting?.catch(() => undefined);
+            yield { kind: 'stop', stopReason: 'end_turn', usage: null };
+            return { turnId: e.turnId, index: e.index, answer: 'settled', toolUses: [], stopReason: 'end_turn', usage: null };
+        });
+    },
+};
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [LIFETIME]
 
 it('builds its layer at the first event, once for events at the same time, and keeps it until the mod unloads', async ($, on) => {
     const logged = countLogs(on);
@@ -65,7 +122,7 @@ it('blocks a stop for one reason once a session, never while a block already run
     expect([await stop('s1', true), await stop('s1', false), await stop('s1', false), await stop('s2', false)]).toStrictEqual([{}, blocked, {}, blocked]);
 });
 
-// --- [DECLARATIONS] --------------------------------------------------------------------
+// --- [DECLARATIONS]
 
 it('registers the commands, tools and agents a mod declares as the host takes them', async ($, on) => {
     const registered = new Recorder<unknown>();
@@ -131,18 +188,7 @@ it(
     { options: { SHADE: 'option' } },
 );
 
-// --- [TURN_STEPS] ----------------------------------------------------------------------
-
-const step = ($: Engine, agentId: string, model = 'sample') => $.turn.step({ turnId: 'turn-4', index: 2, model, messageCount: 5, agentId });
-const collect = async (stream: ReturnType<typeof step>) => {
-    const results = new Recorder<TurnStepResult>();
-    const chunks = await globalThis.Array.fromAsync(
-        (async function* () {
-            results.add(yield* stream);
-        })(),
-    );
-    return { chunks, result: results.entries[0] };
-};
+// --- [TURN_STEPS]
 
 it('answers a step with chunks and the final step they add up to, sending no request', async ($) => {
     const { chunks, result } = await collect(step($, 'writer'));
@@ -163,33 +209,6 @@ it('tells the hook of a step who asks for it, whether it is still wanted and the
 
     expect(result?.answer).toBe('asked by engine, wanted, in less time');
 });
-
-const STEP: TurnStepResult = { turnId: 'turn-4', index: 2, answer: 'blue', toolUses: [], stopReason: 'end_turn', usage: null };
-const TEXT = { kind: 'text', index: 0, text: 'blue' } as const;
-const STOP = { kind: 'stop', stopReason: 'end_turn', usage: null } as const;
-
-const answerSteps = (on: On, rest: (signal: AbortSignal) => Promise<unknown>) => {
-    const events = new Recorder<'closed' | 'opened'>();
-    on('turn.step', async function* (_, _step, { signal }): AsyncGenerator<Chunk<'turn.step'>, TurnStepResult> {
-        events.add('opened');
-        try {
-            yield TEXT;
-            await rest(signal);
-            yield STOP;
-            return STEP;
-        } finally {
-            events.add('closed');
-        }
-    });
-    return events;
-};
-const hang = (signal: AbortSignal) => {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    signal.addEventListener('abort', () => {
-        resolve();
-    });
-    return promise;
-};
 
 it('hands a step on as it is or rewrites its chunks, and keeps its final step', async ($, on) => {
     const events = answerSteps(on, () => Promise.resolve());
@@ -220,21 +239,6 @@ it('closes the stream of the host once however the reader of a step leaves it', 
 
     expect(left).toStrictEqual(['caller', 'passer'].map((agent) => ({ agent, done: [true, true], events: [[], ['opened', 'closed'], ['opened', 'closed']] })));
 });
-
-const settler: Plugin = {
-    name: 'settler',
-    tier: 'prepend',
-    register(on) {
-        on('turn.step', {}, async function* (_, e, next) {
-            const stream = next(e);
-            await (e.model === 'read' || (e.model === 'awaited' && e.agentId !== 'thinker') ? stream.next() : undefined);
-            const waiting = e.model === 'awaited' ? stream.next() : undefined;
-            waiting?.catch(() => undefined);
-            yield { kind: 'stop', stopReason: 'end_turn', usage: null };
-            return { turnId: e.turnId, index: e.index, answer: 'settled', toolUses: [], stopReason: 'end_turn', usage: null };
-        });
-    },
-};
 
 it(
     'closes the stream of the host once, as no failure of its own, where a hook above settles the step first',

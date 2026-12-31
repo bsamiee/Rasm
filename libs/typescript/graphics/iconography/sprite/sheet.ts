@@ -134,9 +134,7 @@ class SymbolScope extends Data.Class<{ readonly symbol: string; readonly namespa
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isKeyframes = (name: string): boolean => /^(?:-\w+-)?keyframes$/iv.test(name);
-
 const isName = (node: CssNode): node is Identifier | StringNode => node.type === 'Identifier' || node.type === 'String';
-
 const readName = (node: Identifier | StringNode): string => (node.type === 'Identifier' ? ident.decode(node.name) : node.value);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

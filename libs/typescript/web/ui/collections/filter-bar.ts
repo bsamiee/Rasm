@@ -13,9 +13,25 @@ import { InputSelect } from '#/input/select';
 import { Localized } from '#/localized';
 import { Part } from '#/part';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Condition = CollectionQuery['conditions'][number];
+
+const Operator = Schema.Literals(['is', 'isNot', 'range', 'isEmpty', 'isPresent']);
+const Draft = Schema.Struct({ index: Schema.NullOr(Schema.Int), field: Schema.String, operator: Operator, values: Schema.Array(Schema.Unknown), minimum: Schema.Unknown, maximum: Schema.Unknown });
+
+const parentValue = <A>(isValue: (value: unknown) => value is A) => Schema.declare(isValue).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'fields come from the parent'), encode: SchemaGetter.succeed(null) }));
+
+const Props = Schema.Struct({ schema: parentValue((value): value is Parameters<typeof RecordFields>[0] => Predicate.hasProperty(value, 'fields')), fields: parentValue((value): value is RecordFields => Predicate.isObject(value)), query: CollectionQuery, timeZone: Schema.optionalKey(Schema.TimeZone) });
+type Options = typeof Props.Type & { readonly key?: string | undefined };
+
+const Message = UiSchema.TaggedEnum({ OpenedEditor: { index: Schema.NullOr(Schema.Int) }, ClosedEditor: {}, ChangedDraft: { draft: Draft }, Submitted: {}, ...QueryKey.fields });
+
 // --- [VALUES] --------------------------------------------------------------------------
 
-const FilterPopover = Part(Popover, 'FilterBar');
+const operators: Record.ReadonlyRecord<string, readonly (typeof Operator.Type)[]> = { Choice: ['is', 'isNot'], Flag: ['is'], Instant: ['range'], Number: ['range', 'is', 'isNot'], Text: ['is', 'isNot'] };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 const texts = translate(
     'en',
@@ -116,22 +132,6 @@ const texts = translate(
     },
 );
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Condition = CollectionQuery['conditions'][number];
-
-const Operator = Schema.Literals(['is', 'isNot', 'range', 'isEmpty', 'isPresent']);
-
-const Draft = Schema.Struct({ index: Schema.NullOr(Schema.Int), field: Schema.String, operator: Operator, values: Schema.Array(Schema.Unknown), minimum: Schema.Unknown, maximum: Schema.Unknown });
-
-const Message = UiSchema.TaggedEnum({ OpenedEditor: { index: Schema.NullOr(Schema.Int) }, ClosedEditor: {}, ChangedDraft: { draft: Draft }, Submitted: {}, ...QueryKey.fields });
-
-const operators: Record.ReadonlyRecord<string, readonly (typeof Operator.Type)[]> = { Choice: ['is', 'isNot'], Flag: ['is'], Instant: ['range'], Number: ['range', 'is', 'isNot'], Text: ['is', 'isNot'] };
-
-const parentValue = <A>(isValue: (value: unknown) => value is A) => Schema.declare(isValue).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'fields come from the parent'), encode: SchemaGetter.succeed(null) }));
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 const toInstant = (value: unknown): Option.Option<DateTime.DateTime> => (DateTime.isDateTime(value) ? Option.some(value) : Option.flatMap(Option.liftPredicate(value, Predicate.isDate), DateTime.make));
 
 const toEndOfDay = (value: unknown, zone: DateTime.TimeZone): unknown => {
@@ -210,9 +210,7 @@ const describe = Function.memoize((schema: Parameters<typeof RecordFields>[0]) =
     }),
 );
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const Props = Schema.Struct({ schema: parentValue((value): value is Parameters<typeof RecordFields>[0] => Predicate.hasProperty(value, 'fields')), fields: parentValue((value): value is RecordFields => Predicate.isObject(value)), query: CollectionQuery, timeZone: Schema.optionalKey(Schema.TimeZone) });
+const FilterPopover = Part(Popover, 'FilterBar');
 
 const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Struct({ draft: Schema.NullOr(Draft), isOpen: Schema.Boolean }), message: Message, events: QueryKey.Message, reads: Localized.reads }).make({
     init: () => ({ draft: null, isOpen: false }),
@@ -303,8 +301,6 @@ const Bar = Html.component({ name: 'FilterBar', props: Props, model: Schema.Stru
 });
 
 const CollectionFilterBar = Html.component({ name: 'CollectionFilterBar', props: Props, model: Schema.Null, message: QueryKey.Message }).make({ init: () => null, update: ($, message) => $.send(QueryKey, message), view: (h) => Bar(h, { props: h.props, onEmit: Function.identity }) });
-
-type Options = typeof Props.Type & { readonly key?: string | undefined };
 
 function FilterBar<Msg>(h: Localized<Msg>, options: Options & { readonly onQuery: (query: CollectionQuery) => Msg }): ReturnType<typeof Bar<Msg>>;
 function FilterBar<Msg>(h: Localized<Msg>, options: Options): ReturnType<typeof CollectionFilterBar<Msg>>;

@@ -4,18 +4,14 @@ import { type Easing, easingDefinitionToFunction, velocityPerSecond } from 'moti
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const REST = 0.005;
-
 const PRECISE = { restDelta: Number.EPSILON, restSpeed: Number.EPSILON };
+const REST = 0.005;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
-
-const Progress = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-
 const Length = Schema.makeIsBetween({ order: Duration.Order });
-
+const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
+const Progress = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const Span = Schema.Duration.check(Length({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMaximum: true }));
 
 const Curve = Schema.TaggedUnion({
@@ -28,11 +24,8 @@ const Curve = Schema.TaggedUnion({
 
 class Transition extends Schema.Class<Transition, { readonly brand: unique symbol }>('Transition')({ curve: Curve }) {
     static readonly spring = (visualDuration: Duration.Input, bounce = 0): Transition => Transition.make({ curve: { _tag: 'Spring', visualDuration: Duration.fromInputUnsafe(visualDuration), bounce } });
-
     static readonly bezier = (duration: Duration.Input, points: (typeof Curve.cases.Bezier.Type)['points']): Transition => Transition.make({ curve: { _tag: 'Bezier', duration: Duration.fromInputUnsafe(duration), points } });
-
     static readonly ease = (duration: Duration.Input, name: (typeof Curve.cases.Ease.Type)['name'] = 'ease'): Transition => Transition.make({ curve: { _tag: 'Ease', duration: Duration.fromInputUnsafe(duration), name } });
-
     static readonly linear = (duration: Duration.Input, stops: (typeof Curve.cases.Linear.Type)['stops']): Transition => Transition.make({ curve: { _tag: 'Linear', duration: Duration.fromInputUnsafe(duration), stops } });
 
     static get instant(): Transition {
@@ -57,15 +50,6 @@ class Transition extends Schema.Class<Transition, { readonly brand: unique symbo
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const springTiming = (sample: ReturnType<Transition['between']>) => {
-    const next = (elapsed: number) => {
-        const { value, settled } = sample(elapsed);
-        return { value, done: settled };
-    };
-    const duration = Math.min(calcGeneratorDuration({ calculatedDuration: null, next }, 1), maxGeneratorDuration);
-    return { duration, easing: generateLinearEasing((progress) => sample(progress * duration).value, duration) };
-};
 
 const responseOf = Function.memoize((curve: typeof Curve.Type) => {
     const makeSpring = (options: SpringOptions, frequency: number) => {
@@ -104,6 +88,15 @@ const responseOf = Function.memoize((curve: typeof Curve.Type) => {
         },
     });
 });
+
+const springTiming = (sample: ReturnType<Transition['between']>) => {
+    const next = (elapsed: number) => {
+        const { value, settled } = sample(elapsed);
+        return { value, done: settled };
+    };
+    const duration = Math.min(calcGeneratorDuration({ calculatedDuration: null, next }, 1), maxGeneratorDuration);
+    return { duration, easing: generateLinearEasing((progress) => sample(progress * duration).value, duration) };
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

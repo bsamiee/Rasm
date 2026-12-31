@@ -5,10 +5,17 @@ import { UnpackedCalls } from '#/unpacked';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+interface Installation {
+    readonly browser: CDPSession;
+    readonly context: BrowserContext;
+    readonly folder: string;
+    readonly id: string;
+}
+
 class ServiceWorkers {
+    readonly errors: Set<string>;
     readonly #session: CDPSession;
     readonly #versions = new Map<string, { readonly scriptURL: string; readonly status: string; readonly runningStatus: string }>();
-    readonly errors: Set<string>;
 
     private constructor(session: CDPSession, errors: Set<string>) {
         this.#session = session;
@@ -88,20 +95,13 @@ class ServiceWorkers {
     }
 }
 
-interface Installation {
-    readonly browser: CDPSession;
-    readonly context: BrowserContext;
-    readonly folder: string;
-    readonly id: string;
-}
-
 class UnpackedExtension {
     static readonly launch = { channel: 'chromium', args: ['--enable-unsafe-extension-debugging'], ignoreDefaultArgs: ['--disable-extensions'] };
 
+    readonly id: string;
     readonly #installation: Installation;
     readonly #serviceWorkers: ServiceWorkers;
     #worker: Worker;
-    readonly id: string;
 
     private constructor(installation: Installation, serviceWorkers: ServiceWorkers, worker: Worker) {
         this.#installation = installation;
@@ -109,16 +109,6 @@ class UnpackedExtension {
         this.#worker = worker;
         this.id = installation.id;
     }
-
-    get errors(): ReadonlySet<string> {
-        return this.#serviceWorkers.errors;
-    }
-
-    get origin() {
-        return extensionOrigin(this.id);
-    }
-
-    // --- [LIFECYCLE]
 
     static load(context: BrowserContext, folder: string) {
         return Effect.gen(function* () {
@@ -132,6 +122,16 @@ class UnpackedExtension {
             return new UnpackedExtension({ browser, context, folder, id }, serviceWorkers, worker);
         });
     }
+
+    get errors(): ReadonlySet<string> {
+        return this.#serviceWorkers.errors;
+    }
+
+    get origin() {
+        return extensionOrigin(this.id);
+    }
+
+    // --- [LIFECYCLE]
 
     reload({ enableInIncognito }: { readonly enableInIncognito: boolean }) {
         const { browser, folder } = this.#installation;
@@ -172,6 +172,28 @@ class UnpackedExtension {
 
     // --- [PAGES]
 
+    dispatchCommand(command: string, page: Page) {
+        return this.#activeWindow(page).pipe(
+            Effect.flatMap(([windowId, worker]) => ExtensionError.call(command, () => worker.evaluate(UnpackedCalls.dispatchCommand, { command, windowId }))),
+            Effect.asVoid,
+        );
+    }
+
+    evaluate(page: Page, expression: string) {
+        return Effect.gen({ self: this }, function* () {
+            const session = yield* attachSession(this.#installation.context, page);
+            const worlds = new Map<string, number>();
+            session.on('Runtime.executionContextCreated', ({ context }) => {
+                worlds.set(context.origin, context.id);
+            });
+            yield* ExtensionError.call(page.url(), () => session.send('Runtime.enable'), { _tag: 'Unreadable' });
+            const id = yield* Effect.fromNullishOr(worlds.get(this.origin.slice(0, -1))).pipe(Effect.mapError(ExtensionError.from({ _tag: 'Missing', expected: 'isolated world, which the first script injection creates' }, page.url())));
+            const { result, exceptionDetails } = yield* ExtensionError.call(page.url(), () => session.send('Runtime.evaluate', { contextId: id, expression, returnByValue: true, awaitPromise: true }), { _tag: 'Unreadable' });
+            const value: unknown = Reflect.get(result, 'value');
+            return exceptionDetails === undefined ? value : yield* ExtensionError.of({ _tag: 'Refused', detail: exceptionDetails.exception?.description ?? exceptionDetails.text }, expression, exceptionDetails);
+        }).pipe(Effect.scoped);
+    }
+
     openIncognito() {
         return Effect.gen({ self: this }, function* () {
             const worker = yield* this.reload({ enableInIncognito: true });
@@ -184,6 +206,17 @@ class UnpackedExtension {
             );
             return { page, extension: isSplit ? yield* this.#attachSplit(page, worker) : this };
         });
+    }
+
+    openPopup(page: Page) {
+        const isPopup = (candidate: Page) => candidate.waitForLoadState('load').then(() => candidate.url().startsWith(this.origin));
+        return Effect.all([Effect.tryPromise({ try: (signal) => this.#installation.context.waitForEvent('page', { predicate: isPopup, signal, timeout: 0 }), catch: ExtensionError.from({ _tag: 'Missing', expected: 'popup' }, page.url()) }), this.triggerAction(page)], { concurrency: 'unbounded' }).pipe(
+            Effect.map(([popup]) => popup),
+        );
+    }
+
+    readAction(page: Page) {
+        return this.#activeWindow(page).pipe(Effect.flatMap(([windowId, worker]) => ExtensionError.call(page.url(), () => worker.evaluate(UnpackedCalls.readAction, windowId), { _tag: 'Unreadable' })));
     }
 
     setZoom(page: Page, factor: number) {
@@ -209,37 +242,8 @@ class UnpackedExtension {
         });
     }
 
-    dispatchCommand(command: string, page: Page) {
-        return this.#activeWindow(page).pipe(
-            Effect.flatMap(([windowId, worker]) => ExtensionError.call(command, () => worker.evaluate(UnpackedCalls.dispatchCommand, { command, windowId }))),
-            Effect.asVoid,
-        );
-    }
-
-    openPopup(page: Page) {
-        const isPopup = (candidate: Page) => candidate.waitForLoadState('load').then(() => candidate.url().startsWith(this.origin));
-        return Effect.all([Effect.tryPromise({ try: (signal) => this.#installation.context.waitForEvent('page', { predicate: isPopup, signal, timeout: 0 }), catch: ExtensionError.from({ _tag: 'Missing', expected: 'popup' }, page.url()) }), this.triggerAction(page)], { concurrency: 'unbounded' }).pipe(
-            Effect.map(([popup]) => popup),
-        );
-    }
-
-    readAction(page: Page) {
-        return this.#activeWindow(page).pipe(Effect.flatMap(([windowId, worker]) => ExtensionError.call(page.url(), () => worker.evaluate(UnpackedCalls.readAction, windowId), { _tag: 'Unreadable' })));
-    }
-
-    evaluate(page: Page, expression: string) {
-        return Effect.gen({ self: this }, function* () {
-            const session = yield* attachSession(this.#installation.context, page);
-            const worlds = new Map<string, number>();
-            session.on('Runtime.executionContextCreated', ({ context }) => {
-                worlds.set(context.origin, context.id);
-            });
-            yield* ExtensionError.call(page.url(), () => session.send('Runtime.enable'), { _tag: 'Unreadable' });
-            const id = yield* Effect.fromNullishOr(worlds.get(this.origin.slice(0, -1))).pipe(Effect.mapError(ExtensionError.from({ _tag: 'Missing', expected: 'isolated world, which the first script injection creates' }, page.url())));
-            const { result, exceptionDetails } = yield* ExtensionError.call(page.url(), () => session.send('Runtime.evaluate', { contextId: id, expression, returnByValue: true, awaitPromise: true }), { _tag: 'Unreadable' });
-            const value: unknown = Reflect.get(result, 'value');
-            return exceptionDetails === undefined ? value : yield* ExtensionError.of({ _tag: 'Refused', detail: exceptionDetails.exception?.description ?? exceptionDetails.text }, expression, exceptionDetails);
-        }).pipe(Effect.scoped);
+    #activeWindow(page: Page) {
+        return Effect.all([this.#raise(page), this.startWorker()]);
     }
 
     #attachSplit(page: Page, previous: Worker) {
@@ -248,10 +252,6 @@ class UnpackedExtension {
             const worker = yield* serviceWorkers.waitForActivation(this.#installation.context, this.id, previous);
             return new UnpackedExtension(this.#installation, serviceWorkers, worker);
         });
-    }
-
-    #activeWindow(page: Page) {
-        return Effect.all([this.#raise(page), this.startWorker()]);
     }
 
     #raise(page: Page) {
@@ -265,8 +265,6 @@ class UnpackedExtension {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const extensionOrigin = (id: string) => `chrome-extension://${id}/`;
-
 const attachSession = (context: BrowserContext, page?: Page) =>
     Effect.acquireRelease(
         Effect.fromNullishOr(context.browser()).pipe(
@@ -275,6 +273,8 @@ const attachSession = (context: BrowserContext, page?: Page) =>
         ),
         (session) => Effect.ignoreCause(Effect.promise(() => session.detach())),
     );
+
+const extensionOrigin = (id: string) => `chrome-extension://${id}/`;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

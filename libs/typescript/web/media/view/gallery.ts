@@ -8,13 +8,14 @@ import { Button, DialogTrigger } from 'effect/ui/kit';
 import { Alt } from '#/view/alt';
 import { Picture } from '#/view/picture';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const Opener = Html.ref('GalleryOpener', 'button');
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Events = UiSchema.TaggedEnum({ Opened: { index: Schema.Int } });
-
 const Message = UiSchema.TaggedEnum({ Pressed: { index: Schema.Int }, Focused: {}, Followed: {} });
-
-const Opener = Html.ref('GalleryOpener', 'button');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

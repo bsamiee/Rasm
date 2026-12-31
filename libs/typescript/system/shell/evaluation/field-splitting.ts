@@ -10,6 +10,10 @@ type Segment = Text | { readonly origins: HashSet.HashSet<Origin>; readonly cert
 type Items = Omit<Text, 'text'> & { readonly items: readonly string[]; readonly spread: boolean };
 type Splitting = { readonly fields: Chunk.Chunk<Chunk.Chunk<Segment>>; readonly current: Chunk.Chunk<Segment>; readonly edge: 'Field' | 'Start' | 'Closed' | 'Separated' | 'Delimiter'; readonly certain: boolean; readonly exact: boolean };
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const start: Splitting = { fields: Chunk.empty(), current: Chunk.empty(), certain: false, edge: 'Start', exact: true };
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const FieldSplitting = {
@@ -96,20 +100,22 @@ const FieldSplitting = {
 
 // --- [BOUNDARIES]
 
-const start: Splitting = { fields: Chunk.empty(), current: Chunk.empty(), certain: false, edge: 'Start', exact: true };
 const isMany = (segment: Segment) => 'isMultiple' in segment && segment.isMultiple;
+
 const append = ({ fields, current, exact, certain }: Splitting, segment: Segment): Splitting => {
     const multiple = isMany(segment);
     const segments = Chunk.append(current, segment);
     const parted = multiple ? Chunk.isNonEmpty(current) : Option.exists(Chunk.last(current), isMany);
     return { fields: parted ? Chunk.append(fields, multiple ? segments : current) : fields, current: parted && multiple ? Chunk.of(segment) : segments, certain: 'text' in segment || segment.certain || (certain && !parted), edge: 'Field', exact: exact && !multiple };
 };
+
 const end = (splitting: Splitting, space: boolean, nulls = true): Splitting => {
     const { fields, current, edge, exact, certain } = splitting;
     const next = space && edge !== 'Closed' && edge !== 'Delimiter' ? 'Separated' : edge;
     const closed = nulls || Chunk.isNonEmpty(current) ? Chunk.append(fields, current) : fields;
     return edge === 'Field' ? { ...start, fields: closed, edge: space ? 'Closed' : 'Start', exact: exact && certain } : { ...splitting, edge: space ? next : 'Start' };
 };
+
 const push = ({ fields, current, exact }: Splitting): Splitting => ({ ...start, fields: Chunk.append(fields, current), exact });
 const delimit = (splitting: Splitting): Splitting => ({ ...(splitting.edge === 'Closed' ? splitting : push(splitting)), edge: 'Delimiter' });
 
@@ -117,6 +123,7 @@ const delimit = (splitting: Splitting): Splitting => ({ ...(splitting.edge === '
 
 const isEmptyQuote = (part: WordPart) => (part.type === 'SglQuoted' && !part.dollar && part.value === '') || (part.type === 'DblQuoted' && part.parts.length === 0);
 const endsInList = (part: WordPart): boolean => (part.type === 'ParamExp' && part.param?.value === '@') || (part.type === 'DblQuoted' && Option.exists(Array.last(part.parts), endsInList));
+
 const separatorsOf = (by: string, isZsh: boolean) => {
     const [spaces, delimiters] = Array.partition(
         by,

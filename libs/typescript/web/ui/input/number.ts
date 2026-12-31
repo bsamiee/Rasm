@@ -14,19 +14,9 @@ import { Part } from '#/part';
 
 const InputRef = Html.ref('InputNumberInput', 'input');
 
-const texts = translate(
-    'en',
-    { clear: 'Clear', increase: 'Increase', decrease: 'Decrease', unreadable: (text: string) => `“${text}” is not a number` },
-    { ar: { clear: 'مسح', increase: 'زيادة', decrease: 'إنقاص', unreadable: (text) => `«${text}» ليس رقمًا` }, fa: { clear: 'پاک کردن', increase: 'افزایش', decrease: 'کاهش', unreadable: (text) => `«${text}» عدد نیست` } },
-);
+const initial = { draft: Option.none(), edited: false, rejectedText: Option.none() };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-const Value = Schema.NullOr(Schema.Finite);
-
-const Events = UiSchema.TaggedEnum({ Updated: { value: Schema.Finite }, Committed: { value: Schema.Finite }, Cleared: {} });
-
-const Message = UiSchema.TaggedEnum({ Typed: { value: Value }, Ended: { value: Value }, Rejected: { text: Schema.String }, Cleared: {} });
 
 interface InputNumber<Msg, R = never> extends InputField<number, Msg, R>, Pick<NumberFieldProps, 'format' | 'name'> {
     readonly scale?: NumericScale | undefined;
@@ -34,9 +24,18 @@ interface InputNumber<Msg, R = never> extends InputField<number, Msg, R>, Pick<N
     readonly placeholder?: string | undefined;
 }
 
+const Value = Schema.NullOr(Schema.Finite);
+
+const Events = UiSchema.TaggedEnum({ Updated: { value: Schema.Finite }, Committed: { value: Schema.Finite }, Cleared: {} });
+const Message = UiSchema.TaggedEnum({ Typed: { value: Value }, Ended: { value: Value }, Rejected: { text: Schema.String }, Cleared: {} });
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const initial = { draft: Option.none(), edited: false, rejectedText: Option.none() };
+const texts = translate(
+    'en',
+    { clear: 'Clear', increase: 'Increase', decrease: 'Decrease', unreadable: (text: string) => `“${text}” is not a number` },
+    { ar: { clear: 'مسح', increase: 'زيادة', decrease: 'إنقاص', unreadable: (text) => `«${text}» ليس رقمًا` }, fa: { clear: 'پاک کردن', increase: 'افزایش', decrease: 'کاهش', unreadable: (text) => `«${text}» عدد نیست` } },
+);
 
 const Draft = Html.component({
     name: 'InputNumberDraft',

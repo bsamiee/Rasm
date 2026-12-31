@@ -4,10 +4,6 @@ import { thumbHashToApproximateAspectRatio, thumbHashToAverageRGBA, thumbHashToD
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Placeholder extends Schema.Class<Placeholder, { readonly brand: unique symbol }>('Placeholder')({ hash: Schema.Uint8ArrayFromBase64 }) {
-    dataUrl(): string {
-        return thumbHashToDataURL(this.hash);
-    }
-
     aspectRatio(): number {
         return thumbHashToApproximateAspectRatio(this.hash);
     }
@@ -15,6 +11,10 @@ class Placeholder extends Schema.Class<Placeholder, { readonly brand: unique sym
     averageColor(): string {
         const { r, g, b, a } = thumbHashToAverageRGBA(this.hash);
         return `color(srgb ${r} ${g} ${b} / ${a})`;
+    }
+
+    dataUrl(): string {
+        return thumbHashToDataURL(this.hash);
     }
 }
 

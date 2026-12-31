@@ -6,9 +6,10 @@ import { Case } from 'effect/ui/testing';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const LAYER = { margin: '0', border: '0', padding: '0' } as const;
 const ROW = { boxSizing: 'border-box', inlineSize: '120px', blockSize: '24px' } as const;
 
-const LAYER = { margin: '0', border: '0', padding: '0' } as const;
+const fruits = ['Apple', 'Apricot', 'Banana', 'Blueberry', 'Cherry', 'Grape', 'Kiwi', 'Lemon', 'Orange', 'Peach', 'Pear', 'Zucchini'];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -85,8 +86,6 @@ const ChoiceForm = Html.component({
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-const fruits = ['Apple', 'Apricot', 'Banana', 'Blueberry', 'Cherry', 'Grape', 'Kiwi', 'Lemon', 'Orange', 'Peach', 'Pear', 'Zucchini'];
 
 const ChoicesCases = Case.make(ChoiceForm, {
     select: { props: { kind: 'select', labels: fruits, value: null } },

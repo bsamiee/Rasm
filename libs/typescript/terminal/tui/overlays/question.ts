@@ -6,8 +6,8 @@ import { defineForm } from '#/widgets/define-form';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Answerable<Answer> = [Answer] extends [never] ? { readonly 'a question takes answers, a form or an answer for its dismissal': true } : unknown;
 type Fields = Parameters<typeof defineForm>[0];
-
 type Form<F extends Fields> = ReturnType<typeof defineForm<F>>;
 
 interface Entry<F extends Fields, Submitted> extends Pick<Component.Props<Form<F>>, 'initial'> {
@@ -24,8 +24,6 @@ interface Question<Answers extends readonly unknown[], F extends Fields, Submitt
     readonly dismissed?: Dismissed | undefined;
     readonly disablePointerDismissal?: boolean | undefined;
 }
-
-type Answerable<Answer> = [Answer] extends [never] ? { readonly 'a question takes answers, a form or an answer for its dismissal': true } : unknown;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

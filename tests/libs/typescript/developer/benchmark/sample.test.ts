@@ -3,13 +3,19 @@ import { Sample } from '@rasm/benchmark/sample';
 import { Array, Number, Option, Record, Schema, Struct } from 'effect';
 import { expect } from 'vitest';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Positive = Schema.Array(Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))).check(Schema.isMinLength(4), Schema.isMaxLength(9));
+const Values = Schema.NonEmptyArray(Schema.Int.check(Schema.isBetween({ minimum: -3, maximum: 3 }))).check(Schema.isMaxLength(5));
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const rounded = Number.round(12);
 const compared = (base: readonly number[], head: readonly number[]) => Sample.of(base).rankSum(Sample.of(head));
+const rounded = Number.round(12);
 
-const selections = (count: number) => Array.makeBy(2 ** count, (mask) => Array.makeBy(count, (index) => Math.floor(mask / 2 ** index) % 2 === 1));
 const ranked = (values: readonly number[]) => values.map((value) => values.filter((other) => other < value).length + (values.filter((other) => other === value).length + 1) / 2);
+const selections = (count: number) => Array.makeBy(2 ** count, (mask) => Array.makeBy(count, (index) => Math.floor(mask / 2 ** index) % 2 === 1));
+
 const chance = (ranks: readonly number[], selected: readonly boolean[], arrangements: readonly (readonly boolean[])[]) => {
     const sums = arrangements.map((selection) => Number.sumAll(ranks.filter((_, index) => selection[index])));
     const center = Number.sumAll(sums) / sums.length;
@@ -18,9 +24,6 @@ const chance = (ranks: readonly number[], selected: readonly boolean[], arrangem
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-const Positive = Schema.Array(Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 1000 }))).check(Schema.isMinLength(4), Schema.isMaxLength(9));
-const Values = Schema.NonEmptyArray(Schema.Int.check(Schema.isBetween({ minimum: -3, maximum: 3 }))).check(Schema.isMaxLength(5));
 
 describe(Sample, () => {
     it.prop('gives both rank tests the chance a count of every arrangement gives, ties and zeros included', { base: Values, head: Values }, ({ base, head }) => {

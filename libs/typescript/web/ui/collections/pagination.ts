@@ -8,9 +8,7 @@ import { Part } from '#/part';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Button<Msg> = ReturnType<Html.H<Msg>['button']['attr']>;
-
 type PageAction<Msg> = { readonly href: (page: number) => string } | { readonly onPage: (page: number) => Msg } | { readonly part: (button: Button<Msg>, page: number) => Button<Msg> };
-
 type Pagination<Msg> = PageAction<Msg> & { readonly page: number; readonly size: number; readonly total: number; readonly label?: string | undefined; readonly presentation?: 'numbers' | 'dots' | undefined; readonly siblings?: number };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

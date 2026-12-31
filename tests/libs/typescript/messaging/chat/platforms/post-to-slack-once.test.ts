@@ -6,17 +6,21 @@ import { Chat } from 'effect/chat';
 import { HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { TestConsole } from 'effect/testing';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const parseMetadata = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const thread = SlackChat.thread({ team: 'T1', channel: 'C1' });
-const metadata = { eventType: 'export_finished', payload: { export: '9' } };
 const files = [{ name: 'export.txt', contentType: 'text/plain', content: Uint8Array.of(65) }];
-const parseMetadata = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
+const metadata = { eventType: 'export_finished', payload: { export: '9' } };
+const thread = SlackChat.thread({ team: 'T1', channel: 'C1' });
 
 const openSlack = (failures: Readonly<Record<string, readonly ('lost' | 'refused')[]>>) => {
     const messages = MutableHashMap.empty<string, { readonly text: string; readonly files: string; readonly metadata: unknown }>();
     const uploads = MutableRef.make(Array.empty<string>());
     const failuresByMethod = MutableRef.make(failures);
+
     const methods: Readonly<Record<string, (field: (name: string) => string) => object>> = {
         'auth.test': () => ({ user_id: 'UBOT', bot_id: 'BBOT' }),
         'files.getUploadURLExternal': () => {
@@ -46,6 +50,7 @@ const openSlack = (failures: Readonly<Record<string, readonly ('lost' | 'refused
         },
         'conversations.history': () => ({ messages: Array.fromIterable(messages).map(([ts, message]) => ({ type: 'message', ts, user: 'UBOT', bot_id: 'BBOT', text: message.text, metadata: message.metadata })) }),
     };
+
     const answer = Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
         const web = yield* Effect.orDie(HttpClientRequest.toWeb(request));
         const form = new URLSearchParams(yield* Effect.promise(() => web.text()));
@@ -55,6 +60,7 @@ const openSlack = (failures: Readonly<Record<string, readonly ('lost' | 'refused
         const slackAnswer = failure === 'refused' ? { ok: false, error: 'cant_do' } : { ok: true, ...methods[name]?.((field) => form.get(field) ?? 'null') };
         return failure === 'lost' ? new Response(null, { status: 500 }) : Response.json(slackAnswer);
     });
+
     const http = HttpClient.make((request) => Effect.map(answer(request), (response) => HttpClientResponse.fromWeb(request, response)));
     return {
         state: Effect.sync(() => ({ messages: Array.fromIterable(MutableHashMap.values(messages)).map((message) => [message.text, message.files]), uploads: MutableRef.get(uploads) })),

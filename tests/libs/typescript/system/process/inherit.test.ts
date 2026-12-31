@@ -11,6 +11,7 @@ const EXTERNAL = Tracer.externalSpan({ traceId: '0123456789abcdef0123456789abcde
 const TRACEPARENT = `00-${EXTERNAL.traceId}-${EXTERNAL.spanId}-01`;
 const BAGGAGE = Context.make(HttpTraceContext.CurrentBaggage, HttpTraceContext.baggageFromHeader('tenant=acme'));
 const TRACED = Context.add(BAGGAGE, Tracer.ParentSpan, EXTERNAL);
+
 const GROUPS = String.raw`printf '%s\n' "$$"; ps -o pgid= -p "$$"; ps -o pgid= -p "$PPID"`;
 
 const readOutput = Effect.fnUntraced(

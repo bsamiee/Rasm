@@ -6,7 +6,7 @@ import { ZipArchive } from '#/delivery/zip-archive';
 import { executor } from '#/executor';
 import { NxWorkspace } from '#/workspace';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const packExecutor = executor(
     Schema.Struct({

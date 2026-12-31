@@ -8,9 +8,9 @@ import { Wire } from '#/wire';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FOREVER = 0xff_ff_ff_ff_ff_ff_ff_ffn;
-const roles = { user: { code: 1, extensions: { 'permit-X11-forwarding': '', 'permit-agent-forwarding': '', 'permit-port-forwarding': '', 'permit-pty': '', 'permit-user-rc': '' } }, host: { code: 2, extensions: {} } } as const;
 const KEY_FIELDS = { 'ssh-ed25519': 1, 'ssh-rsa': 2, 'ecdsa-sha2-nistp256': 2, 'ecdsa-sha2-nistp384': 2, 'ecdsa-sha2-nistp521': 2, 'sk-ssh-ed25519@openssh.com': 2, 'sk-ecdsa-sha2-nistp256@openssh.com': 3 } as const;
 const printable = /^[^\p{Cc}\p{Cs}\u{2028}\u{2029}]+$/v;
+const roles = { user: { code: 1, extensions: { 'permit-X11-forwarding': '', 'permit-agent-forwarding': '', 'permit-port-forwarding': '', 'permit-pty': '', 'permit-user-rc': '' } }, host: { code: 2, extensions: {} } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -119,6 +119,8 @@ const parseTime = (input: DateTime.DateTime.Input | undefined, detail: string) =
 const toEpochSeconds = (time: DateTime.DateTime) => BigInt(DateTime.toEpochSeconds(time));
 const fromEpochSeconds = (seconds: bigint) => DateTime.make(Number(seconds) * 1000).pipe(Option.map(DateTime.toUtc));
 const certificateType = (keyType: string) => `${keyType.replace('@openssh.com', '')}-cert-v01@openssh.com`;
+const optionFields = (options: Record.ReadonlyRecord<string, string>) => Array.sortWith(Record.toEntries(options), ([name]) => name, String.Order).flatMap(([name, value]) => [name, value === '' ? '' : [value]]);
+
 const parseCertificate = ({ keyData, comment }: { readonly keyData: Uint8Array; readonly comment?: string | undefined }) => {
     const reader = new SshReader(keyData);
     const typeName = reader.readString();
@@ -141,9 +143,9 @@ const parseCertificate = ({ keyData, comment }: { readonly keyData: Uint8Array; 
     const authority = reader.readMpInt();
     return new SshCertificate({ ...parts, authority: new SshKey({ type: new SshReader(authority).readString(), data: authority }), signedData: keyData.subarray(0, reader.getOffset()), signature: reader.readMpInt(), ...(comment !== undefined && { comment }) });
 };
-const readOption = (reader: SshReader) => [reader.readString(), reader.readUint32() === 0 ? '' : reader.readString()] as const;
-const optionFields = (options: Record.ReadonlyRecord<string, string>) => Array.sortWith(Record.toEntries(options), ([name]) => name, String.Order).flatMap(([name, value]) => [name, value === '' ? '' : [value]]);
+
 const readGroup = <A>(reader: SshReader, readItem: (group: SshReader) => A) => Array.unfold(new SshReader(reader.readMpInt()), (group) => (group.remaining() === 0 ? Option.none() : Option.some([readItem(group), group] as const)));
+const readOption = (reader: SshReader) => [reader.readString(), reader.readUint32() === 0 ? '' : reader.readString()] as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

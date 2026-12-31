@@ -16,7 +16,6 @@ const Message = UiSchema.TaggedEnum({ Ran: { action: Schema.String } });
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const did = (action: string) => Message.Ran({ action });
-
 const act = (label: string) => ({ label, message: did(label) });
 
 const rows = {

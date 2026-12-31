@@ -14,13 +14,14 @@ import { DateTime, Record, Schema, Struct } from 'effect';
 import { Case } from 'effect/ui/testing';
 import { examplePage } from '#/fixtures/example-page.browser';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const numbered = { scale: scaleLinear, nice: true, grid: true } as const;
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const day = (count: number) => DateTime.toDateUtc(DateTime.makeUnsafe({ year: 2026, month: 3, day: 1 + count }));
-
 const daily = (levels: readonly (number | null)[]) => levels.map((level, index) => ({ at: day(index), level }));
-
-const numbered = { scale: scaleLinear, nice: true, grid: true } as const;
 
 const definitions = {
     millions: defineChart({ marks: [lineY(daily([12_000_000, 48_000_000, 31_000_000]), { x: 'at', y: 'level' })], scales: { x: { scale: scaleUtc }, y: numbered } }),

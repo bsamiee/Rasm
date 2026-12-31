@@ -16,6 +16,8 @@ const OUTPUT_FILE = { nativePath: '/plugin/output' };
 // --- [TESTS] ---------------------------------------------------------------------------
 
 FakeAfterEffects.suite('AfterEffects', (it) => {
+    // --- [CONTAINMENT]
+
     it.effect(
         'resolves zero-based specifier indexes over the one-based items and layers of a project',
         Effect.fnUntraced(function* () {
@@ -43,6 +45,8 @@ FakeAfterEffects.suite('AfterEffects', (it) => {
             assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.query], ['Missing', 'layer', foreign.path]);
         }),
     );
+
+    // --- [EXECUTION]
 
     it.effect(
         'ends dialog suppression, without reporting the hidden alerts, when the suppressed work fails',
@@ -217,7 +221,5 @@ FakeAfterEffects.suite('AfterEffects', (it) => {
         }),
     );
 });
-
-// --- [CONTRACT]
 
 afterEffectsContract.onFake(FakeAfterEffects.layer, { execute: AfterEffects.execute, state: FakeAfterEffects.useSync(({ comp }) => ({ composition: comp.id, layer: comp.layers[1].id })) });

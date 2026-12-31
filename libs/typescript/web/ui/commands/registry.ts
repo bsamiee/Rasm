@@ -13,19 +13,16 @@ import { Preference } from '#/preference';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const OFFER_ATTRIBUTE = 'data-command-offer';
-
 const MAX_RECENT_COMMANDS = 20;
+const OFFER_ATTRIBUTE = 'data-command-offer';
 
 const recentCommands = Preference.of('RecentCommands', { schema: Schema.Array(Schema.String), initial: [] });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type CommandForm<out Msg> = {
-    readonly fields: readonly { readonly name: string; readonly title: string }[];
-    readonly validate: (name: string, text: string) => Option.Option<string>;
-    readonly toMessage: (values: Record.ReadonlyRecord<string, string>) => Option.Option<Msg>;
-};
+type CommandForm<out Msg> = { readonly fields: readonly { readonly name: string; readonly title: string }[]; readonly validate: (name: string, text: string) => Option.Option<string>; readonly toMessage: (values: Record.ReadonlyRecord<string, string>) => Option.Option<Msg> };
+
+type Command<Msg, R> = (ActionButton<Msg, R> & { readonly repeats?: boolean | undefined; readonly form?: CommandForm<Msg> | undefined; readonly actions?: undefined }) | CommandMenu<Msg, R>;
 
 interface CommandMenu<Msg, R> extends Omit<ActionMenu<Msg, R>, 'actions'>, Pick<ActionButton<Msg, R>, 'keywords' | 'shortcut'> {
     readonly result?: AsyncResult.AsyncResult<unknown, unknown> | undefined;
@@ -33,8 +30,6 @@ interface CommandMenu<Msg, R> extends Omit<ActionMenu<Msg, R>, 'actions'>, Pick<
     readonly onQuery?: ((query: string) => Msg) | undefined;
     readonly actions: readonly (Command<Msg, R> | null)[];
 }
-
-type Command<Msg, R> = (ActionButton<Msg, R> & { readonly repeats?: boolean | undefined; readonly form?: CommandForm<Msg> | undefined; readonly actions?: undefined }) | CommandMenu<Msg, R>;
 
 const OfferedCommand = Schema.Struct({
     ...Struct.Record(['id', 'actionId', 'label', 'parentId'], Schema.String),
@@ -46,19 +41,16 @@ const OfferedCommand = Schema.Struct({
     form: Schema.optional(Schema.declare((value): value is CommandForm<unknown> => Predicate.hasProperty(value, 'validate'))),
 });
 
+const KeyBinding = Schema.Struct({ commandId: Schema.String, hotkey: Shortcuts.Binding, repeats: Schema.Boolean, competingOfferIds: Schema.Array(Schema.String) });
 const Run = Schema.Struct({ runId: Schema.Int, offerId: Schema.String, commandId: Schema.String, values: Schema.Record(Schema.String, Schema.String), query: Schema.optional(Schema.String) });
 
-const KeyBinding = Schema.Struct({ commandId: Schema.String, hotkey: Shortcuts.Binding, repeats: Schema.Boolean, competingOfferIds: Schema.Array(Schema.String) });
-
 const Message = UiSchema.TaggedEnum({ RequestedRun: { offerIds: Schema.Array(Schema.String), ...Struct.pick(Run.fields, ['commandId', 'values']) }, ChangedQuery: { offerIds: Schema.Array(Schema.String), commandId: Schema.String, query: Schema.String }, CompletedRun: { runId: Schema.Int } });
-
-const OfferMessage = UiSchema.TaggedEnum({ PressedShortcut: { offerId: Schema.String, commandId: Schema.String }, MountedRun: { run: Run, actionId: Schema.String } });
-
 const OfferEvent = UiSchema.TaggedEnum({ Ran: Run.fields });
+const OfferMessage = UiSchema.TaggedEnum({ PressedShortcut: { offerId: Schema.String, commandId: Schema.String }, MountedRun: { run: Run, actionId: Schema.String } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [COMMANDS]
+// --- [ACTIONS]
 
 const getActionId = ({ id, label }: Pick<ActionButton<unknown>, 'id' | 'label'>): string => id ?? label;
 
@@ -100,11 +92,9 @@ const indexActions = Function.memoize(<Msg, R>(actions: readonly Command<Msg, R>
     return { commands: entries.map(Struct.get('command')), byId, effects };
 });
 
-const listShortcuts = Function.memoize((commands: readonly (typeof OfferedCommand.Type)[]) => commands.filter(({ rowId }) => rowId === undefined).flatMap(({ id, defaultActionId = id, shortcut, repeats }) => Array.fromNullishOr(shortcut).map((hotkey) => ({ commandId: defaultActionId, hotkey, repeats }))));
-
 const isEnabled = ({ disabled, busy, isMenu }: typeof OfferedCommand.Type, row: typeof OfferedCommand.Type | undefined): boolean => !disabled && (isMenu || !busy) && row?.busy !== true;
-
 const nextField = (form: CommandForm<unknown> | undefined, values: typeof Run.fields.values.Type) => form?.fields.find(({ name }) => !Record.has(values, name));
+const listShortcuts = Function.memoize((commands: readonly (typeof OfferedCommand.Type)[]) => commands.filter(({ rowId }) => rowId === undefined).flatMap(({ id, defaultActionId = id, shortcut, repeats }) => Array.fromNullishOr(shortcut).map((hotkey) => ({ commandId: defaultActionId, hotkey, repeats }))));
 
 const getMessage = <Msg, R>(action: Command<Msg, R>, { values, query }: typeof Run.Type): Msg | undefined =>
     action.actions === undefined ? (action.hold?.instead ?? action.message ?? UndefinedOr.map(action.form, ({ toMessage }) => Option.getOrUndefined(toMessage(values)))) : UndefinedOr.match(query, { onUndefined: () => action.message, onDefined: (text) => action.onQuery?.(text) });
@@ -129,6 +119,10 @@ const findReachableOffers = (node: Element) => {
     ).map(({ element, scope }) => ({ offerId: element.id, isScoped: scope !== 'global' }));
 };
 
+// --- [COMPONENTS]
+
+const ClickFirstChild = Mount.make('ClickFirstChild', {}, (node: HTMLElement) => Effect.sync(() => node.querySelector<HTMLElement>(':scope > *')?.click()));
+
 const CommandShortcuts = Mount.makeStream('CommandShortcuts', { args: { bindings: Schema.Array(KeyBinding) } }, (node: HTMLElement, args, changes) => {
     const latest = MutableRef.make(args);
     const getKeys = ({ bindings }: typeof args) => {
@@ -146,10 +140,6 @@ const CommandShortcuts = Mount.makeStream('CommandShortcuts', { args: { bindings
     );
     return Shortcuts.stream(getKeys(args), { target: node.ownerDocument, accepts: (commandId) => isReachable(node) && !isBoundByEarlierOffer(commandId) }, keyChanges).pipe(Stream.map(({ id }) => ({ offerId: node.id, commandId: id })));
 });
-
-const ClickFirstChild = Mount.make('ClickFirstChild', {}, (node: HTMLElement) => Effect.sync(() => node.querySelector<HTMLElement>(':scope > *')?.click()));
-
-// --- [REGISTRY]
 
 const Registry = Html.component({
     name: 'CommandRegistry',

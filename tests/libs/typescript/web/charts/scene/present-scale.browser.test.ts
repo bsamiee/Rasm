@@ -49,7 +49,6 @@ const assertReadable = (container: HTMLElement) => {
     const { labels, picture, room } = axesOf(container);
     const boxes = labels.flatMap(({ text, boxes: own }) => own.map((box) => ({ text, box })));
     const within = { x: Number.between({ minimum: picture.left - 1, maximum: picture.right + 1 }), y: Number.between({ minimum: picture.top - 1, maximum: picture.bottom + 1 }) };
-
     assert.deepStrictEqual({ cut: boxes.filter(({ box }) => !box.every(([x, y]) => within.x(x) && within.y(y))), covered: boxes.filter((one) => boxes.some((other) => other !== one && !isApart(one.box, other.box))) }, { cut: [], covered: [] });
     assert.isAtLeast(Math.min(room.width, room.height), 0.5);
 };
@@ -73,7 +72,6 @@ it.effect.each([
     'steps an axis by $rule',
     Effect.fnUntraced(function* ({ along, drawn, labels }) {
         const { ticks } = yield* drawn;
-
         assert.deepStrictEqual(
             ticks(along).map(({ text }) => text),
             [...labels],
@@ -93,7 +91,6 @@ it.effect.each(
     'names every bar at $width px, $reading',
     Effect.fnUntraced(function* ({ width, names, state, dir }) {
         const { container } = yield* drawChart(state, { dir }, width);
-
         assertReadable(container);
         assert.deepStrictEqual(
             Array.dedupe(shownNames(container, names)).toSorted(Number.Order),
@@ -107,7 +104,6 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { container } = yield* drawChart(BarCases.alike, {}, 320);
         const { labels } = axesOf(container);
-
         assertReadable(container);
         assert.deepStrictEqual(
             labels.map(({ text }) => text).filter((text) => channels.alike.includes(text)),
@@ -128,7 +124,6 @@ it.effect.prop(
         });
         const shown = Array.dedupe(shownNames(drawn.container, names)).toSorted(Number.Order);
         const [first = -1, second = names.length] = shown;
-
         assertReadable(drawn.container);
         assert.strictEqual(first, 0);
         assert.deepStrictEqual(
@@ -150,7 +145,6 @@ it.effect.each([
     Effect.fnUntraced(function* ({ state, labels }) {
         const { container } = yield* drawChart(state);
         const bottomUp = Array.sortWith(axesOf(container).labels, ({ boxes }) => -(boxes[0]?.[0]?.[1] ?? 0), Number.Order).map(({ text }) => text.toLowerCase());
-
         assertReadable(container);
         assert.deepStrictEqual(
             bottomUp.filter((text) => /^\d+m?$/v.test(text)),
@@ -163,7 +157,6 @@ it.effect(
     'keeps months in order when a series skips one and a band lies beneath',
     Effect.fnUntraced(function* () {
         const { ticks } = yield* drawChart(AxisCases.gaps);
-
         assert.deepStrictEqual(
             Array.sortWith(ticks('x'), ({ x }) => x, Number.Order).map(({ text }) => text),
             ['Jan', 'Feb', 'Mar'],
@@ -180,7 +173,6 @@ it.effect(
         const { x, width } = longest('width');
         const { y, height } = longest('height');
         const cut = marks().filter((mark) => mark.x - mark.width / 2 < x - 1 || mark.x + mark.width / 2 > x + width + 1 || mark.top < y - 1 || mark.bottom > y + height + 1);
-
         assert.strictEqual(marks().length, 5);
         assert.deepStrictEqual(cut, []);
     }),
@@ -192,7 +184,6 @@ it.effect(
         const { container, valueAt } = yield* drawChart(AxisCases.targets);
         const { low } = spread([...container.querySelectorAll<SVGLineElement>('.ts-chart__grid line')].map(({ y1 }) => y1.baseVal.value));
         const written = [...container.querySelectorAll('.ts-chart__reference text')].map(({ textContent }) => textContent);
-
         assert.isAtMost(valueAt('y', low), 30);
         assert.deepStrictEqual(written, ['Usual range', 'Forecast', 'Target', '↑ Capacity 4,000', 'Launch']);
     }),
@@ -203,7 +194,6 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { container, middle, point } = yield* drawChart(AxisCases.targets);
         yield* point(middle('2 Mar'), 100);
-
         assert.deepStrictEqual(Array.dedupe([...container.querySelectorAll('.ts-chart__crosshair text')].map(({ textContent }) => textContent)), ['2 Mar 2026']);
     }),
 );
@@ -225,7 +215,6 @@ it.effect(
             container.style.display = '';
             return Promise.resolve();
         });
-
         assert.deepStrictEqual({ shape: shape(), ticks: ticks('y') }, before);
     }),
 );

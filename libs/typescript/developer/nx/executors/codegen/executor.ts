@@ -19,12 +19,14 @@ const decodeBuild = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Arra
 
 const buildPackages = Effect.fnUntraced(function* (root: string, attributes: readonly string[]) {
     const fs = yield* FileSystem.FileSystem;
+
     const build = Effect.fnUntraced(function* (subset: Array.NonEmptyReadonlyArray<string>) {
         const link = join(yield* fs.makeTempDirectoryScoped(), 'package');
         const flake = `git+${pathToFileURL(root).href}`;
         const results = yield* runProcess(['nix', 'build', '--json', '--no-update-lock-file', '--out-link', link, ...subset.map((attribute) => `${flake}#${attribute}`)], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => decodeBuild(stdout)));
         return yield* Effect.all(Record.fromIterableWith(subset.entries(), ([index, attribute]) => [attribute, Effect.fromNullishOr(results[index]?.outputs.out)]));
     });
+
     return yield* Array.match(attributes, { onEmpty: () => Effect.succeed(Record.empty<string, string>()), onNonEmpty: build }).pipe(
         Effect.map(Record.map(Effect.succeed)),
         Effect.catch((error) =>
@@ -38,7 +40,7 @@ const buildPackages = Effect.fnUntraced(function* (root: string, attributes: rea
     );
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const codegenExecutor = executor.batch(
     Schema.Struct({ generators: Schema.NonEmptyArray(CodegenModule.Module).annotate({ description: 'Modules whose default export maps each output to its producer, or takes the options beside it and returns that map' }) }).annotate({
@@ -49,10 +51,12 @@ const codegenExecutor = executor.batch(
             const slots = Semaphore.makeUnsafe(parallel);
             const loaded = yield* Effect.forEach(tasks, ({ id, project, options: { generators } }) => Effect.map(Effect.exit(CodegenModule.load(root, generators)), (producers) => ({ id, project, producers })), { concurrency: 'unbounded' });
             const packages = yield* buildPackages(root, Array.dedupe(loaded.flatMap(({ producers }) => Exit.match(producers, { onFailure: Array.empty<string>, onSuccess: (producerMap) => CodegenModule.sources(producerMap).flatMap((source) => ('package' in source ? [attributeOf(source)] : [])) }))));
+
             const generate = Effect.fnUntraced(function* ({ project, producers }: (typeof loaded)[number]) {
                 const fs = yield* FileSystem.FileSystem;
                 const home = project.data.root;
                 const node = (name: string) => Effect.fromNullishOr(projectGraph.nodes[name]).pipe(Effect.mapError(() => new Cause.NoSuchElementError(`project ${name}`)));
+
                 const locate = Match.type<typeof CodegenModule.Source.Type>().pipe(
                     Match.when({ package: Match.string }, (source) => packages[attributeOf(source)] ?? Effect.die(source)),
                     Match.when({ file: Match.string }, ({ file }) => Effect.succeed(join(root, home, file))),
@@ -65,8 +69,10 @@ const codegenExecutor = executor.batch(
                     ),
                     Match.orElse(({ project: name }) => Effect.map(node(name), ({ data }) => join(root, data.root))),
                 );
+
                 const modules = NxWorkspace.ancestorsOrSelf(home).map((folder) => join(folder, 'node_modules'));
                 const installed = yield* Effect.cached(Effect.filter(modules, (folder) => fs.exists(join(root, folder))));
+
                 const prepare = Effect.fnUntraced(function* (destination: string, tree?: string) {
                     const workspace = join(yield* Effect.flatMap(fs.makeTempDirectoryScoped(), fs.realPath), 'workspace');
                     const stage = join(workspace, home);
@@ -81,7 +87,9 @@ const codegenExecutor = executor.batch(
                     );
                     return { stage, path: join(workspace, destination) };
                 });
+
                 const outputs = Record.toEntries(yield* producers);
+
                 const produce = Effect.fnUntraced(function* ([output, producer]: (typeof outputs)[number]) {
                     const destination = interpolate(CodegenModule.template(output), { projectRoot: home, projectName: project.name });
                     const artifact = yield* 'source' in producer
@@ -112,9 +120,11 @@ const codegenExecutor = executor.batch(
                           });
                     return [artifact, resolve(root, destination)] as const;
                 }, slots.withPermit);
+
                 const placements = yield* Effect.forEach(outputs, produce, { concurrency: 'unbounded' });
                 yield* install(placements);
             }, Effect.scoped);
+
             const attempt = Effect.fnUntraced(function* (task: (typeof loaded)[number]): Effect.fn.Return<readonly BatchExecutorTaskResult[], never, Effect.Services<ReturnType<typeof generate>>> {
                 const dependencies = Array.flatMapNullishOr(taskGraph?.dependencies[task.id] ?? [], ({ id }) => attempts.get(id));
                 const earlier = yield* Effect.all(dependencies, { concurrency: 'unbounded' });
@@ -122,6 +132,7 @@ const codegenExecutor = executor.batch(
                     ? Effect.matchCause(generate(task), { onSuccess: () => [{ task: task.id, result: { success: true, terminalOutput: '' } }], onFailure: (cause) => [{ task: task.id, result: { success: false, terminalOutput: Cause.pretty(cause) } }] })
                     : Effect.succeed([]);
             });
+
             const attempts: ReadonlyMap<string, ReturnType<typeof attempt>> = new Map(yield* Effect.forEach(loaded, (task) => Effect.map(Effect.cached(attempt(task)), (run) => [task.id, run] as const)));
             return Stream.fromIterable(attempts.values()).pipe(Stream.mapEffect(Function.identity, { concurrency: 'unbounded', unordered: true }), Stream.flattenIterable);
         }).pipe(Stream.unwrap),

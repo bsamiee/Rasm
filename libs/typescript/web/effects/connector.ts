@@ -14,8 +14,6 @@ const End = Schema.Struct({
     offset: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }).pipe(Schema.withConstructorDefault(Effect.succeed({ x: 0, y: 0 }))),
 });
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 class Connector extends Schema.Opaque<Connector>()(
     Schema.Struct({
         ...Decoration.fields,

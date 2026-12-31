@@ -9,6 +9,7 @@ import type { UxpPeer } from '#/peer';
 
 type Failure = typeof UxpPeer.Failure.Type;
 type Platform = UxpHost | FileSystem.FileSystem | Path.Path;
+type Services<Operation> = Operation extends (...args: never[]) => infer Work ? Effect.Services<Work> : Effect.Services<Operation> | Stream.Services<Operation>;
 
 interface Operations<R> {
     readonly bundle?: Effect.Effect<URL | string, Error, R>;
@@ -17,7 +18,6 @@ interface Operations<R> {
     readonly events?: Stream.Stream<typeof UxpPeer.Event.Type, Error, R>;
     readonly suppressDialogs?: Effect.Effect<unknown, Error, R | Scope.Scope>;
 }
-type Services<Operation> = Operation extends (...args: never[]) => infer Work ? Effect.Services<Work> : Effect.Services<Operation> | Stream.Services<Operation>;
 
 class UxpApplication extends Context.Service<
     UxpApplication,
@@ -29,6 +29,33 @@ class UxpApplication extends Context.Service<
         readonly exclusive: Effect.Effect<void, Failure, Scope.Scope>;
     }
 >()('@rasm/uxp/application/UxpApplication') {
+    static layer<const Implementation extends Operations<unknown>>(operations: Implementation): Layer.Layer<UxpApplication, never, Exclude<Services<Implementation[keyof Implementation & keyof Operations<unknown>]>, Scope.Scope> | Platform>;
+    static layer<R>({ bundle, execute, render, events = Stream.empty, suppressDialogs = Effect.void }: Operations<R>): Layer.Layer<UxpApplication, never, R | Platform> {
+        return Effect.gen(function* () {
+            const [services, lock] = yield* Effect.all([Effect.context<R | Platform>(), TxReentrantLock.make()]);
+            const bundleUrl: Effect.Effect<URL | string, Failure, R | Platform> = bundle ?? readBundle;
+            const acquireExclusive: Effect.Effect<void, Error, R | Scope.Scope> = TxReentrantLock.writeLock(lock).pipe(Effect.andThen(suppressDialogs), Effect.asVoid);
+            return UxpApplication.of({
+                bundle: Effect.provideContext(bundleUrl, services),
+                execute: Option.map(Option.fromUndefinedOr(execute), (run) => (code, label) => Effect.provideContext(run(code, label), services)),
+                render: Option.map(
+                    Option.fromUndefinedOr(render),
+                    (write) => (target) =>
+                        Effect.provideContext(
+                            UxpApplication.capture((file) => write(target, file)),
+                            services,
+                        ),
+                ),
+                events: Stream.provideContext(events, services),
+                exclusive: Effect.updateContext(acquireExclusive, (scope: Context.Context<Scope.Scope>): Context.Context<R | Scope.Scope | Platform> => Context.merge(services, scope)),
+            });
+        }).pipe(Layer.effect(UxpApplication));
+    }
+
+    static host<I, S, E, R, const Implementation extends Operations<unknown>>(application: Implementation & Context.Key<I, S> & { readonly make: Effect.Effect<S, E, R> }) {
+        return UxpApplication.layer<Implementation>(application).pipe(Layer.provideMerge(Layer.effect(application, application.make)));
+    }
+
     static readonly capture = Effect.fn('UxpApplication.capture')(function* <E, R>(write: (file: File) => Effect.Effect<void, E, R>) {
         const [{ uxp }, files, { basename }] = yield* Effect.all([UxpHost, FileSystem.FileSystem, Path.Path]);
         const path = yield* files.makeTempFileScoped({ suffix: '.png' });
@@ -63,38 +90,12 @@ class UxpApplication extends Context.Service<
             }).pipe(Effect.exit);
             return yield* Option.match(MutableRef.get(outcome), { onNone: () => Effect.andThen(stepExit, ObjectModelError.refused(label)()), onSome: (exit) => Effect.flatMap(exit, (value) => Effect.as(stepExit, value)) });
         });
-
-    static host<I, S, E, R, const Implementation extends Operations<unknown>>(application: Implementation & Context.Key<I, S> & { readonly make: Effect.Effect<S, E, R> }) {
-        return UxpApplication.layer<Implementation>(application).pipe(Layer.provideMerge(Layer.effect(application, application.make)));
-    }
-
-    static layer<const Implementation extends Operations<unknown>>(operations: Implementation): Layer.Layer<UxpApplication, never, Exclude<Services<Implementation[keyof Implementation & keyof Operations<unknown>]>, Scope.Scope> | Platform>;
-    static layer<R>({ bundle, execute, render, events = Stream.empty, suppressDialogs = Effect.void }: Operations<R>): Layer.Layer<UxpApplication, never, R | Platform> {
-        return Effect.gen(function* () {
-            const [services, lock] = yield* Effect.all([Effect.context<R | Platform>(), TxReentrantLock.make()]);
-            const bundleUrl: Effect.Effect<URL | string, Failure, R | Platform> = bundle ?? readBundle;
-            const acquireExclusive: Effect.Effect<void, Error, R | Scope.Scope> = TxReentrantLock.writeLock(lock).pipe(Effect.andThen(suppressDialogs), Effect.asVoid);
-            return UxpApplication.of({
-                bundle: Effect.provideContext(bundleUrl, services),
-                execute: Option.map(Option.fromUndefinedOr(execute), (run) => (code, label) => Effect.provideContext(run(code, label), services)),
-                render: Option.map(
-                    Option.fromUndefinedOr(render),
-                    (write) => (target) =>
-                        Effect.provideContext(
-                            UxpApplication.capture((file) => write(target, file)),
-                            services,
-                        ),
-                ),
-                events: Stream.provideContext(events, services),
-                exclusive: Effect.updateContext(acquireExclusive, (scope: Context.Context<Scope.Scope>): Context.Context<R | Scope.Scope | Platform> => Context.merge(services, scope)),
-            });
-        }).pipe(Layer.effect(UxpApplication));
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeHost = Schema.decodeUnknownEffect(Schema.Struct({ applicationPath: Schema.NonEmptyString }));
+
 const readBundle = Effect.gen(function* () {
     const [{ uxp }, path] = yield* Effect.all([UxpHost, Path.Path]);
     const { applicationPath } = yield* decodeHost(uxp.host);

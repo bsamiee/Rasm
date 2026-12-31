@@ -10,6 +10,7 @@ import { MagicString } from 'magic-string';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DIAGNOSTIC = /^ +x (?<message>[^\n]+)\n +,-\[[^\n]+:(?<line>\d+):\d+\]/v;
+
 const reserved = new Map<string, boolean>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -17,6 +18,7 @@ const reserved = new Map<string, boolean>();
 const decodeMapping = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ version: Schema.Int, mappings: Schema.String, ...Struct.Record(['sources', 'sourcesContent', 'names'], Schema.String.pipe(Schema.Array, Schema.mutable)) })));
 
 const isReserved = (word: string) => reserved.getOrInsertComputed(word, (candidate) => ([3, 5] as const).some((ecmaVersion) => Result.isFailure(Result.try(() => parse(`a.${candidate}`, { ecmaVersion, allowReserved: 'never' })))));
+
 const quoteReserved = (code: string) => {
     const edits = new MagicString(code);
     const quoteName = (computed: boolean, name: MemberExpression['property'], start: number, format: (word: string) => string) => {
@@ -34,6 +36,7 @@ const quoteReserved = (code: string) => {
     });
     return edits.toString();
 };
+
 const lowerScript = Effect.fnUntraced(function* (code: string, { filename, targets = { ie: '6' }, minify = false }: { readonly filename: string; readonly targets?: Record.ReadonlyRecord<string, string>; readonly minify?: boolean }) {
     const refusal = ObjectModelError.refused(`transform of ${filename}`);
     const jsc = { output: { charset: 'ascii' }, assumptions: { iterableIsArray: true }, minify: { compress: false, mangle: minify, format: { asciiOnly: true, comments: { regex: String.raw`^@(include|includepath|script|strict|target|targetengine)\b` } } } } as const;

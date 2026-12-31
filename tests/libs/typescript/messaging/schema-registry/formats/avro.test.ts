@@ -10,15 +10,6 @@ const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const writerDefinition: ConstructorParameters<typeof AvroSchemaFormat>[1]['definition'] = {
-    type: 'record',
-    name: 'Stock',
-    fields: [
-        { name: 'sku', type: 'string' },
-        { name: 'count', type: 'int' },
-        { name: 'retired', type: 'boolean' },
-    ],
-};
 const stock = new AvroSchemaFormat(Schema.Struct({ count: Schema.Int, sku: Schema.String, warehouse: Schema.String }), {
     definition: {
         type: 'record',
@@ -30,6 +21,16 @@ const stock = new AvroSchemaFormat(Schema.Struct({ count: Schema.Int, sku: Schem
         ],
     },
 });
+
+const writerDefinition: ConstructorParameters<typeof AvroSchemaFormat>[1]['definition'] = {
+    type: 'record',
+    name: 'Stock',
+    fields: [
+        { name: 'sku', type: 'string' },
+        { name: 'count', type: 'int' },
+        { name: 'retired', type: 'boolean' },
+    ],
+};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -4,9 +4,9 @@ import { HeaderScheme } from '#/signing/header-scheme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const appFields = Struct.Record(['appUserId', 'oauthClientId'], Schema.String);
 const optionalJson = Schema.JsonObject.pipe(Schema.NullOr, Schema.optionalKey);
 const optionalString = Schema.String.pipe(Schema.NullOr, Schema.optionalKey);
-const appFields = Struct.Record(['appUserId', 'oauthClientId'], Schema.String);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

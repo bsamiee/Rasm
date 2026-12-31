@@ -6,8 +6,6 @@ import { Theme } from '#/theme';
 
 const Library = Schema.Record(Schema.String, Schema.Json);
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 class ThemeDocument extends Schema.Class<ThemeDocument, { readonly brand: unique symbol }>('ThemeDocument')({
     version: Schema.tag(1),
     id: Schema.NonEmptyString,
@@ -18,7 +16,6 @@ class ThemeDocument extends Schema.Class<ThemeDocument, { readonly brand: unique
     static readonly Library = Library;
 
     static readonly parse = (text: string): Result.Result<ThemeDocument, UiError> => Result.mapError(file.decode(text), UiError.from({ _tag: 'Unreadable' }, 'theme file'));
-
     static readonly fromLink = (text: string): Result.Result<ThemeDocument, UiError> => Result.mapError(link.decode(text), UiError.from({ _tag: 'Unreadable' }, 'theme link'));
 
     static readonly read = (library: typeof Library.Type): { readonly documents: readonly ThemeDocument[]; readonly unreadable: Record.ReadonlyRecord<string, UiError> } => {
@@ -65,6 +62,7 @@ class ThemeDocument extends Schema.Class<ThemeDocument, { readonly brand: unique
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const codec = <I>(schema: Schema.Codec<ThemeDocument, I>) => ({ decode: Schema.decodeUnknownResult(schema, { onExcessProperty: 'error' }), encode: Schema.encodeSync(schema) });
+
 const stored = codec(ThemeDocument);
 const file = codec(Schema.fromJsonString(ThemeDocument, { space: 2 }));
 const link = codec(Schema.StringFromBase64Url.pipe(Schema.decodeTo(Schema.fromJsonString(ThemeDocument))));

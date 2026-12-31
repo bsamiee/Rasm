@@ -7,13 +7,15 @@ import { expect } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DiffCases } from '#/code/diff.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const lines = Array.from({ length: 24 }, (_, index) => `const value${index + 1} = ${index + 1};`);
 
-const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const rows = (container: HTMLElement, changes: readonly (string | undefined)[]) => [...container.querySelectorAll<HTMLElement>('.part-CodeDiff-row')].filter(({ dataset: { change } }) => changes.includes(change)).map((row) => row.querySelector('code')?.textContent);
+
+const waitUntil = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -96,7 +98,6 @@ it.live.each([
         yield* waitUntil(() => read('Decision'), 'undone, 0 left');
         yield* expectFocus(page.getByRole('group', { name: 'total.ts' }));
         const decided = `${lines.toSpliced(23, 1, 'const last = 0;').toSpliced(19, 1).join('\n')}\n`;
-
         assert.deepStrictEqual([read('Before'), read('After')], [decided, decided]);
     }),
 );

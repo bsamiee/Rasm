@@ -1,4 +1,4 @@
-/* --- [FIELD] ------------------------------------------------------------------------ */
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
     .part-Field-root { display: grid; gap: var(--space-3xs); min-inline-size: 0; }
@@ -26,6 +26,8 @@
     }
 
     .part-inputGroup > input:autofill { transition: background-color 0s calc(infinity * 1s); }
+
+    /* --- [OTP] */
 
     .part-OTPField-root {
         display: flex;
@@ -176,6 +178,8 @@
         progress { inline-size: 6em; accent-color: var(--color-accent-fill); }
     }
 
+    /* --- [CHOICE] */
+
     .part-choice { display: flex; gap: var(--space-2xs); align-items: center; min-inline-size: 0; }
 
     .part-Select-trigger { flex: 1; justify-content: space-between; text-align: start; > .part-value { display: inline-flex; gap: var(--control-gap); align-items: center; min-inline-size: 0; overflow: clip; text-overflow: ellipsis; white-space: nowrap; } }
@@ -206,6 +210,7 @@
         padding-block: var(--space-3xs);
         padding-inline: var(--space-2xs);
         border-radius: max(0px, var(--radius-popup) - var(--space-3xs));
+
         > .part-trailing { display: inline-flex; gap: var(--control-gap); align-items: center; margin-inline-start: auto; }
     }
 

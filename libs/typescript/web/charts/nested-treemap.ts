@@ -29,7 +29,6 @@ const nestedTreemap = <Row extends object>(
     const strip = fontSize * 1.5;
     const headed = ({ depth, x0, x1, y0, y1 }: Tile<Row>) => depth < levels && Math.min(x1 - x0, y1 - y0) >= 2 * strip;
     const isVisible = ({ depth, children }: Tile<Row>) => (depth > 0 || children === undefined) && depth <= levels;
-
     return diagram<Tile<Row>>({
         name: 'treemap',
         className: 'ts-chart__treemap ts-chart__rect ts-chart__text',

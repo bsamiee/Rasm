@@ -10,11 +10,19 @@ import { TestClock } from 'effect/testing';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const RFC_CREATED = 1_618_884_473;
+
 const BODY = new TextEncoder().encode('{"hello": "world"}');
+
 const RFC_REQUEST = HttpClientRequest.post('https://example.com/foo?param=Value&Pet=dog').pipe(
     HttpClientRequest.setHeaders({ host: 'example.com', date: 'Tue, 20 Apr 2021 02:07:55 GMT', 'content-digest': 'sha-512=:WZDPaVn/7XgHaAy8pmojAkGWoRx2UFChF41A2svX+TaPm+AbwAgBWnrIiYllu7BNNyealdVLvRwEmTHWXvJwew==:' }),
     HttpClientRequest.bodyUint8Array(BODY, 'application/json'),
 );
+
+const ECC_P256_PUBLIC_PEM = Redacted.make('-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqIVYZVLCrPZHGHjP17CTW0/+D9Lfw0EkjqF7xB4FivAxzic30tMM4GF+hR6Dxh71Z50VGGdldkkDXZCnTNnoXQ==\n-----END PUBLIC KEY-----');
+const ED25519_PRIVATE_PEM = Redacted.make('-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ+DYvh6SEqVTm50DFtMDoQikTmiCqirVv9mWG9qfSnF\n-----END PRIVATE KEY-----');
+const ED25519_PUBLIC_PEM = Redacted.make('-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAJrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=\n-----END PUBLIC KEY-----');
+
+const ED25519_PRIVATE_JWK = { kty: 'OKP', crv: 'Ed25519', d: 'n4Ni-HpISpVObnQMW0wOhCKROaIKqKtW_2ZYb2p9KcU', x: 'JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs' } as const;
 
 const RSA_PSS_PUBLIC_KEY = {
     keyid: 'test-key-rsa-pss',
@@ -22,14 +30,11 @@ const RSA_PSS_PUBLIC_KEY = {
         '-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAr4tmm3r20Wd/PbqvP1s2+QEtvpuRaV8Yq40gjUR8y2Rjxa6dpG2GXHbPfvMs8ct+Lh1GH45x28Rw3Ry53mm+oAXjyQ86OnDkZ5N8lYbggD4O3w6M6pAvLkhk95AndTrifbIFPNU8PPMO7OyrFAHqgDsznjPFmTOtCEcN2Z1FpWgchwuYLPL+Wokqltd11nqqzi+bJ9cvSKADYdUAAN5WUtzdpiy6LbTgSxP7ociU4Tn0g5I6aDZJ7A8Lzo0KSyZYoA485mqcO0GVAdVw9lq4aOT9v6d+nb4bnNkQVklLQ3fVAvJm+xdDOp9LCNCN48V2pnDOkFV6+U9nV5oyc6XI2wIDAQAB\n-----END PUBLIC KEY-----',
     ),
 };
-const ECC_P256_PUBLIC_PEM = Redacted.make('-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqIVYZVLCrPZHGHjP17CTW0/+D9Lfw0EkjqF7xB4FivAxzic30tMM4GF+hR6Dxh71Z50VGGdldkkDXZCnTNnoXQ==\n-----END PUBLIC KEY-----');
-const ED25519_PUBLIC_PEM = Redacted.make('-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAJrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=\n-----END PUBLIC KEY-----');
-const ED25519_PRIVATE_PEM = Redacted.make('-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ+DYvh6SEqVTm50DFtMDoQikTmiCqirVv9mWG9qfSnF\n-----END PRIVATE KEY-----');
-const ED25519_PRIVATE_JWK = { kty: 'OKP', crv: 'Ed25519', d: 'n4Ni-HpISpVObnQMW0wOhCKROaIKqKtW_2ZYb2p9KcU', x: 'JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs' } as const;
+
+const SHARED_SECRET = { keyid: 'hm-1', key: Redacted.make('rfc9421-shared-secret') };
 
 const ED25519 = MessageSignature.make({ algorithm: 'ed25519', label: 'sig-b26', components: ['date', '@method', '@path', '@authority', 'content-type', 'content-length'], contentDigest: false });
 const HMAC = MessageSignature.make({ algorithm: 'hmac-sha256', label: 'app', tag: 'v1', expires: Duration.minutes(2) });
-const SHARED_SECRET = { keyid: 'hm-1', key: Redacted.make('rfc9421-shared-secret') };
 
 const REQUEST_SIGNATURES = [
     {

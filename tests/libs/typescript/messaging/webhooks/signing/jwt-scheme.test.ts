@@ -23,10 +23,12 @@ const plaid = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const services = Layer.merge(layer, FetchHttpClient.layer);
 
 const encode = flow(Schema.encodeSync(Schema.fromJsonString(Schema.Unknown)), Base64Url.encode);
+
 const compact = (header: object, claims: object, signer: (input: string) => Buffer) => {
     const input = `${encode(header)}.${encode(claims)}`;
     return `${input}.${signer(input).toString('base64url')}`;
 };
+
 const signWithSecret = (claims: object, secret = currentSecret) => compact({ alg: 'HS256', typ: 'JWT' }, claims, (input) => createHmac('sha256', secret).update(input).digest());
 const asymmetric = (alg: string, key: KeyObject, claims: object) => compact({ alg, kid: 'k1', typ: 'JWT' }, claims, (input) => createSign('sha256').update(input).sign({ key, dsaEncoding: 'ieee-p1363' }));
 const keySet = (alg: string, key: KeyObject) => Effect.flatMap(Schema.decodeUnknownEffect(Jwks.KeySet)({ keys: [{ ...key.export({ format: 'jwk' }), alg, kid: 'k1' }] }), Jwks.makeLocal);

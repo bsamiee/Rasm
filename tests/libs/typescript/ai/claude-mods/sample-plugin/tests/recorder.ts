@@ -5,12 +5,12 @@ import { Array, MutableRef } from 'effect';
 class Recorder<A> {
     readonly #entries = MutableRef.make<readonly A[]>([]);
 
-    add(entry: A): void {
-        MutableRef.update(this.#entries, Array.append(entry));
-    }
-
     get entries(): readonly A[] {
         return MutableRef.get(this.#entries);
+    }
+
+    add(entry: A): void {
+        MutableRef.update(this.#entries, Array.append(entry));
     }
 
     take(): readonly A[] {

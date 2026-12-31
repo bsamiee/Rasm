@@ -6,9 +6,11 @@ import { Array, Effect, Number } from 'effect';
 import { drawChart } from '#/fixtures/draw-chart.browser';
 import { ScatterCases } from '#/scatter.cases';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const schemes = ['light', 'dark'] as const;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const drawnAsSvg = Effect.gen(function* () {
     const { marks, surface } = yield* drawChart(ScatterCases.few);

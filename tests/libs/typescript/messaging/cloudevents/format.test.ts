@@ -45,9 +45,10 @@ const readHttp = Effect.fnUntraced(function* (event: CloudEvent) {
 
 const required = { id: 'i', source: '/', type: 't' };
 const typeUrl = 'type.googleapis.com/shop.Order';
+
 const key = Arbitrary.schema(Schema.Literals(['__proto__', 'constructor', 'toString', 'value', 'sku']));
-const record = <A>(value: Arbitrary.Arbitrary<A>) => Arbitrary.map(Arbitrary.array(Arbitrary.all([key, value]), { maxLength: 3 }), Object.fromEntries<A>);
 const leaf = Arbitrary.map(Arbitrary.schema(Schema.Json), (value) => Schema.decodeSync(JsonText)(Schema.encodeSync(JsonText)(value)));
+const record = <A>(value: Arbitrary.Arbitrary<A>) => Arbitrary.map(Arbitrary.array(Arbitrary.all([key, value]), { maxLength: 3 }), Object.fromEntries<A>);
 const shapes = { leaf, record: record(leaf), nested: record(record(leaf)), list: Arbitrary.array(record(record(leaf)), { maxLength: 2 }) };
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -11,7 +11,6 @@ import { ScatterCases } from '#/scatter.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const fading = Effect.map(drawChart(ScatterCases.symbols), (chart) => ({ ...chart, supply: chart.hold({ rows: samples(50) }) }));
-
 const moving = Effect.map(drawChart(BarsCases.stacked), (chart) => ({ ...chart, supply: chart.hold(bars(Object.fromEntries(Array.makeBy(12, (index) => [`${index + 3}`, [30 - index, 10 + index, 20]])))) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -29,7 +28,6 @@ it.live.each([
             move.play();
         });
         const layouts = yield* countLayouts(Effect.forEach(moves(), ({ finished }) => Effect.promise(() => finished), { concurrency: 'unbounded', discard: true }));
-
         assert.isAtMost(layouts, 1);
     }),
 );

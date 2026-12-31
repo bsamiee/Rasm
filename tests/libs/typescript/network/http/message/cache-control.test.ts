@@ -19,6 +19,18 @@ it.each<{ readonly header: string; readonly directives: ConstructorParameters<ty
     assert.deepStrictEqual(Schema.decodeSync(CacheControl.FromString)(header), CacheControl.make(directives));
 });
 
+it.each([
+    { header: 'max-age=-1', broken: ['max-age'] },
+    { header: 'public, s-maxage=1.5', broken: ['s-maxage'] },
+    { header: 'max-age="soon", stale-if-error', broken: ['max-age', 'stale-if-error'] },
+    { header: 'no-store=1', broken: ['no-store'] },
+    { header: 'private="set cookie"', broken: ['private'] },
+    { header: '=60', broken: [] },
+])('refuses $header for its directives $broken', ({ header, broken }) => {
+    const { issue } = Schema.decodeResult(CacheControl.FromString)(header, { errors: 'all' }).pipe(Result.flip, Result.getOrThrow);
+    assert.deepStrictEqual(Array.dedupe(formatIssue(issue).issues.flatMap(({ path = [] }) => path.slice(0, 1))), broken);
+});
+
 it.each<{ readonly directives: ConstructorParameters<typeof CacheControl>[0]; readonly header: string }>([
     { directives: { 'max-age': Duration.zero, 'stale-if-error': Duration.millis(90_999) }, header: 'max-age=0, stale-if-error=90' },
     { directives: { private: true, 'no-cache': ['etag', 'content-type'] }, header: 'private, no-cache="etag, content-type"' },
@@ -37,16 +49,4 @@ it.each([
     { header: 'no-store', shared: false },
 ])('isShared is $shared for $header', ({ header, shared }) => {
     assert.strictEqual(Schema.decodeSync(CacheControl.FromString)(header).isShared, shared);
-});
-
-it.each([
-    { header: 'max-age=-1', broken: ['max-age'] },
-    { header: 'public, s-maxage=1.5', broken: ['s-maxage'] },
-    { header: 'max-age="soon", stale-if-error', broken: ['max-age', 'stale-if-error'] },
-    { header: 'no-store=1', broken: ['no-store'] },
-    { header: 'private="set cookie"', broken: ['private'] },
-    { header: '=60', broken: [] },
-])('refuses $header for its directives $broken', ({ header, broken }) => {
-    const { issue } = Schema.decodeResult(CacheControl.FromString)(header, { errors: 'all' }).pipe(Result.flip, Result.getOrThrow);
-    assert.deepStrictEqual(Array.dedupe(formatIssue(issue).issues.flatMap(({ path = [] }) => path.slice(0, 1))), broken);
 });

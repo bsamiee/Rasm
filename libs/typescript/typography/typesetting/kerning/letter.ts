@@ -11,8 +11,8 @@ import { Span } from '#/text/span';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CASES = { lower: { reference: 'n', round: 'o', ink: 0x78, metric: 'xHeight' }, upper: { reference: 'H', round: 'O', ink: 0x48, metric: 'capHeight' } } as const;
-const STANDARDS = new Set(Record.values(CASES).flatMap(({ reference, round }) => [`${round}${round}`, `${reference}${round}`, `${round}${reference}`]));
 const REFERENCES = Record.values(CASES).flatMap(({ reference, round }) => [reference, round]);
+const STANDARDS = new Set(Record.values(CASES).flatMap(({ reference, round }) => [`${round}${round}`, `${reference}${round}`, `${round}${reference}`]));
 const GOLDEN = (Math.sqrt(5) - 1) / 2;
 const LETTER = /\p{L}/v;
 const UPPER = /[\p{Lt}\p{Lu}]/v;
@@ -21,8 +21,8 @@ const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Zone = readonly [low: number, high: number];
 type Unit = { readonly text: string; readonly profile: KerningProfile; readonly scale: number };
+type Zone = readonly [low: number, high: number];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,17 +36,21 @@ const EDGES = Record.map({ left: -1, right: 1 }, (outward, side) =>
         }),
     ),
 );
+
 const spacing = (left: KerningProfile, right: KerningProfile, zone: Zone) =>
     Option.zipWith(EDGES.right(left)(zone), EDGES.left(right)(zone), (trailing, leading) => {
         const nearest = Number.ReducerMax.combineAll(Array.zipWith(leading.closed, trailing.closed, Number.sum));
         return (depth: number, kerning = 0) => left.advance + kerning - Math.max(nearest, leading.extreme + trailing.extreme - depth);
     });
+
 const caseOf = (text: string): keyof typeof CASES => (UPPER.test(text) ? 'upper' : 'lower');
 const reference = (text: string) => (LETTER.test(text) ? CASES[caseOf(text)].reference : text);
 const base = (text: string) => text.normalize('NFD').codePointAt(0) ?? 0;
 const bearing = (sides: ReadonlyMap<number, number>, { text, scale }: Unit) => (LETTER.test(text) ? Option.zipWith(Option.fromUndefinedOr(sides.get(base(text))), Option.fromUndefinedOr(sides.get(base(reference(text)))), (side, model) => ({ shift: scale * (side - model), model })) : Option.some({ shift: 0, model: 0 }));
+
 const sweep = (sides: ReadonlyMap<number, readonly Record.ReadonlyRecord<'left' | 'right' | 'offset', number>[]>, partners: ReadonlyMap<number, number>, partner: 'left' | 'right') =>
     new Map(sides.entries().map(([side, rows]) => [side, Math.sumPrecise(rows.map((row) => row.offset - (partners.get(row[partner]) ?? 0))) / rows.length] as const));
+
 const measureFont = Effect.fnUntraced(function* (font: FontInstance, script: string) {
     const { face, character: style } = font;
     yield* REFERENCES.every((letter) => face.covers(letter)) ? Effect.void : TypesettingError.of({ _tag: 'Unsupported' }, `optical kerning references of ${face.name()}`);
@@ -166,7 +170,9 @@ const measureFont = Effect.fnUntraced(function* (font: FontInstance, script: str
         },
     };
 });
+
 const analyze = KerningProfile.analyze(measureFont);
+
 const solve = Effect.fnUntraced(function* (subject: Parameters<typeof analyze>[0]) {
     const { face, prior } = subject;
     const { xHeight, language, pairs, own, kern } = yield* analyze(subject);

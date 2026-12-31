@@ -21,7 +21,6 @@ it.live(
     'reads the same lines in a worker as on the page, through edits that open and close comments',
     Effect.fnUntraced(function* () {
         const [pageLines, workerLines] = yield* Effect.all([Effect.provide(readings, CodeHighlighter.layer({ grammars: { css: () => import('@shikijs/langs/css'), typescript: () => import('@shikijs/langs/typescript') } })), Effect.provide(readings, layerWorker)]);
-
         assert.deepStrictEqual(workerLines, pageLines);
         assert.deepStrictEqual(pageLines[0], [
             [

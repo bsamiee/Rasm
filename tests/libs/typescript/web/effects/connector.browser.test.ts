@@ -11,8 +11,6 @@ import { ConnectorCases } from '#/connector.cases';
 
 const { component } = ConnectorCases.straight;
 
-const Between = (minimum: number, maximum: number) => Schema.Finite.check(Schema.isBetween({ minimum, maximum }));
-
 const ends = { from: { anchor: '--a' }, to: { anchor: '--b' }, width: 8, bend: 1, paint: [Paint.Solid({ color: 'accent-fill' })] } as const;
 
 const halves = [
@@ -24,6 +22,8 @@ const halves = [
         ],
     }),
 ] as const;
+
+const Between = (minimum: number, maximum: number) => Schema.Finite.check(Schema.isBetween({ minimum, maximum }));
 
 const mountConnector = Effect.fnUntraced(function* (link: Parameters<typeof Connector.make>[0], from: { readonly x: number; readonly y: number }, to: { readonly x: number; readonly y: number }) {
     yield* attachElement('style', { textContent: ':root { --color-accent-fill: rgb(255 0 0); --color-success-fill: rgb(0 255 0); --color-canvas: rgb(255 255 255); }' });

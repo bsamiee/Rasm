@@ -5,13 +5,15 @@ import { Html } from 'effect/ui/html';
 import { Button, Input } from 'effect/ui/kit';
 import { Case } from 'effect/ui/testing';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const Scope = Html.ref('Order', 'main');
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Message = UiSchema.TaggedEnum({ Typed: { name: Schema.String, value: Schema.String }, Blurred: { name: Schema.String }, RequestedFocus: { path: Schema.Array(Schema.PropertyKey) } });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const Scope = Html.ref('Order', 'main');
 
 const Order = Html.component({ name: 'Order', props: Schema.Struct({ dir: Schema.Literals(['ltr', 'rtl']), busy: Schema.Boolean }), model: Schema.Struct({ values: Schema.Record(Schema.String, Schema.String), blurredNames: Schema.Array(Schema.String) }), message: Message }).make({
     init: () => ({ values: {}, blurredNames: [] }),

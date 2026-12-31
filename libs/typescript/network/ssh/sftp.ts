@@ -17,7 +17,7 @@ const ANSWER = { version: 2, status: 101, handle: 102, data: 103, name: 104, att
 const STATUS = { ok: 0, eof: 1, unsupported: 8 } as const;
 const ATTRIBUTE = { size: 0x01, owner: 0x02, permissions: 0x04, times: 0x08, extended: 0x80_00_00_00 } as const;
 const PFLAG = { read: 0x01, write: 0x02, append: 0x04, create: 0x08, truncate: 0x10, exclusive: 0x20 } as const;
-const openFlags = (flag: FileSystem.OpenFlag) => (flag.startsWith('r') ? PFLAG.read : PFLAG.write | PFLAG.create | (flag.startsWith('a') ? PFLAG.append : PFLAG.truncate)) | (flag.includes('x') ? PFLAG.exclusive : 0) | (flag.endsWith('+') ? PFLAG.read | PFLAG.write : 0);
+
 const fileTypes = new Map<number, FileSystem.File.Type>([
     [constants.S_IFREG, 'File'],
     [constants.S_IFDIR, 'Directory'],
@@ -30,8 +30,8 @@ const fileTypes = new Map<number, FileSystem.File.Type>([
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Fields = Parameters<typeof Wire.pack>[0];
 type Answer<A> = readonly [type: number, read: (reader: SshReader) => A];
+type Fields = Parameters<typeof Wire.pack>[0];
 type Reply = { readonly received: number; readonly reader: SshReader; readonly malformed: (cause: unknown) => SshError };
 
 class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
@@ -73,7 +73,6 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
             Effect.scoped,
             requestPermits.withPermit,
         );
-
         yield* channel.send([Wire.pack([[{ raw: Uint8Array.of(PACKET.init) }, PROTOCOL_VERSION]])]);
         const { type, version, extensions } = yield* wire
             .read((reader) => ({ type: reader.readUint8(), version: reader.readUint32(), extensions: Record.fromEntries(Array.unfold(reader, (entryReader) => (entryReader.remaining() > 0 ? Option.some([[entryReader.readString(), entryReader.readString()] as const, entryReader] as const) : Option.none()))) }))
@@ -86,7 +85,6 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                 return reply === undefined ? Effect.void : Deferred.succeed(reply, { received, reader, malformed });
             })
             .pipe(Effect.flatten, Effect.forever, Effect.catch(end), Effect.ensuring(end(toDisconnected())), Effect.forkScoped);
-
         const bindOperation = (method: string, pathOrDescriptor?: string) => {
             const toSystemError = (tag: PlatformError.SystemErrorTag, description?: string) => PlatformError.systemError({ _tag: tag, module: 'FileSystem', method, pathOrDescriptor, description });
             const mapPlatformError = Effect.mapError((error: SshError) => error.toPlatformError({ module: 'FileSystem', method, pathOrDescriptor }));
@@ -108,7 +106,6 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                         Effect.catchReason(effect, 'PlatformError', 'Unknown', (_reason, error) => Effect.flatMap(condition, (isConditionMet) => (isConditionMet ? toSystemError(tag, error.message) : error))),
             };
         };
-
         const defaults = { maxPacketLength: 256 * 1024, maxReadLength: channel.window.packet, maxWriteLength: channel.window.packet, maxOpenHandles: requests };
         const serverLimits = extensions['limits@openssh.com'] === '1' ? yield* request(PACKET.extended, ['limits@openssh.com'], [ANSWER.extended, (reader) => Record.map(defaults, () => Number(reader.readUint64()))]) : defaults;
         const payloadLimit = (value: number) => Math.min(value, MAX_PACKET_LENGTH - 1024);
@@ -116,10 +113,10 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
             Record.map(serverLimits, (value, key) => value || defaults[key]),
             { maxReadLength: payloadLimit, maxWriteLength: payloadLimit },
         );
-        const handlePermits = Semaphore.makeUnsafe(limits.maxOpenHandles);
 
         // --- [HANDLES]
 
+        const handlePermits = Semaphore.makeUnsafe(limits.maxOpenHandles);
         const acquire = (method: string, path: string, flags?: number, mode?: number) => {
             const { ask, explainFailure } = bindOperation(method, path);
             const openHandle = flags === undefined ? ask(PACKET.opendir, [path], answers.handle) : ask(PACKET.open, [path, flags, ...permissions(mode)], answers.handle);
@@ -166,7 +163,6 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                 ),
             );
         };
-
         const readChunks = (path: string, handle: Uint8Array, start: bigint, size: number, total?: bigint) =>
             Stream.fromIterable(spans(start, size, total)).pipe(
                 Stream.mapEffect(([position, length]) => readFully(path, handle, position, length), { concurrency: inFlight(size) }),
@@ -181,13 +177,11 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
             const { handle } = yield* open('stream', path, PFLAG.read);
             return readChunks(path, handle, start, size, total);
         }, Stream.unwrap);
-
         const sink: FileSystem.FileSystem['sink'] = Effect.fnUntraced(function* (path, { flag = 'w', mode } = {}) {
             const flags = openFlags(flag);
             const { handle, close } = yield* open('sink', path, flags, mode);
             return Sink.mapEffect(write(path, handle, 0n, (flags & PFLAG.append) !== 0), () => close);
         }, Sink.unwrap);
-
         const openFile = Effect.fnUntraced(function* (path: string, { flag = 'r', mode, noFollow = false }: NonNullable<Parameters<FileSystem.FileSystem['open']>[1]> = {}): Effect.fn.Return<FileSystem.File, PlatformError.PlatformError, Scope.Scope> {
             yield* noFollow ? bindOperation('open', path).refuse('SFTP does not support noFollow') : Effect.void;
             const flags = openFlags(flag);
@@ -234,7 +228,6 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
                 Effect.fromOption,
                 Effect.mapError(() => bindOperation('utimes', path).refuse('SFTP holds times from 1970 to 2106')),
             );
-
         const readEntries = Effect.fnUntraced(function* (method: string, path: string) {
             const { askUntilEof } = bindOperation(method, path);
             const { handle } = yield* open(method, path);
@@ -258,7 +251,6 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
             );
             return options.recursive === true ? Array.flatten(yield* nested) : entries.map(Struct.get('name'));
         });
-
         const makeDirectory: FileSystem.FileSystem['makeDirectory'] = (path, { recursive = false, mode } = {}) => {
             const { ask, explainFailure } = bindOperation('makeDirectory', path);
             const create = ask(PACKET.mkdir, [path, ...permissions(mode)], answers.status).pipe(explainFailure('AlreadyExists', isPresent(path)));
@@ -302,7 +294,6 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
             yield* destination !== undefined && destination.info.type !== 'File' ? refuse(`cannot write a file to ${destination.info.type}: ${to}`) : Effect.void;
             yield* destination?.path === source ? Effect.void : copyContents;
         }, Effect.scoped);
-
         const temporaryPath = ({ directory = '/tmp', prefix = '', suffix = '' }: Parameters<FileSystem.FileSystem['makeTempFile']>[0] = {}) =>
             Effect.serviceOption(SecureRandom.SecureRandom).pipe(
                 Effect.flatMap(Option.match({ onNone: () => Effect.sync(() => SecureRandom.uuidV7Unsafe()), onSome: (random) => random.uuidV7() })),
@@ -311,6 +302,8 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
         const makeTempDirectory: FileSystem.FileSystem['makeTempDirectory'] = (options) => Effect.tap(temporaryPath(options), (path) => makeDirectory(path, { mode: 0o700 }));
         const makeTempFile: FileSystem.FileSystem['makeTempFile'] = (options) => Effect.tap(temporaryPath(options), (path) => Effect.scoped(open('makeTempFile', path, openFlags('wx'), 0o600)));
         const removeOnClose = (makeTemporary: Effect.Effect<string, PlatformError.PlatformError>) => Effect.acquireRelease(makeTemporary, (path) => Effect.ignore(remove(path, { recursive: true, force: true })));
+
+        // --- [INTERFACE]
 
         const files: FileSystem.FileSystem = {
             ...FileSystem.make({
@@ -371,11 +364,15 @@ class Sftp extends Context.Service<Sftp>()('@rasm/ssh/sftp', {
 
 const childPath = (dir: string, base: string) => (dir.endsWith(posix.sep) ? `${dir}${base}` : posix.format({ dir, base }));
 const isDirectory = ({ type }: FileSystem.File.Info) => type === 'Directory';
-
+const openFlags = (flag: FileSystem.OpenFlag) => (flag.startsWith('r') ? PFLAG.read : PFLAG.write | PFLAG.create | (flag.startsWith('a') ? PFLAG.append : PFLAG.truncate)) | (flag.includes('x') ? PFLAG.exclusive : 0) | (flag.endsWith('+') ? PFLAG.read | PFLAG.write : 0);
 const permissions = (mode?: number): Fields => (mode === undefined ? [0] : [ATTRIBUTE.permissions, mode]);
+const spans = (start: bigint, size: number, total?: bigint) =>
+    Iterable.unfold(start, (position) => {
+        const length = total === undefined ? size : Math.min(size, Number(total - (position - start)));
+        return length > 0 ? Option.some([[position, length] as const, position + BigInt(length)] as const) : Option.none();
+    });
 
 const readCounted = <A>(reader: SshReader, read: () => A) => globalThis.Array.from({ length: reader.readUint32() }, read);
-
 const readAttributes = (reader: SshReader) => {
     const mask = reader.readUint32();
     const group = <A>(flag: number, read: () => A) => ((mask & flag) === 0 ? Option.none<A>() : Option.some(read()));
@@ -415,12 +412,6 @@ const answers = {
     entries: [ANSWER.name, (reader) => readCounted(reader, () => ({ name: reader.readString(), longname: reader.readString(), info: readAttributes(reader).info }))],
     volume: [ANSWER.extended, (reader) => Record.map(Struct.Record(['bsize', 'frsize', 'blocks', 'bfree', 'bavail', 'files', 'ffree', 'favail', 'fsid', 'flag', 'namemax'], 0), () => reader.readUint64())],
 } as const satisfies Record.ReadonlyRecord<string, Answer<unknown>>;
-
-const spans = (start: bigint, size: number, total?: bigint) =>
-    Iterable.unfold(start, (position) => {
-        const length = total === undefined ? size : Math.min(size, Number(total - (position - start)));
-        return length > 0 ? Option.some([[position, length] as const, position + BigInt(length)] as const) : Option.none();
-    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

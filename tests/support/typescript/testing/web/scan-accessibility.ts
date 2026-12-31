@@ -15,6 +15,11 @@ declare global {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const scanAccessibility = (target: Element | Locator, { exclude = [], rules = {} }: { readonly exclude?: string[]; readonly rules?: axe.RuleObject } = {}) => {
+    const options = { exclude, rules, runOnly: WCAG };
+    return 'evaluate' in target ? target.evaluate(axe.source).then(() => target.evaluate(scan, options)) : scan(target, options);
+};
+
 const scan = async (element: Element, { exclude, rules, runOnly }: { readonly exclude: string[]; readonly rules: axe.RuleObject; readonly runOnly: string[] }) => {
     const trees = (root: Document | ShadowRoot): (Document | ShadowRoot)[] => [root, ...Array.from(root.querySelectorAll('*'), ({ shadowRoot }) => (shadowRoot === null ? [] : trees(shadowRoot))).flat()];
     const settle = async (): Promise<void> => {
@@ -34,11 +39,6 @@ const scan = async (element: Element, { exclude, rules, runOnly }: { readonly ex
     await settle();
     const found = await globalThis.window.axe.run({ include: element, exclude }, { resultTypes: ['violations', 'incomplete'], rules, runOnly });
     return (['violations', 'incomplete'] as const).flatMap((outcome) => found[outcome].flatMap(({ id, nodes }) => nodes.map(({ target, any, all, none }) => ({ rule: id, outcome, target: target.join(' '), reasons: [...any, ...all, ...none].map(({ message }) => message) }))));
-};
-
-const scanAccessibility = (target: Element | Locator, { exclude = [], rules = {} }: { readonly exclude?: string[]; readonly rules?: axe.RuleObject } = {}) => {
-    const options = { exclude, rules, runOnly: WCAG };
-    return 'evaluate' in target ? target.evaluate(axe.source).then(() => target.evaluate(scan, options)) : scan(target, options);
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

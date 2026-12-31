@@ -18,6 +18,7 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
     // --- [OBJECTS]
 
     static readonly activeProject = PremierePro.use(({ Project: projects }) => Effect.tryPromise({ try: () => projects.getActiveProject(), catch: ObjectModelError.refused('active project') })).pipe(Effect.map((project: Project | null) => Option.fromNullOr(project)));
+
     static readonly snapshot = Effect.gen(function* () {
         const [{ Project: projects }, project] = yield* Effect.all([PremierePro, PremierePro.activeProject]);
         const active = Option.getOrUndefined(project);
@@ -49,6 +50,7 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
     // --- [EXECUTION]
 
     static readonly execute = (code: string) => Effect.flatMap(PremierePro.snapshot, ({ containment }) => containment.evaluate(code));
+
     static readonly commit = Effect.fnUntraced(function* (label: string, plan: (project: Project) => readonly { readonly subject: string; readonly action: Action }[], { project: target }: { readonly project?: Project | undefined } = {}) {
         const project = target ?? (yield* Effect.flatMap(PremierePro.activeProject, Effect.fromOption(SearchError.from({ _tag: 'Missing' }, 'active project'))));
         const refusal = ObjectModelError.refused(label);
@@ -69,7 +71,7 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
         yield* Array.match(declined, { onEmpty: () => Effect.void, onNonEmpty: (subjects) => refusal({ declined: subjects }) });
     });
 
-    // --- [EXPORTS]
+    // --- [FILES]
 
     static readonly exportSequence = Effect.fnUntraced(function* (
         target: Specifier,
@@ -79,11 +81,13 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
         const [{ EncoderManager, Constants: constants }, sequence] = yield* Effect.all([PremierePro, PremierePro.resolveSequence(target)]);
         yield* confirm(`export of sequence ${sequence.name} to ${nativePath}`, () => EncoderManager.getManager().exportSequenceWithArea(sequence, constants.ExportType[type], { outputFile: nativePath, exportArea: constants.ExportArea[area], ...(preset !== undefined && { presetFile: preset }) }));
     });
+
     static readonly exportTimeline = Effect.fnUntraced(function* (target: Specifier, { nativePath }: Pick<File, 'nativePath'>, format: 'FinalCutProXML' | 'OpenTimelineIO' | AAFExportOptions = 'OpenTimelineIO') {
         const [{ ProjectConverter }, sequence] = yield* Effect.all([PremierePro, PremierePro.resolveSequence(target)]);
         const [name, write] = Predicate.isString(format) ? [format, () => ProjectConverter[`exportAs${format}`](sequence, nativePath, true)] : ['AAF', () => ProjectConverter.exportAAF(sequence, nativePath, format)];
         yield* confirm(`${name} of sequence ${sequence.name} to ${nativePath}`, write);
     });
+
     static readonly render = Effect.fnUntraced(function* (target: Specifier, { name, nativePath }: Pick<File, 'name' | 'nativePath'>, { time, width, height }: { readonly time?: TickTime | undefined; readonly width?: number | undefined; readonly height?: number | undefined } = {}) {
         const [{ Exporter }, sequence] = yield* Effect.all([PremierePro, PremierePro.resolveSequence(target)]);
         const [position, frame] = yield* Effect.tryPromise({ try: () => Promise.all([time ?? sequence.getPlayerPosition(), sequence.getFrameSize()]), catch: ObjectModelError.refused(`frame of sequence ${sequence.name}`) });
@@ -101,6 +105,7 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
                 { concurrency: 'unbounded' },
             );
         }).pipe(Stream.unwrap);
+
     static readonly events = PremierePro.useSync(({ Constants: { ProjectEvent, SequenceEvent } }) => PremierePro.listen([ProjectEvent.OPENED, ProjectEvent.ACTIVATED, ProjectEvent.CLOSED, SequenceEvent.ACTIVATED, SequenceEvent.CLOSED])).pipe(
         Stream.unwrap,
         Stream.map(({ name }) => ({ name: `${name}`, target: Option.none(), detail: Option.none() })),

@@ -13,6 +13,7 @@ import { BrowserHost, Html } from 'effect/ui/html';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const beneath = `data:image/svg+xml,${encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='320' height='256'><rect width='320' height='256' fill='#00f'/></svg>")}`;
+const whole = { first: Function.identity<WebGL2RenderingContext | null>, later: Function.identity<WebGL2RenderingContext | null>, program: Noise, pictures: [], says: 0 };
 
 const Hero = Html.component({ name: 'Hero', props: Schema.Struct({ look: Shader, pictures: Schema.Array(Schema.String) }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
@@ -29,8 +30,6 @@ const lost = (context: WebGL2RenderingContext | null) => {
     });
     return context;
 };
-
-const whole = { first: Function.identity<WebGL2RenderingContext | null>, later: Function.identity<WebGL2RenderingContext | null>, program: Noise, pictures: [], says: 0 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

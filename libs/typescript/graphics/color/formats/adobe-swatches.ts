@@ -37,17 +37,12 @@ import { Palette } from '#/theme/palette';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const F32 = getF32Codec({ endian: Endian.Big });
-
 const U16 = getU16Codec({ endian: Endian.Big });
-
 const U32 = getU32Codec({ endian: Endian.Big });
 
 const FULL = 2 ** (8 * U16.fixedSize) - 1;
-
 const OPEN = U16.encode(0xc0_01);
-
 const CLOSE = U16.encode(0xc0_02);
-
 const SIGNATURE = getUtf8Codec().encode('ASEF');
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -58,12 +53,11 @@ const { kind, value: Ink } = Palette.Swatch.fields;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [FIELDS]
-
 const refuse = (expected: string, cause: unknown, path: readonly number[] = []) => (SchemaIssue.isIssue(cause) ? cause : new SchemaIssue.Pointer(path, new SchemaIssue.InvalidValue({ expected, cause })));
 
-const withExpectation = <A>(expected: string, codec: Codec<A>): Codec<A> => createCodec({ ...codec, read: (bytes, offset) => Result.try({ try: () => codec.read(bytes, offset), catch: (cause) => refuse(expected, cause, [offset]) }).pipe(Result.getOrThrowWith(Function.identity)) });
+// --- [FIELDS]
 
+const withExpectation = <A>(expected: string, codec: Codec<A>): Codec<A> => createCodec({ ...codec, read: (bytes, offset) => Result.try({ try: () => codec.read(bytes, offset), catch: (cause) => refuse(expected, cause, [offset]) }).pipe(Result.getOrThrowWith(Function.identity)) });
 const optional = <A>(codec: Codec<A>, absent: NoInfer<A>) => transformCodec(getNullableCodec(codec, { prefix: null }), Function.identity<A>, (value) => value ?? absent);
 
 const text = (length: FixedSizeCodec<number | bigint, number>) =>

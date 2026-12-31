@@ -8,9 +8,8 @@ import { Case } from 'effect/ui/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Moved: { id: Schema.String }, Reversed: {}, RequestedLast: {} });
-
 const Boarded = Schema.Struct({ names: Schema.NonEmptyArray(Schema.String), current: Schema.optional(Schema.String), controlled: Schema.optional(Schema.Boolean), slidesPerView: Schema.optional(Schema.Finite), dots: Schema.optional(Schema.Boolean), wrap: Schema.optional(Schema.Boolean), locale: Locale });
+const Message = UiSchema.TaggedEnum({ Moved: { id: Schema.String }, Reversed: {}, RequestedLast: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -36,9 +35,8 @@ const Boards = Html.component({ name: 'Boards', props: Boarded, model: Schema.St
     },
 });
 
-const names = ['Plan', 'Section', 'Detail'] as const;
-
 const locale = new Intl.Locale('en');
+const names = ['Plan', 'Section', 'Detail'] as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

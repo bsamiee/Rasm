@@ -6,11 +6,8 @@ import { RubberBand } from '#/rubber-band';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Distance = Schema.Finite.check(Schema.isGreaterThan(0));
-
 const tolerance = Schema.optionalKey(Distance);
-
 const Rule = Schema.TaggedUnion({ Detents: { positions: Schema.Array(Schema.Finite), tolerance }, Stride: { step: Distance, offset: Schema.optionalKey(Schema.Finite), tolerance }, Edges: { tolerance } });
-
 const Places = Schema.Union([Schema.Struct({ points: Schema.NonEmptyArray(Point), tolerance }), Schema.Struct({ x: Schema.optionalKey(Rule), y: Schema.optionalKey(Rule) })]);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

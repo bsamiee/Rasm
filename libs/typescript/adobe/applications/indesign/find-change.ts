@@ -10,6 +10,7 @@ import { InDesignObject } from '#/object';
 
 type Mode<Key = keyof Application> = Key extends `findChange${infer Name}Options` ? (`find${Name}Preferences` extends keyof Application ? Name : never) : never;
 type Preferences<Name extends string> = Name extends keyof Application ? Partial<Application[Name]> : never;
+
 interface Search<M extends Mode> {
     readonly find?: Preferences<`find${M}Preferences`> | undefined;
     readonly change?: Preferences<`change${M}Preferences`> | undefined;
@@ -21,27 +22,11 @@ interface Search<M extends Mode> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const formatContents = Match.type<unknown>().pipe(
-    Match.when(InDesign.is.Enumerator, (special) => `<${special.toString()}>`),
-    Match.when(Predicate.isString, identity<string>),
-    Match.orElse(Formatter.format),
-);
-const describeMatch = (match: Text | PageItem) => {
-    const text = Option.liftPredicate(match, InDesign.is.Text);
-    const container = Option.match(text, { onNone: () => Option.liftPredicate(match, InDesign.is.PageItem), onSome: ({ parentTextFrames }) => Option.filter(Array.head(parentTextFrames), InDesign.is.PageItem) });
-    return { specifier: match.toSpecifier(), text: Option.map(text, ({ contents }) => Array.ensure<unknown>(contents).map(formatContents).join('')), page: container.pipe(Option.flatMapNullishOr(Struct.get('parentPage')), Option.map(Struct.get('name'))) };
+const findChange = <const M extends Mode>(mode: M, query: Search<NoInfer<M>>) => {
+    const work = search(mode, query);
+    return query.change === undefined ? work : InDesign.commit(`Change ${mode}`, work);
 };
-const applyPreferences = Effect.fnUntraced(function* (member: `${'find' | 'change'}${Mode}Preferences` | `findChange${Mode}Options`, values: object = {}) {
-    const { app, NothingEnum } = yield* InDesign;
-    const reset = Effect.try({ try: () => Object.assign(app, { [member]: NothingEnum.NOTHING })[member], catch: ObjectModelError.refused(`reset of ${member}`) });
-    yield* Effect.acquireRelease(new InDesignObject({ object: app[member] }).snapshot().pipe(Effect.tap(reset)), (saved) =>
-        reset.pipe(
-            Effect.orDie,
-            Effect.flatMap((cleared) => preserveProperties(cleared, {}, saved).pipe(Effect.scoped, Effect.orDie)),
-        ),
-    );
-    yield* new InDesignObject({ object: app[member] }).write({ ...values });
-});
+
 const search = Effect.fnUntraced(function* (mode: Mode, { find, change, options, targets, offset = 0, limit = Number.POSITIVE_INFINITY }: Search<Mode>) {
     const methods = { find: `find${mode}`, change: `change${mode}` } as const;
     const { app } = yield* InDesign;
@@ -76,10 +61,30 @@ const search = Effect.fnUntraced(function* (mode: Mode, { find, change, options,
     );
     return { matchCount: matches.matchCount, changeCount: Option.as(Option.fromUndefinedOr(change), matches.matchCount), matches: Array.flatten(Chunk.toReadonlyArray(matches.pages)) };
 }, Effect.scoped);
-const findChange = <const M extends Mode>(mode: M, query: Search<NoInfer<M>>) => {
-    const work = search(mode, query);
-    return query.change === undefined ? work : InDesign.commit(`Change ${mode}`, work);
+
+const applyPreferences = Effect.fnUntraced(function* (member: `${'find' | 'change'}${Mode}Preferences` | `findChange${Mode}Options`, values: object = {}) {
+    const { app, NothingEnum } = yield* InDesign;
+    const reset = Effect.try({ try: () => Object.assign(app, { [member]: NothingEnum.NOTHING })[member], catch: ObjectModelError.refused(`reset of ${member}`) });
+    yield* Effect.acquireRelease(new InDesignObject({ object: app[member] }).snapshot().pipe(Effect.tap(reset)), (saved) =>
+        reset.pipe(
+            Effect.orDie,
+            Effect.flatMap((cleared) => preserveProperties(cleared, {}, saved).pipe(Effect.scoped, Effect.orDie)),
+        ),
+    );
+    yield* new InDesignObject({ object: app[member] }).write({ ...values });
+});
+
+const describeMatch = (match: Text | PageItem) => {
+    const text = Option.liftPredicate(match, InDesign.is.Text);
+    const container = Option.match(text, { onNone: () => Option.liftPredicate(match, InDesign.is.PageItem), onSome: ({ parentTextFrames }) => Option.filter(Array.head(parentTextFrames), InDesign.is.PageItem) });
+    return { specifier: match.toSpecifier(), text: Option.map(text, ({ contents }) => Array.ensure<unknown>(contents).map(formatContents).join('')), page: container.pipe(Option.flatMapNullishOr(Struct.get('parentPage')), Option.map(Struct.get('name'))) };
 };
+
+const formatContents = Match.type<unknown>().pipe(
+    Match.when(InDesign.is.Enumerator, (special) => `<${special.toString()}>`),
+    Match.when(Predicate.isString, identity<string>),
+    Match.orElse(Formatter.format),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

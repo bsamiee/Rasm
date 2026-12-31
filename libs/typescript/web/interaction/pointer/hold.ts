@@ -6,12 +6,6 @@ import { Move } from '#/pointer/move';
 import { isVirtualPress } from '#/pointer/virtual-press';
 import { track } from '#/track';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const wait = Duration.millis(500);
-
-const suppressedProperties = ['user-select', '-webkit-user-select', '-webkit-touch-callout'];
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 declare global {
@@ -22,28 +16,26 @@ declare global {
 }
 
 const Args = Schema.Struct({ button: Schema.optional(Schema.Int), delay: Schema.optional(Schema.Duration), every: Schema.optional(Schema.Duration), slop: Schema.optional(Schema.Finite), pointerTypes: Schema.String.pipe(Schema.Array, Schema.optional), disabled: Schema.optional(Schema.Boolean) });
-
 const Event = UiSchema.TaggedEnum({ Started: { pointerType: Schema.String, local: Point }, Held: { count: Schema.Int }, Ended: {}, Cancelled: {} });
 
 type Press = Data.TaggedEnum<{ readonly Idle: object; readonly Down: { readonly down: PointerEvent | KeyboardEvent; readonly local: Point; readonly count: number }; readonly Released: { readonly last: PointerEvent } }>;
+const Press = Data.taggedEnum<Press>();
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const idle = Press.Idle();
+const suppressedProperties = ['user-select', '-webkit-user-select', '-webkit-touch-callout'];
+const wait = Duration.millis(500);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Press = Data.taggedEnum<Press>();
-
-const idle = Press.Idle();
-
 const isDown = Press.$is('Down');
-
 const isSamePointer = (press: Press, { pointerId }: PointerEvent): press is Extract<Press, { readonly _tag: 'Down' }> & { readonly down: PointerEvent } => isDown(press) && press.down instanceof PointerEvent && press.down.pointerId === pointerId;
 
 const begin = (down: PointerEvent | KeyboardEvent, local: Point, { delay = wait }: typeof Args.Type) => ({ state: Press.Down({ down, local, count: 0 }), emit: [Event.Started({ pointerType: down instanceof PointerEvent ? down.pointerType : '', local })], after: delay });
-
-const end = (press: Press) => (isDown(press) ? { state: idle, emit: [Event.Cancelled()] } : undefined);
-
-const cancel = (press: Press, event: PointerEvent) => (isSamePointer(press, event) ? end(press) : undefined);
-
 const hold = (press: Press, { every }: typeof Args.Type) => (isDown(press) && (press.count === 0 || every !== undefined) ? { state: Press.Down({ ...press, count: press.count + 1 }), emit: [Event.Held({ count: press.count + 1 })], after: every } : undefined);
+const end = (press: Press) => (isDown(press) ? { state: idle, emit: [Event.Cancelled()] } : undefined);
+const cancel = (press: Press, event: PointerEvent) => (isSamePointer(press, event) ? end(press) : undefined);
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> => {
     const isTarget = (event: globalThis.Event) => event.composedPath()[0] === node;

@@ -7,7 +7,6 @@ import { find, get, type PaperSize, series } from 'papersizes-guide';
 
 class Paper extends Data.Class<typeof Box.Size.Type> {
     static readonly byName = (name: string): Option.Option<Paper> => Option.map(Option.fromNullOr(get(name)), inPoints);
-
     static readonly series = (slug: string): Record.ReadonlyRecord<string, Paper> => Record.fromIterableWith(series(slug), (size) => [size.name, inPoints(size)]);
 
     format(tolerance: number): Option.Option<{ readonly size: PaperSize; readonly deviation: number; readonly rotated: boolean }> {

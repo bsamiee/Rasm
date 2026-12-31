@@ -12,15 +12,12 @@ const planes = { flat: {}, turned: { rotate: '8deg', scale: '0.7', transformOrig
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Spot = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
-
 const Message = UiSchema.TaggedEnum({ Dragged: { event: DragDrop.Event }, Answered: { isAgreed: Schema.Boolean }, Pushed: {}, Withdrawn: {} });
-
 const Model = Schema.Struct({ lists: DragPlacement.Board.fields.lists, spots: Schema.Record(Schema.String, Spot), asked: Schema.Option(DragDrop.Event.cases.Dropped), carried: Schema.Array(Schema.String), log: Schema.Array(Schema.String), aim: Schema.String, isPushed: Schema.Boolean });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const describe = DragPlacement.Place.match({ Between: ({ list, before }) => `${list}/${before ?? 'end'}`, On: ({ id, side }) => `${id}.${side}`, At: ({ id, x, y }) => `${id}@${Math.round(x)},${Math.round(y)}` });
-
 const describeRefusal = DragPlacement.Refusal.match({ Type: () => 'type', Full: ({ capacity }) => `full at ${capacity}`, Inside: () => 'inside itself', Pinned: () => 'pinned', Refused: ({ reason }) => reason });
 
 const settle = ({ lists, spots, ...model }: typeof Model.Type, drop: typeof DragDrop.Event.cases.Dropped.Type): typeof Model.Type => ({
@@ -270,8 +267,6 @@ const TaggedCards = Html.component({ name: 'TaggedCards', model: Schema.Struct({
     },
 });
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 const columns = { board: ['Draft', 'Review', 'Issued'], Draft: ['Plan', 'Section', 'Detail'], Review: ['Roof'], Issued: [] };
 
 const board = {
@@ -280,9 +275,10 @@ const board = {
     zones: { board: { accept: ['column'] }, Draft: { accept: ['card'] }, Review: { accept: ['card'], capacity: 2 }, Issued: { accept: ['card', '.pdf'] } },
 };
 
+const canvas = { lists: {}, types: { Note: 'card', Out: 'port', In: 'port' }, spots: { Note: { x: 40, y: 40 }, Out: { x: 160, y: 20 }, In: { x: 160, y: 120 } }, zones: { canvas: { surface: { grid: { x: 20, y: 20 } }, onto: ['port'] }, bin: {} } };
 const outline = { draws: 'tree', lists: { root: ['Walls', 'Doors', 'Notes'], Walls: ['Inner', 'Outer'], Doors: [] }, zones: { root: { indent: 24 } } } as const;
 
-const canvas = { lists: {}, types: { Note: 'card', Out: 'port', In: 'port' }, spots: { Note: { x: 40, y: 40 }, Out: { x: 160, y: 20 }, In: { x: 160, y: 120 } }, zones: { canvas: { surface: { grid: { x: 20, y: 20 } }, onto: ['port'] }, bin: {} } };
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 const DragDropCases = {
     ...Case.make(DrawingBoard, {

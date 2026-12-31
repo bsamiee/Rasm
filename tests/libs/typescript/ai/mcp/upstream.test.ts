@@ -24,7 +24,9 @@ const CHANGED = ['notifications/tools/list_changed', 'notifications/resources/li
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Echoed = Schema.Struct({ echoed: Schema.String });
+
 const Ping = Toolkit.make(Tool.make('ping_peer', { success: Schema.String }));
+
 const Tools = Toolkit.make(
     Tool.make('echo', { description: 'Echoes its value', parameters: Schema.Struct({ value: Schema.String }), success: Echoed }),
     Tool.make('secret', { description: 'Refused by the filter', success: Schema.String }),
@@ -36,8 +38,9 @@ const Tools = Toolkit.make(
 const isStaleCall = Schema.is(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Union([Schema.Int, Schema.String]), method: Schema.Literal('tools/call'), params: Schema.Struct({ name: Schema.Literal('ephemeral') }) }));
 const isTemplateListCall = Schema.is(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Union([Schema.Int, Schema.String]), method: Schema.Literal('resources/templates/list'), params: Schema.optionalKey(Schema.Struct({ cursor: Schema.optionalKey(Schema.String) })) }));
 const isToolListCall = Schema.is(Schema.Struct({ method: Schema.Literal('tools/list') }));
+
 const echoed = ({ structuredContent }: { readonly structuredContent?: unknown }) => Schema.decodeUnknownOption(Echoed)(structuredContent);
-const takeNotifications = (client: McpTest.Client) => Effect.map(Queue.clear(client.notifications), (notifications) => Array.dedupe(Array.map(notifications, Struct.get('method'))).toSorted());
+
 const hasEntries = (client: McpTest.Client) =>
     Effect.all([
         Effect.map(SampleServer.names(client), Array.contains('echo')),
@@ -46,10 +49,13 @@ const hasEntries = (client: McpTest.Client) =>
         Effect.map(client.listPrompts(), ({ prompts }) => prompts.some(({ name }) => name === 'greet')),
     ]);
 
+const takeNotifications = (client: McpTest.Client) => Effect.map(Queue.clear(client.notifications), (notifications) => Array.dedupe(Array.map(notifications, Struct.get('method'))).toSorted());
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const HOST: { readonly token: string; readonly available: boolean; readonly outage: boolean; readonly hang?: () => void } = { token: 'first', available: true, outage: false };
 const UNSEEN = { rejected: 0, stale: 0, invalid: 0, refused: 0 };
+
 const registrations = Layer.mergeAll(
     McpServer.toolkit(Tools).pipe(Layer.provide(Tools.toLayer({ echo: ({ value }) => Effect.succeed({ echoed: value }), secret: () => Effect.succeed('secret'), test_simple_text: () => Effect.succeed('upstream') }))),
     ...Array.map(

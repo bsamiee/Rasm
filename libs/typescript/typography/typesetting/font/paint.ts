@@ -27,9 +27,10 @@ type Tree<S extends 'Type' | 'Encoded'> =
 type Wrap = (children: readonly Paint[]) => Option.Option<Paint>;
 type Frames = Array.NonEmptyReadonlyArray<{ readonly wrap: Wrap; readonly children: Chunk.Chunk<Paint> }>;
 
-const Mode = Schema.Literals(Struct.keys(PaintCompositeMode));
-const Line = { stops: Schema.Array(Schema.Struct({ offset: Schema.Finite, color: Color })), extend: Schema.Literals(Struct.keys(PaintExtend)) };
 const Circle = Schema.Struct({ center: Point, radius: Schema.Finite });
+const Line = { stops: Schema.Array(Schema.Struct({ offset: Schema.Finite, color: Color })), extend: Schema.Literals(Struct.keys(PaintExtend)) };
+const Mode = Schema.Literals(Struct.keys(PaintCompositeMode));
+
 const fills = {
     Solid: { color: Color },
     Linear: { ...Line, start: Point, end: Point, rotation: Point },
@@ -40,7 +41,6 @@ const fills = {
 };
 
 type Paint = Tree<'Type'>;
-
 const Paint = Object.assign(
     pipe(
         Schema.suspend((): Schema.Codec<Paint, Tree<'Encoded'>> => Paint),
@@ -64,32 +64,40 @@ const Paint = Object.assign(
         }),
     },
 );
+
 class Painting extends Data.Class<{ readonly instance: FontInstance; readonly glyph: number; readonly colors: readonly Color[]; readonly foreground: Color; readonly document: Option.Option<string> }> {
     readonly #steps: ((stack: Frames) => Frames)[] = [];
 
     static readonly record = (data: unknown, capture: (painting: Painting) => void): void => (data instanceof Painting ? capture(data) : undefined);
+
     open(wrap: Wrap) {
         this.#steps.push((stack) => Array.prepend(stack, { wrap, children: Chunk.empty() }));
     }
+
     close(wrap?: Wrap) {
         this.#steps.push((stack) => {
             const [top, ...rest] = stack;
             return Array.match(rest, { onEmpty: () => stack, onNonEmpty: (parent) => top.children.pipe(Chunk.toReadonlyArray, wrap ?? top.wrap, Option.match({ onNone: () => parent, onSome: (paint) => adopt(parent, paint) })) });
         });
     }
+
     draw(paint: Paint) {
         this.#steps.push((stack) => adopt(stack, paint));
     }
+
     point(x: number, y: number) {
         return Point.of(this.instance.fromPosition(x), this.instance.fromPosition(y));
     }
+
     box(bounds: Record.ReadonlyRecord<'minX' | 'minY' | 'maxX' | 'maxY', number>) {
         return Box.fromBounds(Record.map(bounds, (units) => this.instance.fromPosition(units)));
     }
+
     color(isForeground: boolean, { red, green, alpha }: ColorStop['color']) {
         const base = isForeground ? this.foreground : Option.getOrElse(Array.get(this.colors, red | (green << DEPTH)), () => Color.of(Color.gamuts.sRGB.space, [0, 0, 0], 0));
         return base.withAlpha(((base.alpha ?? 0) * alpha) / CHANNEL);
     }
+
     line({ extend, colorStops }: ColorLine) {
         return {
             extend: extendName(extend),
@@ -100,6 +108,7 @@ class Painting extends Data.Class<{ readonly instance: FontInstance; readonly gl
             ),
         };
     }
+
     paint() {
         const [root] = this.#steps.reduce<Frames>((stack, step) => step(stack), [{ wrap: layer, children: Chunk.empty() }]);
         return root.children.pipe(Chunk.toReadonlyArray, layer);
@@ -148,14 +157,19 @@ const nameOf = <const K extends string>(table: Record.ReadonlyRecord<K, number>,
     const names = new Map(Struct.keys(table).map((name) => [table[name], name] as const));
     return (value: number): K => names.get(value) ?? fallback;
 };
-const extendName = nameOf(PaintExtend, 'PAD');
+
 const compositeName = nameOf(PaintCompositeMode, 'CLEAR');
+const extendName = nameOf(PaintExtend, 'PAD');
+
 const layer: Wrap = (children) => Option.map(Array.head(children), (first) => (children.length === 1 ? first : Paint.cases.Group.make({ mode: 'SRC_OVER', children })));
+
 const frame =
     (make: (child: Paint) => Paint): Wrap =>
     (children) =>
         Option.map(layer(children), make);
+
 const adopt = ([top, ...rest]: Frames, paint: Paint): Frames => [{ ...top, children: Chunk.append(top.children, paint) }, ...rest];
+
 const IMAGES: Record.ReadonlyRecord<string, (painting: Painting, image: Uint8Array, extents: Option.Option<GlyphExtents>) => Option.Option<Paint>> = {
     'png ': (painting, image, extents) => Option.map(extents, ({ xBearing, yBearing, width, height }) => Paint.cases.Image.make({ png: image.slice(), extents: painting.box({ minX: xBearing, minY: yBearing + height, maxX: xBearing + width, maxY: yBearing }) })),
     'svg ': (painting) => Option.map(painting.document, (document) => Paint.cases.Transform.make({ matrix: Transform.scale(Point.of(1 / painting.instance.face.unitsPerEm, -1 / painting.instance.face.unitsPerEm)), child: Paint.cases.Svg.make({ document, glyph: painting.glyph }) })),

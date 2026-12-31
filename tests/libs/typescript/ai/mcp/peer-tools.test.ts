@@ -13,6 +13,7 @@ import { SampleServer } from '#/sample-server';
 
 const EventRpcs = RpcGroup.make(Rpc.make('events', { success: Upstream.Event, error: Schema.ErrorInstance(), stream: true }));
 const Plugin = Toolkit.make(Tool.make('unique', { description: 'Plugin-only tool', parameters: Schema.Struct({ destination: Schema.optionalKey(Schema.String) }), success: Schema.String }), Tool.make('ask_peer', { description: 'Requests more input', success: Schema.String, failure: McpSchema.InputRequired }));
+
 const Notice = Schema.fromJsonString(Schema.Struct({ notices: Schema.Array(Schema.Struct({ upstream: Schema.String, event: Schema.String, target: Schema.String, detail: Schema.Json })) }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------

@@ -27,7 +27,6 @@ it.each([
 ])('fills $share of a 4 second waveform at $time seconds, and says how far it is', ({ time, share, reads }) => {
     const scene = HtmlScene.start(AudioPlayer, props).given(Story.start(AudioPlayer, props).send({ _tag: 'Progressed', time }).current.model);
     const [peaks, played] = [Locator.attr('data-audio-peaks'), Locator.attr('data-audio-played')].map((path) => scene.get(path).attrs);
-
     scene.expect(HtmlLocator.role('slider', { name: 'Playback position' })).toHaveAttribute('aria-valuetext', reads);
 
     expect(peaks?.['d']).toBe('M0.5 127.5L1.5 0L2.5 63.5L3.5 127.5L3.5 127.5L2.5 191.5L1.5 255L0.5 127.5Z');

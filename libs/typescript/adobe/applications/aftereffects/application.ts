@@ -17,11 +17,12 @@ const IdKey = Schema.Struct({ id: Schema.Int });
 const Project = HostObject({ items: HostObject.Collection, itemByID: HostObject.Callable, layerByID: HostObject.Callable, toolType: Schema.mutableKey(Schema.Finite) });
 const Composition = HostObject({ ...IdKey.fields, layers: HostObject.Collection, time: Schema.Finite, resolutionFactor: Schema.Tuple([Schema.Int, Schema.Int]), saveFrameToPng: HostObject.Callable });
 const Application = HostObject({ project: Project, ...Struct.Record(['beginSuppressDialogs', 'endSuppressDialogs', 'beginUndoGroup', 'endUndoGroup'], HostObject.Callable) });
+const Module = Schema.Struct({ app: Application, CompItem: HostClass, FolderItem: HostClass, FootageItem: HostClass, ToolType: Schema.Record(Schema.String, Schema.Finite) });
+
 const Templated = { templates: Schema.Array(Schema.String), applyTemplate: HostObject.Callable };
 const RenderQueueItem = HostObject({ ...Templated, ...Struct.Record(['skipFrames', 'status', 'timeSpanDuration', 'timeSpanStart'], Schema.Finite), ...Struct.Record(['outputModule', 'remove'], HostObject.Callable), render: Schema.Boolean });
 const RenderQueue = HostObject({ ...Struct.Record(['item', 'queueInAME', 'renderAsync', 'stopRendering'], HostObject.Callable), items: HostObject({ add: HostObject.Callable }), numItems: Schema.Int, rendering: Schema.Boolean, lastError: Schema.String });
 const RenderModule = HostObject({ app: HostObject({ project: HostObject({ renderQueue: RenderQueue }) }), RQItemStatus: HostObject(Struct.Record(['DONE', 'ERR_STOPPED', 'USER_STOPPED'], Schema.Finite)) });
-const Module = Schema.Struct({ app: Application, CompItem: HostClass, FolderItem: HostClass, FootageItem: HostClass, ToolType: Schema.Record(Schema.String, Schema.Finite) });
 
 class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/application/AfterEffects', {
     make: Effect.map(UxpHost.require('aftereffects', Module), (module) => {
@@ -56,6 +57,7 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
         const refusal = ObjectModelError.refused('dialog suppression');
         return Effect.acquireRelease(Effect.try({ try: () => app.beginSuppressDialogs(), catch: refusal }), () => Effect.orDie(Effect.try({ try: () => app.endSuppressDialogs(false), catch: refusal })));
     });
+
     static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>) =>
         AfterEffects.use(({ app }) =>
             UxpApplication.commit(
@@ -71,11 +73,14 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
                 body,
             ),
         );
+
     static readonly execute = (code: string, label: string) => AfterEffects.use(({ containment }) => containment.evaluate(code, { step: (call) => AfterEffects.commit(label, call) }));
+
     static readonly resolveComposition = Effect.fnUntraced(function* (target: Specifier) {
         const { containment, CompItem } = yield* AfterEffects;
         return yield* Effect.mapError(decodeComposition(yield* containment.resolve(target)), SearchError.from({ _tag: 'Missing' }, CompItem.name, { query: target.path }));
     });
+
     static readonly render = Effect.fnUntraced(function* (target: Specifier, { nativePath }: Pick<File, 'nativePath'>, { time, resolutionFactor = [1, 1] }: Partial<Pick<typeof Composition.Type, 'time' | 'resolutionFactor'>> = {}) {
         const composition = yield* AfterEffects.resolveComposition(target);
         const refusal = ObjectModelError.refused(`saveFrameToPng to ${nativePath}`);
@@ -83,6 +88,7 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
         const deferred = yield* Effect.try({ try: (): unknown => composition.saveFrameToPng(time ?? composition.time, nativePath), catch: refusal }).pipe(Effect.flatMap((value) => Effect.mapError(decodeDeferred(value), refusal)));
         yield* Effect.try({ try: () => deferred.wait(), catch: refusal });
     }, Effect.scoped);
+
     static readonly exportComposition = Effect.fnUntraced(
         function* (
             target: Specifier,
@@ -159,7 +165,9 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
             SearchError.from({ _tag: 'Missing' }, 'tool type', { query: `${project.toolType}`, candidates: Record.keys(ToolType) }),
         ),
     ).pipe(Effect.map(([id]) => ({ id, label: id })));
+
     static readonly tools = AfterEffects.useSync(({ ToolType }) => Record.collect(ToolType, (id) => ({ id, label: id })));
+
     static readonly selectTool = (id: string) =>
         AfterEffects.use(({ app: { project }, ToolType }) =>
             Effect.flatMap(lookup(Record.toEntries(ToolType), { subject: 'tool type', name: id, names: ([name]) => [name] }), ([name, toolType]) => Effect.try({ try: () => Object.assign(project, { toolType } satisfies Partial<typeof project>), catch: ObjectModelError.refused(`tool type ${name}`) })),

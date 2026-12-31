@@ -17,14 +17,11 @@ const FRAME = 16;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const getButton = (name: string) => page.getByRole('button', { name, exact: true });
-
 const getToast = (name: string) => page.getByRole('dialog', { name });
 
-const waitForToast = (name: string) => Effect.promise(() => expect.element(getToast(name)).toBeVisible());
-
-const waitForRemoval = (name: string) => Effect.promise(() => expect.element(getToast(name)).not.toBeInTheDocument());
-
 const waitForAnswer = (text: string) => Effect.promise(() => expect.element(page.getByRole('status')).toHaveTextContent(text));
+const waitForRemoval = (name: string) => Effect.promise(() => expect.element(getToast(name)).not.toBeInTheDocument());
+const waitForToast = (name: string) => Effect.promise(() => expect.element(getToast(name)).toBeVisible());
 
 const waitForAnimations = Effect.andThen(
     Effect.promise(() => vi.waitUntil(() => document.querySelector('[data-starting-style]') === null)),

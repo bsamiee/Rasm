@@ -19,6 +19,8 @@ const serve = Effect.gen(function* () {
     yield* Effect.raceFirst(closed, Deferred.await(crashed));
 }).pipe(Effect.scoped, Effect.provide([Layer.provide(ChildProcessTransport.layerStdio, layer), RpcSerialization.layerNdjson]));
 
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
 if (import.meta.main) {
     runMain(serve, { disableErrorReporting: true });
 }

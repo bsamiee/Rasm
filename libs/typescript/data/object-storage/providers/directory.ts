@@ -8,8 +8,8 @@ import { ObjectStorage } from '#/storage';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const TEMPORARY = '.object-storage-tmp-';
 const REFUSED_KEY = /[\0\\]|(?:^|\/)\.{0,2}(?:\/|$)/v;
+const TEMPORARY = '.object-storage-tmp-';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,6 +22,8 @@ const classify = ObjectStorageError.classify(
         Match.orElse(() => ({})),
     ),
 );
+
+const toObjectInfo = (key: string, size: number, { etag, lastModified }: Pick<ObjectMetadata, 'etag' | 'lastModified'>) => ({ key, size, contentType: Option.getOrUndefined(Mime.getType(key)), etag, lastModified });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -38,7 +40,9 @@ const DirectoryProvider = ObjectStorage.driver(
                 const folder = path.dirname(target);
                 return folder === target ? Effect.fail(error) : Effect.map(realPath(folder), (stored) => path.join(stored, path.basename(target)));
             });
+
         const resolve = (key: string) => path.resolveWithin(root, key).pipe(Effect.fromOption(() => ({ _tag: 'InvalidKey' as const, key })));
+
         const locate = Effect.fnUntraced(function* (key: string) {
             const target = yield* resolve(key);
             const [base, stored] = yield* Effect.mapError(Effect.all([realPath(root), realPath(target)]), classify);
@@ -56,17 +60,19 @@ const DirectoryProvider = ObjectStorage.driver(
                 Effect.andThen(classify.request(({ abortSignal }) => run(abortSignal))),
                 Effect.catchTag('NotFound', (failure) => Effect.andThen(locate(key), Effect.fail(failure))),
             );
-        const toObjectInfo = (key: string, size: number, { etag, lastModified }: Pick<ObjectMetadata, 'etag' | 'lastModified'>) => ({ key, size, contentType: Option.getOrUndefined(Mime.getType(key)), etag, lastModified });
+
         const head = (key: string) =>
             Effect.map(
                 read(key, (signal) => objects.headObject(key, { signal })),
                 (stored) => toObjectInfo(key, stored.contentLength, stored),
             );
+
         const modifiedAt = (file: string) =>
             fs.stat(file).pipe(
                 Effect.map(({ mtime }) => Option.flatMap(mtime, DateTime.make)),
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
             );
+
         const replace = Effect.fnUntraced(function* (key: string, temporary: string, condition: Parameters<typeof ObjectInfo.checkPreconditions>[1]) {
             const target = yield* locate(key);
             yield* ObjectInfo.checkPreconditions(head(key), condition);
@@ -81,6 +87,7 @@ const DirectoryProvider = ObjectStorage.driver(
             yield* (condition.ifNoneMatch === '*' ? fs.link : fs.rename)(temporary, target);
             return yield* head(key);
         }, Semaphore.withPermit(permit));
+
         const write = Effect.fnUntraced(
             function* <E>(key: string, condition: Parameters<typeof replace>[2], fill: (temporary: string) => Effect.Effect<void, E | PlatformError.PlatformError>) {
                 const target = yield* locate(key);
@@ -94,6 +101,7 @@ const DirectoryProvider = ObjectStorage.driver(
             Effect.scoped,
             Effect.catchTag('PlatformError', (error) => Effect.fail(classify(error))),
         );
+
         const walk = (prefix: string, folder: string): Effect.Effect<readonly string[], PlatformError.PlatformError> =>
             fs.readDirectoryEntries(path.join(root, folder)).pipe(
                 Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([])),
@@ -113,6 +121,7 @@ const DirectoryProvider = ObjectStorage.driver(
         return {
             isKey: (key) => !REFUSED_KEY.test(key),
             head,
+
             get: Effect.fnUntraced(function* (key, { range, ...condition }) {
                 const { body, totalSize = 0, ...stored } = yield* read(key, (signal) => objects.getObject(key, { signal, ...(range !== undefined && { range: { start: range.start, end: range.end } }) }));
                 const info = toObjectInfo(key, totalSize, stored);
@@ -120,9 +129,11 @@ const DirectoryProvider = ObjectStorage.driver(
                 yield* ObjectInfo.checkPreconditions(Effect.succeed(info), condition).pipe(Effect.onError(() => stream.pipe(Stream.runHead, Effect.ignore)));
                 return { info, range: stored.range, stream };
             }),
+
             list: { keys: (prefix) => Effect.mapError(walk(prefix, ''), classify) },
             put: (key, stream, { condition }) => write(key, condition, (temporary) => Stream.run(stream, fs.sink(temporary))),
             copy: (source, key, { condition }) => Effect.flatMap(locate(source.key), (stored) => write(key, condition, (temporary) => Effect.andThen(fs.copyFile(stored, temporary), ObjectInfo.checkPreconditions(head(source.key), { ifMatch: source.etag })))),
+
             delete: {
                 limit: 1,
                 run: ([key]) =>

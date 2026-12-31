@@ -7,18 +7,7 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const Order = Schema.Struct({ id: Schema.String, customer: Schema.String, total: Schema.NullOr(Schema.Finite), status: Schema.Literals(['paid', 'pending', 'refunded']) });
-
-const orders: readonly (typeof Order.Type)[] = [
-    { id: 'a', customer: 'Ann', total: 120, status: 'paid' },
-    { id: 'b', customer: 'Bo', total: 9, status: 'pending' },
-    { id: 'c', customer: 'Cy 10', total: null, status: 'paid' },
-    { id: 'd', customer: 'Cy 9', total: 45, status: 'paid' },
-];
-
-const Orders = Collection.of(Order, { key: 'id', fields: { status: { options: { paid: 'Paid', pending: 'Pending', refunded: 'Refunded' } } }, disabled: ({ id }) => (id === 'b' ? 'Still being packed' : false) });
+// --- [TYPES] ---------------------------------------------------------------------------
 
 interface Folder {
     readonly id: string;
@@ -27,6 +16,21 @@ interface Folder {
 }
 
 const Folder: Schema.Codec<Folder> = Schema.Struct({ id: Schema.String, name: Schema.String, inside: Schema.optionalKey(Schema.Array(Schema.suspend(() => Folder))) });
+
+const Order = Schema.Struct({ id: Schema.String, customer: Schema.String, total: Schema.NullOr(Schema.Finite), status: Schema.Literals(['paid', 'pending', 'refunded']) });
+
+const Message = UiSchema.TaggedEnum({
+    Queried: { query: CollectionQuery },
+    Logged: { text: Schema.String },
+    Removed: { ids: Schema.Array(Schema.String) },
+    MovedOrders: { orders: Schema.Array(Order), text: Schema.String },
+    MovedFolders: { folders: Schema.Array(Folder) },
+    Sought: { id: Schema.String },
+    Carried: { ids: Schema.Array(Schema.String), basket: Schema.Array(Schema.String) },
+    Grew: {},
+});
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 const folders: readonly Folder[] = [
     {
@@ -40,22 +44,20 @@ const folders: readonly Folder[] = [
     { id: 'notes', name: 'Notes' },
 ];
 
-const Folders = Collection.of(Schema.Struct({ id: Schema.String, name: Schema.String }), { key: 'id', toRecord: (folder: Folder) => folder, children: Optic.id<Folder>().optionalKey('inside').notUndefined() });
-
-const manyOrders = Array.makeBy(600, (index): typeof Order.Type => ({ id: `order-${index}`, customer: `Customer ${index}`, total: index, status: 'paid' }));
+const orders: readonly (typeof Order.Type)[] = [
+    { id: 'a', customer: 'Ann', total: 120, status: 'paid' },
+    { id: 'b', customer: 'Bo', total: 9, status: 'pending' },
+    { id: 'c', customer: 'Cy 10', total: null, status: 'paid' },
+    { id: 'd', customer: 'Cy 9', total: 45, status: 'paid' },
+];
 
 const manyFolders = Array.makeBy(60, (index): Folder => ({ id: `folder-${index}`, name: `Folder ${index}`, inside: Array.makeBy(9, (position) => ({ id: `folder-${index}-${position}`, name: `Folder ${index}.${position}` })) }));
+const manyOrders = Array.makeBy(600, (index): typeof Order.Type => ({ id: `order-${index}`, customer: `Customer ${index}`, total: index, status: 'paid' }));
 
-const Message = UiSchema.TaggedEnum({
-    Queried: { query: CollectionQuery },
-    Logged: { text: Schema.String },
-    Removed: { ids: Schema.Array(Schema.String) },
-    MovedOrders: { orders: Schema.Array(Order), text: Schema.String },
-    MovedFolders: { folders: Schema.Array(Folder) },
-    Sought: { id: Schema.String },
-    Carried: { ids: Schema.Array(Schema.String), basket: Schema.Array(Schema.String) },
-    Grew: {},
-});
+const grouped = CollectionQuery.empty.with({ group: { field: 'status' } });
+
+const Folders = Collection.of(Schema.Struct({ id: Schema.String, name: Schema.String }), { key: 'id', toRecord: (folder: Folder) => folder, children: Optic.id<Folder>().optionalKey('inside').notUndefined() });
+const Orders = Collection.of(Order, { key: 'id', fields: { status: { options: { paid: 'Paid', pending: 'Pending', refunded: 'Refunded' } } }, disabled: ({ id }) => (id === 'b' ? 'Still being packed' : false) });
 
 const moveOrders = ({ ids, list, before, items }: { readonly ids: readonly string[]; readonly list: string; readonly before: string | null; readonly items: readonly (typeof Order.Type)[] }) =>
     Message.MovedOrders({ orders: items.map((order) => ({ ...order, status: ids.includes(order.id) ? (Order.fields.status.literals.find((status) => status === list) ?? order.status) : order.status })), text: `${ids.join(' ')} to ${list}, before ${before ?? 'nothing'}` });
@@ -189,8 +191,6 @@ const OrdersList = Html.component({
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-const grouped = CollectionQuery.empty.with({ group: { field: 'status' } });
 
 const CollectionCases = Case.make(OrdersPage, {
     selectable: { props: { variant: 'selectable' } },

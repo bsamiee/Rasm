@@ -20,13 +20,12 @@ const focus = (target: Locator) => {
 
 const row = (name: string) => page.getByRole('row', { name });
 
-const expectLog = (text: string) => Effect.promise(() => expect.element(page.getByLabelText('Logged')).toHaveTextContent(text));
-
-const expectRowFocus = (name: string) => Effect.promise(() => expect.element(row(name)).toHaveFocus());
-
 const itemTexts = (container: Element) => [...container.querySelectorAll('.part-Collection-item')].map(({ textContent }) => textContent);
+const readPair = () => ['Library', 'Basket'].map((name) => itemTexts(page.getByRole('grid', { name }).element()));
 
 const expectItems = (container: Element, expected: readonly string[]) => Effect.promise(() => expect.poll(() => itemTexts(container)).toStrictEqual(expected));
+const expectLog = (text: string) => Effect.promise(() => expect.element(page.getByLabelText('Logged')).toHaveTextContent(text));
+const expectRowFocus = (name: string) => Effect.promise(() => expect.element(row(name)).toHaveFocus());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -381,8 +380,6 @@ it.live(
         yield* expectItems(container, ['Ann', 'Cy 10', 'Cy 9', 'Bo']);
     }),
 );
-
-const readPair = () => ['Library', 'Basket'].map((name) => itemTexts(page.getByRole('grid', { name }).element()));
 
 it.live.each([
     ['takes a row of another collection', 'pair', 'Ann', { name: 'Cy 9', down: 24 }, 'took a', [['Bo'], ['Cy 9', 'Ann', 'Cy 10']]],

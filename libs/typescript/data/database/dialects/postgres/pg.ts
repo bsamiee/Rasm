@@ -6,6 +6,7 @@ import { SqlDialect } from '#/sql-dialect';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const codecError = (message: string) => new PgTypes.CodecError({ message });
+
 const makeTypeRegistry = () => {
     const { OID, ParameterTypeId, decode, encode, writeParameter } = PgTypes;
     const registry = PgTypes.makeRegistry();
@@ -37,6 +38,7 @@ const makeTypeRegistry = () => {
     });
     return registry;
 };
+
 const dialect = (client: PgClient.PgClient) => Effect.flatMap(client.poolStats, ({ max }) => postgresDialect(client, { batched: true, singleConnection: max === 1 }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

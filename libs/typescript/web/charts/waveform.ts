@@ -1,23 +1,11 @@
 import { Array, Number } from 'effect';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const lowest = (values: Float32Array) => values.reduce((low, sample) => (sample < low ? sample : low), Infinity);
-
-const highest = (values: Float32Array) => values.reduce((high, sample) => (sample > high ? sample : high), -Infinity);
-
-const energy = (values: Float32Array) => values.reduce((sum, sample) => sum + (sample ** 2 || 0), 0);
-
-const total = (values: Float32Array) => values.reduce((sum, part) => sum + part, 0);
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Waveform {
-    readonly #samples: Float32Array;
-
     readonly #block: number;
-
     readonly #parts: { readonly low: Float32Array; readonly high: Float32Array; readonly energy: Float32Array };
+    readonly #samples: Float32Array;
 
     constructor(samples: Float32Array) {
         const block = 2 ** Math.round(Math.log2(Math.max(1, samples.length)) / 2);
@@ -52,6 +40,13 @@ class Waveform {
         return { low: lowest(isCoarse ? blocksOf(low) : samples), high: highest(isCoarse ? blocksOf(high) : samples), loudness: Math.sqrt(sum / samples.length) };
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const energy = (values: Float32Array) => values.reduce((sum, sample) => sum + (sample ** 2 || 0), 0);
+const highest = (values: Float32Array) => values.reduce((high, sample) => (sample > high ? sample : high), -Infinity);
+const lowest = (values: Float32Array) => values.reduce((low, sample) => (sample < low ? sample : low), Infinity);
+const total = (values: Float32Array) => values.reduce((sum, part) => sum + part, 0);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -22,15 +22,20 @@ const ACTIVE_ELEMENT = { _enum: 'ordinal', _value: 'targetEnum' } as const;
 const DOCUMENT_EVENTS = ['open', 'save', 'close'];
 const MODAL_EVENTS = ['toolModalStateChanged', 'modalStateChanged'];
 
+const idKey = { id: ({ id }: { readonly id: number }) => id };
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+type PixelOptions = Omit<imaging.GetPixelsOptions, 'documentID' | 'layerID'>;
 
 interface ModalContext extends Pick<ExecutionContext, 'hostControl' | 'isCancelled'> {
     readonly reportProgress: (progress: { readonly value?: number; readonly commandName?: string }) => void;
 }
+
 interface ModalOptions extends Pick<ExecuteAsModalOptions, 'interactive' | 'timeOut'> {
     readonly openEdit?: 'commit' | 'cancel';
 }
-type PixelOptions = Omit<imaging.GetPixelsOptions, 'documentID' | 'layerID'>;
+
 interface PhotoshopModule {
     readonly action: Omit<typeof action, 'recordAction'> & { readonly recordAction: (step: { readonly name: string; readonly methodName: string }, info: object) => Promise<void> };
     readonly app: typeof app;
@@ -40,7 +45,6 @@ interface PhotoshopModule {
 }
 
 const Module = HostObject(Struct.Record(['action', 'app', 'constants', 'core', 'imaging'] satisfies readonly (keyof PhotoshopModule)[], Schema.Unknown), (module): module is PhotoshopModule => Predicate.isObject(module));
-const idKey = { id: ({ id }: { readonly id: number }) => id };
 const Tool = Schema.Struct({ id: Schema.String, label: Schema.String, classId: Schema.String }).pipe(Schema.encodeKeys({ id: 'key', label: 'title' }));
 const ActiveView = Schema.Struct({ viewInfo: Schema.Struct({ activeView: Schema.Struct({ globalBounds: Schema.Struct(Struct.Record(['left', 'top', 'right', 'bottom'], Schema.Finite)) }) }), viewTransform: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]) });
 
@@ -90,8 +94,10 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
         Photoshop.use(({ action }) => Effect.tryPromise({ try: () => action.batchPlay([...commands], options), catch: ObjectModelError.refused(Array.map(commands, Struct.get('_obj')).join(', ')) })).pipe(
             Effect.tap((replies) => Effect.transposeOption(Array.findFirst(Array.zip(commands, replies), ([{ _obj: command }, reply]) => Option.map(decodeRefusal(reply), (refusal) => Effect.fail(ObjectModelError.refused(command)(refusal)))))),
         );
+
     static readonly readProperties = <const Fields extends Schema.Struct.Fields>(properties: Schema.Struct<Fields>, target: 'application' | 'document' | ActionReference = 'application') =>
         Photoshop.batchPlay(Array.map(Struct.keys(properties.fields), (_property) => ({ _obj: 'get', _target: [{ _property }, Predicate.isString(target) ? { _ref: target, ...ACTIVE_ELEMENT } : target] }))).pipe(Effect.flatMap((replies) => Schema.decodeUnknownEffect(properties)(Object.assign({}, ...replies))));
+
     static readonly multiGet = Effect.fnUntraced(function* <const Fields extends Schema.Struct.Fields>(properties: Schema.Struct<Fields>, kind: string, owner?: ActionReference) {
         const { app } = yield* Photoshop;
         const { backgroundLayer = null } = (owner === undefined ? app.activeDocument : app.documents.find(({ id }) => id === owner['_id'])) ?? {};
@@ -100,11 +106,13 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
         const [{ list }] = yield* Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ list: Schema.Array(properties) })]))(replies);
         return list;
     });
-    static readonly bundle = Effect.map(Photoshop.readProperties(Schema.Struct({ hostName: Schema.NonEmptyString })), Struct.get('hostName'));
 
     // --- [EXECUTION]
 
+    static readonly bundle = Effect.map(Photoshop.readProperties(Schema.Struct({ hostName: Schema.NonEmptyString })), Struct.get('hostName'));
+
     static readonly suppressDialogs = Photoshop.use(({ app, constants }) => preserveProperties(app, { displayDialogs: constants.DialogModes.ERROR }));
+
     static readonly executeAsModal = Effect.fnUntraced(function* <A, E, R>(label: string, body: (context: ModalContext) => Effect.Effect<A, E, R>, { openEdit, ...options }: ModalOptions = {}) {
         const [{ core }, services, outcome] = yield* Effect.all([Photoshop, Effect.context<R>(), Deferred.make<A, E | ObjectModelError>()]);
         const work = (context: ModalContext) =>
@@ -120,6 +128,7 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
         );
         return yield* Deferred.await(outcome);
     });
+
     static readonly suspendHistory = <A, E, R>(label: string, { hostControl }: ModalContext, body: Effect.Effect<A, E, R>) =>
         Photoshop.use(({ action, app }) =>
             app.documents.reduce<Effect.Effect<A, E | ObjectModelError, R>>(
@@ -136,7 +145,9 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
                 body,
             ),
         );
+
     static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R> | ((context: ModalContext) => Effect.Effect<A, E, R>), options?: ModalOptions) => Photoshop.executeAsModal(label, (context) => Photoshop.suspendHistory(label, context, Predicate.isFunction(body) ? body(context) : body), options);
+
     static readonly recordable = <A, I extends object, E, R>({ name, method, info, run }: { readonly name: string; readonly method: string; readonly info: Schema.Codec<A, I>; readonly run: (info: A) => Effect.Effect<A, E, R> }) => {
         const decode = Schema.decodeUnknownEffect(info);
         const perform = flow(run, Effect.flatMap(Schema.encodeEffect(info)));
@@ -144,6 +155,7 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
         const note = (performed: I) => Photoshop.use(({ action }) => Effect.tryPromise({ try: () => action.recordAction({ name, methodName: method }, performed), catch: ObjectModelError.refused(`recordAction ${name}`) }));
         return { layer: Layer.effectDiscard(install), run: flow(perform, Effect.flatMap(note)) };
     };
+
     static readonly execute = (code: string, label: string, options?: ModalOptions) =>
         Photoshop.commit(
             label,
@@ -153,14 +165,6 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
 
     // --- [IMAGES]
 
-    static readonly #resolveLayerOrDocument = (target: Specifier) =>
-        Photoshop.use(({ app, containment }) =>
-            Effect.filterOrFail(
-                containment.resolve(target),
-                (object): object is Document | Document['layers'][number] => object instanceof app.Document || object instanceof app.Layer,
-                () => SearchError.from({ _tag: 'Missing' }, 'document, layer, or artboard', { query: target.path })(),
-            ),
-        );
     static readonly render = Effect.fnUntraced(function* (target: Specifier, file: File, options: Partial<Pick<PNGSaveOptions, 'compression' | 'interlaced' | 'method'>> = {}) {
         const [{ app }, layerOrDocument] = yield* Effect.all([Photoshop, Photoshop.#resolveLayerOrDocument(target)]);
         return yield* Photoshop.executeAsModal(
@@ -178,6 +182,25 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
             }),
         );
     });
+
+    static readonly getPixels = (target: Specifier, options: PixelOptions & imaging.GetDataOptions = {}) =>
+        Photoshop.#readImage(target, Struct.omit(options, ['chunky', 'fullRange']), ({ imageData, sourceBounds, level }) => {
+            const { width, height, components, pixelFormat, colorProfile } = imageData;
+            return imageData.getData(Struct.pick(options, ['chunky', 'fullRange'])).then((data) => ({ data, width, height, components, pixelFormat, colorProfile, bounds: sourceBounds, level }));
+        });
+
+    static readonly encodeImageData = (target: Specifier, options: Omit<PixelOptions, 'applyAlpha' | 'colorSpace' | 'componentSize'> = {}) =>
+        Photoshop.#readImage(target, { ...options, applyAlpha: true, colorSpace: 'RGB', componentSize: 8 }, ({ imageData }, host) => host.encodeImageData({ imageData })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.Uint8Array)));
+
+    static readonly #resolveLayerOrDocument = (target: Specifier) =>
+        Photoshop.use(({ app, containment }) =>
+            Effect.filterOrFail(
+                containment.resolve(target),
+                (object): object is Document | Document['layers'][number] => object instanceof app.Document || object instanceof app.Layer,
+                () => SearchError.from({ _tag: 'Missing' }, 'document, layer, or artboard', { query: target.path })(),
+            ),
+        );
+
     static readonly #readImage = Effect.fnUntraced(function* <A>(target: Specifier, options: PixelOptions, read: (image: imaging.GetPixelsResult, host: PhotoshopModule['imaging']) => Promise<A>) {
         const [{ app, imaging: host }, layerOrDocument] = yield* Effect.all([Photoshop, Photoshop.#resolveLayerOrDocument(target)]);
         const source = layerOrDocument instanceof app.Layer ? { documentID: layerOrDocument.document.id, layerID: layerOrDocument.id } : { documentID: layerOrDocument.id };
@@ -190,17 +213,11 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
             ),
         );
     });
-    static readonly getPixels = (target: Specifier, options: PixelOptions & imaging.GetDataOptions = {}) =>
-        Photoshop.#readImage(target, Struct.omit(options, ['chunky', 'fullRange']), ({ imageData, sourceBounds, level }) => {
-            const { width, height, components, pixelFormat, colorProfile } = imageData;
-            return imageData.getData(Struct.pick(options, ['chunky', 'fullRange'])).then((data) => ({ data, width, height, components, pixelFormat, colorProfile, bounds: sourceBounds, level }));
-        });
-    static readonly encodeImageData = (target: Specifier, options: Omit<PixelOptions, 'applyAlpha' | 'colorSpace' | 'componentSize'> = {}) =>
-        Photoshop.#readImage(target, { ...options, applyAlpha: true, colorSpace: 'RGB', componentSize: 8 }, ({ imageData }, host) => host.encodeImageData({ imageData })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.Uint8Array)));
 
     // --- [EVENTS]
 
     static readonly listen = (names: readonly string[], group?: 'OS' | 'UI') => Stream.unwrap(Photoshop.useSync((host) => listenNotifications(host, names, group)));
+
     static readonly events = Photoshop.useSync(({ notifications }) =>
         notifications.pipe(
             Stream.filter(({ name }) => DOCUMENT_EVENTS.includes(name)),
@@ -212,6 +229,9 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
 
     static readonly activeTool = Photoshop.use(({ core }) => Effect.tryPromise({ try: () => core.getActiveTool(), catch: ObjectModelError.refused('active tool') })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Tool)));
     static readonly selectTool = (id: string) => Photoshop.executeAsModal(`tool ${id}`, () => Effect.asVoid(Photoshop.batchPlay([{ _obj: 'select', _target: [{ _ref: id }] }])));
+
+    // --- [VIEW]
+
     static readonly viewport = Photoshop.readProperties(ActiveView, 'document').pipe(
         Effect.when(Photoshop.useSync(({ app }) => Predicate.isNotNullish(app.activeDocument))),
         Effect.map(
@@ -235,11 +255,11 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeRejection = Schema.decodeUnknownOption(Schema.Struct({ _tag: Schema.Literals([2, 9]).transform(['Cancelled', 'Unavailable']) }).pipe(Schema.encodeKeys({ _tag: 'number' })));
-const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ _obj: Schema.Literal('error'), message: Schema.String, result: Schema.Int }));
 const decodeDocumentEvent = Schema.decodeUnknownOption(Schema.Struct({ documentID: Schema.Int }));
-const decodeModalState = Schema.decodeUnknownOption(Schema.Struct({ level: Schema.Int, kind: Schema.optionalKey(Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: '_value' }))), title: Schema.optionalKey(Schema.String) }));
 const decodeHostControl = Schema.decodeUnknownEffect(Schema.Struct({ registerAutoCloseDocument: HostObject.Callable }));
+const decodeModalState = Schema.decodeUnknownOption(Schema.Struct({ level: Schema.Int, kind: Schema.optionalKey(Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: '_value' }))), title: Schema.optionalKey(Schema.String) }));
+const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ _obj: Schema.Literal('error'), message: Schema.String, result: Schema.Int }));
+const decodeRejection = Schema.decodeUnknownOption(Schema.Struct({ _tag: Schema.Literals([2, 9]).transform(['Cancelled', 'Unavailable']) }).pipe(Schema.encodeKeys({ _tag: 'number' })));
 const decodeSaveAs = Schema.decodeUnknownEffect(HostObject({ png: HostObject.Callable }));
 
 const listenNotifications = ({ action, core }: Pick<PhotoshopModule, 'action' | 'core'>, names: readonly string[], group?: 'OS' | 'UI') =>
@@ -247,17 +267,21 @@ const listenNotifications = ({ action, core }: Pick<PhotoshopModule, 'action' | 
         add: (listener) => (group === undefined ? action.addNotificationListener([...names], listener) : core.addNotificationListener(group, [...names], listener)),
         remove: (listener) => (group === undefined ? action.removeNotificationListener([...names], listener) : core.removeNotificationListener(group, [...names], listener)),
     }).pipe(Stream.map(([name, event]) => ({ name, event })));
+
 const rejectionOf = (label: string) => (cause: unknown) =>
     ObjectModelError.from(
         Option.getOrElse(decodeRejection(cause), () => ({ _tag: 'Refused' as const })),
         label,
     )(cause);
+
 const awaitCancel = (context: ModalContext, label: string) =>
     Effect.callback<never, ObjectModelError>((resume) => {
         Object.assign(context, { onCancel: () => resume(ObjectModelError.from({ _tag: 'Cancelled' }, label)()) });
         return Effect.sync(() => Object.assign(context, { onCancel: undefined }));
     });
+
 const layerPath = (layer: Document['layers'][number] | null): readonly number[] => (layer === null ? [] : [layer.id, ...layerPath(layer.parent)]);
+
 const showOnly = (layers: readonly Document['layers'][number][], path: readonly number[]): Effect.Effect<void, ObjectModelError> =>
     Effect.forEach(
         layers,
