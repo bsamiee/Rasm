@@ -6,6 +6,7 @@
 #include <os/log.h>
 #include <stddef.h>
 #include <stdint.h>
+
 #if __has_include(<ptrcheck.h>)
 #include <ptrcheck.h>
 #endif

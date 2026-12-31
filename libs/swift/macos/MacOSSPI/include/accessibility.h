@@ -7,6 +7,7 @@
 #include <CoreFoundation/CFDictionary.h>
 #include <CoreGraphics/CGWindow.h>
 #include <stdbool.h>
+
 #ifdef __OBJC__
 #import <AppKit/NSAccessibilityConstants.h>
 #import <AppKit/NSWindow.h>
@@ -20,6 +21,8 @@ CF_ASSUME_NONNULL_BEGIN
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+// --- [KEYS]
+
 #define AX_HIERARCHY_KEYS(X) \
     X(ArrayAttributes) X(SkipInspectionForAttributes) X(MaxArrayCount) X(MaxDepth) X(ReturnAttributeErrors) X(TruncateStrings) X(IncompleteResult) X(ResultCount) X(ResultError) X(ResultValue)
 
@@ -29,25 +32,7 @@ AX_HIERARCHY_KEYS(AX_HIERARCHY_DECLARE)
 #undef AX_HIERARCHY_DECLARE
 CF_IMPLICIT_BRIDGING_DISABLED
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #ifdef __OBJC__
-
-// --- [WINDOW_ZOOM]
-
-@interface NSWindow (MacOSSPI)
-- (void)_zoomFill:(nullable id)sender;
-- (void)_zoomCenter:(nullable id)sender;
-- (void)_zoomLeft:(nullable id)sender;
-- (void)_zoomRight:(nullable id)sender;
-- (void)_zoomTop:(nullable id)sender;
-- (void)_zoomBottom:(nullable id)sender;
-- (void)_zoomTopLeft:(nullable id)sender;
-- (void)_zoomTopRight:(nullable id)sender;
-- (void)_zoomBottomLeft:(nullable id)sender;
-- (void)_zoomBottomRight:(nullable id)sender;
-- (void)_zoomUndo:(nullable id)sender;
-@end
 
 // --- [NAMES]
 
@@ -74,6 +59,28 @@ SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_frame_attribute, _NSAccessibili
 SPI_WEAK_OBJECT(NSAccessibilityAttributeName, ax_supports_event_processed_attribute, NSAccessibilitySupportsEventProcessedNotificationAttribute, @"AXSupportsEventProcessedAttribute")
 SPI_WEAK_OBJECT(NSAccessibilityNotificationUserInfoKey, ax_event_source_state_id_key, NSAccessibilityEventSourceStateIDKey, @"AXEventSourceStateID")
 SPI_WEAK_OBJECT(NSAccessibilityParameterizedAttributeName, ax_scroll_to_show_descendant_attribute, NSAccessibilityScrollToShowDescendantParameterizedAttributeAction, @"AXScrollToShowDescendant")
+
+#endif
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __OBJC__
+
+// --- [WINDOW_ZOOM]
+
+@interface NSWindow (MacOSSPI)
+- (void)_zoomFill:(nullable id)sender;
+- (void)_zoomCenter:(nullable id)sender;
+- (void)_zoomLeft:(nullable id)sender;
+- (void)_zoomRight:(nullable id)sender;
+- (void)_zoomTop:(nullable id)sender;
+- (void)_zoomBottom:(nullable id)sender;
+- (void)_zoomTopLeft:(nullable id)sender;
+- (void)_zoomTopRight:(nullable id)sender;
+- (void)_zoomBottomLeft:(nullable id)sender;
+- (void)_zoomBottomRight:(nullable id)sender;
+- (void)_zoomUndo:(nullable id)sender;
+@end
 
 #endif
 

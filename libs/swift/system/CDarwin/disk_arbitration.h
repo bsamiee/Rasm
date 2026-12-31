@@ -20,7 +20,6 @@ typedef void (*DADiskListCompleteCallback)(void* _Nullable context);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extern pid_t DADissenterGetProcessID(DADissenterRef dissenter);
-
 extern void DARegisterDiskListCompleteCallback(DASessionRef session, DADiskListCompleteCallback callback, void* _Nullable context);
 
 #pragma clang attribute pop

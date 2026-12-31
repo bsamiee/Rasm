@@ -13,15 +13,7 @@
 CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct tcc_service* tcc_service_ref;
-
-typedef enum [[clang::enum_extensibility(open)]] tcc_access_preflight_result : int32_t {
-    tcc_access_preflight_granted = 0,
-    tcc_access_preflight_denied = 1,
-    tcc_access_preflight_unknown = 2
-} tcc_access_preflight_result;
+// --- [VALUES] --------------------------------------------------------------------------
 
 #define TCC_SERVICE_IDENTIFIERS(X) \
     X(accessibility, Accessibility) \
@@ -39,6 +31,16 @@ typedef enum [[clang::enum_extensibility(open)]] tcc_access_preflight_result : i
     X(system_policy_downloads_folder, SystemPolicyDownloadsFolder) \
     X(system_policy_network_volumes, SystemPolicyNetworkVolumes) \
     X(system_policy_removable_volumes, SystemPolicyRemovableVolumes)
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct tcc_service* tcc_service_ref;
+
+typedef enum [[clang::enum_extensibility(open)]] tcc_access_preflight_result : int32_t {
+    tcc_access_preflight_granted = 0,
+    tcc_access_preflight_denied = 1,
+    tcc_access_preflight_unknown = 2
+} tcc_access_preflight_result;
 
 #define TCC_SERVICE_ENUMERATOR(identifier, symbol) tcc_service_identifier_##identifier,
 

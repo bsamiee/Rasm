@@ -1,11 +1,5 @@
 #pragma once
 
-#ifdef __OBJC__
-#import <AppKit/NSCursor.h>
-#import <Foundation/NSObjCRuntime.h>
-#import <Foundation/NSValue.h>
-#endif
-
 #include <CoreFoundation/CFArray.h>
 #include <CoreFoundation/CFAvailability.h>
 #include <CoreFoundation/CFBase.h>
@@ -20,6 +14,12 @@
 #include <ptrcheck.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#ifdef __OBJC__
+#import <AppKit/NSCursor.h>
+#import <Foundation/NSObjCRuntime.h>
+#import <Foundation/NSValue.h>
+#endif
 
 #include "weak_symbol.h"
 
@@ -39,6 +39,10 @@ enum : uint32_t {
     skylight_space_scope_visible = 1U << 16U,
     skylight_space_scope_all = skylight_space_scope_current | skylight_space_scope_other | skylight_space_scope_user | skylight_space_scope_system
 };
+
+SPI_WEAK_VALUE(CFStringRef _Nullable, skylight_main_display_identifier, kCGSPackagesMainDisplayIdentifier, nullptr)
+SPI_WEAK_VALUE(int32_t, sls_space_default_absolute_level, kSLSSpaceAbsoluteLevelDefault, 0)
+SPI_WEAK_VALUE(int32_t, sls_space_notification_center_at_screen_lock_absolute_level, kSLSSpaceAbsoluteLevelNotificationCenterAtScreenLock, 400)
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -245,8 +249,6 @@ SPI_WEAK_SYMBOL(uint64_t, sls_space_iterator_get_space_id, SLSSpaceIteratorGetSp
 SPI_WEAK_SYMBOL(uint32_t, sls_space_iterator_get_type, SLSSpaceIteratorGetType, sls_space_iterator_ref iterator);
 SPI_WEAK_SYMBOL(uint64_t, sls_space_iterator_get_attributes, SLSSpaceIteratorGetAttributes, sls_space_iterator_ref iterator);
 
-SPI_WEAK_VALUE(CFStringRef _Nullable, skylight_main_display_identifier, kCGSPackagesMainDisplayIdentifier, nullptr)
-
 SPI_WEAK_SYMBOL(uint64_t, sls_managed_display_get_current_space, SLSManagedDisplayGetCurrentSpace, int32_t connection, CFStringRef display_identifier);
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFArrayRef _Nullable, sls_copy_managed_display_spaces, SLSCopyManagedDisplaySpaces, int32_t connection);
 SPI_WEAK_SYMBOL(bool, sls_managed_display_is_animating, SLSManagedDisplayIsAnimating, int32_t connection, CFStringRef display_identifier);
@@ -255,11 +257,7 @@ SPI_WEAK_SYMBOL(uint64_t, sls_get_active_space, SLSGetActiveSpace, int32_t conne
 SPI_WEAK_SYMBOL(uint32_t, sls_space_get_type, SLSSpaceGetType, int32_t connection, uint64_t space);
 SPI_WEAK_SYMBOL(void, sls_space_set_type, SLSSpaceSetType, int32_t connection, uint64_t space, uint32_t type);
 
-SPI_WEAK_VALUE(int32_t, sls_space_default_absolute_level, kSLSSpaceAbsoluteLevelDefault, 0)
-SPI_WEAK_VALUE(int32_t, sls_space_notification_center_at_screen_lock_absolute_level, kSLSSpaceAbsoluteLevelNotificationCenterAtScreenLock, 400)
-
 SPI_WEAK_SYMBOL(void, sls_space_set_absolute_level, SLSSpaceSetAbsoluteLevel, int32_t connection, uint64_t space, int32_t level);
-
 SPI_WEAK_SYMBOL(int32_t, sls_space_get_compat_id, SLSSpaceGetCompatID, int32_t connection, uint64_t space);
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFDictionaryRef _Nullable, sls_space_copy_values, SLSSpaceCopyValues, int32_t connection, uint64_t space);
 SPI_WEAK_SYMBOL(CGError, sls_space_set_values, SLSSpaceSetValues, int32_t connection, uint64_t space, CFDictionaryRef values);

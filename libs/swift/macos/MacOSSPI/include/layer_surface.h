@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __OBJC__
+
 #import <AppKit/NSGlassEffectView.h>
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFCGTypes.h>
@@ -23,6 +24,21 @@
 
 CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+#define CA_FILTER_NAME(name, stem, fallback) SPI_WEAK_OBJECT(NSString*, ca_filter_##name, kCAFilter##stem, fallback)
+CA_FILTER_NAME(color_brightness, ColorBrightness, @"colorBrightness")
+CA_FILTER_NAME(color_matrix, ColorMatrix, @"colorMatrix")
+CA_FILTER_NAME(color_saturate, ColorSaturate, @"colorSaturate")
+CA_FILTER_NAME(gaussian_blur, GaussianBlur, @"gaussianBlur")
+CA_FILTER_NAME(input_amount, InputAmount, @"inputAmount")
+CA_FILTER_NAME(input_mask_image, InputMaskImage, @"inputMaskImage")
+CA_FILTER_NAME(input_normalize_edges, InputNormalizeEdges, @"inputNormalizeEdges")
+CA_FILTER_NAME(input_radius, InputRadius, @"inputRadius")
+CA_FILTER_NAME(sdr_normalize, SDRNormalize, @"sdrNormalize")
+CA_FILTER_NAME(variable_blur, VariableBlur, @"variableBlur")
+#undef CA_FILTER_NAME
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -100,19 +116,6 @@ SPI_WEAK_SYMBOL(CGError, sls_set_window_layer_context, SLSSetWindowLayerContext,
 
 // --- [FILTERS]
 
-#define CA_FILTER_NAME(name, stem, fallback) SPI_WEAK_OBJECT(NSString*, ca_filter_##name, kCAFilter##stem, fallback)
-CA_FILTER_NAME(color_brightness, ColorBrightness, @"colorBrightness")
-CA_FILTER_NAME(color_matrix, ColorMatrix, @"colorMatrix")
-CA_FILTER_NAME(color_saturate, ColorSaturate, @"colorSaturate")
-CA_FILTER_NAME(gaussian_blur, GaussianBlur, @"gaussianBlur")
-CA_FILTER_NAME(input_amount, InputAmount, @"inputAmount")
-CA_FILTER_NAME(input_mask_image, InputMaskImage, @"inputMaskImage")
-CA_FILTER_NAME(input_normalize_edges, InputNormalizeEdges, @"inputNormalizeEdges")
-CA_FILTER_NAME(input_radius, InputRadius, @"inputRadius")
-CA_FILTER_NAME(sdr_normalize, SDRNormalize, @"sdrNormalize")
-CA_FILTER_NAME(variable_blur, VariableBlur, @"variableBlur")
-#undef CA_FILTER_NAME
-
 [[gnu::nothrow]] CAFilter* _Nullable ca_filter_make(NSString* type, NSDictionary<NSString*, NSNumber*>* numbers, CGImageRef _Nullable mask) NS_SWIFT_NAME(makeLayerFilter(_:numbers:mask:));
 [[gnu::nothrow]] NSNumber* _Nullable ca_filter_number(CAFilter* filter, NSString* key) NS_SWIFT_NAME(layerFilterNumber(_:for:));
 [[gnu::nothrow]] bool ca_filter_has_mask(CAFilter* filter) NS_SWIFT_NAME(layerFilterHasMask(_:));
@@ -123,4 +126,5 @@ CA_FILTER_NAME(variable_blur, VariableBlur, @"variableBlur")
 
 CF_ASSUME_NONNULL_END
 CF_EXTERN_C_END
+
 #endif

@@ -5,7 +5,7 @@
 
 __BEGIN_DECLS
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 [[gnu::nothrow]] OS_SWIFT_NAME(quarantineExtendedAttributeName()) static inline const char* _Nullable quarantine_xattr_name_get(void) {
     [[clang::weak_import]] extern const char quarantine_xattr_name[] __asm__("__qtn_xattr_name");
