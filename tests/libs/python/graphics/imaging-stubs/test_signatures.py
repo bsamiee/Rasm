@@ -82,8 +82,6 @@ def results(hook_module: ModuleType, tmp_path_factory: pytest.TempPathFactory) -
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [PARAMETERS]
-
 
 @pytest.mark.parametrize(
     "raw, expected",
@@ -126,9 +124,6 @@ def test_translated_defaults(translated: Callable[[str], str], arguments: str, e
     assert translated(arguments) == expected
 
 
-# --- [TYPES]
-
-
 def test_fix_module_names_resolves_cxx_annotations_and_qualifies_shadowed_builtins(stubbed: Callable[[ModuleType], ast.Module]) -> None:
     """C++ `ns::Class` annotations resolve to the module's class and builtins shadowed by module attributes qualify as `builtins.<name>`."""
     probe = ModuleType("probe_mod")
@@ -169,9 +164,6 @@ def test_color_lookups_answer_none_where_the_native_ones_do(results: Mapping[tup
     assert all(kind.endswith(" | None") for owner, name, _ in lookups for kind in results[type(owner).__name__, name])
     assert results["ColorSpaceIterator", "__next__"] == {"ColorSpace"}
     assert results["ColorSpaceMenuParameters", "getConfig"] == {"Config"}
-
-
-# --- [STAGING]
 
 
 def test_stubs_hook_stages_standard_and_editable_wheels(stub_project: Path, tmp_path: Path) -> None:

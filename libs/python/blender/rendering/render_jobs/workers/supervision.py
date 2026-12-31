@@ -170,6 +170,11 @@ class _Turns:
         self.ticket, self.rendering = self.folder / f"{time.time_ns():020d}-{os.getpid()}", self.folder / "rendering"
         self.passed = 0
 
+    @property
+    def earlier(self) -> int:
+        """Counts the runs that go before this one."""
+        return sum(name < self.ticket.name for name in self.others())
+
     def others(self) -> tuple[str, ...]:
         """Returns the tickets of the other runs, each locked for as long as its run lasts, and removes free ones older than its own. A newer one can belong to a run about to lock it."""
 
@@ -178,11 +183,6 @@ class _Turns:
             return free.bind(lambda path: remove_file(path) if path.name < self.ticket.name else Ok(path)).is_ok()
 
         return tuple(path.name for path in self.folder.glob("[0-9]*") if path != self.ticket and not over(path))
-
-    @property
-    def earlier(self) -> int:
-        """Counts the runs that go before this one."""
-        return sum(name < self.ticket.name for name in self.others())
 
     def may_power_off(self, progress: Progress, /) -> bool:
         """Only the last successful run on this machine can shut it down."""
@@ -227,10 +227,6 @@ class _Supervisor:
     def tasks(self) -> tuple[Task, ...]:
         """Tasks the last record gives this machine."""
         return self.progress.machines.get(self.host.machine, ())
-
-    def present(self) -> bool:
-        """Whether this machine is in the run, as far as it could read."""
-        return self.away is not None or self.host.machine in self.progress.machines
 
     # --- [QUEUE]
 
@@ -285,46 +281,6 @@ class _Supervisor:
                 return answer
 
     # --- [WORKER]
-
-    def traced(self, queue: RenderQueue, task: Task, elapsed: timedelta, faults: Faults | None = None, /) -> int | None:
-        """Writes the span of a task that has just ended, linked to those it waited for, and returns its id, none for one nobody records."""
-        submitted, end = self.progress.submitted, time.time_ns()
-        origin = submitted.get_span_context()
-        needs = (need.span for need in self.progress.awaited(queue, task) if need.span is not None and origin.is_valid)
-        span = TRACER.start_span(
-            "render",
-            set_span_in_context(submitted),
-            links=tuple(Link(SpanContext(origin.trace_id, need, is_remote=True, trace_flags=origin.trace_flags)) for need in needs),
-            attributes={"render.job": queue.keyed[task.job].title, "render.frame": task.frame, "render.machine": self.host.machine, **({} if task.tile is None else {"render.tile": task.tile})},
-            start_time=end - elapsed // timedelta(microseconds=1) * 1000,
-        )
-        written = span.get_span_context().span_id if span.is_recording() else None
-        if faults is not None:
-            record_faults(span, faults)
-        span.end(end)
-        return written
-
-    def reports(self, queue: RenderQueue, root: str, lines: Iterable[bytes], /) -> Iterator[bytes]:
-        """Takes the reports out of what a worker prints."""
-
-        def named(file: str) -> str:
-            path = PurePath(os.path.normpath(file))
-            return path.relative_to(root).as_posix() if path.is_relative_to(root) else file
-
-        decode = catch(msgspec.json.Decoder(FinishedTask).decode, exception=msgspec.DecodeError)
-        for line in lines:
-            match decode(line):
-                case Ok(FinishedTask(task=task, elapsed=elapsed, files=files)):
-                    span = self.traced(queue, task, elapsed)
-                    mark = Rendered(frame=task.frame, tile=task.tile, elapsed=elapsed, machine=self.host.machine, files=tuple(map(named, files)), span=span)
-                    with self.signal:
-                        self.handed.pop(task, None)
-                        self.finished[task] = mark
-                        self.started = time.monotonic()
-                        self.failing.discard(task.job)
-                        self.signal.notify_all()
-                case _:
-                    yield line
 
     def render(self, queue: RenderQueue, key: str, /) -> Outcome[None]:
         """Renders tasks of a job in one worker for as long as this machine has some, then looks at the queue and judges how the worker ended."""
@@ -413,6 +369,46 @@ class _Supervisor:
                         deadline = now + self.settings.machine_timeout.total_seconds()
             return Ok(None)
 
+    def reports(self, queue: RenderQueue, root: str, lines: Iterable[bytes], /) -> Iterator[bytes]:
+        """Takes the reports out of what a worker prints."""
+
+        def named(file: str) -> str:
+            path = PurePath(os.path.normpath(file))
+            return path.relative_to(root).as_posix() if path.is_relative_to(root) else file
+
+        decode = catch(msgspec.json.Decoder(FinishedTask).decode, exception=msgspec.DecodeError)
+        for line in lines:
+            match decode(line):
+                case Ok(FinishedTask(task=task, elapsed=elapsed, files=files)):
+                    span = self.traced(queue, task, elapsed)
+                    mark = Rendered(frame=task.frame, tile=task.tile, elapsed=elapsed, machine=self.host.machine, files=tuple(map(named, files)), span=span)
+                    with self.signal:
+                        self.handed.pop(task, None)
+                        self.finished[task] = mark
+                        self.started = time.monotonic()
+                        self.failing.discard(task.job)
+                        self.signal.notify_all()
+                case _:
+                    yield line
+
+    def traced(self, queue: RenderQueue, task: Task, elapsed: timedelta, faults: Faults | None = None, /) -> int | None:
+        """Writes the span of a task that has just ended, linked to those it waited for, and returns its id, none for one nobody records."""
+        submitted, end = self.progress.submitted, time.time_ns()
+        origin = submitted.get_span_context()
+        needs = (need.span for need in self.progress.awaited(queue, task) if need.span is not None and origin.is_valid)
+        span = TRACER.start_span(
+            "render",
+            set_span_in_context(submitted),
+            links=tuple(Link(SpanContext(origin.trace_id, need, is_remote=True, trace_flags=origin.trace_flags)) for need in needs),
+            attributes={"render.job": queue.keyed[task.job].title, "render.frame": task.frame, "render.machine": self.host.machine, **({} if task.tile is None else {"render.tile": task.tile})},
+            start_time=end - elapsed // timedelta(microseconds=1) * 1000,
+        )
+        written = span.get_span_context().span_id if span.is_recording() else None
+        if faults is not None:
+            record_faults(span, faults)
+        span.end(end)
+        return written
+
     # --- [RUN]
 
     def supervise(self, turns: _Turns, /) -> Outcome[Progress]:
@@ -441,6 +437,10 @@ class _Supervisor:
         finally:
             parted = records.update(lambda held: Ok(held.left(machine)), timeout=self.settings.interval) if machine in self.progress.machines else Ok(None)
         return combined(outcome, parted).map(lambda *_: self.progress)
+
+    def present(self) -> bool:
+        """Whether this machine is in the run, as far as it could read."""
+        return self.away is not None or self.host.machine in self.progress.machines
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

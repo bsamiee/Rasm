@@ -17,11 +17,10 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Color = tuple[float, float, float, float]
-
-CLEAR: Final[Color] = (0.0, 0.0, 0.0, 0.0)
-
 type Shade = mathutils.Color | Iterable[float]
 type WidgetRole = Callable[[bpy.types.ThemeUserInterface], bpy.types.ThemeWidgetColors]
+
+CLEAR: Final[Color] = (0.0, 0.0, 0.0, 0.0)
 
 
 class Spacing(IntEnum):
@@ -62,14 +61,6 @@ class Metrics(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [SIZES]
 
-    def scaled(self, value: float) -> numpy.float32:
-        """Multiplies by interface scale in float32."""
-        return numpy.float32(self.scale) * numpy.float32(value)
-
-    def spaced(self, spacing: Spacing) -> int:
-        """Returns a style spacing in device pixels."""
-        return int(self.scaled(spacing))
-
     @property
     def unit(self) -> int:
         """Widget unit in device pixels."""
@@ -84,6 +75,14 @@ class Metrics(msgspec.Struct, frozen=True, kw_only=True):
     def preview(self) -> float:
         """Height in device pixels `template_preview` opens a preview at, 7.6 widget units."""
         return self.unit * 7.6
+
+    def scaled(self, value: float) -> numpy.float32:
+        """Multiplies by interface scale in float32."""
+        return numpy.float32(self.scale) * numpy.float32(value)
+
+    def spaced(self, spacing: Spacing) -> int:
+        """Returns a style spacing in device pixels."""
+        return int(self.scaled(spacing))
 
     def line(self, width: float) -> float:
         """Returns device-pixel line width."""
@@ -235,16 +234,16 @@ def widget_colors(widget: bpy.types.ThemeWidgetColors, /, *, selected: bool = Fa
     return _hovered(fill, fill_factor), (red, green, blue, alpha), _hovered(text, text_factor)
 
 
-def _hovered(color: Color, factor: float, /) -> Color:
-    hue, lightness, saturation = rgb_to_hls(*color[:3])
-    return (*hls_to_rgb(hue, min(1.0, lightness * factor), min(1.0, saturation * 1.15)), color[3])
-
-
 def shaded_color(color: Color, offset: int, /) -> Color:
     """Offsets RGB by a native theme color amount in byte units and keeps alpha."""
     shade = offset / 255.0
     red, green, blue = (min(1.0, max(0.0, channel + shade)) for channel in color[:3])
     return red, green, blue, color[3]
+
+
+def _hovered(color: Color, factor: float, /) -> Color:
+    hue, lightness, saturation = rgb_to_hls(*color[:3])
+    return (*hls_to_rgb(hue, min(1.0, lightness * factor), min(1.0, saturation * 1.15)), color[3])
 
 
 # --- [REGIONS]

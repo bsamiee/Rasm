@@ -18,6 +18,16 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.records.faults import Outcome, Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Look(msgspec.Struct, frozen=True, kw_only=True):
+    """Record a preset saves."""
+
+    gain: float
+    offset: float
+
+
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
@@ -33,13 +43,6 @@ class ImageSettings(bpy.types.PropertyGroup):
     """Image properties with a nested exposure group."""
 
     exposure: Annotated[Exposure, bpy.props.PointerProperty(type=Exposure)]
-
-
-class Look(msgspec.Struct, frozen=True, kw_only=True):
-    """Record a preset saves."""
-
-    gain: float
-    offset: float
 
 
 # --- [TESTS] ----------------------------------------------------------------------------

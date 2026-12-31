@@ -15,6 +15,7 @@ pytest_plugins = tuple(
     for module, package in (("hosting", None), ("bench", "pytest-benchmark"), ("ocio", "opencolorio"), ("telemetry", "opentelemetry-test-utils"))
     if package is None or catch(distribution, exception=PackageNotFoundError)(package).is_ok()
 )
+
 settings.register_profile("default", settings.get_profile("default"), max_examples=40, deadline=None, database=None)
 settings.register_profile("thorough", settings.get_profile("default"), max_examples=250)
 

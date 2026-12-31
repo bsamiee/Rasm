@@ -22,9 +22,9 @@ from rasm.testing.outcomes import refused, settled
 
 _BEAUTY = Pass(layer="Beauty", channels=("R", "G", "B"), role=PassRole.COLOR)
 _DEPTH = Pass(layer="Depth", channels=("Z",), role=PassRole.DATA)
+
 _MULTIPART = ((_BEAUTY,), (_DEPTH,))
 _INTERLEAVED = ((_BEAUTY, _DEPTH),)
-
 
 # --- [TESTS] ----------------------------------------------------------------------------
 

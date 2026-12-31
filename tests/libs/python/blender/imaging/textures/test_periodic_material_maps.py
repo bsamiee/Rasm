@@ -10,7 +10,7 @@ from rasm.testing.outcomes import settled
 from rasm.textures.materials.listing import Channel, Listing, Plane
 from rasm.textures.materials.maps import COVERAGE, MaterialFile, MaterialMaps
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 def registered(listing: Listing, height: int, width: int, *, seed: int) -> MaterialMaps:

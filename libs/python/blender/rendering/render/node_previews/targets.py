@@ -32,28 +32,15 @@ from rasm.render.previews.studio import PreviewLighting, PreviewMesh
 
 SURFACES: Final = enum_items(item for item in Descriptor.of(bpy.types.Material, "preview_render_type", bpy.types.EnumProperty).prop.enum_items if item.identifier in PreviewMesh.__members__)
 DEFAULT_LIGHTING: Final = PreviewLighting()
+
 NODE_EDITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty), accepted=(bpy.types.GeometryNodeTree.__name__,))
 NODE_EDITORS: Final = AreaQuery(space=bpy.types.SpaceNodeEditor, shows=NODE_EDITOR)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type Targets = Mapping[bpy.types.Node, tuple[tuple[bpy.types.NodeSocket, PreviewTarget], ...]]
 
-class PreviewScope(Enum):
-    """Nodes that take a thumbnail."""
-
-    ALL = auto()
-    SELECTED = auto()
-    MARKED = auto()
-
-
-class NodeSetting(bpy.types.PropertyGroup):
-    """Node thumbnail settings."""
-
-    use_output: Annotated[bool, bpy.props.BoolProperty(name="Pick Output", description="Show the named output, first linked when off")]
-    output: Annotated[str, bpy.props.StringProperty(name="Output", description="Name of the shown output")]
-
-
-SETTING: Final = Attachment(key="node_preview", form=NodeSetting, owner=bpy.types.Node)
+# --- [EDITORS]
 
 
 class Editor(msgspec.Struct, frozen=True, kw_only=True):
@@ -95,16 +82,12 @@ class PreviewTarget(msgspec.Struct, frozen=True, kw_only=True):
     node: str
     socket: str
     kind: type[bpy.types.NodeSocket]
-
     scalars: ClassVar[tuple[type[bpy.types.NodeSocket], ...]] = (bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketBool)
 
     @property
     def valued(self) -> bool:
         """A scalar swatch writes a value AOV for the number over its picture."""
         return self.kind in self.scalars
-
-
-type Targets = Mapping[bpy.types.Node, tuple[tuple[bpy.types.NodeSocket, PreviewTarget], ...]]
 
 
 class NodeView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -114,6 +97,27 @@ class NodeView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     space: bpy.types.SpaceNodeEditor
     tree: bpy.types.NodeTree
     regions: tuple[bpy.types.Region, ...]
+
+
+# --- [SETTINGS]
+
+
+class PreviewScope(Enum):
+    """Nodes that take a thumbnail."""
+
+    ALL = auto()
+    SELECTED = auto()
+    MARKED = auto()
+
+
+class NodeSetting(bpy.types.PropertyGroup):
+    """Node thumbnail settings."""
+
+    use_output: Annotated[bool, bpy.props.BoolProperty(name="Pick Output", description="Show the named output, first linked when off")]
+    output: Annotated[str, bpy.props.StringProperty(name="Output", description="Name of the shown output")]
+
+
+SETTING: Final = Attachment(key="node_preview", form=NodeSetting, owner=bpy.types.Node)
 
 
 class Position(Enum):
@@ -147,6 +151,11 @@ class NodePreviews(bpy.types.PropertyGroup):
     show_values: Annotated[bool, bpy.props.BoolProperty(name="Show Values", description="Number on uniform swatches", default=True)]
     limit: Annotated[int, bpy.props.IntProperty(name="Cached Thumbnails", description="Thumbnails kept in GPU memory and on disk", min=16, max=4096, default=256)]
 
+    @property
+    def lighting(self) -> PreviewLighting:
+        """Shader preview lighting."""
+        return PreviewLighting(surface=PreviewMesh[self.surface], ambient=self.world or None, strength=self.strength, key=self.key)
+
     def placed(self, node: bpy.types.Node, count: int, metrics: Metrics, /) -> tuple[Rect, float]:
         """Places a node's pictures beside it and returns their frame in the editor's view with the side of each picture."""
         tree, columns, gap = node.id_data, min(count, self.columns), metrics.spaced(Spacing.TEMPLATE)
@@ -164,11 +173,6 @@ class NodePreviews(bpy.types.PropertyGroup):
             case Position.RIGHT:
                 x, y = left + node.dimensions[0] + gap, top - height
         return Rect(x=x, y=y, width=width, height=height), side
-
-    @property
-    def lighting(self) -> PreviewLighting:
-        """Shader preview lighting."""
-        return PreviewLighting(surface=PreviewMesh[self.surface], ambient=self.world or None, strength=self.strength, key=self.key)
 
 
 NODE_PREVIEWS: Final = Attachment(key="node_previews", form=NodePreviews, owner=bpy.types.AddonPreferences)

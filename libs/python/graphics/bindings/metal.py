@@ -148,7 +148,6 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return Error(absent)
         kinds: tuple[tuple[str, type[Scalar]], ...] = (("8Unorm", numpy.uint8), ("16Float", numpy.float16), ("32Float", numpy.float32), ("32Uint", numpy.uint32))
         formats = {getattr(metal, f"MTLPixelFormat{order}{name}"): (scalar, len(order)) for name, scalar in kinds for order in ("R", "RG", "RGBA")}
-
         room = None if memory is None else ctypes.CFUNCTYPE(ctypes.c_uint64, ctypes.c_void_p, ctypes.c_uint64)(lambda _context, _bytes: max(memory - int(device.currentAllocatedSize()), 0))
         return Ok(
             cls(
@@ -189,6 +188,13 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         opening, info = str(held.domain()).removesuffix("Status"), held.userInfo()
         details = {str(key).removeprefix(opening).casefold(): str(info.objectForKey_(key)) for key in info if str(key).startswith(opening)}
         return {"message": str(held.localizedDescription()), **details}
+
+    def _object(self, address: int, keeper: object | None = None, /) -> _Object:
+        """Finds an object a library handed over, and takes over its reference where no `keeper` owns it."""
+        held = self.object_at(address)
+        if keeper is None:
+            held.release()
+        return held
 
     # --- [RESOURCES]
 
@@ -238,15 +244,6 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Reads rows of a kind a library wrote at an address, whose owner `keeper` holds them while the result lives."""
         held = self._object(address, keeper)
         return self._rows(address, held, (held, keeper), kind)
-
-    # --- [STEPS]
-
-    def _object(self, address: int, keeper: object | None = None, /) -> _Object:
-        """Finds an object a library handed over, and takes over its reference where no `keeper` owns it."""
-        held = self.object_at(address)
-        if keeper is None:
-            held.release()
-        return held
 
     def _made(self, shape: tuple[int, ...], scalar: "numpy.dtype[numpy.generic[object]]", pixels: "NDArray[numpy.generic[object]] | None", /, *, layered: bool = False) -> Outcome[Texture]:
         *slices, rows, columns, lanes = shape

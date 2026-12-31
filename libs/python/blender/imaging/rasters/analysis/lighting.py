@@ -80,19 +80,23 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
     variation_percentiles: ClassVar[tuple[float, float]] = (10.0, 90.0)
     shadow_gain: ClassVar[float] = 1.25
     cue_weights: ClassVar[tuple[float, float, float, float]] = (0.42, 0.28, 0.18, 0.12)
+
     grid: Count = 256
     palette_size: Count = 3
     separation: NonNegative = 0.08
     split_range: Positive = math.log2(6.0)
     rim_percentile: Percent = 85.0
     gel_chroma: Unit = 0.18
+
     subject: Rectangle = Rectangle(left=0.12, bottom=0.12, right=0.88, top=0.88)
     center: Rectangle = Rectangle(left=0.25, bottom=0.25, right=0.75, top=0.75)
     core: Rectangle = Rectangle(left=0.18, bottom=0.18, right=0.82, top=0.82)
+
     border_ratio: AtLeastOne = 1.35
     center_ratio: AtLeastOne = 1.08
     ring_ratio: AtLeastOne = 1.25
     subject_ratio: AtLeastOne = 1.05
+
     high_key_luminance: NonNegative = float(srgb_eotf(0.45))
     low_key_luminance: NonNegative = float(srgb_eotf(0.22))
     high_key_contrast: NonNegative = 2.0

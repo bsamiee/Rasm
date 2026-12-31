@@ -49,16 +49,6 @@ class _Journal:
     _read: int = 0
     _reports: tuple[Mapping[str, _Field], ...] = ()
 
-    def _write(self, event: Started | Finished, /) -> None:
-        self.stream.write(msgspec.json.encode(event, enc_hook=repr) + b"\n")
-
-    def _printed(self) -> int:
-        """Return the size of the log once every stream has written to it."""
-        for stream in (sys.stdout, sys.stderr):
-            stream.flush()
-        C_RUNTIME.fflush(None)
-        return self.log.stat().st_size
-
     @pytest.hookimpl(trylast=True)
     def pytest_runtest_logstart(self, nodeid: str) -> None:
         """Write that a case starts."""
@@ -86,6 +76,16 @@ class _Journal:
         """Write that a case ended."""
         self._write(Finished(nodeid, self._reports))
         self._reports = ()
+
+    def _printed(self) -> int:
+        """Return the size of the log once every stream has written to it."""
+        for stream in (sys.stdout, sys.stderr):
+            stream.flush()
+        C_RUNTIME.fflush(None)
+        return self.log.stat().st_size
+
+    def _write(self, event: Started | Finished, /) -> None:
+        self.stream.write(msgspec.json.encode(event, enc_hook=repr) + b"\n")
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------

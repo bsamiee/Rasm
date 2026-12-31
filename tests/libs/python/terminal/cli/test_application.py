@@ -29,6 +29,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 # --- [VALUES] ---------------------------------------------------------------------------
 
 pytestmark = pytest.mark.usefixtures("quiet_telemetry")
+
 _ELSEWHERE = Folders.of("elsewhere")
 
 # --- [TYPES] ----------------------------------------------------------------------------

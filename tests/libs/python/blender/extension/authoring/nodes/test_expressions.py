@@ -23,7 +23,7 @@ from rasm.nodes.interfaces.panels import Interface
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _Choice(Enum):
@@ -48,6 +48,9 @@ class _OuterRecord(msgspec.Struct, frozen=True, kw_only=True):
     mode: _Choice = _Choice.NEAR
     offset: tuple[float, float, float] = (1.0, -2.0, 3.0)
     inner: _InnerRecord = _InnerRecord()
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @node_group(bpy.types.GeometryNodeTree)

@@ -30,7 +30,6 @@ type Place = tuple[int, int]
 """Where a run stands: its steps aside, and the shared height it is raised to, 0 where its letter seats it."""
 
 type Names = tuple[str, ...]
-
 type Tail = tuple[Names, ...]
 """Marks that can stand on the first one of a run, by position."""
 
@@ -173,6 +172,24 @@ class MarkRuns(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Left, lowest, right and highest coordinate of the area each run covers."""
         return {run: shapely.bounds(area).tolist() for run, area in self.drawn.items()}
 
+    @cached_property
+    def shapes(self) -> Mapping[tuple[str, Tail], tuple[tuple[Names, shapely.Geometry], ...]]:
+        """Marks that start runs by their tier and what stands on them, with the area of all their runs, common ones together whose runs reach as far each way to within half a step, and others whose runs are as wide to within one and a half clearances."""
+
+        def joined(held: tuple[tuple[Names, shapely.Geometry], ...], entry: tuple[str, shapely.Geometry], /) -> tuple[tuple[Names, shapely.Geometry], ...]:
+            name, area = entry
+            common, sides = name in self.common, shapely.bounds(area)
+            apart = numpy.full(4, self.step / 2) if common else self.unit * numpy.array((1.5, math.inf, 1.5, math.inf))
+            at = next((place for place, (names, other) in enumerate(held) if (names[0] in self.common) is common and (numpy.abs(shapely.bounds(other) - sides) <= apart).all()), len(held))
+            names, whole = held[at] if at < len(held) else ((), shapely.Point())
+            return (*held[:at], ((*names, name), shapely.union(whole, area)), *held[at + 1 :])
+
+        start: tuple[tuple[Names, shapely.Geometry], ...] = ()
+        tails = self.tails(lambda run: tuple(round(side / self.step) for side in self.extents[run]))
+        areas = {(tail, name): shapely.union_all(held) for tail, rests in tails for name, held in grouped((run[0], self.drawn[run]) for run in self.runs if run[1:] in rests).items()}
+        rows = grouped(((self.tiers[name], tail), (name, area)) for (tail, name), area in areas.items())
+        return {key: tuple((names, shapely.simplify(area, 1.0)) for names, area in reduce(joined, held, start)) for key, held in rows.items()}
+
     def tails(self, measure: Callable[[Names], object], /) -> tuple[tuple[Tail, frozenset[Names]], ...]:
         """What can stand on the first mark of a run and changes a measure of it, with the rests of the runs those marks spell, the ones together that measure alike on every first mark. Longer ones come first, nothing last."""
         held = {run: measure(run) for run in self.runs}
@@ -193,53 +210,12 @@ class MarkRuns(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         classes = reduce(joined, sorted(kept, key=lambda rest: (-len(rest), rest)), ())
         return tuple((tuple(tuple(sorted(set(column))) for column in zip(*own, strict=True)), frozenset(own)) for own, _ in classes)
 
-    @cached_property
-    def shapes(self) -> Mapping[tuple[str, Tail], tuple[tuple[Names, shapely.Geometry], ...]]:
-        """Marks that start runs by their tier and what stands on them, with the area of all their runs, common ones together whose runs reach as far each way to within half a step, and others whose runs are as wide to within one and a half clearances."""
-
-        def joined(held: tuple[tuple[Names, shapely.Geometry], ...], entry: tuple[str, shapely.Geometry], /) -> tuple[tuple[Names, shapely.Geometry], ...]:
-            name, area = entry
-            common, sides = name in self.common, shapely.bounds(area)
-            apart = numpy.full(4, self.step / 2) if common else self.unit * numpy.array((1.5, math.inf, 1.5, math.inf))
-            at = next((place for place, (names, other) in enumerate(held) if (names[0] in self.common) is common and (numpy.abs(shapely.bounds(other) - sides) <= apart).all()), len(held))
-            names, whole = held[at] if at < len(held) else ((), shapely.Point())
-            return (*held[:at], ((*names, name), shapely.union(whole, area)), *held[at + 1 :])
-
-        start: tuple[tuple[Names, shapely.Geometry], ...] = ()
-        tails = self.tails(lambda run: tuple(round(side / self.step) for side in self.extents[run]))
-        areas = {(tail, name): shapely.union_all(held) for tail, rests in tails for name, held in grouped((run[0], self.drawn[run]) for run in self.runs if run[1:] in rests).items()}
-        rows = grouped(((self.tiers[name], tail), (name, area)) for (tail, name), area in areas.items())
-        return {key: tuple((names, shapely.simplify(area, 1.0)) for names, area in reduce(joined, held, start)) for key, held in rows.items()}
-
     # --- [LETTERS]
 
     @cached_property
     def letters(self) -> tuple[shapely.Geometry, ...]:
         """Area of each letter."""
         return tuple(shapely.transform(glyph.outline.region, lambda points: points * self.upward) for glyph in self.line.glyphs)
-
-    def around(self, areas: Iterable[shapely.Geometry], /) -> NDArray[numpy.object_]:
-        """Areas around some drawings that a mark keeps out of."""
-        return grown(areas, self.line.clearance + 1)
-
-    @cached_property
-    def _obstacles(self) -> Mapping[str, shapely.Geometry]:
-        """Area around each distinct letter drawing that a mark of another keeps out of."""
-        names = dict.fromkeys(kind[0] for kind in self._kinds.values())
-        forms = shapely.transform([self.drawing(name) for name in names], lambda points: points * self.upward)
-        return dict(zip(names, self.around(forms), strict=True))
-
-    @cached_property
-    def _kinds(self) -> Mapping[str, Names]:
-        """Forms of a letter that are drawn as each one is, over the baseline or under it, on the side of the marks."""
-        variants = {name: self.drawing(name) for names in self.spelled if len(names) > 1 for name in names}
-        left, low, right, high = shapely.total_bounds([shapely.Point(0.0, 0.0), *variants.values()]).tolist()
-        half = shapely.box(left, 0.0, right, high) if self.side is Side.ABOVE else shapely.box(left, low, right, 0.0)
-
-        def drawn(name: str, /) -> bytes:
-            return shapely.to_wkb(shapely.normalize(shapely.intersection(variants[name], half)))
-
-        return {name: kind for names in self.spelled for kind in (grouped((drawn(name), name) for name in names).values() if len(names) > 1 else (names,)) for name in kind}
 
     @cached_property
     def variants(self) -> tuple[tuple[int, Names], ...]:
@@ -249,15 +225,6 @@ class MarkRuns(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             return ()
         beside = ((letter, owner, after) for owner in range(len(self.line.glyphs)) for after in (False, True) for letter in self.line.neighbors(owner, after=after)[0].tolist() if letter in varied)
         return tuple(sorted({(letter, kind) for letter, owner, after in beside for kinds in (self.kinds(letter, owner, after=after),) if len(kinds) > 1 for kind in kinds}))
-
-    def kinds(self, letter: int, beside: int, /, *, after: bool) -> tuple[Names, ...]:
-        """Forms a letter can take beside another, those drawn alike on the side of the marks together."""
-        forms = self.spelled[letter]
-        return (forms,) if self._kinds[forms[0]] == forms else tuple(dict.fromkeys(self._kinds[name] for name in self.forms((letter, beside, after))))
-
-    def letter(self, held: int, /) -> int:
-        """Letter a number stands for, in any form or in one of the variants."""
-        return held if held < len(self.line.glyphs) else self.variants[held - len(self.line.glyphs)][0]
 
     @cached_property
     def feet(self) -> Mapping[tuple[int, str], NDArray[numpy.float64]]:
@@ -315,6 +282,50 @@ class MarkRuns(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             for one in ((bare == marked).all(axis=1),)
         )
 
+    @cached_property
+    def free(self) -> Mapping[tuple[bool, bool], Mapping[int, frozenset[int]]]:
+        """Steps away from the run before that every mark on a letter can take, grouped by vowel and by first or second run."""
+        widest = {name: shapely.union_all([area for run, area in self.drawn.items() if run[0] == name]) for name in self.starting}
+        held = grouped(
+            ((not tier, second, owner), frozenset(step for step in self.aside(owner, (name,), area, second=second) if step < 0))
+            for owner, tier, second in self.stands
+            for name, area in widest.items()
+            if self.tiers[name] == tier
+        )
+        return {key: dict(rows) for key, rows in grouped(((vowel, second), (owner, frozenset.intersection(*steps))) for (vowel, second, owner), steps in held.items()).items()}
+
+    @cached_property
+    def _kinds(self) -> Mapping[str, Names]:
+        """Forms of a letter that are drawn as each one is, over the baseline or under it, on the side of the marks."""
+        variants = {name: self.drawing(name) for names in self.spelled if len(names) > 1 for name in names}
+        left, low, right, high = shapely.total_bounds([shapely.Point(0.0, 0.0), *variants.values()]).tolist()
+        half = shapely.box(left, 0.0, right, high) if self.side is Side.ABOVE else shapely.box(left, low, right, 0.0)
+
+        def drawn(name: str, /) -> bytes:
+            return shapely.to_wkb(shapely.normalize(shapely.intersection(variants[name], half)))
+
+        return {name: kind for names in self.spelled for kind in (grouped((drawn(name), name) for name in names).values() if len(names) > 1 else (names,)) for name in kind}
+
+    @cached_property
+    def _obstacles(self) -> Mapping[str, shapely.Geometry]:
+        """Area around each distinct letter drawing that a mark of another keeps out of."""
+        names = dict.fromkeys(kind[0] for kind in self._kinds.values())
+        forms = shapely.transform([self.drawing(name) for name in names], lambda points: points * self.upward)
+        return dict(zip(names, self.around(forms), strict=True))
+
+    def around(self, areas: Iterable[shapely.Geometry], /) -> NDArray[numpy.object_]:
+        """Areas around some drawings that a mark keeps out of."""
+        return grown(areas, self.line.clearance + 1)
+
+    def kinds(self, letter: int, beside: int, /, *, after: bool) -> tuple[Names, ...]:
+        """Forms a letter can take beside another, those drawn alike on the side of the marks together."""
+        forms = self.spelled[letter]
+        return (forms,) if self._kinds[forms[0]] == forms else tuple(dict.fromkeys(self._kinds[name] for name in self.forms((letter, beside, after))))
+
+    def letter(self, held: int, /) -> int:
+        """Letter a number stands for, in any form or in one of the variants."""
+        return held if held < len(self.line.glyphs) else self.variants[held - len(self.line.glyphs)][0]
+
     def met(self, owner: int, /, *, second: bool) -> tuple[LettersBeside, ...]:
         """Letters beside a marked one that its first run comes near, or those the runs after that do, which stand after it."""
         return tuple(beside for beside in self.beside[owner] if not second or "after" in beside.between)
@@ -348,18 +359,6 @@ class MarkRuns(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def moves(self, steps: Collection[int], /) -> NDArray[numpy.float64]:
         """Ways some steps aside take a run."""
         return numpy.array([(step * self.step, 0.0) for step in steps], dtype=numpy.float64).reshape(-1, 2)
-
-    @cached_property
-    def free(self) -> Mapping[tuple[bool, bool], Mapping[int, frozenset[int]]]:
-        """Steps away from the run before that every mark on a letter can take, grouped by vowel and by first or second run."""
-        widest = {name: shapely.union_all([area for run, area in self.drawn.items() if run[0] == name]) for name in self.starting}
-        held = grouped(
-            ((not tier, second, owner), frozenset(step for step in self.aside(owner, (name,), area, second=second) if step < 0))
-            for owner, tier, second in self.stands
-            for name, area in widest.items()
-            if self.tiers[name] == tier
-        )
-        return {key: dict(rows) for key, rows in grouped(((vowel, second), (owner, frozenset.intersection(*steps))) for (vowel, second, owner), steps in held.items()).items()}
 
     # --- [HEIGHTS]
 
@@ -443,6 +442,26 @@ class MarkGlyphs(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
     # --- [CLASSES]
 
     @cached_property
+    def everyone(self) -> Names:
+        """Every form of every letter."""
+        return self.named(range(len(self.runs.spelled)))
+
+    @cached_property
+    def starting(self) -> Names:
+        """Every mark that starts a run, at every place."""
+        return self.placed(self.runs.starting, self.places)
+
+    @cached_property
+    def following(self) -> Names:
+        """Every mark stacked on another."""
+        return tuple(self.twins.values())
+
+    @cached_property
+    def prefixes(self) -> tuple[tuple[Names, ...], ...]:
+        """First runs of each length before the second one on a ligature."""
+        return tuple((self.starting, *((self.following,) * more)) for more in reversed(range(max(map(len, self.runs.runs)))))
+
+    @cached_property
     def _forms(self) -> Callable[[frozenset[int]], Names]:
         forms = (*self.runs.spelled, *(kind for _, kind in self.runs.variants))
         return cache(lambda held: tuple(*forms[number] for number in sorted(held)))
@@ -456,49 +475,29 @@ class MarkGlyphs(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
         """Forms of some letters or variants, one tuple for the same ones."""
         return self._forms(frozenset(owners))
 
-    @cached_property
-    def everyone(self) -> Names:
-        """Every form of every letter."""
-        return self.named(range(len(self.runs.spelled)))
-
     def placed(self, names: Iterable[str], places: Iterable[Place], /) -> Names:
         """Some marks at some places, one tuple for the same ones."""
         return self._standing(frozenset(names), frozenset(places))
 
-    @cached_property
-    def starting(self) -> Names:
-        """Every mark that starts a run, at every place."""
-        return self.placed(self.runs.starting, self.places)
-
     def stacked(self, tail: Tail, /) -> Tail:
         """Marks at each position of a tail as they stand on another."""
         return tuple(tuple(self.twins[name] for name in names) for names in tail)
-
-    @cached_property
-    def following(self) -> Names:
-        """Every mark stacked on another."""
-        return tuple(self.twins.values())
 
     def behind(self, tail: Tail, /) -> tuple[Tail, ...]:
         """What follows the first mark of a run read back from the next one: a tail, and what more can stand on it."""
         stacked = self.stacked(tail)
         return tuple((*stacked, *rest) for _, *rest in reversed(self.prefixes[len(tail) :]))
 
-    @cached_property
-    def prefixes(self) -> tuple[tuple[Names, ...], ...]:
-        """First runs of each length before the second one on a ligature."""
-        return tuple((self.starting, *((self.following,) * more)) for more in reversed(range(max(map(len, self.runs.runs)))))
-
     # --- [CHANGES]
-
-    def moved(self, names: Names, held: tuple[Place, ...], target: Place, /) -> Substitution:
-        """Change of the runs some marks start from some places to another."""
-        return Substitution(features=frozendict(), rules=frozendict({(self.at[name, place],): (self.at[name, target],) for name in names for place in held}))
 
     @cached_property
     def settled(self) -> Substitution:
         """Change of every run that counts as too near back to what it was."""
         return Substitution(features=frozendict(), rules=frozendict({(name,): (self.at[held],) for held, name in self.meeting.items()}))
+
+    def moved(self, names: Names, held: tuple[Place, ...], target: Place, /) -> Substitution:
+        """Change of the runs some marks start from some places to another."""
+        return Substitution(features=frozendict(), rules=frozendict({(self.at[name, place],): (self.at[name, target],) for name in names for place in held}))
 
     # --- [LOOKUPS]
 
@@ -578,10 +577,6 @@ class MarkGlyphs(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _contextual(rules: Iterable[Context[Applied]], seen: frozenset[str], flags: int = 0, /) -> ChainedSubstitution:
-    return ChainedSubstitution(features=frozendict(calt=frozendict()), flags=flags, mark_filtering=seen, rules=tuple(rules))
-
-
 def ruled(letters: Names, marks: Names, applied: Applied, /, *, before: tuple[Names, ...] = (), first: tuple[Names, ...] = (), after: tuple[Names, ...] = ()) -> Context[Applied]:
     """Returns the rule for a run on some letters: the first one, read from its letter on, or the second, read from its own first mark behind the marks of the first."""
     return (
@@ -589,6 +584,10 @@ def ruled(letters: Names, marks: Names, applied: Applied, /, *, before: tuple[Na
         if first
         else Context[Applied](backtrack=before, input=((letters, ()), (marks, applied)), lookahead=after)
     )
+
+
+def _contextual(rules: Iterable[Context[Applied]], seen: frozenset[str], flags: int = 0, /) -> ChainedSubstitution:
+    return ChainedSubstitution(features=frozendict(calt=frozendict()), flags=flags, mark_filtering=seen, rules=tuple(rules))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

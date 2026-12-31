@@ -29,6 +29,8 @@ from rasm.records.names import label
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [OBJECTS]
+
 
 class PreviewMesh(Enum):
     """Shader preview surface, named after the material preview type the host offers."""
@@ -36,6 +38,18 @@ class PreviewMesh(Enum):
     SPHERE = auto()
     CUBE = auto()
     FLAT = auto()
+
+    @property
+    def rest(self) -> Mapping[str, Value]:
+        """Members of the surface's object between renders: hidden at the origin, turned and scaled to fill the frame."""
+        match self:
+            case PreviewMesh.SPHERE:
+                rotation, scale = (0.0, 0.0, 0.0), (1.0, 1.0, 1.0)
+            case PreviewMesh.CUBE:
+                rotation, scale = (math.pi / 4.0, math.atan(math.sqrt(0.5)), 0.0), (0.98, 0.98, 0.98)
+            case PreviewMesh.FLAT:
+                rotation, scale = (0.0, 0.0, 0.0), (1.04, 1.04, 1.0)
+        return {"location": (0.0, 0.0, 0.0), "rotation_euler": rotation, "scale": scale, "hide_render": True}
 
     def filled(self, mesh: bpy.types.Mesh) -> Outcome[bpy.types.Mesh]:
         """Fills a mesh with the surface's UV-mapped geometry and shading."""
@@ -53,34 +67,6 @@ class PreviewMesh(Enum):
             surface.to_mesh(mesh)
         (mesh.shade_smooth if self is PreviewMesh.SPHERE else mesh.shade_flat)()
         return Ok(mesh)
-
-    @property
-    def rest(self) -> Mapping[str, Value]:
-        """Members of the surface's object between renders: hidden at the origin, turned and scaled to fill the frame."""
-        match self:
-            case PreviewMesh.SPHERE:
-                rotation, scale = (0.0, 0.0, 0.0), (1.0, 1.0, 1.0)
-            case PreviewMesh.CUBE:
-                rotation, scale = (math.pi / 4.0, math.atan(math.sqrt(0.5)), 0.0), (0.98, 0.98, 0.98)
-            case PreviewMesh.FLAT:
-                rotation, scale = (0.0, 0.0, 0.0), (1.04, 1.04, 1.0)
-        return {"location": (0.0, 0.0, 0.0), "rotation_euler": rotation, "scale": scale, "hide_render": True}
-
-
-class CameraPose(Enum):
-    """Fixed preview camera: orthographic above the surface, panoramic at the world origin, or perspective from the front into a world volume."""
-
-    TOP = auto()
-    PANORAMA = auto()
-    FRONT = auto()
-
-
-CAMERAS: Final[Mapping[tuple[CameraPose, str | None], tuple[Mapping[str, Value], Mapping[str, Value]]]] = MappingProxyType({
-    (CameraPose.TOP, None): ({"type": "ORTHO", "ortho_scale": 2.0}, {"location": (0.0, 0.0, 2.0), "rotation_euler": (0.0, 0.0, 0.0)}),
-    (CameraPose.PANORAMA, "CYCLES"): ({"type": "PANO", "panorama_type": "EQUIRECTANGULAR"}, {"location": (0.0, 0.0, 0.0), "rotation_euler": (math.pi / 2.0, 0.0, 0.0)}),
-    (CameraPose.PANORAMA, None): ({"type": "PERSP", "lens": 12.0}, {"location": (0.0, 0.0, 0.0), "rotation_euler": (1.3, 0.0, 0.0)}),
-    (CameraPose.FRONT, None): ({"type": "PERSP", "lens": 45.0}, {"location": (0.0, -4.0, 0.0), "rotation_euler": (math.pi / 2.0, 0.0, 0.0)}),
-})
 
 
 class PreviewObject[D: bpy.types.Mesh | bpy.types.Camera | bpy.types.Light](msgspec.Struct, frozen=True, kw_only=True):
@@ -123,6 +109,24 @@ CAMERA_OBJECT: Final[PreviewObject[bpy.types.Camera]] = PreviewObject(
 SUN_OBJECT: Final[PreviewObject[bpy.types.Light]] = PreviewObject(
     data=Ownership(kind=bpy.types.Light, key="preview_sun", persistence=Persistence.RUNTIME), created=lambda data, name: data.lights.new(name, type="SUN"), rest=FIXED_TRANSFORM
 )
+
+# --- [RIG]
+
+
+class CameraPose(Enum):
+    """Fixed preview camera: orthographic above the surface, panoramic at the world origin, or perspective from the front into a world volume."""
+
+    TOP = auto()
+    PANORAMA = auto()
+    FRONT = auto()
+
+
+CAMERAS: Final[Mapping[tuple[CameraPose, str | None], tuple[Mapping[str, Value], Mapping[str, Value]]]] = MappingProxyType({
+    (CameraPose.TOP, None): ({"type": "ORTHO", "ortho_scale": 2.0}, {"location": (0.0, 0.0, 2.0), "rotation_euler": (0.0, 0.0, 0.0)}),
+    (CameraPose.PANORAMA, "CYCLES"): ({"type": "PANO", "panorama_type": "EQUIRECTANGULAR"}, {"location": (0.0, 0.0, 0.0), "rotation_euler": (math.pi / 2.0, 0.0, 0.0)}),
+    (CameraPose.PANORAMA, None): ({"type": "PERSP", "lens": 12.0}, {"location": (0.0, 0.0, 0.0), "rotation_euler": (1.3, 0.0, 0.0)}),
+    (CameraPose.FRONT, None): ({"type": "PERSP", "lens": 45.0}, {"location": (0.0, -4.0, 0.0), "rotation_euler": (math.pi / 2.0, 0.0, 0.0)}),
+})
 
 
 class PreviewLighting(msgspec.Struct, frozen=True, kw_only=True):

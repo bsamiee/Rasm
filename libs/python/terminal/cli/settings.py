@@ -33,8 +33,10 @@ class Settings:
     """Output, log, and folders of one command line. `--log-<field>` sets each field of `LogSettings`."""
 
     format: Format | None = field(default=None, metadata={"doc": "Results as readable text or as one JSON value per line. Text on a terminal and JSON lines elsewhere when omitted."})
+
     log: Annotated[LogSettings, Parameter(name="*", name_transform="log-{}".format)] = field(default_factory=LogSettings)
     log_target: LogTarget = field(default=LogTarget.FILE, metadata={"doc": "Log to the rotated file every process of the program appends to, or to standard error, which a container collects."})
+
     output_dir: Path | None = field(
         default=None, metadata={"doc": "Folder of logs, images, video, and audio, each in its own subfolder. The per-user log folder, and the cache folder for the others, when omitted."}
     )

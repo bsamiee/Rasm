@@ -107,6 +107,7 @@ class Clay(LayerMaterial, frozen=True, kw_only=True):
     """One plain surface of a color and roughness."""
 
     ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="clay", persistence=Persistence.USED)
+
     color: tuple[float, float, float] = (0.8, 0.8, 0.8)
     roughness: Unit = 0.5
 
@@ -120,6 +121,7 @@ class Emissive(LayerMaterial, frozen=True, kw_only=True):
     """Light of one color, or of an image over its UV map in place of the color."""
 
     ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="emissive", persistence=Persistence.USED, single=False)
+
     color: tuple[float, float, float] = (1.0, 1.0, 1.0)
     strength: NonNegative = 1.0
     image: bpy.types.Image | Path | FileImage | GeneratedImage | None = None
@@ -133,6 +135,7 @@ class ShaderAovs(LayerMaterial, frozen=True, kw_only=True):
     """Shader passes (AOVs) beside a black surface."""
 
     ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="data", persistence=Persistence.USED)
+
     passes: frozenset[DataPass] = frozenset(DataPass)
 
     @override

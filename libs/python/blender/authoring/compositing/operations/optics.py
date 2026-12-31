@@ -48,11 +48,6 @@ class Iris(msgspec.Struct, frozen=True, kw_only=True):
 # --- [CAMERA]
 
 
-def active_camera() -> Expr:
-    """Active Camera output keyed `camera`."""
-    return Expr(kind=bpy.types.GeometryNodeInputActiveCamera, socket="Active Camera").keyed("camera")
-
-
 def camera_info(socket: str) -> Expr:
     """Reads one Camera Info output of the scene camera, nodes keyed `camera` and `lens`."""
     return Expr(kind=bpy.types.GeometryNodeCameraInfo, inputs=(("Camera", active_camera()),), socket=socket).keyed("lens")
@@ -61,6 +56,11 @@ def camera_info(socket: str) -> Expr:
 def camera_object(socket: str, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat, /) -> Expr:
     """Reads one Object Info output of the scene camera (world `Location`, `Rotation`) in a socket class's shape."""
     return Expr(kind=bpy.types.GeometryNodeObjectInfo, inputs=(("Object", active_camera()),), socket=socket, socket_type=socket_type)
+
+
+def active_camera() -> Expr:
+    """Active Camera output keyed `camera`."""
+    return Expr(kind=bpy.types.GeometryNodeInputActiveCamera, socket="Active Camera").keyed("camera")
 
 
 def projected_object(target: Input, direction: Input[float], /) -> tuple[Expr, Expr]:

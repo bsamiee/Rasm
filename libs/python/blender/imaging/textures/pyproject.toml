@@ -24,9 +24,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+bake      = ["rasm-bindings[metal]"]
 materialx = ["materialx>=1.39.6"]
 metal     = ["pyobjc-core>=13.1; sys_platform == 'darwin'", "rasm-textures[bake,materialx]"]
-bake      = ["rasm-bindings[metal]"]
 
 [dependency-groups]
 build = ["hatchling", "packaging"]

@@ -37,6 +37,8 @@ ENGINE: Final = Descriptor.of(bpy.types.Scene, "render.engine", bpy.types.EnumPr
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [KINDS]
+
 
 class PassFlag(enum.Flag):
     """Persisted flag bit of a pass kind, displayed by its member name."""
@@ -90,6 +92,11 @@ class CryptomatteKind(PassFlag):
     MATERIAL = 2
     ASSET = 4
 
+    @classmethod
+    def named(cls, name: str) -> Option[Self]:
+        """Returns kind with pass name `name`, `Nothing` for another."""
+        return option.of_optional(next((member for member in cls if member.pass_name == name), None))
+
     @property
     def pass_name(self) -> str:
         """Render pass name its ranks extend (`CryptoObject00`)."""
@@ -112,6 +119,16 @@ class CryptomatteKind(PassFlag):
         owner, member = (bpy.types.Material, "diffuse_color") if self is CryptomatteKind.MATERIAL else (bpy.types.Object, "color")
         return Descriptor(root=owner, prop=owner.bl_rna.properties[member])
 
+    @property
+    def matte_passes(self) -> "PassRequest":
+        """Cryptomatte passes of these kinds, which Cycles and EEVEE write."""
+        return PassRequest(passes=frozenset(kind.flag.path for kind in self), engines=frozenset({"CYCLES", "BLENDER_EEVEE"}))
+
+    @property
+    def index_passes(self) -> "PassRequest":
+        """Index passes of these kinds, which Cycles alone writes."""
+        return PassRequest(passes=frozenset(flag.path for kind in self for flag, _ in kind.index.to_list()), engines=frozenset({"CYCLES"}))
+
     def entities(self, layer: bpy.types.ViewLayer, /) -> tuple[tuple[str, bpy.types.Object | bpy.types.Material, tuple[float, float, float]], ...]:
         """Returns name, block, and scene-linear color per Cryptomatte name of a layer in name order."""
         shown = (item for item in rendered_objects(layer) if item.data is not None)
@@ -129,20 +146,8 @@ class CryptomatteKind(PassFlag):
             (name, block, (color[0], color[1], color[2])) for name, block in sorted(blocks.items()) for color in (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color,)
         )
 
-    @property
-    def matte_passes(self) -> "PassRequest":
-        """Cryptomatte passes of these kinds, which Cycles and EEVEE write."""
-        return PassRequest(passes=frozenset(kind.flag.path for kind in self), engines=frozenset({"CYCLES", "BLENDER_EEVEE"}))
 
-    @property
-    def index_passes(self) -> "PassRequest":
-        """Index passes of these kinds, which Cycles alone writes."""
-        return PassRequest(passes=frozenset(flag.path for kind in self for flag, _ in kind.index.to_list()), engines=frozenset({"CYCLES"}))
-
-    @classmethod
-    def named(cls, name: str) -> Option[Self]:
-        """Returns kind with pass name `name`, `Nothing` for another."""
-        return option.of_optional(next((member for member in cls if member.pass_name == name), None))
+# --- [REQUESTS]
 
 
 class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -151,6 +156,7 @@ class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     emission, environment, occlusion, depth = (
         Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties[f"use_pass_{name}"]) for name in ("emit", "environment", "ambient_occlusion", "z")
     )
+
     every: tuple[tuple[type[BpyStruct], Descriptor], ...]
 
     @classmethod
@@ -237,31 +243,7 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-
-def denoising_guides(outputs: Mapping[str, str], family: Family | None = None) -> tuple[str | None, str | None]:
-    """Selects diffuse albedo and normal guides, preferring the family's color when offered."""
-    guides = {parts[-1]: identifier for name, identifier in outputs.items() if (parts := name.split())[:1] == ["Denoising"] and (len(parts) == 2 or parts[1:-1] == ["Diffuse"])}
-    colors = () if family is None else PassFlags.of().families[family][LightSlot.COLOR]
-    albedo = next((outputs[flag.prop.name] for flag in colors if flag.prop.name in outputs), guides.get("Albedo"))
-    return albedo, guides.get("Normal") if albedo is not None else None
-
-
-@functools.cache
-def lobe_group() -> Outcome[NodeGroup]:
-    """Builds the group summing one light family, `(direct + indirect) * color`."""
-    interface = Interface(
-        outputs=(Socket(key="total", kind=bpy.types.NodeSocketColor),),
-        inputs=tuple(Socket(key=slot, kind=bpy.types.NodeSocketColor, default_value=(1.0, 1.0, 1.0, 1.0) if slot is LightSlot.COLOR else (0.0, 0.0, 0.0, 1.0)) for slot in LightSlot),
-    )
-    terms = {slot: group_input(slot, bpy.types.NodeSocketColor) for slot in LightSlot}
-    return NodeGroup.of("lobe_total", interface, {"total": (terms[LightSlot.DIRECT] + terms[LightSlot.INDIRECT]) * terms[LightSlot.COLOR]}, bpy.types.CompositorNodeTree)
-
-
-def _engine_groups() -> dict[str, str]:
-    """Render engine by the name of its group of settings on a view layer, `cycles` for Cycles."""
-    native = {item.identifier.removeprefix("BLENDER_").lower(): item.identifier for item in ENGINE.prop.enum_items}
-    registered = {identifier.lower(): identifier for renderer in bpy.types.RenderEngine.__subclasses__() if isinstance(identifier := getattr(renderer, "bl_idname", None), str)}
-    return native | registered
+# --- [ENABLING]
 
 
 def enable_passes(scene: bpy.types.Scene, requests: Iterable[PassRequest], /, *, scope: ExitStack | None = None) -> Outcome[None]:
@@ -338,6 +320,13 @@ def add_used_lightgroups(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /, 
     return result.map(lambda _: tuple(layer.lightgroups.keys()))
 
 
+def _engine_groups() -> dict[str, str]:
+    """Render engine by the name of its group of settings on a view layer, `cycles` for Cycles."""
+    native = {item.identifier.removeprefix("BLENDER_").lower(): item.identifier for item in ENGINE.prop.enum_items}
+    registered = {identifier.lower(): identifier for renderer in bpy.types.RenderEngine.__subclasses__() if isinstance(identifier := getattr(renderer, "bl_idname", None), str)}
+    return native | registered
+
+
 def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterable[bpy.types.ShaderNodeTree]:
     paint = layer.material_override
 
@@ -357,6 +346,28 @@ def _shader_trees(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Iterabl
         else dict.fromkeys(slot.material for block in reachable(rendered_objects(layer), children) if isinstance(block, bpy.types.Object) for slot in block.material_slots if slot.material is not None)
     )
     return (tree for owner in (*materials, layer.world_override or scene.world) if owner is not None and isinstance(tree := owner.node_tree, bpy.types.ShaderNodeTree))
+
+
+# --- [COMPOSITING]
+
+
+def denoising_guides(outputs: Mapping[str, str], family: Family | None = None) -> tuple[str | None, str | None]:
+    """Selects diffuse albedo and normal guides, preferring the family's color when offered."""
+    guides = {parts[-1]: identifier for name, identifier in outputs.items() if (parts := name.split())[:1] == ["Denoising"] and (len(parts) == 2 or parts[1:-1] == ["Diffuse"])}
+    colors = () if family is None else PassFlags.of().families[family][LightSlot.COLOR]
+    albedo = next((outputs[flag.prop.name] for flag in colors if flag.prop.name in outputs), guides.get("Albedo"))
+    return albedo, guides.get("Normal") if albedo is not None else None
+
+
+@functools.cache
+def lobe_group() -> Outcome[NodeGroup]:
+    """Builds the group summing one light family, `(direct + indirect) * color`."""
+    interface = Interface(
+        outputs=(Socket(key="total", kind=bpy.types.NodeSocketColor),),
+        inputs=tuple(Socket(key=slot, kind=bpy.types.NodeSocketColor, default_value=(1.0, 1.0, 1.0, 1.0) if slot is LightSlot.COLOR else (0.0, 0.0, 0.0, 1.0)) for slot in LightSlot),
+    )
+    terms = {slot: group_input(slot, bpy.types.NodeSocketColor) for slot in LightSlot}
+    return NodeGroup.of("lobe_total", interface, {"total": (terms[LightSlot.DIRECT] + terms[LightSlot.INDIRECT]) * terms[LightSlot.COLOR]}, bpy.types.CompositorNodeTree)
 
 
 def located_matte(scene: bpy.types.Scene, matte: Matte, layer: str | None = None) -> Outcome[tuple[bpy.types.ViewLayer, CryptomatteKind]]:

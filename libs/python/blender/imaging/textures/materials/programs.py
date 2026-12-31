@@ -371,116 +371,6 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """
         return self._over(domain, domain.given, options, LifoQueue())
 
-    def _area(self, domain: Tile | Atlas, options: RasterOptions, /) -> tuple[float, Mapping[str, object]]:
-        """Places a raster or a point sampler on its domain at the design's spacing."""
-        native, (rows, columns) = self.library.native, domain.shape
-        match domain:
-            case Tile():
-                usual = native.read("material_program_domain_read", self.native, domain.span or 0.0, columns, rows)
-                overlap, feather = (held if stated is None else stated for held, stated in ((usual.overlap, domain.overlap), (usual.feather, domain.feather)))
-                texel, edges = usual.placement.texel, {"across": domain.across, "down": domain.down, "overlap": overlap, "feather": feather, "stretch": domain.stretch}
-            case Atlas():
-                texel, edges = domain.texel, {"across": "clamp", "down": "clamp", "padding": domain.padding}
-        placement = {"origin": options.get("origin", (0.0, 0.0)), "texel": texel, "turn": options.get("turn", (0.0, 0.0, 0.0, 1.0))}
-        return texel, {"placement": placement, "width": columns, "height": rows, **edges, "slot": options.get("slot", 0)}
-
-    def _supplies(self, given: tuple[Supply, ...], /) -> Outcome[tuple[Mapping[str, object], ...]]:
-        def supplied(held: Supply, /) -> Outcome[Mapping[str, object]]:
-            def stated(textures: Mapping[str, Texture], channels: tuple[Channel, ...], /) -> Mapping[str, object]:
-                lanes = tuple({"property": term.property, "lane": lane} for term in channels for lane in range(1 if term.transform is Transform.IDENTITY else term.lanes))
-                return {"texture": textures["plane"], "lanes": lanes, "radius": held.radius, "basis": held.basis}
-
-            return combined(self.library.held(held, {"plane": held.plane}), accumulated(map(self.library.listing.channel, held.properties))).map(stated)
-
-        return accumulated(map(supplied, given))
-
-    def _over(self, domain: Tile | Atlas, given: tuple[Supply, ...], options: RasterOptions, idle: LifoQueue[_Bake], /) -> Outcome[Raster]:
-        """Lays the design over a domain, going on with an idle bake that lies on it the same way."""
-        native, (rows, columns), pictures = self.library.native, domain.shape, options.get("pictures", {})
-
-        def laid(planes: Mapping[str, Texture], shown: Mapping[str, Texture], supplies: tuple[Mapping[str, object], ...], /) -> Outcome[Raster]:
-            texel, lying = self._area(domain, options)
-            record = native.records.record
-            texels = {name: planes[name] for name in domain.planes if name != "slots" or "slot" in options}
-            worn = {"textures": tuple(map(shown.get, self.places)), **{name: number for name, number in options.items() if name in {"object", "instance", "face"}}}
-            around = {"supplies": supplies, "passes": options.get("passes", {})}
-
-            def baked(instance: ctypes.Structure, area: ctypes.Structure, environment: ctypes.Structure, pace: ctypes.Structure, /) -> Outcome[Raster]:
-                def created() -> Outcome[_Bake]:
-                    made = native.create("material_bake_create", self.name, self.native, *map(ctypes.byref, (instance, area, environment)), options.get("memory", 0.0), pace)
-                    return made.map(lambda handle: _Bake(handle, lying, planes, around, shown))
-
-                match _taken(idle):
-                    case Ok(held) if held.lying == lying:
-                        moved = None if held.around == around else ctypes.byref(environment)
-                        changed = native.call("material_bake_edit", self.name, held.handle, self.native, ctypes.byref(instance), moved)
-                        first = changed.map(lambda _: msgspec.structs.replace(held, around=around, pictures=shown))
-                    case Ok(held):
-                        idle.put(held)
-                        first = created()
-                    case _:
-                        first = created()
-                return first.map(lambda bake: self._laid(domain, options, texel, bake, created))
-
-            return combined(
-                record("material_instance", worn), record("material_domain", {**lying, **texels}), record("material_environment", around), record("scheduling_pace", options.get("pace", {}), "pace")
-            ).bind(baked)
-
-        def uploaded(_: object, /) -> Outcome[Raster]:
-            shown = keyed((place, self.library.uploaded(plane)) for place, plane in pictures.items())
-            return combined(self.library.held(domain, domain.planes), shown, self._supplies(given)).bind(laid)
-
-        strays = ((name, plane.shape[:2]) for name, plane in domain.planes.items() if plane.shape[:2] != domain.shape)
-        known = (
-            *(named("raster", name, RasterOptions.__annotations__) for name in options),
-            *(Error(Fault.of(Reason.OUTSIDE, name, size, member=f"planes of {rows} rows and {columns} columns")) for name, size in strays),
-            *(named("design", place, dict.fromkeys(self.places)) for place in pictures),
-        )
-        return accumulated(known).bind(uploaded)
-
-    def _laid(self, domain: Tile | Atlas, options: RasterOptions, texel: float, bake: _Bake, created: Callable[[], Outcome[_Bake]], /) -> Raster:
-        """Reads from one bake, a window that is formed while another holds it taking one of its own."""
-        native, idle = self.library.native, LifoQueue[_Bake]()
-        idle.put(bake)
-
-        def read(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
-            texels = 4 * sum(4 if channel.lanes == 3 else channel.lanes for channel in properties.values()) * (window.width // reduction)
-            return stepped(lambda part: self._formed(idle, created, properties, part, reduction), window, reduction, rows=2**30 // texels)
-
-        def cost() -> Cost:
-            found = native.read("material_bake_cost_read", bake.handle)
-            return Cost(bytes=found.bytes, least=found.least, allowed=found.allowed, seconds=None if math.isnan(found.seconds) else found.seconds, parts=found.parts)
-
-        def edited(program: Program, given: tuple[Supply, ...], /) -> Outcome[Raster]:
-            return program._over(domain, given, options, idle if program.library is self.library else LifoQueue())
-
-        return Raster(listing=self.library.listing, shape=domain.shape, texel=texel, uv_map=domain.uv_map, repeats=domain.repeats, read=read, cost=cost, edited=edited)
-
-    def _formed(
-        self, idle: LifoQueue[_Bake], created: Callable[[], Outcome[_Bake]], properties: Mapping[str, Channel], window: Window, reduction: int, /
-    ) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
-        native, shape = self.library.native, window.shape(reduction)
-
-        def begun(outputs: Mapping[str, Texture], /) -> Outcome[tuple[Mapping[str, Texture], ctypes.Structure, _Bake]]:
-            planes = tuple({"texture": texture, "lanes": ({"property": properties[name].property},), "lane_count": 0} for name, texture in outputs.items())
-            record = native.records.record("material_window", {"planes": planes, "first": {"x": window.left, "y": window.top}, "reduction": reduction})
-            return record.bind(lambda held: _taken(idle).or_else_with(lambda _: created()).map(lambda bake: (outputs, held, bake)))
-
-        started = keyed((name, self.library.create((*shape, channel.lanes))) for name, channel in properties.items()).bind(begun)
-        if isinstance(started, Error):
-            return started
-        outputs, record, bake = started.ok
-        share = ctypes.c_double()
-        try:
-            while share.value < 1.0:
-                written = native.call("material_bake_write", self.name, bake.handle, ctypes.byref(record), None, 1, None, ctypes.byref(share))
-                if isinstance(written, Error):
-                    return written
-                yield share.value
-        finally:
-            idle.put(msgspec.structs.replace(bake, begun=outputs if share.value < 1.0 else {}))
-        return Ok({name: numpy.ascontiguousarray(texture.read()[..., : properties[name].lanes], numpy.float32) for name, texture in outputs.items()})
-
     def picture(
         self,
         pixels: int | tuple[int, int] = 512,
@@ -638,16 +528,118 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         return self.library.listing.channel(channel).bind(sampled)
 
+    def _area(self, domain: Tile | Atlas, options: RasterOptions, /) -> tuple[float, Mapping[str, object]]:
+        """Places a raster or a point sampler on its domain at the design's spacing."""
+        native, (rows, columns) = self.library.native, domain.shape
+        match domain:
+            case Tile():
+                usual = native.read("material_program_domain_read", self.native, domain.span or 0.0, columns, rows)
+                overlap, feather = (held if stated is None else stated for held, stated in ((usual.overlap, domain.overlap), (usual.feather, domain.feather)))
+                texel, edges = usual.placement.texel, {"across": domain.across, "down": domain.down, "overlap": overlap, "feather": feather, "stretch": domain.stretch}
+            case Atlas():
+                texel, edges = domain.texel, {"across": "clamp", "down": "clamp", "padding": domain.padding}
+        placement = {"origin": options.get("origin", (0.0, 0.0)), "texel": texel, "turn": options.get("turn", (0.0, 0.0, 0.0, 1.0))}
+        return texel, {"placement": placement, "width": columns, "height": rows, **edges, "slot": options.get("slot", 0)}
+
+    def _supplies(self, given: tuple[Supply, ...], /) -> Outcome[tuple[Mapping[str, object], ...]]:
+        def supplied(held: Supply, /) -> Outcome[Mapping[str, object]]:
+            def stated(textures: Mapping[str, Texture], channels: tuple[Channel, ...], /) -> Mapping[str, object]:
+                lanes = tuple({"property": term.property, "lane": lane} for term in channels for lane in range(1 if term.transform is Transform.IDENTITY else term.lanes))
+                return {"texture": textures["plane"], "lanes": lanes, "radius": held.radius, "basis": held.basis}
+
+            return combined(self.library.held(held, {"plane": held.plane}), accumulated(map(self.library.listing.channel, held.properties))).map(stated)
+
+        return accumulated(map(supplied, given))
+
+    def _over(self, domain: Tile | Atlas, given: tuple[Supply, ...], options: RasterOptions, idle: LifoQueue[_Bake], /) -> Outcome[Raster]:
+        """Lays the design over a domain, going on with an idle bake that lies on it the same way."""
+        native, (rows, columns), pictures = self.library.native, domain.shape, options.get("pictures", {})
+
+        def laid(planes: Mapping[str, Texture], shown: Mapping[str, Texture], supplies: tuple[Mapping[str, object], ...], /) -> Outcome[Raster]:
+            texel, lying = self._area(domain, options)
+            record = native.records.record
+            texels = {name: planes[name] for name in domain.planes if name != "slots" or "slot" in options}
+            worn = {"textures": tuple(map(shown.get, self.places)), **{name: number for name, number in options.items() if name in {"object", "instance", "face"}}}
+            around = {"supplies": supplies, "passes": options.get("passes", {})}
+
+            def baked(instance: ctypes.Structure, area: ctypes.Structure, environment: ctypes.Structure, pace: ctypes.Structure, /) -> Outcome[Raster]:
+                def created() -> Outcome[_Bake]:
+                    made = native.create("material_bake_create", self.name, self.native, *map(ctypes.byref, (instance, area, environment)), options.get("memory", 0.0), pace)
+                    return made.map(lambda handle: _Bake(handle, lying, planes, around, shown))
+
+                match _taken(idle):
+                    case Ok(held) if held.lying == lying:
+                        moved = None if held.around == around else ctypes.byref(environment)
+                        changed = native.call("material_bake_edit", self.name, held.handle, self.native, ctypes.byref(instance), moved)
+                        first = changed.map(lambda _: msgspec.structs.replace(held, around=around, pictures=shown))
+                    case Ok(held):
+                        idle.put(held)
+                        first = created()
+                    case _:
+                        first = created()
+                return first.map(lambda bake: self._laid(domain, options, texel, bake, created))
+
+            return combined(
+                record("material_instance", worn), record("material_domain", {**lying, **texels}), record("material_environment", around), record("scheduling_pace", options.get("pace", {}), "pace")
+            ).bind(baked)
+
+        def uploaded(_: object, /) -> Outcome[Raster]:
+            shown = keyed((place, self.library.uploaded(plane)) for place, plane in pictures.items())
+            return combined(self.library.held(domain, domain.planes), shown, self._supplies(given)).bind(laid)
+
+        strays = ((name, plane.shape[:2]) for name, plane in domain.planes.items() if plane.shape[:2] != domain.shape)
+        known = (
+            *(named("raster", name, RasterOptions.__annotations__) for name in options),
+            *(Error(Fault.of(Reason.OUTSIDE, name, size, member=f"planes of {rows} rows and {columns} columns")) for name, size in strays),
+            *(named("design", place, dict.fromkeys(self.places)) for place in pictures),
+        )
+        return accumulated(known).bind(uploaded)
+
+    def _laid(self, domain: Tile | Atlas, options: RasterOptions, texel: float, bake: _Bake, created: Callable[[], Outcome[_Bake]], /) -> Raster:
+        """Reads from one bake, a window that is formed while another holds it taking one of its own."""
+        native, idle = self.library.native, LifoQueue[_Bake]()
+        idle.put(bake)
+
+        def read(properties: Mapping[str, Channel], window: Window, reduction: int, /) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
+            texels = 4 * sum(4 if channel.lanes == 3 else channel.lanes for channel in properties.values()) * (window.width // reduction)
+            return stepped(lambda part: self._formed(idle, created, properties, part, reduction), window, reduction, rows=2**30 // texels)
+
+        def cost() -> Cost:
+            found = native.read("material_bake_cost_read", bake.handle)
+            return Cost(bytes=found.bytes, least=found.least, allowed=found.allowed, seconds=None if math.isnan(found.seconds) else found.seconds, parts=found.parts)
+
+        def edited(program: Program, given: tuple[Supply, ...], /) -> Outcome[Raster]:
+            return program._over(domain, given, options, idle if program.library is self.library else LifoQueue())
+
+        return Raster(listing=self.library.listing, shape=domain.shape, texel=texel, uv_map=domain.uv_map, repeats=domain.repeats, read=read, cost=cost, edited=edited)
+
+    def _formed(
+        self, idle: LifoQueue[_Bake], created: Callable[[], Outcome[_Bake]], properties: Mapping[str, Channel], window: Window, reduction: int, /
+    ) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
+        native, shape = self.library.native, window.shape(reduction)
+
+        def begun(outputs: Mapping[str, Texture], /) -> Outcome[tuple[Mapping[str, Texture], ctypes.Structure, _Bake]]:
+            planes = tuple({"texture": texture, "lanes": ({"property": properties[name].property},), "lane_count": 0} for name, texture in outputs.items())
+            record = native.records.record("material_window", {"planes": planes, "first": {"x": window.left, "y": window.top}, "reduction": reduction})
+            return record.bind(lambda held: _taken(idle).or_else_with(lambda _: created()).map(lambda bake: (outputs, held, bake)))
+
+        started = keyed((name, self.library.create((*shape, channel.lanes))) for name, channel in properties.items()).bind(begun)
+        if isinstance(started, Error):
+            return started
+        outputs, record, bake = started.ok
+        share = ctypes.c_double()
+        try:
+            while share.value < 1.0:
+                written = native.call("material_bake_write", self.name, bake.handle, ctypes.byref(record), None, 1, None, ctypes.byref(share))
+                if isinstance(written, Error):
+                    return written
+                yield share.value
+        finally:
+            idle.put(msgspec.structs.replace(bake, begun=outputs if share.value < 1.0 else {}))
+        return Ok({name: numpy.ascontiguousarray(texture.read()[..., : properties[name].lanes], numpy.float32) for name, texture in outputs.items()})
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _taken(idle: LifoQueue[_Bake], /) -> Result[_Bake, Empty]:
-    return catch(idle.get_nowait, exception=Empty)()
-
-
-def _covered(positions: Plane, /) -> NDArray[numpy.bool_]:
-    return positions[..., 3] > 0.0 if positions.shape[-1] > 3 else numpy.ones(positions.shape[:2], numpy.bool_)
 
 
 def stepped(form: Callable[[Window], Generator[float, None, Outcome[Mapping[str, Plane]]]], window: Window, reduction: int, /, *, rows: int) -> Generator[float, None, Outcome[Mapping[str, Plane]]]:
@@ -677,6 +669,14 @@ def stepped(form: Callable[[Window], Generator[float, None, Outcome[Mapping[str,
         return (yield from form(Window(window.left, window.top + band.top * reduction, window.width, band.height * reduction))).map(filled)
 
     return (yield from in_bands((height, width), Ok(dict[str, Plane]()), laid, texels=max(1, rows) * width))
+
+
+def _taken(idle: LifoQueue[_Bake], /) -> Result[_Bake, Empty]:
+    return catch(idle.get_nowait, exception=Empty)()
+
+
+def _covered(positions: Plane, /) -> NDArray[numpy.bool_]:
+    return positions[..., 3] > 0.0 if positions.shape[-1] > 3 else numpy.ones(positions.shape[:2], numpy.bool_)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -65,9 +65,6 @@ def uv_frame(name: str, /, *, repeat: tuple[float, float] = (1.0, 1.0)) -> tuple
     return coordinates, Expr.of(bpy.types.ShaderNodeTangent, socket_type=bpy.types.NodeSocketVector, uv_map=name, direction_type="UV_MAP")
 
 
-# --- [LOBES]
-
-
 def widened_lobe(terms: Mapping[str, Input], lobe: Literal["specular", "coat"], uv_map: str, orientation: Orientation | None, variance: Input[float] | None, /) -> dict[str, Input]:
     """Stretches a highlight of OpenPBR terms along its orientation and widens it by the relief too fine to resolve.
 
@@ -100,6 +97,11 @@ def widened_lobe(terms: Mapping[str, Input], lobe: Literal["specular", "coat"], 
     return {rough: (0.5 * (wide + narrow)) ** 0.25, anisotropy: 1.0 - math("SQRT", narrow / wide), tangent: _project(axis, value_or(terms.get(normal), geometry))}
 
 
+def geometry_normal() -> Expr:
+    """Read the shading normal from the geometry node."""
+    return Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Normal", socket_type=bpy.types.NodeSocketVector)
+
+
 def _project(axis: Input, normal: Input, /) -> Expr:
     return vector_math("NORMALIZE", vector_math("CROSS_PRODUCT", normal, vector_math("CROSS_PRODUCT", axis, normal)))
 
@@ -114,11 +116,6 @@ def _oriented_axis(uv_map: str, tangent: Input, angle: Expr, geometry: Expr, /) 
     chart = tangent_normal(combine_xyz(math("COSINE", angle), math("SINE", angle)), uv_map=uv_map, base="DISPLACED", signed=True)
     _, chart_tangent = uv_frame(uv_map)
     return mix(vector_math("LENGTH", chart_tangent) > 0.0, turned, chart)
-
-
-def geometry_normal() -> Expr:
-    """Read the shading normal from the geometry node."""
-    return Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Normal", socket_type=bpy.types.NodeSocketVector)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

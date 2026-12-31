@@ -194,7 +194,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Remove compositor effect with its keyframes."""
         return self.called(call).bind(lambda effects: effects.remove(call.properties.name)).map(lambda _: Finished())
 
-    # --- [MENU]
+    # --- [CONTROLS]
 
     @cached_property
     def menu(self) -> Menu:
@@ -227,24 +227,6 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return drawn
 
     # --- [REGISTRATION]
-
-    def _colored(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[dict[ColorUser, frozenset[Identifier]]]:
-        """Returns everything in a scene that runs a group, stacks nested in a layer among them, with the inputs an effect marks as the same in every working space, and the source nodes of layers."""
-        effects = self.on(addon, scene)
-
-        def layered[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup](stack: PlacedStack[O]) -> Outcome[tuple[tuple[ColorUser, frozenset[Identifier]], ...]]:
-            own = stack.structure().map(lambda held: frozenset(key for lead, (_, entry) in held.effects.items() for key in unmanaged(entry.record, lead)))
-            return combined(own, stack.sources(), stack.nested().bind(lambda inner: accumulated(map(layered, inner)))).map(
-                lambda keys, nodes, rows: ((stack.owner, keys), *((node, frozenset[Identifier]()) for node in nodes), *chain.from_iterable(rows))
-            )
-
-        def alone(user: GroupUser) -> Outcome[tuple[GroupUser, frozenset[Identifier]]]:
-            effect = self.catalog.running(user, effects.namespace)
-            placed = None if effect is None else PlacedEffect(effect=effect, scene=scene, owner=user, namespace=effects.namespace)
-            return Ok((user, frozenset())) if placed is None else placed.structure().map(lambda held: (user, frozenset(unmanaged(held.record))))
-
-        users = accumulated(alone(user) for user in group_users(scene) if user.node_group is not None)
-        return combined(users, accumulated(map(layered, SceneStacks(effects).entries()))).map(lambda rows, stacks: dict((*rows, *chain.from_iterable(stacks))))
 
     @contextmanager
     def declarations(self, addon: Addon, /) -> Generator[Declarations]:
@@ -319,6 +301,24 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 Subscription(bpy.types.Image, ("alpha_mode", "use_half_precision"), lambda: schedule(bpy.data.scenes, groups_using(tuple(bpy.data.images)))),
             )
 
+    def _colored(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[dict[ColorUser, frozenset[Identifier]]]:
+        """Returns everything in a scene that runs a group, stacks nested in a layer among them, with the inputs an effect marks as the same in every working space, and the source nodes of layers."""
+        effects = self.on(addon, scene)
+
+        def layered[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup](stack: PlacedStack[O]) -> Outcome[tuple[tuple[ColorUser, frozenset[Identifier]], ...]]:
+            own = stack.structure().map(lambda held: frozenset(key for lead, (_, entry) in held.effects.items() for key in unmanaged(entry.record, lead)))
+            return combined(own, stack.sources(), stack.nested().bind(lambda inner: accumulated(map(layered, inner)))).map(
+                lambda keys, nodes, rows: ((stack.owner, keys), *((node, frozenset[Identifier]()) for node in nodes), *chain.from_iterable(rows))
+            )
+
+        def alone(user: GroupUser) -> Outcome[tuple[GroupUser, frozenset[Identifier]]]:
+            effect = self.catalog.running(user, effects.namespace)
+            placed = None if effect is None else PlacedEffect(effect=effect, scene=scene, owner=user, namespace=effects.namespace)
+            return Ok((user, frozenset())) if placed is None else placed.structure().map(lambda held: (user, frozenset(unmanaged(held.record))))
+
+        users = accumulated(alone(user) for user in group_users(scene) if user.node_group is not None)
+        return combined(users, accumulated(map(layered, SceneStacks(effects).entries()))).map(lambda rows, stacks: dict((*rows, *chain.from_iterable(stacks))))
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -341,17 +341,17 @@ def save_effect(call: Call[AssetDestination]) -> Generator[float, None, Outcome[
     return (yield from continued(asset, stored)).map(lambda path: Finished.wrote((path,)))
 
 
-def _groups(holder: bpy.types.Scene | bpy.types.Strip, /) -> frozenset[int]:
-    """Returns the session identifier of every group a scene or a strip runs."""
-    return frozenset(user.node_group.session_uid for user in group_users(holder) if user.node_group is not None)
-
-
 def searchable(row: Offer, target: OperatorType | OperatorCall, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon, /) -> None:
     """Draws the button of a menu row, and one for each synonym while a person searches the menu."""
     Button(target, text=row.title).draw(layout, context, addon)
     synonyms = row.synonyms if getattr(context, "is_menu_search", False) else ()
     names = (name if any(map(str.isupper, name)) else bpy.path.display_name(name) for name in synonyms)
     seq.iter(lambda name: Button(target, text=f"{name} \N{BLACK RIGHT-POINTING SMALL TRIANGLE} {row.title}", translate=False).draw(layout, context, addon))(names)
+
+
+def _groups(holder: bpy.types.Scene | bpy.types.Strip, /) -> frozenset[int]:
+    """Returns the session identifier of every group a scene or a strip runs."""
+    return frozenset(user.node_group.session_uid for user in group_users(holder) if user.node_group is not None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

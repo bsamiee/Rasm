@@ -38,6 +38,9 @@ if TYPE_CHECKING:
 
     from rasm.addons.layout.items import Content
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+DEFAULTS = Retention()
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -48,6 +51,7 @@ class GroupValues(msgspec.Struct, frozen=True):
     """Values of one property group, with the locks a preset leaves alone and the history of its edits, both stored in the group."""
 
     group: bpy.types.PropertyGroup
+
     lock_store: ClassVar[RecordProperty[frozenset[str]]] = RecordProperty(name=".locks", decoder=msgspec.msgpack.Decoder(frozenset[str]))
     history_store: ClassVar[RecordProperty[History[Snapshot]]] = RecordProperty(name=".history", decoder=msgspec.msgpack.Decoder(History[Snapshot]))
 
@@ -58,16 +62,16 @@ class GroupValues(msgspec.Struct, frozen=True):
         """Paths of the locked properties."""
         return self.lock_store.read(self.group).map(lambda found: frozenset(path for key in found.default_value(frozenset()) for path in self._lockable(key).to_option().to_list()))
 
+    def toggle_lock(self, key: str, /) -> Outcome[None]:
+        """Locks a property or unlocks it, an array or a collection as a whole."""
+        return combined(self._lockable(key), self.locks).bind(lambda path, held: self.lock_store.write(self.group, held ^ {path}))
+
     def _lockable(self, key: str, /) -> Outcome[str]:
         """Finds the property a path reaches, the whole of one for an element of an array or a collection."""
         form = type(self.group)
         if property_definitions(form).keys().isdisjoint(prefixes(key)[:1]):
             return Error(Fault.of(Reason.ABSENT, form, member=key))
         return Descriptor.resolve(form, key, bpy.types.Property).map(lambda descriptor: descriptor.whole.path)
-
-    def toggle_lock(self, key: str, /) -> Outcome[None]:
-        """Locks a property or unlocks it, an array or a collection as a whole."""
-        return combined(self._lockable(key), self.locks).bind(lambda path, held: self.lock_store.write(self.group, held ^ {path}))
 
     # --- [PRESETS]
 
@@ -201,6 +205,10 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
             callbacks
         )
 
+    @property
+    def _preferred(self) -> bool:
+        return issubclass(self.owner, bpy.types.AddonPreferences)
+
     def bound(self, addon: Addon) -> Outcome[Attached[G]]:
         """Resolve the registered property, its form and its owner, the extension's own class for preferences."""
         name = addon.identifier(self.key)
@@ -232,10 +240,6 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
     def values(self, addon: Addon, host: PropertyOwner | bpy.types.Context | None = None) -> Outcome[GroupValues]:
         """Return the settings with the locks, presets and history a form's buttons work on, for a script that does as they do."""
         return self.read(addon, host).map(GroupValues)
-
-    @property
-    def _preferred(self) -> bool:
-        return issubclass(self.owner, bpy.types.AddonPreferences)
 
     def scoped(self, addon: Addon, stack: ExitStack, notify: UpdateCallback | None = None, /) -> type[G]:
         """Derive the form and its nested groups for one registration, their callbacks held until the stack closes. `notify` runs after `update`."""
@@ -284,9 +288,6 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
         addon.scheduler.repeat(partial(run, started))
         return (ownership, Handler(bpy.app.handlers.load_post, partial(run, loaded)), Handler(bpy.app.handlers.save_pre, partial(run, saved)))
-
-
-DEFAULTS = Retention()
 
 
 class RetentionSettings(bpy.types.PropertyGroup):

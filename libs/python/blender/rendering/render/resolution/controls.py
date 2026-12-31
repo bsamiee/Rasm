@@ -39,11 +39,6 @@ class Overscan(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _bordered(scene: bpy.types.Scene, region: Rectangle, /) -> Outcome[OperatorResult]:
-    report = Snapshot.of(bpy.types.RenderSettings, bordered(region, crop=scene.render.use_crop_to_border)).apply(scene.render)
-    return Finished.of(report, unchanged="Render region covers area", reports=(("INFO", "Render region set"),))
-
-
 @Operator.of(condition=CAMERA_VIEW)
 def camera_border(call: Call) -> Outcome[OperatorResult]:
     """Set render region to camera frame."""
@@ -54,6 +49,11 @@ def camera_border(call: Call) -> Outcome[OperatorResult]:
 def selection_border(call: Call) -> Outcome[OperatorResult]:
     """Set render region to selection bounds in camera view."""
     return context_member(call.context, bpy.types.Scene).bind(lambda scene: projected_region(scene, call.context.selected_objects).bind(lambda region: _bordered(scene, region)))
+
+
+def _bordered(scene: bpy.types.Scene, region: Rectangle, /) -> Outcome[OperatorResult]:
+    report = Snapshot.of(bpy.types.RenderSettings, bordered(region, crop=scene.render.use_crop_to_border)).apply(scene.render)
+    return Finished.of(report, unchanged="Render region covers area", reports=(("INFO", "Render region set"),))
 
 
 def _rendered_size(addon: Addon, context: bpy.types.Context, /) -> list[str]:

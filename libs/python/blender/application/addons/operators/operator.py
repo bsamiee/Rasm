@@ -39,6 +39,8 @@ type Draw[T] = Callable[[bpy.types.UILayout, bpy.types.Context, T, Addon], None]
 type Flags = set[rna_enums.OperatorReturnItems]
 type Run[T: bpy.types.PropertyGroup] = Callable[[Call[T]], Outcome[OperatorResult | None] | Generator[float, None, Outcome[OperatorResult]] | None]
 
+# --- [CONFIGURATION]
+
 
 class Call[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
     """One run of an operator: the add-on, context, settings, chosen paths and Blender's flags for the run."""
@@ -81,6 +83,9 @@ class Options[T: bpy.types.PropertyGroup](TypedDict, total=False):
     check: Callable[[Call[T]], bool] | None
     describe: Callable[[Call[T]], str] | None
     primary: str | None
+
+
+# --- [DECLARATIONS]
 
 
 class OperatorType(Keyed, frozen=True, kw_only=True):
@@ -164,6 +169,11 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
             msgspec.structs.force_setattr(self, "description", " ".join(text.split("\n\n")[0].split()).removesuffix("."))
         super().__post_init__()
 
+    @staticmethod
+    def of[U: bpy.types.PropertyGroup = bpy.types.PropertyGroup](form: type[U] | None = None, /, **options: Unpack[Options[U]]) -> Callable[[Run[U]], "Operator[U]"]:
+        """Declare the decorated function as an operator, with a form when it has settings."""
+        return lambda run: Operator(form=form, run=run, **options)
+
     @property
     @override
     def identity(self) -> object:
@@ -173,13 +183,6 @@ class Operator[T: bpy.types.PropertyGroup = bpy.types.PropertyGroup](OperatorTyp
                 return self.key, code
             case found:
                 return self.key, type(found)
-
-    @staticmethod
-    def of[U: bpy.types.PropertyGroup = bpy.types.PropertyGroup](form: type[U] | None = None, /, **options: Unpack[Options[U]]) -> Callable[[Run[U]], "Operator[U]"]:
-        """Declare the decorated function as an operator, with a form when it has settings."""
-        return lambda run: Operator(form=form, run=run, **options)
-
-    # --- [REGISTRATION]
 
     @property
     def invoked(self) -> bool:
@@ -244,8 +247,6 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
         fields = {name: definition for form in (base, *reversed(mixins)) for name, definition in property_definitions(form).items()}
         return subclass(base, base.__name__, {"__module__": __name__, **namespace, "__annotations__": {**fields, **properties}}, *mixins)
 
-    # --- [CALLBACKS]
-
     def invoking[O: bpy.types.Operator](self, opening: Callable[[O, bpy.types.Context, bpy.types.Event], Outcome[Flags]], /) -> Callable[[O, bpy.types.Context, bpy.types.Event], Flags]:
         """Return `invoke`, which fills unset settings and then opens the input."""
         seed = self.definition.seed
@@ -263,8 +264,6 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
             return self.reported(operator, result)
 
         return invoke
-
-    # --- [EXECUTION]
 
     def call(self, operator: bpy.types.Operator, context: bpy.types.Context, paths: tuple[Path, ...] = (), /) -> Call[T]:
         """Return the run the function receives."""
@@ -285,8 +284,6 @@ class Body[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
                     return answer.map(lambda result: Finished() if result is None else result)
 
         return self.addon.log.traced(operator.bl_idname, run)
-
-    # --- [REPORTS]
 
     def reported(self, operator: bpy.types.Operator, result: Outcome[Flags | OperatorResult], /) -> Flags:
         """Pass through native flags or report the result, treating skipped faults as warnings and refusals as cancellations."""

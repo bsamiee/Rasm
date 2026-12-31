@@ -22,11 +22,14 @@ if TYPE_CHECKING:
 
 DRAFT: Final = "material_draft"
 """Record of the library that states a draft."""
+
 FRAMES: Final = (4, 32)
 """Shafts or treadles one end or pick offers as squares, in rows as long as Blender holds a property."""
+
 _COLUMNS: Final = "columns"
 _LINES: Final = (("treadling", "treadle"), ("threading", "shaft"))
 """Lists that send picks and ends through the loom, in the order of the rows and columns of the squares, each with the member that names a treadle or shaft."""
+
 _HELD: Final = 4096
 """Squares, picks or ends a change makes at the most, as Blender holds each as a property of its own. Lines past that go through frames."""
 
@@ -77,8 +80,6 @@ class Draft(msgspec.Struct, frozen=True, eq=False):
         rows, columns = self.squares.shape
         return row * columns + column if 0 <= row < rows and 0 <= column < columns else None
 
-    # --- [CHANGES]
-
     def resized(self, axis: int, lines: int, /) -> Self:
         """Gives one repeat more picks or ends, which go on as it does, or fewer. A draft without squares starts with as many of both, and none takes all of it away."""
         if not lines or not self.squares.size:
@@ -112,6 +113,12 @@ class Draft(msgspec.Struct, frozen=True, eq=False):
         shown = numpy.where((lines > 0) & (lines <= frames), lines - 1, frames)
         return self._sent(axis, lines[:0], self._opened(self.squares, axis, 1).take(shown, axis))
 
+    def document(self, *, lettered: bool) -> dict[str, object]:
+        """States the squares, picks and ends as a design does, with `lettered` the two letters they are drawn in too."""
+        letters = {"letters": [{"name": ".", "raised": 0}, {"name": "x", "raised": 1}]} if lettered else {}
+        lines = {entries: [{member: number} for number in through.tolist()] for (entries, member), through in zip(_LINES, self.through, strict=True)}
+        return {**letters, _COLUMNS: self.squares.shape[1], "squares": [{"letter": letter} for letter in self.squares.ravel().tolist()], **lines}
+
     def _sent(self, axis: int, lines: Lines, squares: Lines, /) -> Self:
         picks, ends = self.through
         return msgspec.structs.replace(self, squares=squares, through=(picks, lines) if axis else (lines, ends))
@@ -119,12 +126,6 @@ class Draft(msgspec.Struct, frozen=True, eq=False):
     def _opened(self, squares: Lines, axis: int, added: int, /) -> Lines:
         """Adds rows or columns that lift nothing after the last."""
         return numpy.pad(squares, [(0, added if held == axis else 0) for held in range(2)], constant_values=self.letter(raised=False))
-
-    def document(self, *, lettered: bool) -> dict[str, object]:
-        """States the squares, picks and ends as a design does, with `lettered` the two letters they are drawn in too."""
-        letters = {"letters": [{"name": ".", "raised": 0}, {"name": "x", "raised": 1}]} if lettered else {}
-        lines = {entries: [{member: number} for number in through.tolist()] for (entries, member), through in zip(_LINES, self.through, strict=True)}
-        return {**letters, _COLUMNS: self.squares.shape[1], "squares": [{"letter": letter} for letter in self.squares.ravel().tolist()], **lines}
 
 
 class DraftSlot:
@@ -188,6 +189,21 @@ class DraftSlot:
         """The node the slot belongs to."""
         raise NotImplementedError
 
+    @property
+    def lifts(self) -> bool:
+        """Whether the letter of this square puts the warp on top."""
+        if (held := self.drafting) is None:
+            return False
+        letter = int(held.controls.get(f"{self.name}.letter", 0))
+        return bool(held.controls.get(f"{draft_line(self.name)[0]}.letters[{letter - 1}].raised", 0))
+
+    @property
+    def sent(self) -> tuple[tuple[bool, ...], ...]:
+        """The shaft or treadle of this end or pick among all that are offered."""
+        held, member = self.drafting, draft_line(self.name)[2]
+        number = 0 if held is None else held.controls.get(f"{self.name}.{member}", 0)
+        return _offered(int(number))
+
     def drafted[T](self, read: Callable[[Draft, int], T], /, *, usual: T) -> T:
         """Reads something of the draft along the axis of this list."""
         held, (place, axis, _) = self.drafting, draft_line(self.name)
@@ -199,25 +215,10 @@ class DraftSlot:
         if held is not None:
             held.redraft(place, lambda draft: change(draft, axis))
 
-    @property
-    def lifts(self) -> bool:
-        """Whether the letter of this square puts the warp on top."""
-        if (held := self.drafting) is None:
-            return False
-        letter = int(held.controls.get(f"{self.name}.letter", 0))
-        return bool(held.controls.get(f"{draft_line(self.name)[0]}.letters[{letter - 1}].raised", 0))
-
     def lift(self, *, raised: bool) -> None:
         """Puts the letter in this square that has the warp on top, or the one that has the weft there."""
         if (held := self.drafting) is not None:
             held.controls[f"{self.name}.letter"] = Draft.read(held.controls, draft_line(self.name)[0]).letter(raised=raised)
-
-    @property
-    def sent(self) -> tuple[tuple[bool, ...], ...]:
-        """The shaft or treadle of this end or pick among all that are offered."""
-        held, member = self.drafting, draft_line(self.name)[2]
-        number = 0 if held is None else held.controls.get(f"{self.name}.{member}", 0)
-        return _offered(int(number))
 
     def send(self, chosen: Iterable[Iterable[bool]], /) -> None:
         """Sends this end or pick through the shaft or treadle newly chosen, as it goes through one alone."""
@@ -228,12 +229,6 @@ class DraftSlot:
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-@cache
-def _offered(number: int, /) -> tuple[tuple[bool, ...], ...]:
-    """Every shaft or treadle an end or pick can go through as squares, the one it does among them. A panel asks for it at each square it draws."""
-    return tuple(batched((frame == number for frame in range(1, FRAMES[0] * FRAMES[1] + 1)), FRAMES[1], strict=True))
 
 
 def is_drawing(part: Part, /) -> bool:
@@ -317,6 +312,12 @@ def draw_draft(layout: bpy.types.UILayout, context: bpy.types.Context, slots: Ma
         lambda row, shaft, treadle: square(row, treadle * columns + shaft),
     )
     block(picks, beside, lambda row, pick, end: square(row, draft.square(pick, end)), lambda row, pick, frame: sending(row, 0, pick, frame) if sent[0] else square(row, pick * columns + frame))
+
+
+@cache
+def _offered(number: int, /) -> tuple[tuple[bool, ...], ...]:
+    """Every shaft or treadle an end or pick can go through as squares, the one it does among them. A panel asks for it at each square it draws."""
+    return tuple(batched((frame == number for frame in range(1, FRAMES[0] * FRAMES[1] + 1)), FRAMES[1], strict=True))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

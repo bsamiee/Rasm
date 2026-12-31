@@ -15,6 +15,8 @@ from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [PERCEPTUAL]
+
 
 @pytest.mark.parametrize("colorspace", ["sRGB - Display", "Display P3 - Display"])
 def test_display_flip_agrees_with_nvidia_for_different_encodings(ocio_config: PyOpenColorIO.Config, colorspace: str) -> None:
@@ -33,17 +35,6 @@ def test_display_flip_agrees_with_nvidia_for_different_encodings(ocio_config: Py
     numpy.testing.assert_allclose(compared.perceptual, error, atol=2e-3, rtol=0.0)
     assert compared.measures[Metric.FLIP] == pytest.approx(mean, abs=2e-4)
     numpy.testing.assert_allclose(compared.difference, numpy.abs(display_before - display_after), atol=1e-7, rtol=0.0)
-
-
-def test_constant_channel_errors_have_analytic_signal_metrics(ocio_config: PyOpenColorIO.Config) -> None:
-    """RGB errors of 1/8, 0 and 1/4 yield closed-form error and similarity measures."""
-    before = numpy.full((3, 3, 4), 0.5, dtype=numpy.float32)
-    after = numpy.full((3, 3, 4), (0.625, 0.5, 0.25, 1.0), dtype=numpy.float32)
-    compared = settled(Comparison.of(before, after, ocio_config, "sRGB - Display", data_range=1.0))
-    numpy.testing.assert_array_equal(compared.difference, numpy.broadcast_to([0.125, 0.0, 0.25], (3, 3, 3)))
-    rms = math.sqrt(5 / 192)
-    expected = {Metric.MEAN_ERROR: 0.125, Metric.RMS_ERROR: rms, Metric.MAX_ERROR: 0.25, Metric.NRMSE: 2 * rms, Metric.SSIM: (100016 / 102516 + 1 + 10004 / 12504) / 3}
-    assert {metric: compared.measures[metric] for metric in expected} == pytest.approx(expected)
 
 
 def test_perceptual_difference_accounts_for_alpha_in_linear_light(ocio_config: PyOpenColorIO.Config) -> None:
@@ -77,6 +68,20 @@ def test_incomparable_images_refuse(ocio_config: PyOpenColorIO.Config, width: in
     """Shape, missing encoding, and data encoding failures are distinct."""
     a, b = (numpy.full((4, w, 3), 0.5, dtype=numpy.float32) for w in (4, width))
     assert len(refused(Comparison.of(a, b, ocio_config, space, data_range=1.0), reason)) == 1
+
+
+# --- [SIGNAL]
+
+
+def test_constant_channel_errors_have_analytic_signal_metrics(ocio_config: PyOpenColorIO.Config) -> None:
+    """RGB errors of 1/8, 0 and 1/4 yield closed-form error and similarity measures."""
+    before = numpy.full((3, 3, 4), 0.5, dtype=numpy.float32)
+    after = numpy.full((3, 3, 4), (0.625, 0.5, 0.25, 1.0), dtype=numpy.float32)
+    compared = settled(Comparison.of(before, after, ocio_config, "sRGB - Display", data_range=1.0))
+    numpy.testing.assert_array_equal(compared.difference, numpy.broadcast_to([0.125, 0.0, 0.25], (3, 3, 3)))
+    rms = math.sqrt(5 / 192)
+    expected = {Metric.MEAN_ERROR: 0.125, Metric.RMS_ERROR: rms, Metric.MAX_ERROR: 0.25, Metric.NRMSE: 2 * rms, Metric.SSIM: (100016 / 102516 + 1 + 10004 / 12504) / 3}
+    assert {metric: compared.measures[metric] for metric in expected} == pytest.approx(expected)
 
 
 def test_tiny_plane_omits_ssim_and_thresholds_grade_error_and_similarity_metrics(ocio_config: PyOpenColorIO.Config) -> None:

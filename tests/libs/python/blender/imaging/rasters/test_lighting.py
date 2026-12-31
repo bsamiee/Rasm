@@ -39,7 +39,7 @@ def _reading(*, mean_luminance: float = 0.12, contrast: float = 2.5, split: floa
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [READINGS]
+# --- [ESTIMATION]
 
 
 @pytest.mark.parametrize("size", [15, 16])
@@ -137,7 +137,7 @@ def test_tiny_planes_succeed_when_subject_covers_full_frame(ocio_config: PyOpenC
     assert aces_reading.mean_luminance == pytest.approx(0.26767218, abs=5e-4)
 
 
-# --- [MOODS]
+# --- [CLASSIFICATION]
 
 
 @pytest.mark.parametrize(

@@ -70,6 +70,13 @@ VIEWPORTS: Final = AreaQuery(
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+class Gain(Protocol):
+    """Reads the stops an exposure effect adds to a scene, in its renders or its previews."""
+
+    def __call__(self, addon: Addon, scene: bpy.types.Scene, *, enabled: Enabled) -> Outcome[float]:
+        """Returns the total of every enabled entry."""
+
+
 class Follow(bpy.types.PropertyGroup):
     """How quickly the exposure follows the viewport and which differences it leaves alone."""
 
@@ -110,13 +117,6 @@ class Metering(bpy.types.PropertyGroup):
     def framed(self, box: Rect, /) -> Outcome[None]:
         """Meters the pixels inside a box alone, given in shares of the frame."""
         return write(self, {"use_region": True, "region": (box.x, box.y, box.right, box.top)}).map(lambda _: None)
-
-
-class Gain(Protocol):
-    """Reads the stops an exposure effect adds to a scene, in its renders or its previews."""
-
-    def __call__(self, addon: Addon, scene: bpy.types.Scene, *, enabled: Enabled) -> Outcome[float]:
-        """Returns the total of every enabled entry."""
 
 
 class Viewport(msgspec.Struct, frozen=True, kw_only=True):
@@ -174,15 +174,13 @@ class Readings:
         return self
 
 
-READINGS: Final = Resource[Readings](made=lambda _addon: nullcontext(Readings()), renewed=Readings.renewed)
-
-
 class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Meters the input of the `exposure` effect into its `stops`, once by a command or for as long as a viewport shows it, over the whole frame or pixels picked in an Image Editor.
 
     A scene that follows takes the largest of its rendered viewports, looked at every `interval` seconds and drawn again at `side` pixels to count its light.
     """
 
+    attachment: ClassVar[Attachment[Metering]] = Attachment(key="auto_exposure", form=Metering, owner=bpy.types.Scene)
     catalog: EffectCatalog
     exposure: CompositorEffect
     stops: Identifier
@@ -190,82 +188,6 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
     title: str = "Meter Exposure"
     interval: float = 0.12
     side: int = 256
-    attachment: ClassVar[Attachment[Metering]] = Attachment(key="auto_exposure", form=Metering, owner=bpy.types.Scene)
-
-    # --- [COMMANDS]
-
-    @cached_property
-    def metering(self) -> Operator:
-        """Command that meters the picture before the first exposure effect of the scene."""
-
-        def meter_exposure(call: Call) -> Outcome[OperatorResult]:
-            """Set the exposure so the metered picture averages middle gray."""
-
-            def metered(scene: bpy.types.Scene) -> Outcome[bool]:
-                placed = next(iter(placed_effects(scene, self.exposure, call.addon.manifest.id)), None)
-                return present(scene.compositor_effects, self.exposure.title, placed).bind(lambda held: entering_picture(held).bind(partial(self.metered, call.addon, held)))
-
-            changed = context_member(call.context, bpy.types.Scene).bind(metered)
-            return changed.map(lambda wrote: Finished() if wrote else Cancelled(reason=f"{self.exposure.title} suits the picture already"))
-
-        return Operator.of(condition=~JobRunning(kind="RENDER"))(meter_exposure)
-
-    @cached_property
-    def picking(self) -> Operator[PickPoint]:
-        """Command that takes the metered region from a click on the picture."""
-
-        def pick_meter_region(call: Call[PickPoint], box: Rect) -> Outcome[OperatorResult]:
-            """Meter the pixels you click on."""
-            return self.attachment.read(call.addon, call.context).bind(lambda held: held.framed(box)).map(lambda _: Finished(reports=(("INFO", "Metering the picked region"),)))
-
-        return rectangle_picker("CROSSHAIR", PickPoint, pick_meter_region)
-
-    @property
-    def panel(self) -> Panel:
-        """The commands, what a followed viewport reads, and the settings of the meter."""
-        items = (Button(self.metering, text=self.title), Button(self.picking, text="Pick Region", icon="EYEDROPPER"), Label(self.readout), Form(self.attachment))
-        return Panel(key=self.attachment.key, title="Exposure Meter", items=items, default_closed=True)
-
-    # --- [REGISTRATION]
-
-    @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """The meter's settings, its readings, and what they are measured with."""
-        return self.attachment, READINGS, REVISIONS, OFFSCREENS, LUMINANCE_REDUCERS, self.chain.preview, self.inverses
-
-    @contextmanager
-    def declarations(self, addon: Addon) -> Generator[Declarations]:
-        """Registers the commands, the tool that picks a region, viewport metering, the exposure readout, and region editing."""
-
-        def step() -> Outcome[float | None]:
-            following = addon.log.to_option(self.followed(addon)).default_value({})
-            seq.iter(lambda row: addon.log.faults(self.follow(addon, *row)))((view, metering) for metering, view in following.values() if view is not None)
-            return Ok(self.interval if following else None)
-
-        def started() -> Outcome[None]:
-            addon.scheduler.repeat(step)
-            return Ok(None)
-
-        def region(_addon: Addon, context: bpy.types.Context) -> Outcome[Option[QuadEdit]]:
-            def edit(scene: bpy.types.Scene, metering: Metering) -> Option[QuadEdit]:
-                handle = IdReference.of(scene)
-
-                def framed(corners: tuple[tuple[float, float], ...]) -> Outcome[None]:
-                    return handle.resolve().bind(partial(self.attachment.read, addon)).bind(lambda live: live.framed(Rect.bounding(corners)))
-
-                return metering.bounds.map(lambda box: QuadEdit(corners=box.corners, write=framed))
-
-            return combined(context_member(context, bpy.types.Scene), self.attachment.read(addon, context)).map(edit)
-
-        tool = Tool(key="meter", operator=self.picking, icon="ops.generic.select_box", bindings=((Chord(type=MouseButton.SELECT), self.picking),))
-        with REVISIONS[addon].changed.followed(started):
-            yield (
-                self.metering,
-                Toolbar(space="IMAGE_EDITOR", mode="VIEW", tools=(tool,), separator=True),
-                Subscription(self.attachment, ("use_follow",), started),
-                Overlay(area=VIEWPORTS, read=self.shown, draw=draw_exposure, triggers=(READINGS[addon].changed, (self.attachment, "use_follow"))),
-                QuadHandles(key="meter_region", read=region, bounds=Rect(0.0, 0.0, 1.0, 1.0)),
-            )
 
     # --- [EXPOSURE]
 
@@ -413,6 +335,81 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
         found = self.shown(addon, context).to_option().bind(identity)
         return tuple(f"Viewport exposure {stops:+.2f}" for stops, _ in found.to_list() if stops is not None)
 
+    # --- [COMMANDS]
+
+    @cached_property
+    def metering(self) -> Operator:
+        """Command that meters the picture before the first exposure effect of the scene."""
+
+        def meter_exposure(call: Call) -> Outcome[OperatorResult]:
+            """Set the exposure so the metered picture averages middle gray."""
+
+            def metered(scene: bpy.types.Scene) -> Outcome[bool]:
+                placed = next(iter(placed_effects(scene, self.exposure, call.addon.manifest.id)), None)
+                return present(scene.compositor_effects, self.exposure.title, placed).bind(lambda held: entering_picture(held).bind(partial(self.metered, call.addon, held)))
+
+            changed = context_member(call.context, bpy.types.Scene).bind(metered)
+            return changed.map(lambda wrote: Finished() if wrote else Cancelled(reason=f"{self.exposure.title} suits the picture already"))
+
+        return Operator.of(condition=~JobRunning(kind="RENDER"))(meter_exposure)
+
+    @cached_property
+    def picking(self) -> Operator[PickPoint]:
+        """Command that takes the metered region from a click on the picture."""
+
+        def pick_meter_region(call: Call[PickPoint], box: Rect) -> Outcome[OperatorResult]:
+            """Meter the pixels you click on."""
+            return self.attachment.read(call.addon, call.context).bind(lambda held: held.framed(box)).map(lambda _: Finished(reports=(("INFO", "Metering the picked region"),)))
+
+        return rectangle_picker("CROSSHAIR", PickPoint, pick_meter_region)
+
+    @property
+    def panel(self) -> Panel:
+        """The commands, what a followed viewport reads, and the settings of the meter."""
+        items = (Button(self.metering, text=self.title), Button(self.picking, text="Pick Region", icon="EYEDROPPER"), Label(self.readout), Form(self.attachment))
+        return Panel(key=self.attachment.key, title="Exposure Meter", items=items, default_closed=True)
+
+    # --- [REGISTRATION]
+
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """The meter's settings, its readings, and what they are measured with."""
+        return self.attachment, READINGS, REVISIONS, OFFSCREENS, LUMINANCE_REDUCERS, self.chain.preview, self.inverses
+
+    @contextmanager
+    def declarations(self, addon: Addon) -> Generator[Declarations]:
+        """Registers the commands, the tool that picks a region, viewport metering, the exposure readout, and region editing."""
+
+        def step() -> Outcome[float | None]:
+            following = addon.log.to_option(self.followed(addon)).default_value({})
+            seq.iter(lambda row: addon.log.faults(self.follow(addon, *row)))((view, metering) for metering, view in following.values() if view is not None)
+            return Ok(self.interval if following else None)
+
+        def started() -> Outcome[None]:
+            addon.scheduler.repeat(step)
+            return Ok(None)
+
+        def region(_addon: Addon, context: bpy.types.Context) -> Outcome[Option[QuadEdit]]:
+            def edit(scene: bpy.types.Scene, metering: Metering) -> Option[QuadEdit]:
+                handle = IdReference.of(scene)
+
+                def framed(corners: tuple[tuple[float, float], ...]) -> Outcome[None]:
+                    return handle.resolve().bind(partial(self.attachment.read, addon)).bind(lambda live: live.framed(Rect.bounding(corners)))
+
+                return metering.bounds.map(lambda box: QuadEdit(corners=box.corners, write=framed))
+
+            return combined(context_member(context, bpy.types.Scene), self.attachment.read(addon, context)).map(edit)
+
+        tool = Tool(key="meter", operator=self.picking, icon="ops.generic.select_box", bindings=((Chord(type=MouseButton.SELECT), self.picking),))
+        with REVISIONS[addon].changed.followed(started):
+            yield (
+                self.metering,
+                Toolbar(space="IMAGE_EDITOR", mode="VIEW", tools=(tool,), separator=True),
+                Subscription(self.attachment, ("use_follow",), started),
+                Overlay(area=VIEWPORTS, read=self.shown, draw=draw_exposure, triggers=(READINGS[addon].changed, (self.attachment, "use_follow"))),
+                QuadHandles(key="meter_region", read=region, bounds=Rect(0.0, 0.0, 1.0, 1.0)),
+            )
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -432,6 +429,10 @@ def draw_exposure(state: tuple[float | None, Option[Rect]], canvas: Canvas) -> N
         pill = Rect(extent.x + inset, extent.y + inset, width + 2 * pad, max(metrics.unit, height + 2 * metrics.spaced(Spacing.BUTTON_Y)))
         canvas.boxes(Widget(rect=pill, text=text, role=ui.wcol_tooltip))
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+READINGS: Final = Resource[Readings](made=lambda _addon: nullcontext(Readings()), renewed=Readings.renewed)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

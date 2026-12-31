@@ -136,9 +136,6 @@ def instrument_process(
         yield apply
 
 
-# --- [SIGNALS]
-
-
 def _providers(
     stack: ExitStack, resource: Resource, span_processors: Sequence[SpanProcessor], log_record_processors: Sequence[LogRecordProcessor], shutdown_timeout: timedelta, /, *, export: bool
 ) -> bool:
@@ -169,10 +166,6 @@ def _providers(
     return export and (bool(exported) or _stated("OTEL_METRICS_EXPORTER") not in {"", "none"} or bool(_stated(OTEL_CONFIG_FILE)))
 
 
-def _stated(name: str, /) -> str:
-    return os.environ.get(name, "").strip()
-
-
 def _endpoint_exporters(signal: str, /) -> list[str]:
     """Names the exporter of a stated OTLP endpoint where no variable chooses one, and warns where it is not installed."""
     if _stated(f"OTEL_{signal}_EXPORTER") or not (_stated(f"OTEL_EXPORTER_OTLP_{signal}_ENDPOINT") or _stated("OTEL_EXPORTER_OTLP_ENDPOINT")):
@@ -182,6 +175,16 @@ def _endpoint_exporters(signal: str, /) -> list[str]:
     if not installed:
         logger(__name__).warning("Exporter not installed", signal=signal.lower(), exporter=name)
     return installed
+
+
+def _shutdown(timeout: timedelta, /, *shutdowns: Callable[[], None]) -> None:
+    threads = tuple(threading.Thread(target=shutdown, daemon=True) for shutdown in shutdowns)
+    deadline = monotonic() + timeout.total_seconds()
+    for shutdown, thread in zip(shutdowns, threads, strict=True):
+        atexit.unregister(shutdown)
+        thread.start()
+    for thread in threads:
+        thread.join(max(deadline - monotonic(), 0))
 
 
 def _measure(stack: ExitStack, chosen: Mapping[str, Sequence[str] | None], /) -> None:
@@ -194,14 +197,8 @@ def _measure(stack: ExitStack, chosen: Mapping[str, Sequence[str] | None], /) ->
             stack.callback(instrumentor.uninstrument)
 
 
-def _shutdown(timeout: timedelta, /, *shutdowns: Callable[[], None]) -> None:
-    threads = tuple(threading.Thread(target=shutdown, daemon=True) for shutdown in shutdowns)
-    deadline = monotonic() + timeout.total_seconds()
-    for shutdown, thread in zip(shutdowns, threads, strict=True):
-        atexit.unregister(shutdown)
-        thread.start()
-    for thread in threads:
-        thread.join(max(deadline - monotonic(), 0))
+def _stated(name: str, /) -> str:
+    return os.environ.get(name, "").strip()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

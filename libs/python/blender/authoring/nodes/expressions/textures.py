@@ -23,6 +23,7 @@ COMPOSITE_OUTPUTS: Final[Mapping[str | int, type[bpy.types.NodeSocket]]] = Mappi
     **dict.fromkeys(("Hit Normal", "Hit Position", "Normal", "Position"), bpy.types.NodeSocketVector),
 })
 """Outputs of these nodes that hold more than a number, stated as a graph may be built while Blender registers extensions, when no node can be read."""
+
 SPACES: Final = frozenset({"1D", "2D", "3D", "4D"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -177,7 +178,7 @@ class WhiteNoise(Texture, frozen=True, kw_only=True):
     noise_dimensions: Annotated[str, Descriptor.of(kind, "noise_dimensions", bpy.types.EnumProperty)] = "3D"
 
 
-# --- [SURROUNDINGS]
+# --- [SHADING]
 
 
 class AmbientOcclusion(NodeRecord, frozen=True, kw_only=True):
@@ -221,9 +222,6 @@ class Raycast(NodeRecord, frozen=True, kw_only=True):
         names = ((section.address(port), port.name) for port in ports)
         cast = msgspec.structs.replace(ray, inputs=(*ray.inputs, *names), content=SocketItems.of(section, ports))
         return cast, {port.name: cast.at(section.address(port), port.kind) for port in ports}
-
-
-# --- [RANGES]
 
 
 class MapRange(NodeRecord, frozen=True, kw_only=True):

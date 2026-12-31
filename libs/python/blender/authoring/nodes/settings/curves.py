@@ -18,6 +18,13 @@ from rasm.records.fields import Unit
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_NODES: Final[Mapping[object, tuple[type[bpy.types.Node], type[bpy.types.NodeSocket]]]] = MappingProxyType({
+    "FLOAT_CURVE": (bpy.types.ShaderNodeFloatCurve, bpy.types.NodeSocketFloat),
+    "VECTOR_CURVES": (bpy.types.ShaderNodeVectorCurve, bpy.types.NodeSocketVector),
+    "RGB_CURVES": (bpy.types.ShaderNodeRGBCurve, bpy.types.NodeSocketColor),
+})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -30,6 +37,7 @@ class CurvePoints(EditorSettings, frozen=True, kw_only=True):
 
     editor = bpy.types.CurveMapping
     closures = MappingProxyType({"FLOAT_CURVE": 1, "VECTOR_CURVES": 3, "RGB_CURVES": 4})
+
     maps: Annotated[tuple[Points, ...], msgspec.Meta(min_length=1)]
     clip: tuple[float, float, float, float] | None = None
     handle: Handle | tuple[tuple[Handle, ...], ...] = "VECTOR"
@@ -61,11 +69,6 @@ class CurvePoints(EditorSettings, frozen=True, kw_only=True):
 
         return find_struct(holder, bpy.types.CurveMapping).map(captured)
 
-    def node(self, value: Input, /, *, factor: Input[float] = 1.0) -> Expr:
-        """Builds the Float, Vector or RGB Curves node its maps fill, over a value and at a factor."""
-        kind, shape = _NODES[self.closure_type]
-        return msgspec.structs.replace(Expr.of(kind, factor, value, socket_type=shape), content=self)
-
     @property
     @override
     def members(self) -> Mapping[str, Value]:
@@ -82,19 +85,17 @@ class CurvePoints(EditorSettings, frozen=True, kw_only=True):
             for index, (points, modes) in enumerate(zip(self.maps, handles, strict=True))
         }
 
+    def node(self, value: Input, /, *, factor: Input[float] = 1.0) -> Expr:
+        """Builds the Float, Vector or RGB Curves node its maps fill, over a value and at a factor."""
+        kind, shape = _NODES[self.closure_type]
+        return msgspec.structs.replace(Expr.of(kind, factor, value, socket_type=shape), content=self)
+
     @override
     def drawn(self, holder: Callable[[], Outcome[BpyStruct]], rollback: ExitStack, /) -> Outcome[bool]:
         def framed() -> Outcome[None]:
             return holder().bind(lambda live: find_struct(live, bpy.types.CurveMapping)).map(lambda mapping: mapping.reset_view())
 
         return super().drawn(holder, rollback).bind(lambda changed: framed().map(lambda _: changed))
-
-
-_NODES: Final[Mapping[object, tuple[type[bpy.types.Node], type[bpy.types.NodeSocket]]]] = MappingProxyType({
-    "FLOAT_CURVE": (bpy.types.ShaderNodeFloatCurve, bpy.types.NodeSocketFloat),
-    "VECTOR_CURVES": (bpy.types.ShaderNodeVectorCurve, bpy.types.NodeSocketVector),
-    "RGB_CURVES": (bpy.types.ShaderNodeRGBCurve, bpy.types.NodeSocketColor),
-})
 
 
 class ColorStop(msgspec.Struct, frozen=True, kw_only=True):
@@ -110,6 +111,7 @@ class ColorRamp(EditorSettings, frozen=True, kw_only=True):
 
     editor = bpy.types.ColorRamp
     closures = MappingProxyType({"COLOR_RAMP": 1})
+
     stops: tuple[ColorStop, ...] = (ColorStop(position=0.0, color=(0.0, 0.0, 0.0)), ColorStop(position=1.0, color=(1.0, 1.0, 1.0)))
     interpolation: Literal["EASE", "CARDINAL", "LINEAR", "B_SPLINE", "CONSTANT"] = "LINEAR"
     color_mode: Literal["RGB", "HSV", "HSL"] = "RGB"
@@ -130,14 +132,14 @@ class ColorRamp(EditorSettings, frozen=True, kw_only=True):
 
         return find_struct(holder, bpy.types.ColorRamp).map(captured)
 
-    def node(self, factor: Input[float], /) -> Expr:
-        """Builds the Color Ramp node reading this ramp at a factor."""
-        return Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", factor),), content=self, socket="Color", socket_type=bpy.types.NodeSocketColor)
-
     @property
     @override
     def points(self) -> Mapping[str, tuple[Mapping[str, Value], ...]]:
         return {"elements": tuple({"position": stop.position, "color": (*stop.color, stop.alpha)} for stop in sorted(self.stops, key=lambda stop: stop.position))}
+
+    def node(self, factor: Input[float], /) -> Expr:
+        """Builds the Color Ramp node reading this ramp at a factor."""
+        return Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", factor),), content=self, socket="Color", socket_type=bpy.types.NodeSocketColor)
 
 
 EDITORS: Final[Mapping[object, type[CurvePoints] | type[ColorRamp]]] = MappingProxyType({kind: editor for editor in (CurvePoints, ColorRamp) for kind in editor.closures})

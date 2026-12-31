@@ -52,6 +52,7 @@ class LogSettings:
         default_factory=_Variable("filter", ""),
         metadata={"doc": "Level of each named logger as comma-separated `<logger>=<level>` pairs, over the program's level and the `warning` every other logger passes."},
     )
+
     size: int = field(default_factory=_Variable("size", 8 << 20), metadata={"doc": "Bytes the log file reaches before it rotates, one or more."})
     age: timedelta = field(default_factory=_Variable("age", timedelta(days=1)), metadata={"doc": "Age the log file reaches before it rotates, in whole seconds, one or more."})
     files: int = field(default_factory=_Variable("files", 7), metadata={"doc": "Rotated files kept of the log file, and crash logs of exited processes holding a dump, one or more."})

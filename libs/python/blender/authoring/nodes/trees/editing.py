@@ -22,6 +22,7 @@ from rasm.records.transactions import commit, remove_on_exit
 # --- [VALUES] ---------------------------------------------------------------------------
 
 BUILT_TREES: Final = (bpy.types.ShaderNodeTree, bpy.types.GeometryNodeTree, bpy.types.CompositorNodeTree)
+
 COUNTERPARTS: Final = (
     (bpy.types.ShaderNodeSeparateColor, bpy.types.FunctionNodeSeparateColor, bpy.types.CompositorNodeSeparateColor),
     (bpy.types.ShaderNodeCombineColor, bpy.types.FunctionNodeCombineColor, bpy.types.CompositorNodeCombineColor),
@@ -39,18 +40,6 @@ TREES: Final[Mapping[type[bpy.types.Node], type[bpy.types.NodeTree]]] = MappingP
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [NODES]
-
-
-def tree_class(kind: type[bpy.types.Node]) -> type[bpy.types.NodeTree]:
-    """Returns a tree class that takes a node class, geometry trees taking function nodes and those of no tree of their own."""
-    return next((tree for base, tree in TREES.items() if issubclass(kind, base)), bpy.types.GeometryNodeTree)
-
-
-def node_class(tree: type[bpy.types.NodeTree], kind: type[bpy.types.Node]) -> Outcome[type[bpy.types.Node]]:
-    """Returns the class a tree builds for a node class of any of them, a fault for a tree expressions have no nodes for."""
-    if tree not in BUILT_TREES:
-        return Error(Fault.of(Reason.OUTSIDE, "tree", tree.__name__, member=", ".join(each.__name__ for each in BUILT_TREES)))
-    return Ok(next((kinds[BUILT_TREES.index(tree)] for kinds in COUNTERPARTS if kind in kinds), kind))
 
 
 def new_node[N: bpy.types.Node](tree: bpy.types.NodeTree, kind: type[N]) -> Outcome[N]:
@@ -124,17 +113,25 @@ def select_node(node: bpy.types.Node, /, *, scope: ExitStack | None = None) -> O
     return present(node, bpy.types.NodeTree, owning_id(node, bpy.types.NodeTree).map(chosen))
 
 
+def tree_class(kind: type[bpy.types.Node]) -> type[bpy.types.NodeTree]:
+    """Returns a tree class that takes a node class, geometry trees taking function nodes and those of no tree of their own."""
+    return next((tree for base, tree in TREES.items() if issubclass(kind, base)), bpy.types.GeometryNodeTree)
+
+
+def node_class(tree: type[bpy.types.NodeTree], kind: type[bpy.types.Node]) -> Outcome[type[bpy.types.Node]]:
+    """Returns the class a tree builds for a node class of any of them, a fault for a tree expressions have no nodes for."""
+    if tree not in BUILT_TREES:
+        return Error(Fault.of(Reason.OUTSIDE, "tree", tree.__name__, member=", ".join(each.__name__ for each in BUILT_TREES)))
+    return Ok(next((kinds[BUILT_TREES.index(tree)] for kinds in COUNTERPARTS if kind in kinds), kind))
+
+
 # --- [TREES]
 
 
 @overload
 def tree_of(holder: bpy.types.Material | bpy.types.World | bpy.types.Light) -> Outcome[bpy.types.ShaderNodeTree]: ...
-
-
 @overload
 def tree_of(holder: bpy.types.ID) -> Outcome[bpy.types.NodeTree]: ...
-
-
 def tree_of(holder: bpy.types.ID) -> Outcome[bpy.types.NodeTree]:
     """Returns group itself or embedded tree, `absent` fault for holder without one."""
     return present(holder, bpy.types.NodeTree, holder if isinstance(holder, bpy.types.NodeTree) else next(embedded_ids(holder, bpy.types.NodeTree), None))

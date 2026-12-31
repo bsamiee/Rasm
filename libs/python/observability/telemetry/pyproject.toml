@@ -19,13 +19,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-faults        = ["rasm-records"]                                                  # Faults a span states as its error
-export        = ["opentelemetry-sdk"]                                             # Traces of one package inside a host, apart from the providers of the process
-process       = ["opentelemetry-distro", "portalocker", "rasm-telemetry[export]"] # Providers and exporters of a whole program, and the lock each running one holds on its crash log
-otlp-http     = ["opentelemetry-exporter-otlp-proto-http"]                        # OTLP exporters over HTTP, `otlp_proto_http` and `otlp` under the `http/protobuf` protocol, and the collector of a host plug-in
-otlp-grpc     = ["opentelemetry-exporter-otlp-proto-grpc"]                        # OTLP exporters over gRPC, `otlp_proto_grpc` and `otlp` under the `grpc` protocol
 configuration = ["opentelemetry-configuration"]                                   # Declarative SDK configuration `OTEL_CONFIG_FILE` names
+export        = ["opentelemetry-sdk"]                                             # Traces of one package inside a host, apart from the providers of the process
+faults        = ["rasm-records"]                                                  # Faults a span states as its error
 metrics       = ["opentelemetry-instrumentation-system-metrics"]                  # Process and CPython metrics over psutil, registered by the process scope
+otlp-grpc     = ["opentelemetry-exporter-otlp-proto-grpc"]                        # OTLP exporters over gRPC, `otlp_proto_grpc` and `otlp` under the `grpc` protocol
+otlp-http     = ["opentelemetry-exporter-otlp-proto-http"]                        # OTLP exporters over HTTP, `otlp_proto_http` and `otlp` under the `http/protobuf` protocol, and the collector of a host plug-in
+process       = ["opentelemetry-distro", "portalocker", "rasm-telemetry[export]"] # Providers and exporters of a whole program, and the lock each running one holds on its crash log
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

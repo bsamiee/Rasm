@@ -26,6 +26,18 @@ from rasm.rasters.color.processors import bracketed, color_space
 from rasm.rasters.files.luts import LutFormat
 from rasm.records.faults import Outcome
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+HALF: Final = float(numpy.finfo(numpy.float16).max)
+REFERENCE_LOOK: Final = "ACES 2.0 - Reference Gamut Compression"
+REFERENCE_TRANSFORM: Final = PyOpenColorIO.BuiltinTransform(style="ACES-LMT - ACES 1.3 Reference Gamut Compression")
+
+(CYAN_LIMIT, MAGENTA_LIMIT, YELLOW_LIMIT, CYAN_THRESHOLD, MAGENTA_THRESHOLD, YELLOW_THRESHOLD, REFERENCE_POWER) = next(
+    operation.getParams()
+    for operation in PyOpenColorIO.Config.CreateRaw().getProcessor(REFERENCE_TRANSFORM).createGroupTransform()
+    if isinstance(operation, PyOpenColorIO.FixedFunctionTransform) and operation.getStyle() == PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13
+)
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -48,22 +60,11 @@ class CompressionLimits(StrEnum):
     CUSTOM = auto()
 
 
-HALF: Final = float(numpy.finfo(numpy.float16).max)
-
-
 class Boundary(msgspec.Struct, frozen=True, kw_only=True):
     """Colors beyond one edge of the gamut."""
 
     limit: Annotated[Input[float], msgspec.Meta(ge=1.001, le=HALF, description="Distance from gray that lands on the edge", extra={"usual": (1.0, 2.0)})]
     threshold: Annotated[Input[float], msgspec.Meta(ge=0.0, le=0.9995, description="Distance from gray up to which colors stay unchanged")]
-
-
-REFERENCE_TRANSFORM: Final = PyOpenColorIO.BuiltinTransform(style="ACES-LMT - ACES 1.3 Reference Gamut Compression")
-(CYAN_LIMIT, MAGENTA_LIMIT, YELLOW_LIMIT, CYAN_THRESHOLD, MAGENTA_THRESHOLD, YELLOW_THRESHOLD, REFERENCE_POWER) = next(
-    operation.getParams()
-    for operation in PyOpenColorIO.Config.CreateRaw().getProcessor(REFERENCE_TRANSFORM).createGroupTransform()
-    if isinstance(operation, PyOpenColorIO.FixedFunctionTransform) and operation.getStyle() == PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13
-)
 
 
 class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
@@ -116,10 +117,6 @@ class LUT(CompositorRecord, frozen=True, kw_only=True):
         )
 
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-REFERENCE_LOOK: Final = "ACES 2.0 - Reference Gamut Compression"
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -139,7 +136,6 @@ def reload_lut(call: Call[EffectForm]) -> Outcome[OperatorResult]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 convert_colorspace: Final = CompositorEffect(ConvertColorspace, pointwise=True, synonyms=("colorspace", "color space", "convert", "ocio", "interop", "gamut", "transform"))
-
 gamut_compression: Final = CompositorEffect(
     GamutCompression,
     mix=Mix.STRAIGHT,
@@ -147,7 +143,6 @@ gamut_compression: Final = CompositorEffect(
     synonyms=("gamut compression", "aces", "aces 2.0", "rgc", "clipping", "neon", "laser", "out of gamut", "boundary"),
     main=(GamutCompression.power,),
 )
-
 lut: Final = CompositorEffect(
     LUT,
     mix=Mix.STRAIGHT,
@@ -156,7 +151,6 @@ lut: Final = CompositorEffect(
     source=FromFile(extensions=LutFormat.readable_suffixes, of=lambda path: LUT(file=path)),
     registers=(TILES, Operator(form=EffectForm, run=reload_lut, label="Reload LUT", icon="FILE_REFRESH")),
 )
-
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

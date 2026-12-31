@@ -28,8 +28,9 @@ from rasm.render_jobs.outputs import Output
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
 # --- [TYPES] ----------------------------------------------------------------------------
+
+type OutputPorts = Mapping[str, tuple[str, type[bpy.types.NodeSocket]]]
 
 
 class FileLabels(msgspec.Struct, frozen=True, kw_only=True):
@@ -115,8 +116,6 @@ class FileItems(DeclaredItems, frozen=True, kw_only=True):
     def apply(self, live: bpy.types.Node, namespace: str, scope: ExitStack | None, rollback: ExitStack, /) -> Outcome[None]:
         return super().apply(live, namespace, scope, rollback).bind(lambda _: write_declaration(live, namespace, self._notes, rollback, slot=self.slot)).map(lambda _: None)
 
-
-type OutputPorts = Mapping[str, tuple[str, type[bpy.types.NodeSocket]]]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

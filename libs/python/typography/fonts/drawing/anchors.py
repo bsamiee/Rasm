@@ -42,9 +42,6 @@ def anchored(source: Source, face: Face, /) -> Outcome[Source]:
     return measures.placement(source, face.script.stem).map(lambda placed: finished(*placed))
 
 
-# --- [ATTACHMENT]
-
-
 def _attached(source: Source, face: Face, stem: Box, scale: float, /) -> Source:
     """Sets anchors at the original's median mark clearance in each corpus letter form, spaces as the stem and kashida, and carries them through components."""
     script, corpus, original = face.script, face.coverage.corpus, source.original

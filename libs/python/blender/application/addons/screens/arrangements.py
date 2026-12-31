@@ -28,6 +28,7 @@ _FINISHED: frozenset["rna_enums.OperatorReturnItems"] = frozenset({"FINISHED"})
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Edge = Literal["LEFT", "RIGHT", "TOP", "BOTTOM"]
+type EditorChange = EditorPlacement | EditorState | Literal["MAXIMIZED", "FULLSCREEN"]
 
 
 class EditorState(msgspec.Struct, frozen=True, kw_only=True):
@@ -53,9 +54,6 @@ class EditorPlacement(msgspec.Struct, frozen=True, kw_only=True):
     ui_type: str
     where: tuple[Edge, float] | Literal["WINDOW"] | None = None
     changes: "tuple[EditorChange, ...]" = ()
-
-
-type EditorChange = EditorPlacement | EditorState | Literal["MAXIMIZED", "FULLSCREEN"]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

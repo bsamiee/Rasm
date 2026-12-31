@@ -4,7 +4,7 @@ from textwrap import dedent
 
 import pytest
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 def _install_binding(pytester: pytest.Pytester, /) -> None:

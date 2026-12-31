@@ -28,7 +28,6 @@ from rasm.records.files import atomic_write, copy_files, make_folder, remove_fol
 # --- [VALUES] ---------------------------------------------------------------------------
 
 NO_LOOK: Final[str] = "None"
-
 _FILE: Final = PyOpenColorIO.OCIO_CONFIG_DEFAULT_NAME + PyOpenColorIO.OCIO_CONFIG_DEFAULT_FILE_EXT
 _FOLDER: Final = "colormanagement"
 
@@ -121,8 +120,6 @@ class UserConfig(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [READING]
-
 
 def working_space() -> WorkingSpace:
     """Returns the space of the open file's linear colors."""
@@ -180,9 +177,6 @@ def sample_curves(mapping: bpy.types.CurveMapping, /, *, samples: int = 1024, do
     return table
 
 
-# --- [WRITING]
-
-
 def display_view_properties(view: DisplayView, /, *, emulation: EmulationMode = "AUTO", exposure: bool = True) -> Mapping[str, Value]:
     """Returns the properties that give a scene, node or output format a view, for `write`.
 
@@ -198,9 +192,6 @@ def display_view_properties(view: DisplayView, /, *, emulation: EmulationMode = 
         **({"white_balance_temperature": white.temperature, "white_balance_tint": white.tint} if white is not None else {}),
     }
     return {"display_settings.display_device": view.display, "display_settings.emulation": emulation, **{f"view_settings.{name}": value for name, value in settings.items()}}
-
-
-# --- [CONFIGURATION]
 
 
 def bundled_config() -> Outcome[Path]:

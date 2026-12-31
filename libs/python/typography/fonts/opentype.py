@@ -144,8 +144,6 @@ class OpenTypeFont(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     data: bytes
     number: int = 0
 
-    # --- [CONSTRUCTION]
-
     @staticmethod
     def of(data: bytes, /, *, number: int = 0) -> Outcome[OpenTypeFont]:
         """Opens TrueType, OpenType, WOFF or WOFF2 contents, or one font of a collection by its number.
@@ -204,10 +202,6 @@ class OpenTypeFont(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def native(self) -> Face:  # type: ignore[no-any-unimported]
         """The font through HarfBuzz."""
         return Face(self.data, self.number)
-
-    @cached_property
-    def _shaper(self) -> Font:  # type: ignore[no-any-unimported]
-        return Font(self.native)
 
     @cached_property
     def upem(self) -> int:
@@ -275,6 +269,10 @@ class OpenTypeFont(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return drawn
 
+    @cached_property
+    def _shaper(self) -> Font:  # type: ignore[no-any-unimported]
+        return Font(self.native)
+
     # --- [SHAPING]
 
     def shaped(
@@ -337,15 +335,6 @@ class OpenTypeFont(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the drawing of each glyph of a run at its place on the line."""
         return tuple(self.outline(glyph.name).shifted(glyph.x, glyph.y) for glyph in run.glyphs)
 
-    @cached_property
-    def _placed(self) -> Callable[[str, str | None], tuple[bool, tuple[tuple[PositionedGlyph, Box], ...]]]:
-        @cache
-        def line(text: str, language: str | None, /) -> tuple[bool, tuple[tuple[PositionedGlyph, Box], ...]]:
-            run = self.shaped(text, language=language)
-            return self.order[0] not in run.names, tuple((glyph, box.shifted(glyph.x, glyph.y)) for glyph in run.glyphs if (box := self.outline(glyph.name).bounds))
-
-        return line
-
     def inked(self, text: str, language: str | None = None, /) -> tuple[tuple[PositionedGlyph, Box], ...]:
         """Returns the glyphs of a text that draw anything, each with its extent on the line."""
         return self._placed(text, language)[1]
@@ -354,6 +343,15 @@ class OpenTypeFont(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the extent of a text's drawing, `None` for a blank text or one holding a character the font lacks."""
         complete, held = self._placed(text, language)
         return reduce(Box.__or__, (box for _, box in held)) if held and complete else None
+
+    @cached_property
+    def _placed(self) -> Callable[[str, str | None], tuple[bool, tuple[tuple[PositionedGlyph, Box], ...]]]:
+        @cache
+        def line(text: str, language: str | None, /) -> tuple[bool, tuple[tuple[PositionedGlyph, Box], ...]]:
+            run = self.shaped(text, language=language)
+            return self.order[0] not in run.names, tuple((glyph, box.shifted(glyph.x, glyph.y)) for glyph in run.glyphs if (box := self.outline(glyph.name).bounds))
+
+        return line
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

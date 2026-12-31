@@ -18,9 +18,13 @@ from rasm.records.structs import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [ALIASES]
+
 type FieldOfView = Annotated[float, msgspec.Meta(ge=sys.float_info.min, lt=math.pi)]
 type Ray[V] = tuple[V, V, V, V]
 type ImagePoint[V] = tuple[V, V, V]
+
+# --- [PROJECTIONS]
 
 
 class Panorama(Case, frozen=True, kw_only=True):
@@ -75,9 +79,9 @@ class Rectilinear(Panorama, frozen=True, kw_only=True):
 class Equirectangular(Panorama, frozen=True, kw_only=True):
     """Longitude and latitude bounds in radians, defaulting to the full sphere."""
 
+    upright = True
     longitude: tuple[Finite, Finite] = (-math.pi, math.pi)
     latitude: tuple[Inclination, Inclination] = (-math.pi / 2.0, math.pi / 2.0)
-    upright = True
 
     @property
     @override
@@ -314,6 +318,8 @@ class Panini(Panorama, frozen=True, kw_only=True):
 
 
 type Panoramas = Rectilinear | Equirectangular | EquiangularCubemapFace | CentralCylindrical | MirrorBall | Fisheye | Stereographic | Panini
+
+# --- [VIEWPOINTS]
 
 
 class Camera(msgspec.Struct, frozen=True, kw_only=True, eq=False):

@@ -69,6 +69,59 @@ def test_an_entry_writes_its_fields_its_event_name_and_its_call_site(log: BoundL
     assert line["attributes"] == {"frames": 48, "code.file.path": __file__, "code.line.number": called.lineno + 1, "code.function.name": called.function}
 
 
+def test_a_field_keyed_by_something_else_than_text_is_written(handler: logging.Handler, written: io.StringIO) -> None:
+    """A mapping JSON has no form for costs no entry, each key written as text."""
+    handler.handle(logging.makeLogRecord({"msg": "placed", "levelno": logging.INFO, "name": "suite", "pieces": {(1, 2): "arris"}}))
+    line = _LOG.decode(written.getvalue())
+    assert line["attributes"] == {"pieces": {"(1, 2)": "arris"}}
+
+
+def test_a_failure_writes_its_type_message_and_whole_cause_chain(handler: logging.Handler, written: io.StringIO) -> None:
+    """An exception record writes `exception.type`, `exception.message`, and a stack trace holding the cause it was raised from."""
+    with pytest.raises(msgspec.DecodeError) as decoded:
+        msgspec.json.decode(b"frames", type=int)
+    with pytest.raises(LookupError) as raised:
+        raise LookupError("no frame count") from decoded.value
+    handler.handle(logging.LogRecord("suite", logging.ERROR, __file__, 1, "failed", None, (LookupError, raised.value, raised.value.__traceback__)))
+    line = _LOG.decode(written.getvalue())
+    attributes = msgspec.convert(line["attributes"], dict[str, object])
+    assert (attributes["exception.type"], attributes["exception.message"]) == ("LookupError", "no frame count")
+    stack = attributes["exception.stacktrace"]
+    assert isinstance(stack, str)
+    assert "LookupError: no frame count" in stack
+    assert "msgspec.DecodeError: JSON is malformed" in stack
+    assert "The above exception was the direct cause of the following exception" in stack
+
+
+def test_a_path_sink_creates_its_folder_and_rotates_past_its_size(tmp_path: Path) -> None:
+    """A log path in a missing folder is created, and past `size` bytes the file rotates, keeping `files` rotated files compressed under `gzip`."""
+    log = tmp_path / "logs" / "nested" / "suite.log"
+    handler = LogSettings(size=400, files=2, gzip=True).handler(log, service="suite", version="1.2.3")
+    with closing(handler):
+
+        def log_frame(frame: int, /) -> None:
+            handler.handle(logging.makeLogRecord({"msg": f"frame {frame}", "levelno": logging.INFO, "name": "suite"}))
+
+        seq.iter(log_frame)(range(12))
+    rotated = sorted(path.name for path in log.parent.iterdir() if path.name.startswith("suite.log."))
+    assert len(rotated) == 2
+    assert all(name.endswith(".gz") for name in rotated)
+    assert _LOG.decode(log.read_bytes().splitlines()[-1])["body"] == "frame 11"
+
+
+def test_each_line_of_output_is_one_info_record_written_as_it_is_consumed(caplog: pytest.LogCaptureFixture) -> None:
+    """Lines lose trailing space and keep leading space, blank lines are left out, a line that is no UTF-8 is its bytes' `repr`, and each is one `INFO` record under the name given once consumed, before the next line exists."""
+    lines = relay_output(iter([b"  indented frame 1 \r\n", b"\n", b" \t\n", b"\xffraw\n", b"last"]), caplog.handler, "blender.child")
+    first = next(lines)
+    assert [record.getMessage() for record in caplog.records] == [first]
+    yielded = [first, *lines]
+    assert yielded == ["  indented frame 1", "b'\\xffraw'", "last"]
+    assert [(record.name, record.levelname, record.getMessage()) for record in caplog.records] == [("blender.child", "INFO", text) for text in yielded]
+
+
+# --- [REDACTION]
+
+
 @pytest.mark.parametrize("field,expected", [*((name, "[redacted]") for name in _CREDENTIALS), *((name, "s3cr3t") for name in ("tokens", "token_count", "keyboard", "passage"))])
 def test_a_field_named_like_a_credential_is_redacted(handler: logging.Handler, written: io.StringIO, field: str, expected: str) -> None:
     """Fields naming a password, secret, credential, authorization, cookie, API or private key, or ending in a token word hold `[redacted]`, other fields their value."""
@@ -98,30 +151,6 @@ def test_a_credential_nested_at_any_depth_is_redacted(path: list[tuple[str, Call
     assert msgspec.json.decode(msgspec.json.encode(nested({field: "[redacted]", "frames": 48}))).items() <= attributes.items()
 
 
-def test_a_field_keyed_by_something_else_than_text_is_written(handler: logging.Handler, written: io.StringIO) -> None:
-    """A mapping JSON has no form for costs no entry, each key written as text."""
-    handler.handle(logging.makeLogRecord({"msg": "placed", "levelno": logging.INFO, "name": "suite", "pieces": {(1, 2): "arris"}}))
-    line = _LOG.decode(written.getvalue())
-    assert line["attributes"] == {"pieces": {"(1, 2)": "arris"}}
-
-
-def test_a_failure_writes_its_type_message_and_whole_cause_chain(handler: logging.Handler, written: io.StringIO) -> None:
-    """An exception record writes `exception.type`, `exception.message`, and a stack trace holding the cause it was raised from."""
-    with pytest.raises(msgspec.DecodeError) as decoded:
-        msgspec.json.decode(b"frames", type=int)
-    with pytest.raises(LookupError) as raised:
-        raise LookupError("no frame count") from decoded.value
-    handler.handle(logging.LogRecord("suite", logging.ERROR, __file__, 1, "failed", None, (LookupError, raised.value, raised.value.__traceback__)))
-    line = _LOG.decode(written.getvalue())
-    attributes = msgspec.convert(line["attributes"], dict[str, object])
-    assert (attributes["exception.type"], attributes["exception.message"]) == ("LookupError", "no frame count")
-    stack = attributes["exception.stacktrace"]
-    assert isinstance(stack, str)
-    assert "LookupError: no frame count" in stack
-    assert "msgspec.DecodeError: JSON is malformed" in stack
-    assert "The above exception was the direct cause of the following exception" in stack
-
-
 def test_added_processors_read_redacted_fields_and_write_attributes(written: io.StringIO) -> None:
     """A processor the handler adds runs after redaction and before fields nest, so it reads `[redacted]` and its field lands under `attributes`."""
 
@@ -133,32 +162,6 @@ def test_added_processors_read_redacted_fields_and_write_attributes(written: io.
     line = _LOG.decode(written.getvalue())
     attributes = msgspec.convert(line["attributes"], dict[str, object])
     assert (attributes["password"], attributes["copied"]) == ("[redacted]", "[redacted]")
-
-
-def test_a_path_sink_creates_its_folder_and_rotates_past_its_size(tmp_path: Path) -> None:
-    """A log path in a missing folder is created, and past `size` bytes the file rotates, keeping `files` rotated files compressed under `gzip`."""
-    log = tmp_path / "logs" / "nested" / "suite.log"
-    handler = LogSettings(size=400, files=2, gzip=True).handler(log, service="suite", version="1.2.3")
-    with closing(handler):
-
-        def log_frame(frame: int, /) -> None:
-            handler.handle(logging.makeLogRecord({"msg": f"frame {frame}", "levelno": logging.INFO, "name": "suite"}))
-
-        seq.iter(log_frame)(range(12))
-    rotated = sorted(path.name for path in log.parent.iterdir() if path.name.startswith("suite.log."))
-    assert len(rotated) == 2
-    assert all(name.endswith(".gz") for name in rotated)
-    assert _LOG.decode(log.read_bytes().splitlines()[-1])["body"] == "frame 11"
-
-
-def test_each_line_of_output_is_one_info_record_written_as_it_is_consumed(caplog: pytest.LogCaptureFixture) -> None:
-    """Lines lose trailing space and keep leading space, blank lines are left out, a line that is no UTF-8 is its bytes' `repr`, and each is one `INFO` record under the name given once consumed, before the next line exists."""
-    lines = relay_output(iter([b"  indented frame 1 \r\n", b"\n", b" \t\n", b"\xffraw\n", b"last"]), caplog.handler, "blender.child")
-    first = next(lines)
-    assert [record.getMessage() for record in caplog.records] == [first]
-    yielded = [first, *lines]
-    assert yielded == ["  indented frame 1", "b'\\xffraw'", "last"]
-    assert [(record.name, record.levelname, record.getMessage()) for record in caplog.records] == [("blender.child", "INFO", text) for text in yielded]
 
 
 # --- [LOGGERS]

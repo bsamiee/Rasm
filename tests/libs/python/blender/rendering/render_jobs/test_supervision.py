@@ -30,6 +30,7 @@ from rasm.testing.outcomes import refused, settled
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _SETTINGS = RunSettings(interval=timedelta(seconds=0.1), machine_timeout=timedelta(seconds=1), retries=0)
+
 _WORKER = dedent("""\
     import os
     from pathlib import Path
@@ -51,7 +52,25 @@ _WORKER = dedent("""\
     receive_batch(opened)
 """)
 
-# --- [TYPES] ----------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _until(file: QueueFile, holds: Callable[[Progress], bool]) -> Progress:
+    """Reads the run until it holds, past the moments the drive is away."""
+    pause, deadline = Event(), monotonic() + 25
+    while monotonic() < deadline:
+        if (found := file.progress.read().to_option().filter(holds)).is_some():
+            return found.value
+        pause.wait(0.01)
+    pytest.fail(f"The run stands at {file.progress.read()}")
+
+
+def _finished(file: QueueFile, progress: Progress) -> dict[str, tuple[int, ...]]:
+    """Reads the finished frames of each job by scene."""
+    return {job.scene: tuple(mark.frame for mark in progress.finished.get(key, ())) for key, job in settled(file.jobs.read()).keyed.items()}
+
+
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @dataclass(eq=False, slots=True)
@@ -69,11 +88,6 @@ class Supervisor:
     def tried(self) -> list[str]:
         """Tasks handed to every worker, in the order they began."""
         return self.attempts.read_text(encoding="utf-8").splitlines()
-
-    def power_off(self) -> Outcome[None]:
-        """Record each shutdown the supervisor requests."""
-        self.shutdowns += 1
-        return Ok(None)
 
     def record(self, *jobs: Job) -> QueueFile:
         """Save a queue of the given jobs, or the case's initial queue."""
@@ -103,32 +117,10 @@ class Supervisor:
 
         return partial(future.result, timeout=30)
 
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _until(file: QueueFile, holds: Callable[[Progress], bool]) -> Progress:
-    """Reads the run until it holds, past the moments the drive is away."""
-    pause, deadline = Event(), monotonic() + 25
-    while monotonic() < deadline:
-        if (found := file.progress.read().to_option().filter(holds)).is_some():
-            return found.value
-        pause.wait(0.01)
-    pytest.fail(f"The run stands at {file.progress.read()}")
-
-
-def _finished(file: QueueFile, progress: Progress) -> dict[str, tuple[int, ...]]:
-    """Reads the finished frames of each job by scene."""
-    return {job.scene: tuple(mark.frame for mark in progress.finished.get(key, ())) for key, job in settled(file.jobs.read()).keyed.items()}
-
-
-# --- [FIXTURES] -------------------------------------------------------------------------
-
-
-@pytest.fixture
-def file(join: Supervisor) -> QueueFile:
-    """Save the queue in this host's folder."""
-    return join.record()
+    def power_off(self) -> Outcome[None]:
+        """Record each shutdown the supervisor requests."""
+        self.shutdowns += 1
+        return Ok(None)
 
 
 @pytest.fixture
@@ -136,6 +128,12 @@ def join(host: HostCommands, queue: RenderQueue, tmp_path: Path) -> Iterator[Sup
     """Stop unfinished runs before the portal waits for their worker threads."""
     with start_blocking_portal() as portal, ExitStack() as scope:
         yield Supervisor(host, portal, queue, scope, tmp_path / "tried")
+
+
+@pytest.fixture
+def file(join: Supervisor) -> QueueFile:
+    """Save the queue in this host's folder."""
+    return join.record()
 
 
 # --- [TESTS] ----------------------------------------------------------------------------

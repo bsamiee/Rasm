@@ -54,33 +54,6 @@ class Bulk(ScopeForm):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _watch(addon: Addon, /) -> Outcome[Declarations]:
-    """Refreshes the emitter list on scene edits and adds selection to the 3D View menu."""
-
-    def edited(_scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
-        EMITTERS[addon].clear()
-        return Ok(None)
-
-    watched = (bpy.types.Scene, bpy.types.Collection, bpy.types.Object, bpy.types.Light, bpy.types.Material, bpy.types.NodeTree)
-    updates = Handler(bpy.app.handlers.depsgraph_update_post, when_updated(watched, edited))
-    return bpy_type(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(lambda menu: (EMITTERS, updates, Append(target=menu, items=(Button(emissives_select),))))
-
-
-def _light(kind: type[bpy.types.Light], addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Light]:
-    return active_item(addon, context).bind(lambda item: option.of_optional(try_downcast(kind, item.data)))
-
-
-def _shown(addon: Addon, items: RnaCollection[bpy.types.Object], scene: bpy.types.Scene, /) -> list[bool]:
-    """Returns which objects of the scene emit, found once until an edit, as a scene can hold thousands and the list asks at each redraw."""
-    found, scene_uid = EMITTERS[addon], scene.session_uid
-    if scene_uid not in found:
-        found[scene_uid] = frozenset(item.session_uid for item in emitters(scene))
-    uids = numpy.empty(len(items), numpy.int32)
-    items.foreach_get("session_uid", uids)
-    shown: list[bool] = numpy.isin(uids, tuple(found[scene_uid])).tolist()
-    return shown
-
-
 def active_item(_addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Object]:
     """Returns the active object, the light a panel shows."""
     return context_member(context, bpy.types.ViewLayer).to_option().bind(lambda layer: option.of_optional(layer.objects.active))
@@ -91,22 +64,6 @@ def select_only(chosen_items: frozenset[bpy.types.Object], view_layer: bpy.types
     return accumulated(
         bpy_call(item, item.select_set, selected, view_layer=view_layer) for item in view_layer.objects if (selected := item in chosen_items) != item.select_get(view_layer=view_layer)
     ).map(lambda _: None)
-
-
-def _soloed(scene: bpy.types.Scene, chosen: bpy.types.Object | None, addon: Addon, /) -> Outcome[OperatorResult]:
-    solo = RevertibleEdit.of(addon.manifest.id, "solo")
-    hidden = Snapshot.of(bpy.types.Object, {"hide_render": True, "hide_viewport": True})
-    others = tuple((item, hidden) for item in emitters(scene) if item != chosen) if chosen is not None else ()
-
-    def finished(released: WriteReport | None, hid: WriteReport) -> OperatorResult:
-        shown = frozenset(released.written) if released is not None else frozenset[str]()
-        return Finished() if shown != frozenset(hid.written) else Cancelled(reason="Emitter visibility already matches the solo selection")
-
-    with ExitStack() as rollback:
-        edit = solo.revert(scene, scope=rollback, report=addon.log.faults).bind(
-            lambda released: solo.apply(scene, others, scope=rollback, report=addon.log.faults).map(lambda hid: finished(released, hid))
-        )
-        return commit(edit, rollback)
 
 
 @Operator.of()
@@ -148,6 +105,49 @@ def emissives_select(call: Call[ScopeForm]) -> Outcome[OperatorResult]:
     return combined(selected, context_member(call.context, bpy.types.ViewLayer)).bind(select_only).map(lambda _: Finished())
 
 
+def _soloed(scene: bpy.types.Scene, chosen: bpy.types.Object | None, addon: Addon, /) -> Outcome[OperatorResult]:
+    solo = RevertibleEdit.of(addon.manifest.id, "solo")
+    hidden = Snapshot.of(bpy.types.Object, {"hide_render": True, "hide_viewport": True})
+    others = tuple((item, hidden) for item in emitters(scene) if item != chosen) if chosen is not None else ()
+
+    def finished(released: WriteReport | None, hid: WriteReport) -> OperatorResult:
+        shown = frozenset(released.written) if released is not None else frozenset[str]()
+        return Finished() if shown != frozenset(hid.written) else Cancelled(reason="Emitter visibility already matches the solo selection")
+
+    with ExitStack() as rollback:
+        edit = solo.revert(scene, scope=rollback, report=addon.log.faults).bind(
+            lambda released: solo.apply(scene, others, scope=rollback, report=addon.log.faults).map(lambda hid: finished(released, hid))
+        )
+        return commit(edit, rollback)
+
+
+def _watch(addon: Addon, /) -> Outcome[Declarations]:
+    """Refreshes the emitter list on scene edits and adds selection to the 3D View menu."""
+
+    def edited(_scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
+        EMITTERS[addon].clear()
+        return Ok(None)
+
+    watched = (bpy.types.Scene, bpy.types.Collection, bpy.types.Object, bpy.types.Light, bpy.types.Material, bpy.types.NodeTree)
+    updates = Handler(bpy.app.handlers.depsgraph_update_post, when_updated(watched, edited))
+    return bpy_type(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(lambda menu: (EMITTERS, updates, Append(target=menu, items=(Button(emissives_select),))))
+
+
+def _light(kind: type[bpy.types.Light], addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Light]:
+    return active_item(addon, context).bind(lambda item: option.of_optional(try_downcast(kind, item.data)))
+
+
+def _shown(addon: Addon, items: RnaCollection[bpy.types.Object], scene: bpy.types.Scene, /) -> list[bool]:
+    """Returns which objects of the scene emit, found once until an edit, as a scene can hold thousands and the list asks at each redraw."""
+    found, scene_uid = EMITTERS[addon], scene.session_uid
+    if scene_uid not in found:
+        found[scene_uid] = frozenset(item.session_uid for item in emitters(scene))
+    uids = numpy.empty(len(items), numpy.int32)
+    items.foreach_get("session_uid", uids)
+    shown: list[bool] = numpy.isin(uids, tuple(found[scene_uid])).tolist()
+    return shown
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 LIGHT_LIST: Final = Panel(
@@ -186,7 +186,6 @@ LIGHT_LIST: Final = Panel(
     ),
     default_closed=True,
 )
-
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

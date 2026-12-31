@@ -50,7 +50,8 @@ PICTURE: Final = shows_image_type("RENDER_RESULT", "IMAGE", "MULTILAYER")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [PIXELS]
+type Place = tuple[int, int | None, int, int]
+"""Scene, image or none for a render slot, frame of the image or number of the render, and camera view."""
 
 
 class Plane(msgspec.Struct, frozen=True, eq=False, dict=True):
@@ -143,9 +144,6 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         )
 
 
-# --- [SOURCES]
-
-
 class PictureFile(msgspec.Struct, frozen=True, kw_only=True):
     """Image file as it was last written, its colors in `space`, or in the one its tags and name state."""
 
@@ -169,8 +167,6 @@ class PackedPicture(msgspec.Struct, frozen=True, kw_only=True):
 
 
 type Picture = ContentHash | int | PictureFile | PackedPicture
-type Place = tuple[int, int | None, int, int]
-"""Scene, image or none for a render slot, frame of the image or number of the render, and camera view."""
 
 
 class FrameSource(msgspec.Struct, frozen=True, kw_only=True):
@@ -301,8 +297,6 @@ class Frames(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         slot = image.render_slots.active
         rendered = HISTORY[addon].key(image).to_optional() or (None if slot is None else RENDERS[addon].number(slot))
         return (_saved_picture(image) if rendered is None else Ok(rendered)).bind(_source)
-
-    # --- [WORK]
 
     @staticmethod
     def decoded(addon: Addon, source: FrameSource, /, *, codes: bool = True) -> Outcome[Frame]:

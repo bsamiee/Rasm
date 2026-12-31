@@ -38,9 +38,23 @@ VIEWER_ITEMS: Final[Mapping[str, str]] = MappingProxyType({"Geometry": "Item_0",
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type NativeItem = bpy.types.RepeatItem | bpy.types.NodeGeometryCaptureAttributeItem | bpy.types.NodeEnumItem
+type ZoneInput = bpy.types.GeometryNodeRepeatInput | bpy.types.NodeClosureInput | bpy.types.GeometryNodeSimulationInput | bpy.types.GeometryNodeForeachGeometryElementInput
+type Choice = Enum | type[msgspec.Struct]
+
+ZONE_INPUTS: Final = get_args(ZoneInput.__value__)
+
 # --- [NATIVE_ITEMS]
 
-type NativeItem = bpy.types.RepeatItem | bpy.types.NodeGeometryCaptureAttributeItem | bpy.types.NodeEnumItem
+
+class NativeItems(Collection[NativeItem], Protocol):
+    """Item collection of a node, whose sockets follow every edit."""
+
+    def new(self, *arguments: str) -> NativeItem: ...
+
+    def remove(self, item: NativeItem, /) -> None: ...
+
+    def move(self, from_index: int, to_index: int, /) -> None: ...
 
 
 class Item(msgspec.Struct, frozen=True):
@@ -70,16 +84,6 @@ class Binding(msgspec.Struct, frozen=True, array_like=True):
     address: str | None = None
     request: str = ""
     name: str = ""
-
-
-class NativeItems(Collection[NativeItem], Protocol):
-    """Item collection of a node, whose sockets follow every edit."""
-
-    def new(self, *arguments: str) -> NativeItem: ...
-
-    def remove(self, item: NativeItem, /) -> None: ...
-
-    def move(self, from_index: int, to_index: int, /) -> None: ...
 
 
 class NodeItems(msgspec.Struct, frozen=True):
@@ -169,9 +173,6 @@ class NodeItems(msgspec.Struct, frozen=True):
 
 
 # --- [DECLARED_ITEMS]
-
-type ZoneInput = bpy.types.GeometryNodeRepeatInput | bpy.types.NodeClosureInput | bpy.types.GeometryNodeSimulationInput | bpy.types.GeometryNodeForeachGeometryElementInput
-ZONE_INPUTS: Final = get_args(ZoneInput.__value__)
 
 
 class ItemCollection(Enum):
@@ -325,8 +326,6 @@ class SocketItems(DeclaredItems, frozen=True, kw_only=True):
 
 # --- [MENUS]
 
-type Choice = Enum | type[msgspec.Struct]
-
 
 class MenuItem(Item, frozen=True, kw_only=True):
     """Menu Switch item."""
@@ -392,19 +391,6 @@ class MenuItems(DeclaredItems, frozen=True, kw_only=True):
         gate: tuple[type[bpy.types.NodeSocket], StructureType] = (bpy.types.NodeSocketBool, "AUTO")
         return {address: gate for index, item in enumerate(self.items, 1) for address in (index, item.name, ItemCollection.MENU.address(item))}
 
-    def _choice(self, live: bpy.types.Node, namespace: str, /) -> Outcome[tuple[bpy.types.NodeSocketMenu, Value]]:
-        """Reads the menu socket beside the native item name it should hold."""
-
-        def named(menu: bpy.types.NodeSocketMenu, collections: tuple[tuple[NodeItems, tuple[Item, ...]], ...], /) -> tuple[bpy.types.NodeSocketMenu, Value]:
-            names = tuple(name for native, _ in collections for name in native.names)
-            match self.selected:
-                case None:
-                    return menu, menu.default_value if menu.default_value in names else next(iter(names), menu.default_value)
-                case MenuItem(name=name):
-                    return menu, {item.name: native for native, item in zip(names, self.items)}.get(name, name)
-
-        return combined(socket_at(live.inputs, "Menu").bind(partial(typed, bpy.types.NodeSocketMenu, live)), self.collections(live, namespace)).map(named)
-
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
         entries = super().holds(live, namespace)
@@ -419,6 +405,19 @@ class MenuItems(DeclaredItems, frozen=True, kw_only=True):
             .bind(lambda choice: write(choice[0], {"default_value": choice[1]}, scope=rollback))
             .map(lambda _: None)
         )
+
+    def _choice(self, live: bpy.types.Node, namespace: str, /) -> Outcome[tuple[bpy.types.NodeSocketMenu, Value]]:
+        """Reads the menu socket beside the native item name it should hold."""
+
+        def named(menu: bpy.types.NodeSocketMenu, collections: tuple[tuple[NodeItems, tuple[Item, ...]], ...], /) -> tuple[bpy.types.NodeSocketMenu, Value]:
+            names = tuple(name for native, _ in collections for name in native.names)
+            match self.selected:
+                case None:
+                    return menu, menu.default_value if menu.default_value in names else next(iter(names), menu.default_value)
+                case MenuItem(name=name):
+                    return menu, {item.name: native for native, item in zip(names, self.items)}.get(name, name)
+
+        return combined(socket_at(live.inputs, "Menu").bind(partial(typed, bpy.types.NodeSocketMenu, live)), self.collections(live, namespace)).map(named)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

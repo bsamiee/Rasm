@@ -414,7 +414,9 @@ class AnalogDamage(CompositorRecord, frozen=True, kw_only=True):
 jpeg_damage: Final = CompositorEffect(
     JPEGDamage, category="Creative", mix=Mix.RESULT, scale=EffectScale.FINE, synonyms=("compression", "jpeg", "artifacts", "blocks", "deep fried", "low quality", "4:2:0")
 )
+
 digital_glitch: Final = CompositorEffect(DigitalGlitch, category="Creative", mix=Mix.RESULT, scale=EffectScale.FINE, synonyms=("glitch", "corruption", "rgb split", "buffer", "blocks", "broken"))
+
 analog_damage: Final = CompositorEffect(
     AnalogDamage,
     category="Creative",

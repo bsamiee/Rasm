@@ -33,8 +33,10 @@ from rasm.textures.materials.maps import ADDRESSES, constants, decoded_field, Ma
 
 LAYOUT: Final = "material:texture"
 """Text field in which a file states its own layout."""
+
 BRIGHTNESS: Final = "material:emission_luminance"
 """Text field in which a set states the luminance in cd/m² of a white texel of its light."""
+
 _ENDING: Final = re.compile(r"(?:[\s_.\-]*(?:\d{1,2}k|\d{1,2}bit|\d+|jpe?g|png|exr|tiff?|tga))+$", re.IGNORECASE)
 """Size, format or tile number that ends a file name."""
 
@@ -51,25 +53,30 @@ class Lane(msgspec.Struct, frozen=True):
     index: int = 0
     inverted: bool = False
 
-    @override
-    def __str__(self) -> str:
-        """Address of its component, as `geometry_normal.1` whichever way it runs."""
-        return f"{self.name}.{self.index}"
-
     @classmethod
     def of(cls, address: str, /) -> Self:
         """Reads an address such as `-geometry_normal.1`."""
         name, _, index = address.removeprefix("-").partition(".")
         return cls(name, int(index or 0), address.startswith("-"))
 
-    def levels(self, bounds: "Levels", /) -> "Levels":
-        """Orients the interval to the order this lane stores."""
-        return Levels(bounds.white, bounds.black) if self.inverted else bounds
-
     @property
     def stored(self) -> tuple[str, int]:
         """Lane of a surface it states, the same for two files that hold one thing in two ways."""
         return ("geometry_opacity", 0) if (self.name, self.index) == ("color", 3) else (STORED.get(self.name, self.name), self.index)
+
+    @property
+    def field(self) -> str:
+        """Text field in which a file states the values of this lane at black and white."""
+        return f"material:{self}"
+
+    @override
+    def __str__(self) -> str:
+        """Address of its component, as `geometry_normal.1` whichever way it runs."""
+        return f"{self.name}.{self.index}"
+
+    def levels(self, bounds: "Levels", /) -> "Levels":
+        """Orients the interval to the order this lane stores."""
+        return Levels(bounds.white, bounds.black) if self.inverted else bounds
 
     def address(self, listing: Listing | None = None, /) -> "Lane":
         """Component it states whichever way it runs, by the widest property of a listing that holds it."""
@@ -86,11 +93,6 @@ class Lane(msgspec.Struct, frozen=True):
                 return Levels() if held.transform is Transform.AXIS and self.index == 0 else Levels(least, most)
             case _:
                 return None
-
-    @property
-    def field(self) -> str:
-        """Text field in which a file states the values of this lane at black and white."""
-        return f"material:{self}"
 
 
 class Levels(msgspec.Struct, frozen=True, array_like=True):
@@ -322,33 +324,6 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """
         return listed(listing).bind(lambda held: self._lanes(area, texels, held).map(lambda read: _planes(read[0], held)))
 
-    def _lanes(self, area: Area | Window | None, texels: int | None, listing: Listing, /) -> Outcome[tuple[dict[Lane, Plane], dict[Lane, Levels | None]]]:
-        """Reads the best channel of each component. A color told by its name can be gray, and its spare channel says how clear it is.
-
-        Returns:
-            Planes by lane, and for each lane of a file that declares its layout the range stated there.
-        """
-        shape, own = self.window(area).fitted(texels), _layouts(self.fields)
-        best = grouped((path, index) for path, index in selected(self.files, own, listing).values() if self.files[path].lanes[index].name in listing.channels)
-        declared = ((path, self.files[path].lanes[index]) for path, places in best.items() if path in own for index in places)
-
-        def read(ranges: Mapping[Lane, Levels | None], path: Path, places: tuple[int, ...], /) -> Outcome[dict[Lane, Plane]]:
-            file, told = self.files[path], path not in own
-
-            def split(pixels: Plane, /) -> dict[Lane, Plane]:
-                spread = pixels[..., (0, 0, 0, *range(1, pixels.shape[-1]))] if told and file.color and pixels.shape[-1] < 3 else pixels
-                clear = {Lane("color", 3): spread[..., 3]} if told and (len(file.lanes), spread.shape[-1]) == (3, 4) and file.holds("base_color") else {}
-                lanes = ((index, file.lanes[index]) for index in places if index < spread.shape[-1])
-                return clear | {lane.address(): lane.levels(ranges.get(lane.address()) or lane.bounds(listing) or Levels()).valued(spread[..., index]) for index, lane in lanes}
-
-            fitted = read_plane(path, color=file.color, window=self.window(area, path) if area is not None else None).bind(lambda pixels: _fitted(pixels, shape))
-            return fitted.map(split)
-
-        def joined(ranges: dict[Lane, Levels | None], /) -> Outcome[tuple[dict[Lane, Plane], dict[Lane, Levels | None]]]:
-            return completed(starmap(partial(read, ranges), best.items())).map(lambda rows: ({lane: plane for row in rows for lane, plane in row.items()}, ranges))
-
-        return keyed((lane.address(), decoded_field(self.fields[path], lane.field, Levels | None, None)) for path, lane in declared).bind(joined)
-
     def relief(self, area: Area | Window | None = None, /, *, texels: int = 2048, listing: Listing | None = None) -> Outcome[HeightRange]:
         """Measures what the height map stands for on an area, from what its file states or the slopes of the normal map over the same meters."""
         span = self.covered(area)
@@ -387,6 +362,33 @@ class TextureSet(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return read.bind(lambda surface: MaterialMaps.of(held, surface.items()).described(fields)).map(placed)
 
         return listed(listing).bind(lambda held: components(fields, held).bind(partial(formed, held)))
+
+    def _lanes(self, area: Area | Window | None, texels: int | None, listing: Listing, /) -> Outcome[tuple[dict[Lane, Plane], dict[Lane, Levels | None]]]:
+        """Reads the best channel of each component. A color told by its name can be gray, and its spare channel says how clear it is.
+
+        Returns:
+            Planes by lane, and for each lane of a file that declares its layout the range stated there.
+        """
+        shape, own = self.window(area).fitted(texels), _layouts(self.fields)
+        best = grouped((path, index) for path, index in selected(self.files, own, listing).values() if self.files[path].lanes[index].name in listing.channels)
+        declared = ((path, self.files[path].lanes[index]) for path, places in best.items() if path in own for index in places)
+
+        def read(ranges: Mapping[Lane, Levels | None], path: Path, places: tuple[int, ...], /) -> Outcome[dict[Lane, Plane]]:
+            file, told = self.files[path], path not in own
+
+            def split(pixels: Plane, /) -> dict[Lane, Plane]:
+                spread = pixels[..., (0, 0, 0, *range(1, pixels.shape[-1]))] if told and file.color and pixels.shape[-1] < 3 else pixels
+                clear = {Lane("color", 3): spread[..., 3]} if told and (len(file.lanes), spread.shape[-1]) == (3, 4) and file.holds("base_color") else {}
+                lanes = ((index, file.lanes[index]) for index in places if index < spread.shape[-1])
+                return clear | {lane.address(): lane.levels(ranges.get(lane.address()) or lane.bounds(listing) or Levels()).valued(spread[..., index]) for index, lane in lanes}
+
+            fitted = read_plane(path, color=file.color, window=self.window(area, path) if area is not None else None).bind(lambda pixels: _fitted(pixels, shape))
+            return fitted.map(split)
+
+        def joined(ranges: dict[Lane, Levels | None], /) -> Outcome[tuple[dict[Lane, Plane], dict[Lane, Levels | None]]]:
+            return completed(starmap(partial(read, ranges), best.items())).map(lambda rows: ({lane: plane for row in rows for lane, plane in row.items()}, ranges))
+
+        return keyed((lane.address(), decoded_field(self.fields[path], lane.field, Levels | None, None)) for path, lane in declared).bind(joined)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -578,12 +580,6 @@ def _part(image: OpenImageIO.ImageBuf, window: Window, texels: int | None, /) ->
 # --- [PLANES]
 
 
-@cache
-def color_config() -> PyOpenColorIO.Config:
-    """Color spaces files are read and written in."""
-    return PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
-
-
 def read_plane(path: Path, /, *, color: bool, page: int = 0, layer: str = "", window: Window | None = None) -> Outcome[Plane]:
     """Reads a page or named layer, optionally one window, as linear Rec.709 color or as stored values."""
     config = color_config()
@@ -608,47 +604,10 @@ def read_plane(path: Path, /, *, color: bool, page: int = 0, layer: str = "", wi
     return Multilayer.read(path).bind(part).bind(read) if layer else read(page)
 
 
-def _fitted(values: Plane, shape: tuple[int, int], /) -> Outcome[Plane]:
-    """Averages a plane down to rows and columns, or blends between its pixels where it has fewer."""
-    rows, columns = values.shape[:2]
-    if (rows, columns) == shape:
-        return Ok(values)
-    held = numpy.ascontiguousarray(values)
-    if rows >= shape[0] and columns >= shape[1]:
-        return reduced(held, (0.0, 0.0, columns, rows), (shape[1], shape[0]))
-    larger = OpenImageIO.ImageBufAlgo.resize(OpenImageIO.ImageBuf(held), "triangle", roi=OpenImageIO.ROI(0, shape[1], 0, shape[0]))
-    return pixels(larger).map(lambda plane: plane.reshape(*shape, -1))
-
-
-def _planes(lanes: Mapping[Lane, Plane], listing: Listing, /) -> dict[str, Plane]:
-    """Joins lanes by property, one that none states at the value of an untouched surface and directions one long."""
-
-    def whole(channel: Channel, held: Mapping[int, Plane], /) -> Plane:
-        direction = channel.transform is Transform.DIRECTION_UP
-        defaults = (0.0,) * (3 if 2 in held else 2) if direction else channel.unformed
-        shape = numpy.broadcast_shapes(*(plane.shape for plane in held.values()))
-        values = [numpy.broadcast_to(held.get(index, numpy.float32(value)), shape) for index, value in enumerate(defaults)]
-        plane = numpy.stack(values, axis=-1, dtype=numpy.float32)
-        return _unit(plane) if direction else plane
-
-    groups = grouped((lane.name, (lane.index, plane)) for lane, plane in lanes.items())
-    return {name: whole(listing.channels[name], dict(entries)) for name, entries in groups.items()}
-
-
-def _unit(directions: Plane, /) -> Plane:
-    """Makes directions one long, finding the third component of those that state two."""
-    sideways = directions[..., :2]
-    outward = directions[..., 2:3] if directions.shape[-1] > 2 else numpy.sqrt(numpy.maximum(1.0 - (sideways**2).sum(axis=-1, keepdims=True), 0.0))
-    normal = numpy.concatenate((sideways, outward), axis=-1)
-    return unit_vectors(normal, minimum=float(numpy.finfo(numpy.float32).tiny))
-
-
-def _slopes(normal: Mapping[int, Plane], /) -> dict[int, Plane]:
-    """Rise to the right and down of a surface that faces some way, y up, none where the lanes held leave open how far that points out."""
-    sideways = {index: sign * normal[index] for index, sign in ((0, -1.0), (1, 1.0)) if index in normal}
-    flat = numpy.sqrt(numpy.maximum(1.0 - sideways[0] ** 2 - sideways[1] ** 2, 0.0)) if len(sideways) == 2 else numpy.inf
-    outward = numpy.maximum(numpy.where(normal[2] > 0.0, normal[2], flat) if 2 in normal else flat, 0.05)
-    return {index: side / outward for index, side in sideways.items()} if 2 in normal or len(sideways) == 2 else {}
+@cache
+def color_config() -> PyOpenColorIO.Config:
+    """Color spaces files are read and written in."""
+    return PyOpenColorIO.Config.CreateFromBuiltinConfig("cg-config-latest")
 
 
 def components(fields: Mapping[str, str], listing: Listing, /) -> Outcome[dict[Lane, Plane]]:
@@ -705,6 +664,49 @@ def recovered(samples: Mapping[Lane, Plane], own: Container[Lane], known: Mappin
     along = {name: {1: zero} for name in derived if channels[name].transform is Transform.AXIS and Lane(name) not in own}
     told = (inverted(name, along.get(name, {}) | dict(derived[name]), component, listing) for name in channels if name in derived)
     return _planes({**dict(chain.from_iterable(rows.items() for rows in told)), **white, **outer, **stated, **weights, **tints}, listing)
+
+
+def _fitted(values: Plane, shape: tuple[int, int], /) -> Outcome[Plane]:
+    """Averages a plane down to rows and columns, or blends between its pixels where it has fewer."""
+    rows, columns = values.shape[:2]
+    if (rows, columns) == shape:
+        return Ok(values)
+    held = numpy.ascontiguousarray(values)
+    if rows >= shape[0] and columns >= shape[1]:
+        return reduced(held, (0.0, 0.0, columns, rows), (shape[1], shape[0]))
+    larger = OpenImageIO.ImageBufAlgo.resize(OpenImageIO.ImageBuf(held), "triangle", roi=OpenImageIO.ROI(0, shape[1], 0, shape[0]))
+    return pixels(larger).map(lambda plane: plane.reshape(*shape, -1))
+
+
+def _planes(lanes: Mapping[Lane, Plane], listing: Listing, /) -> dict[str, Plane]:
+    """Joins lanes by property, one that none states at the value of an untouched surface and directions one long."""
+
+    def whole(channel: Channel, held: Mapping[int, Plane], /) -> Plane:
+        direction = channel.transform is Transform.DIRECTION_UP
+        defaults = (0.0,) * (3 if 2 in held else 2) if direction else channel.unformed
+        shape = numpy.broadcast_shapes(*(plane.shape for plane in held.values()))
+        values = [numpy.broadcast_to(held.get(index, numpy.float32(value)), shape) for index, value in enumerate(defaults)]
+        plane = numpy.stack(values, axis=-1, dtype=numpy.float32)
+        return _unit(plane) if direction else plane
+
+    groups = grouped((lane.name, (lane.index, plane)) for lane, plane in lanes.items())
+    return {name: whole(listing.channels[name], dict(entries)) for name, entries in groups.items()}
+
+
+def _unit(directions: Plane, /) -> Plane:
+    """Makes directions one long, finding the third component of those that state two."""
+    sideways = directions[..., :2]
+    outward = directions[..., 2:3] if directions.shape[-1] > 2 else numpy.sqrt(numpy.maximum(1.0 - (sideways**2).sum(axis=-1, keepdims=True), 0.0))
+    normal = numpy.concatenate((sideways, outward), axis=-1)
+    return unit_vectors(normal, minimum=float(numpy.finfo(numpy.float32).tiny))
+
+
+def _slopes(normal: Mapping[int, Plane], /) -> dict[int, Plane]:
+    """Rise to the right and down of a surface that faces some way, y up, none where the lanes held leave open how far that points out."""
+    sideways = {index: sign * normal[index] for index, sign in ((0, -1.0), (1, 1.0)) if index in normal}
+    flat = numpy.sqrt(numpy.maximum(1.0 - sideways[0] ** 2 - sideways[1] ** 2, 0.0)) if len(sideways) == 2 else numpy.inf
+    outward = numpy.maximum(numpy.where(normal[2] > 0.0, normal[2], flat) if 2 in normal else flat, 0.05)
+    return {index: side / outward for index, side in sideways.items()} if 2 in normal or len(sideways) == 2 else {}
 
 
 def _measured(lanes: Mapping[Lane, Plane], ranges: Mapping[Lane, Levels | None], span: tuple[float, float] | None, listing: Listing, /) -> HeightRange:

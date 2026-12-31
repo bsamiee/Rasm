@@ -102,34 +102,14 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         """Returns positive iris boundary radius per polar angle, the outline at circumradius `scale`."""
         return self._radial(self.across(angles, ns), ns, scale)
 
-    def _radial[V: Elementwise, B](self, across: V, ns: Namespace[V, B], scale: float) -> V:
-        straight, curved = (1.0 - self.roundness) * scale, self.roundness * scale
-        sine_squared = across * across
-        denominator = 1.0 - sine_squared * (straight * straight)
-        return (ns.sqrt(sine_squared * (curved * curved) + denominator * math.cos(self.sector / 2.0) ** 2) * straight + curved) / denominator
-
     def band[V: Elementwise, B](self, angles: V, ns: Namespace[V, B]) -> tuple[V, V]:
         """Returns outer radius and annular thickness without subtracting close roots."""
         return self._band(self.across(angles, ns), ns)
-
-    def _band[V: Elementwise, B](self, across: V, ns: Namespace[V, B]) -> tuple[V, V]:
-        outer, inner = self._radial(across, ns, 1.0), self._radial(across, ns, self.obstruction)
-        sine_squared, cosine_squared = across * across, math.cos(self.sector / 2.0) ** 2
-        lengths = ns.sqrt(outer * outer * sine_squared + cosine_squared) + ns.sqrt(inner * inner * sine_squared + cosine_squared)
-        width = outer / (1.0 - sine_squared * (outer + inner) * (self.obstruction * (1.0 - self.roundness)) / lengths)
-        return outer, width * (1.0 - self.obstruction)
 
     def profile[V: Elementwise, B](self, x: V, y: V, softness: float, ns: Namespace[V, B]) -> V:
         """Returns the continuous inward cubic rim over iris and obstruction at offsets in circumradii, hard edged at zero softness."""
         outer, thickness = self.band(ns.atan2(y, x), ns)
         return self._rim(outer - ns.hypot(x, y), thickness, softness, ns)
-
-    def _rim[V: Elementwise, B](self, gap: V, thickness: V, softness: float, ns: Namespace[V, B]) -> V:
-        def edge(distance: V) -> V:
-            return ns.where(ns.greater(distance, 0.0), 1.0, 0.0) if softness == 0.0 else smoothstep(ns.minimum(ns.maximum(distance / softness, 0.0), 1.0))
-
-        outside = edge(gap)
-        return outside * edge(thickness - gap) if self.obstruction > 0.0 else outside
 
     def integral(self, softness: float, *, epsabs: float, epsrel: float) -> tuple[float, float]:
         """Estimates unit-profile area with exact piecewise-polynomial radial integrals."""
@@ -237,12 +217,6 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         result[rows, columns] = numpy.clip(coverage, 0.0, 1.0)
         return result
 
-    def _plane(self, radius: float) -> NDArray[numpy.float64]:
-        half = math.ceil(radius)
-        edges = (numpy.arange(2 * half + 2, dtype=numpy.float64) - half - 0.5) / (radius or 1.0)
-        covered = self.coverage(edges, -edges) if radius > 0.0 else numpy.ones((1, 1), dtype=numpy.float64)
-        return covered / float(covered.sum())
-
     def kernel(self, radius: float, /) -> Option[NDArray[numpy.float64]]:
         """Returns the normalized coverage kernel at the given pixel radius, a single tap at zero and absent for a closed iris."""
         return Some(self._plane(radius)) if self.obstruction < 1.0 else NOTHING
@@ -255,6 +229,32 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
             planes = {r: numpy.pad(self._plane(r), half - math.ceil(r)) for r in dict.fromkeys(radii)}
             return Some(numpy.stack(tuple(map(planes.__getitem__, radii)), axis=-1, dtype=numpy.float32))
         return NOTHING
+
+    def _radial[V: Elementwise, B](self, across: V, ns: Namespace[V, B], scale: float) -> V:
+        straight, curved = (1.0 - self.roundness) * scale, self.roundness * scale
+        sine_squared = across * across
+        denominator = 1.0 - sine_squared * (straight * straight)
+        return (ns.sqrt(sine_squared * (curved * curved) + denominator * math.cos(self.sector / 2.0) ** 2) * straight + curved) / denominator
+
+    def _band[V: Elementwise, B](self, across: V, ns: Namespace[V, B]) -> tuple[V, V]:
+        outer, inner = self._radial(across, ns, 1.0), self._radial(across, ns, self.obstruction)
+        sine_squared, cosine_squared = across * across, math.cos(self.sector / 2.0) ** 2
+        lengths = ns.sqrt(outer * outer * sine_squared + cosine_squared) + ns.sqrt(inner * inner * sine_squared + cosine_squared)
+        width = outer / (1.0 - sine_squared * (outer + inner) * (self.obstruction * (1.0 - self.roundness)) / lengths)
+        return outer, width * (1.0 - self.obstruction)
+
+    def _rim[V: Elementwise, B](self, gap: V, thickness: V, softness: float, ns: Namespace[V, B]) -> V:
+        def edge(distance: V) -> V:
+            return ns.where(ns.greater(distance, 0.0), 1.0, 0.0) if softness == 0.0 else smoothstep(ns.minimum(ns.maximum(distance / softness, 0.0), 1.0))
+
+        outside = edge(gap)
+        return outside * edge(thickness - gap) if self.obstruction > 0.0 else outside
+
+    def _plane(self, radius: float) -> NDArray[numpy.float64]:
+        half = math.ceil(radius)
+        edges = (numpy.arange(2 * half + 2, dtype=numpy.float64) - half - 0.5) / (radius or 1.0)
+        covered = self.coverage(edges, -edges) if radius > 0.0 else numpy.ones((1, 1), dtype=numpy.float64)
+        return covered / float(covered.sum())
 
 
 class Pupil(msgspec.Struct, frozen=True, kw_only=True):

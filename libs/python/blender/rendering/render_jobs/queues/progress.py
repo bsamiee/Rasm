@@ -97,6 +97,16 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
         """Finished tasks, those of each job in the order they were finished."""
         return {Task(job=key, frame=mark.frame, tile=mark.tile): mark for key, marks in self.finished.items() for mark in marks}
 
+    @property
+    def elapsed(self) -> datetime.timedelta:
+        """Render time of every finished task, added up over the machines."""
+        return sum((mark.elapsed for mark in chain.from_iterable(self.finished.values())), datetime.timedelta())
+
+    @property
+    def submitted(self) -> Span:
+        """Span that first submitted the run, the current one for a run nobody traced."""
+        return get_current_span(propagate.extract(self.trace, context.get_current()))
+
     def remaining(self, queue: RenderQueue, scout_frames: int = 0) -> tuple[Task, ...]:
         """Returns the tasks left in render order, the tiles of a finished frame finished with it."""
         done = self.rendered
@@ -130,11 +140,6 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
             status = Status.FAILED if failures and (self.ending is Status.FAILED or self.machines.keys() <= closed) else Status.WAITING
         return JobState(status=status, frames=frames, reasons=reasons)
 
-    @property
-    def elapsed(self) -> datetime.timedelta:
-        """Render time of every finished task, added up over the machines."""
-        return sum((mark.elapsed for mark in chain.from_iterable(self.finished.values())), datetime.timedelta())
-
     def forecast(self, queue: RenderQueue, now: datetime.datetime) -> Option[datetime.datetime]:
         """Forecasts when the run is finished if every machine that renders goes on at the mean pace so far.
 
@@ -167,11 +172,6 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
         if tile is not None:
             return (tile,)
         return tuple(done[-1] for part in job.prerequisites if (done := self.finished.get(queue.keys[part], ())))
-
-    @property
-    def submitted(self) -> Span:
-        """Span that first submitted the run, the current one for a run nobody traced."""
-        return get_current_span(propagate.extract(self.trace, context.get_current()))
 
     # --- [DIRECTING]
 

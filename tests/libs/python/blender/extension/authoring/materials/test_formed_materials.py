@@ -87,6 +87,8 @@ def lit_wall(camera_scene: bpy.types.Scene) -> bpy.types.Object:
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [SHADING]
+
 
 @pytest.mark.timeout(300)
 @pytest.mark.parametrize("recipe", RECIPES)
@@ -127,6 +129,9 @@ def test_objects_that_share_a_material_differ_by_a_factor_of_their_own(lit_wall:
     assert bpy.ops.render.render(write_still=True) == {"FINISHED"}
     left, right = numpy.split(read_exr(picture)[..., :3], 2, axis=1)
     assert numpy.median(left) > 4.0 * numpy.median(right) > 0.0
+
+
+# --- [WEATHERING]
 
 
 def test_a_gutter_wets_the_wall_below_it_with_all_it_lets_go(addon: Addon, linked: Callable[[bpy.types.Mesh], bpy.types.Object]) -> None:

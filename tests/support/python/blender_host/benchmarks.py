@@ -48,12 +48,6 @@ def pytest_configure(config: pytest.Config) -> None:
     config.stash[_UNDO] = 0
 
 
-@pytest.hookimpl(tryfirst=True)
-def pytest_runtest_teardown(item: pytest.Item) -> None:
-    """Keep the most undo memory a case reached, before its fixtures release any."""
-    item.config.stash[_UNDO] = max(item.config.stash[_UNDO], bpy.app.memory_usage_undo())
-
-
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestReport, pytest.TestReport]:
     """Keep the timings Cycles logged in a case, those of its measured rounds where it holds any."""
@@ -69,6 +63,12 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
                 pass
         item.config.stash[_RENDERS][item.nodeid] = logged
     return report
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_teardown(item: pytest.Item) -> None:
+    """Keep the most undo memory a case reached, before its fixtures release any."""
+    item.config.stash[_UNDO] = max(item.config.stash[_UNDO], bpy.app.memory_usage_undo())
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:

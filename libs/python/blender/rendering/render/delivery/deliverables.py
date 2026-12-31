@@ -47,6 +47,8 @@ from rasm.render_jobs.outputs import Fields, NumberField, NumberKey, Output, Out
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type FileWrite = Callable[[], Outcome[tuple[Path, ...]]]
+
 
 class Deliverable(msgspec.Struct, frozen=True, kw_only=True):
     """One file of a finished render: the display it is encoded for, its size, how it is stored, and the folder it goes below, counted from the output folder of its scene."""
@@ -111,9 +113,6 @@ class DeliverySettings(bpy.types.PropertyGroup):
     deliver_queued: Annotated[bool, bpy.props.BoolProperty(name="Deliver Queued Renders", description="Write every deliverable as the queue finishes a frame", default=True)]
 
 
-type FileWrite = Callable[[], Outcome[tuple[Path, ...]]]
-
-
 class FinishedPicture(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Render to deliver, opened when its turn comes, and what made it, which its file names take their scene, camera, version and frame from."""
 
@@ -147,9 +146,6 @@ class FinishedPicture(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return scene.bind(lambda source: combined(ScenePaths.path(addon, source), accumulated(row.deliverable(source, title) for row, title in rows)).bind(partial(located, source)))
 
 
-DELIVERED: Final = Resource[list[Outcome[tuple[Path, ...]]]](made=lambda _addon: nullcontext([]), renewed=lambda _held: [])
-
-
 class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """List of deliverables in a file, with the commands and the queue reader writing them.
 
@@ -161,6 +157,56 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     offered: Mapping[str, Mapping[str, Value]] = MappingProxyType({})
     key: ClassVar[Identifier] = "delivery"
     attachment: ClassVar[Attachment[DeliverySettings]] = Attachment(key=key, form=DeliverySettings, owner=bpy.types.WindowManager, text=True)
+
+    # --- [COMMANDS]
+
+    @cached_property
+    def delivering(self) -> tuple[Operator, Operator]:
+        """Commands writing the deliverables of the render on screen, and of the latest render of every camera."""
+
+        def delivered(source: Callable[[Addon, bpy.types.Context], Outcome[tuple[FinishedPicture, ...]]], call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
+            files = source(call.addon, call.context).bind(partial(self.files, call.addon))
+            return (yield from continued(files.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "Delivery", member="deliverable in use")), partial(written, call.addon)))
+
+        def written(addon: Addon, files: tuple[FileWrite, ...]) -> Generator[float, None, Outcome[OperatorResult]]:
+            yield 0.0
+            answers = DELIVERED[addon]
+            answers.clear()
+            for index, file in enumerate(files, 1):
+                answers.append(file())
+                yield index / len(files)
+            return Finished.of(answers, reports=(("INFO", f"{_counted(answers)} files written"),))
+
+        command = partial(Operator, icon="EXPORT", condition=IDLE, options=frozenset())
+        return (
+            command(key="deliver_render", run=partial(delivered, self.shown), description="Write every deliverable of the render on screen"),
+            command(key="deliver_cameras", run=partial(delivered, self.latest), description="Write every deliverable of each camera's latest render"),
+        )
+
+    @cached_property
+    def opening(self) -> Operator:
+        """Command showing the last delivery in the file browser of the system."""
+
+        def open_delivery(call: Call) -> Outcome[OperatorResult]:
+            """Open the folder of the last delivery."""
+            folder = next((path.parent for answer in DELIVERED[call.addon] for path in answer.default_value(())), None)
+            return present("Delivery", "written file", folder).bind(lambda held: call_operator(bpy.ops.wm.path_open, {"filepath": str(held)})).map(lambda _: Finished())
+
+        return Operator.of(icon="FILE_FOLDER", options=frozenset())(open_delivery)
+
+    @cached_property
+    def starting(self) -> Operator:
+        """Command filling an empty list with the offered deliverables."""
+
+        def add_deliverables(call: Call) -> Outcome[OperatorResult]:
+            """Start the list with deliverables to change."""
+
+            def added(settings: DeliverySettings) -> Outcome[OperatorResult]:
+                return accumulated(write(settings.deliverables.add(), {"name": name, **values}) for name, values in self.offered.items()).map(lambda _: Finished())
+
+            return self.settings(call.addon).bind(added)
+
+        return Operator.of(icon="ADD")(add_deliverables)
 
     # --- [WRITES]
 
@@ -220,56 +266,6 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             lambda settings, copied: delivered if settings.deliver_queued and copied.is_some() else lambda _source: Ok(None)
         )
 
-    # --- [COMMANDS]
-
-    @cached_property
-    def delivering(self) -> tuple[Operator, Operator]:
-        """Commands writing the deliverables of the render on screen, and of the latest render of every camera."""
-
-        def delivered(source: Callable[[Addon, bpy.types.Context], Outcome[tuple[FinishedPicture, ...]]], call: Call) -> Generator[float, None, Outcome[OperatorResult]]:
-            files = source(call.addon, call.context).bind(partial(self.files, call.addon))
-            return (yield from continued(files.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, "Delivery", member="deliverable in use")), partial(written, call.addon)))
-
-        def written(addon: Addon, files: tuple[FileWrite, ...]) -> Generator[float, None, Outcome[OperatorResult]]:
-            yield 0.0
-            answers = DELIVERED[addon]
-            answers.clear()
-            for index, file in enumerate(files, 1):
-                answers.append(file())
-                yield index / len(files)
-            return Finished.of(answers, reports=(("INFO", f"{_counted(answers)} files written"),))
-
-        command = partial(Operator, icon="EXPORT", condition=IDLE, options=frozenset())
-        return (
-            command(key="deliver_render", run=partial(delivered, self.shown), description="Write every deliverable of the render on screen"),
-            command(key="deliver_cameras", run=partial(delivered, self.latest), description="Write every deliverable of each camera's latest render"),
-        )
-
-    @cached_property
-    def opening(self) -> Operator:
-        """Command showing the last delivery in the file browser of the system."""
-
-        def open_delivery(call: Call) -> Outcome[OperatorResult]:
-            """Open the folder of the last delivery."""
-            folder = next((path.parent for answer in DELIVERED[call.addon] for path in answer.default_value(())), None)
-            return present("Delivery", "written file", folder).bind(lambda held: call_operator(bpy.ops.wm.path_open, {"filepath": str(held)})).map(lambda _: Finished())
-
-        return Operator.of(icon="FILE_FOLDER", options=frozenset())(open_delivery)
-
-    @cached_property
-    def starting(self) -> Operator:
-        """Command filling an empty list with the offered deliverables."""
-
-        def add_deliverables(call: Call) -> Outcome[OperatorResult]:
-            """Start the list with deliverables to change."""
-
-            def added(settings: DeliverySettings) -> Outcome[OperatorResult]:
-                return accumulated(write(settings.deliverables.add(), {"name": name, **values}) for name, values in self.offered.items()).map(lambda _: Finished())
-
-            return self.settings(call.addon).bind(added)
-
-        return Operator.of(icon="ADD")(add_deliverables)
-
     # --- [PANELS]
 
     @property
@@ -287,6 +283,14 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             ),
         )
 
+    def draw_status(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
+        """Draws how many files the last delivery wrote, and why it refused the others."""
+        answers = DELIVERED[addon]
+        if total := _counted(answers):
+            Button(self.opening, text=f"{total} files written").draw(layout, context, addon)
+        for fault in accumulated(answers).swap().default_value(()):
+            layout.label_multiline(text=fault.message, translate=False, icon="ERROR")
+
     def _listed(self, path: DataPath) -> Content:
         definition = property_definitions(path.root.form if isinstance(path.root, Attachment) else path.root)[path.path]
         row = held if isinstance(held := definition.keywords["type"], type) and issubclass(held, DeliverableSettings) else DeliverableSettings
@@ -303,14 +307,6 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             key="deliverable_format", title="Format", data=listed.selected, items=(*properties(row, "folder", "format", "depth", "display", "longest_side", "use_dither"), packing), default_closed=True
         )
         return Layout(listed, encoding)
-
-    def draw_status(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
-        """Draws how many files the last delivery wrote, and why it refused the others."""
-        answers = DELIVERED[addon]
-        if total := _counted(answers):
-            Button(self.opening, text=f"{total} files written").draw(layout, context, addon)
-        for fault in accumulated(answers).swap().default_value(()):
-            layout.label_multiline(text=fault.message, translate=False, icon="ERROR")
 
     # --- [REGISTRATION]
 
@@ -330,6 +326,10 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 def _counted(answers: list[Outcome[tuple[Path, ...]]], /) -> int:
     return sum(len(answer.default_value(())) for answer in answers)
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+DELIVERED: Final = Resource[list[Outcome[tuple[Path, ...]]]](made=lambda _addon: nullcontext([]), renewed=lambda _held: [])
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

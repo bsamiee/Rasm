@@ -103,40 +103,6 @@ def replacements(nodes: Iterable[bpy.types.Node], find: str, replacement: str, /
     )
 
 
-def _planned(nodes: Iterable[bpy.types.Node], transform: Callable[[str], Outcome[Option[str]]]) -> Outcome[tuple[Rename, ...]]:
-    def texts(node: bpy.types.Node) -> Iterable[tuple[bpy.types.Node | bpy.types.NodeCompositorFileOutputItem, str]]:
-        own = (prop.identifier for prop in rna_definition(node).properties if isinstance(prop, bpy.types.StringProperty) and (prop.is_path_supports_templates or prop.identifier == "label"))
-        items = node.file_output_items if isinstance(node, bpy.types.CompositorNodeOutputFile) else ()
-        return (*((node, member) for member in own), *((item, prop.identifier) for item in items for prop in option.of_optional(rna_definition(item).name_property).to_list()))
-
-    return accumulated(
-        transform(before).map(lambda changed: tuple(Rename(node=node, owner=owner, member=member, before=before, requested=text) for text in changed.to_list() if text != before))
-        for node in nodes
-        if isinstance(node, bpy.types.CompositorNodeOutputFile | bpy.types.NodeFrame)
-        for owner, member in texts(node)
-        for before in (getattr(owner, member),)
-    ).map(lambda groups: tuple(chain.from_iterable(groups)))
-
-
-def _renamed(scope: ExitStack | None, renames: tuple[Rename, ...]) -> Outcome[int]:
-    """Writes every text, after giving each renamed item a name nothing has, so that two items can trade theirs."""
-    taken = {
-        *(text for rename in renames for text in (rename.before, rename.requested)),
-        *(item.name for rename in renames if isinstance(rename.node, bpy.types.CompositorNodeOutputFile) for item in rename.node.file_output_items),
-    }
-    free = (next(name for number in count() if (name := f"{index}{'_' * number}") not in taken) for index in range(len(renames)))
-    with ExitStack() as rollback:
-        parted = accumulated(write(rename.owner, {rename.member: name}, scope=rollback) for rename, name in zip(renames, free, strict=True) if rename.owner is not rename.node)
-        return commit(parted.bind(lambda _: accumulated(write(rename.owner, {rename.member: rename.requested}, scope=rollback) for rename in renames)).map(lambda _: len(renames)), rollback, scope)
-
-
-# --- [COMMANDS]
-
-
-def _answer(unchanged: str, changed: int) -> OperatorResult:
-    return Finished(reports=(("INFO", f"Changed {changed} paths and names"),)) if changed else Cancelled(reason=unchanged)
-
-
 @Operator.of(
     Replace,
     condition=EDITED,
@@ -165,6 +131,37 @@ def output_replace(call: Call[Replace]) -> Outcome[OperatorResult]:
 def output_version(call: Call[Bump]) -> Outcome[OperatorResult]:
     """Move version tokens in active File Output node."""
     return step_versions(option.of_optional(call.context.active_node).to_list(), call.properties.offset).map(partial(_answer, "No version token in node paths"))
+
+
+def _planned(nodes: Iterable[bpy.types.Node], transform: Callable[[str], Outcome[Option[str]]]) -> Outcome[tuple[Rename, ...]]:
+    def texts(node: bpy.types.Node) -> Iterable[tuple[bpy.types.Node | bpy.types.NodeCompositorFileOutputItem, str]]:
+        own = (prop.identifier for prop in rna_definition(node).properties if isinstance(prop, bpy.types.StringProperty) and (prop.is_path_supports_templates or prop.identifier == "label"))
+        items = node.file_output_items if isinstance(node, bpy.types.CompositorNodeOutputFile) else ()
+        return (*((node, member) for member in own), *((item, prop.identifier) for item in items for prop in option.of_optional(rna_definition(item).name_property).to_list()))
+
+    return accumulated(
+        transform(before).map(lambda changed: tuple(Rename(node=node, owner=owner, member=member, before=before, requested=text) for text in changed.to_list() if text != before))
+        for node in nodes
+        if isinstance(node, bpy.types.CompositorNodeOutputFile | bpy.types.NodeFrame)
+        for owner, member in texts(node)
+        for before in (getattr(owner, member),)
+    ).map(lambda groups: tuple(chain.from_iterable(groups)))
+
+
+def _renamed(scope: ExitStack | None, renames: tuple[Rename, ...]) -> Outcome[int]:
+    """Writes every text, after giving each renamed item a name nothing has, so that two items can trade theirs."""
+    taken = {
+        *(text for rename in renames for text in (rename.before, rename.requested)),
+        *(item.name for rename in renames if isinstance(rename.node, bpy.types.CompositorNodeOutputFile) for item in rename.node.file_output_items),
+    }
+    free = (next(name for number in count() if (name := f"{index}{'_' * number}") not in taken) for index in range(len(renames)))
+    with ExitStack() as rollback:
+        parted = accumulated(write(rename.owner, {rename.member: name}, scope=rollback) for rename, name in zip(renames, free, strict=True) if rename.owner is not rename.node)
+        return commit(parted.bind(lambda _: accumulated(write(rename.owner, {rename.member: rename.requested}, scope=rollback) for rename in renames)).map(lambda _: len(renames)), rollback, scope)
+
+
+def _answer(unchanged: str, changed: int) -> OperatorResult:
+    return Finished(reports=(("INFO", f"Changed {changed} paths and names"),)) if changed else Cancelled(reason=unchanged)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

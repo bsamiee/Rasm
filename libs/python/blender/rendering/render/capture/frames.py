@@ -234,27 +234,6 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _encodings(config: PyOpenColorIO.Config, space: str | None, other: RenderSource | None) -> Mapping[str, Outcome[Option[PyOpenColorIO.Processor]]]:
-    names = dict.fromkeys((space, None if other is None else other.space))
-    return MappingProxyType({name: captured_scene_source(config, name) for name in names if name is not None})
-
-
-def source_file(namespace: str, /) -> RecordProperty[str]:
-    """Names the file a scene was copied from, on a scene saved for a render queue."""
-    return RecordProperty.of(namespace, "source_file", msgspec.msgpack.Decoder(str))
-
-
-def owners_of(file: Multilayer) -> Mapping[str, tuple[Layer, ...]]:
-    """Indexes every native Combined layer under its output owner."""
-    owners = grouped((owner, found) for found in file.layers for owner, _, kind in (found.name.rpartition("."),) if kind in {COMBINED, ""})
-    return MappingProxyType(dict(sorted(owners.items())))
-
-
-def shown_owner(owners: Mapping[str, tuple[Layer, ...]], layer: str | None, /) -> str | None:
-    """Returns the owner of the picture Blender shows: the compositor, else the view layer named, else the first one, `None` for a file without any."""
-    return next((name for name in (COMPOSITE, "", layer) if name in owners), next(iter(owners), None))
-
-
 def combined_pass(path: Path, config: PyOpenColorIO.Config, /, *, layer: str | None = None, view: str | int = 0) -> Outcome[ImageFile]:
     """Reads the picture of a multilayer file as associated RGBA, opaque where the file holds no alpha.
 
@@ -270,14 +249,25 @@ def combined_pass(path: Path, config: PyOpenColorIO.Config, /, *, layer: str | N
     return Multilayer.read(path).bind(lambda file: combined_layer(file, layer=layer, view=view).bind(partial(combined_image, file, config)))
 
 
+def picture_hash(file: Multilayer, layer: str | None = None, /, *, owners: Mapping[str, tuple[Layer, ...]] | None = None) -> Outcome[ContentHash]:
+    """Hashes the picture a render finished with, every camera view of it: the compositor's result, or that of a view layer without one."""
+    owners = owners_of(file) if owners is None else owners
+    match owners.get(shown_owner(owners, layer) or "", ()):
+        case ():
+            return Error(Fault.of(Reason.ABSENT, file.path, member=COMBINED))
+        case found:
+            views = sorted(found, key=partial(view_of, file))
+            return file.planes(held.picked(combined_channels(held.channels)) for held in views).map(lambda planes: content_hash(CompletedRender, arrays=planes))
+
+
+def source_file(namespace: str, /) -> RecordProperty[str]:
+    """Names the file a scene was copied from, on a scene saved for a render queue."""
+    return RecordProperty.of(namespace, "source_file", msgspec.msgpack.Decoder(str))
+
+
 def combined_channels(available: tuple[str, ...]) -> tuple[str, ...]:
     """Selects the native Combined color channels with alpha when present."""
     return "R", "G", "B", *(channel for channel in available if channel == "A")
-
-
-def combined_image(file: Multilayer, config: PyOpenColorIO.Config, layer: Layer, /, *, space: str | None = None) -> Outcome[ImageFile]:
-    """Decodes a Combined layer as RGBA."""
-    return file.image(layer, combined_channels(layer.channels), config).map(lambda image: msgspec.structs.replace(image, pixels=image.rgba(), colorspace=image.colorspace if space is None else space))
 
 
 def view_of(file: Multilayer, layer: Layer, /) -> str:
@@ -299,15 +289,25 @@ def combined_layer(file: Multilayer, *, layer: str | None = None, view: str | in
     return present(file.path, COMBINED, shown_owner(owners, preferred) if layer is None else layer).bind(selected)
 
 
-def picture_hash(file: Multilayer, layer: str | None = None, /, *, owners: Mapping[str, tuple[Layer, ...]] | None = None) -> Outcome[ContentHash]:
-    """Hashes the picture a render finished with, every camera view of it: the compositor's result, or that of a view layer without one."""
-    owners = owners_of(file) if owners is None else owners
-    match owners.get(shown_owner(owners, layer) or "", ()):
-        case ():
-            return Error(Fault.of(Reason.ABSENT, file.path, member=COMBINED))
-        case found:
-            views = sorted(found, key=partial(view_of, file))
-            return file.planes(held.picked(combined_channels(held.channels)) for held in views).map(lambda planes: content_hash(CompletedRender, arrays=planes))
+def combined_image(file: Multilayer, config: PyOpenColorIO.Config, layer: Layer, /, *, space: str | None = None) -> Outcome[ImageFile]:
+    """Decodes a Combined layer as RGBA."""
+    return file.image(layer, combined_channels(layer.channels), config).map(lambda image: msgspec.structs.replace(image, pixels=image.rgba(), colorspace=image.colorspace if space is None else space))
+
+
+def owners_of(file: Multilayer) -> Mapping[str, tuple[Layer, ...]]:
+    """Indexes every native Combined layer under its output owner."""
+    owners = grouped((owner, found) for found in file.layers for owner, _, kind in (found.name.rpartition("."),) if kind in {COMBINED, ""})
+    return MappingProxyType(dict(sorted(owners.items())))
+
+
+def shown_owner(owners: Mapping[str, tuple[Layer, ...]], layer: str | None, /) -> str | None:
+    """Returns the owner of the picture Blender shows: the compositor, else the view layer named, else the first one, `None` for a file without any."""
+    return next((name for name in (COMPOSITE, "", layer) if name in owners), next(iter(owners), None))
+
+
+def _encodings(config: PyOpenColorIO.Config, space: str | None, other: RenderSource | None) -> Mapping[str, Outcome[Option[PyOpenColorIO.Processor]]]:
+    names = dict.fromkeys((space, None if other is None else other.space))
+    return MappingProxyType({name: captured_scene_source(config, name) for name in names if name is not None})
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

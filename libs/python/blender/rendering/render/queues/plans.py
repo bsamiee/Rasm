@@ -44,6 +44,8 @@ SNAPSHOTS: Final = "snapshots"
 type MadeFrom = tuple[str | None, Mapping[str, str | None]]
 """Hash of all the data-blocks a picture is made from, `None` where nobody can tell one, and the hash of each by its type and name."""
 
+# --- [SCOPES]
+
 
 class RenderScope(Enum):
     """Part of the open file a queue renders."""
@@ -132,6 +134,9 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True):
         return f"{title} and {len(self.scopes) - 1} more" if len(self.scopes) > 1 else title
 
 
+# --- [RESERVATIONS]
+
+
 class VersionReservations(msgspec.Struct, frozen=True, kw_only=True):
     """Next unclaimed takes by output name and fixed template fields."""
 
@@ -166,6 +171,8 @@ class _Claim(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [SCOPES]
 
 
 def scene_of(name: str) -> Outcome[bpy.types.Scene]:
@@ -217,20 +224,6 @@ def plan_scenes(context: bpy.types.Context, chosen: QueueScope, members: Members
 # --- [CHANGES]
 
 
-def made_from(scopes: tuple[JobScope, ...], /) -> Outcome[tuple[MadeFrom, ...]]:
-    """Returns the data-blocks that the pictures of each scope are made from, under a hash of all of them that is `None` where nobody can tell one."""
-
-    def hashed(scope: JobScope, blocks: Mapping[str, str | None]) -> MadeFrom:
-        return None if None in blocks.values() else content_hash(JobScope, scope.values, blocks).hex(), blocks
-
-    def part(scope: JobScope) -> Outcome[tuple[bpy.types.Scene, str | None, *tuple[bpy.types.Object, ...]]]:
-        cameras = (camera for name in scope.camera.names if (camera := bpy.data.objects.get(name)) is not None)
-        return scene_of(scope.scene).map(lambda scene: (scene, scope.layer, *cameras))
-
-    parts = accumulated(map(part, scopes))
-    return parts.bind(lambda held: dependencies(*held)).map(lambda found: tuple(map(hashed, scopes, found)))
-
-
 def changed_scopes(
     scopes: tuple[JobScope, ...], runs: tuple[Watched, ...], /, *, framing: Callable[[bpy.types.Scene], Outcome[Framing]] = lambda scene: Ok(Framing.of(scene.render))
 ) -> Outcome[tuple[JobScope, ...]]:
@@ -264,6 +257,20 @@ def changed_scopes(
         return scene_of(scope.scene).bind(lambda scene: framing(scene).map(partial(compared, scope, made, scene)))
 
     return made_from(scopes).bind(lambda held: accumulated(map(told, scopes, held))).map(lambda found: tuple(scope for scope in found if scope is not None))
+
+
+def made_from(scopes: tuple[JobScope, ...], /) -> Outcome[tuple[MadeFrom, ...]]:
+    """Returns the data-blocks that the pictures of each scope are made from, under a hash of all of them that is `None` where nobody can tell one."""
+
+    def hashed(scope: JobScope, blocks: Mapping[str, str | None]) -> MadeFrom:
+        return None if None in blocks.values() else content_hash(JobScope, scope.values, blocks).hex(), blocks
+
+    def part(scope: JobScope) -> Outcome[tuple[bpy.types.Scene, str | None, *tuple[bpy.types.Object, ...]]]:
+        cameras = (camera for name in scope.camera.names if (camera := bpy.data.objects.get(name)) is not None)
+        return scene_of(scope.scene).map(lambda scene: (scene, scope.layer, *cameras))
+
+    parts = accumulated(map(part, scopes))
+    return parts.bind(lambda held: dependencies(*held)).map(lambda found: tuple(map(hashed, scopes, found)))
 
 
 # --- [VERSIONS]

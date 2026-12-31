@@ -242,7 +242,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns when the chosen render was made and its note, or why there is none."""
         return self.chosen(addon, context).map(lambda render: tuple(filter(None, (render.made, render.note)))).default_with(lambda faults: tuple(fault.message for fault in faults))
 
-    # --- [COMPARING]
+    # --- [COMPARISON]
 
     def earlier(self, addon: Addon, context: bpy.types.Context, shown: tuple[FrameSource, Frame] | None, /, *, browsing: Browsing | None = None) -> Outcome[ViewedPicture]:
         """Finds what the picture an editor shows is compared with. It takes the editor's view beside light, and the scene's beside the colors of a file or no picture."""
@@ -343,7 +343,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Before frame over the shown picture."""
         return ImageComparison(key=f"{self.browsing.key}_compare", icon=self.icon, read=self.before, shown=PICTURE, triggers=lambda addon: (self.pictures.changed(addon), HISTORY[addon].changed))
 
-    # --- [MEASURING]
+    # --- [MEASUREMENT]
 
     def measured(self, name: str, before: tuple[Frame, ViewedPicture], after: tuple[Frame, ViewedPicture], /) -> Outcome[Version]:
         """Measures every pixel of a picture against another."""
@@ -492,9 +492,6 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         live = context_member(call.context, bpy.types.Scene).bind(lambda scene: Snapshot.capture(scene, owned=call.addon.owns))
         return combined(self._settings(call), live).map(lambda stored, held: Finished(reports=noted(stored, held)))
 
-    def _settings(self, call: Call, /) -> Outcome[Snapshot]:
-        return self.chosen(call.addon, call.context).bind(lambda render: HISTORY[call.addon].stored.files(render.key).settings.read())
-
     def find_render(self, call: Call[Finding]) -> Outcome[OperatorResult]:
         """Find a stored render by note, scene, camera, frame, engine, size, date or file, and compare with it."""
         found = {"picked": call.properties.render, "baseline": Baseline.STORED_RENDER.name}
@@ -574,6 +571,9 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             ),
             default_closed=True,
         )
+
+    def _settings(self, call: Call, /) -> Outcome[Snapshot]:
+        return self.chosen(call.addon, call.context).bind(lambda render: HISTORY[call.addon].stored.files(render.key).settings.read())
 
     # --- [REGISTRATION]
 

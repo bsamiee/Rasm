@@ -73,6 +73,12 @@ def test_fault_of_formats_subject_and_member_while_keeping_raw_cause() -> None:
     assert Fault.of(Reason.INVALID, accumulated) == (Fault(reason=Reason.INVALID, subject="accumulated"),)
 
 
+def test_fault_message_names_any_file_in_text_a_log_can_store() -> None:
+    """A byte of a name in another encoding reads as an escape, and Persian letters beside it as they are."""
+    path = Path(os.fsdecode("/looks/نور-".encode() + b"\xd3.json"))
+    assert {Fault.of(Reason.UNREADABLE, subject)[0].message for subject in (path, str(path))} == {"/looks/نور-\\udcd3.json is unreadable"}
+
+
 @pytest.mark.parametrize(
     "value,expected",
     [
@@ -89,12 +95,6 @@ def test_fault_of_formats_subject_and_member_while_keeping_raw_cause() -> None:
 def test_shown_dispatches_each_registered_kind_without_truncating_strings(value: object, expected: str) -> None:
     """`shown` formats strings, `PathLike`s, types, functions, dates, and NumPy arrays through their registered handlers without quoting or truncating long strings."""
     assert shown(value) == expected
-
-
-def test_fault_message_names_any_file_in_text_a_log_can_store() -> None:
-    """A byte of a name in another encoding reads as an escape, and Persian letters beside it as they are."""
-    path = Path(os.fsdecode("/looks/نور-".encode() + b"\xd3.json"))
-    assert {Fault.of(Reason.UNREADABLE, subject)[0].message for subject in (path, str(path))} == {"/looks/نور-\\udcd3.json is unreadable"}
 
 
 def test_shown_bounds_large_containers_while_preserving_long_element_strings() -> None:

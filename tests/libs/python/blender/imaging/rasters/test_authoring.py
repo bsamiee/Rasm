@@ -8,13 +8,7 @@ import PyOpenColorIO
 from rasm.rasters.color.authoring import ConfigBuild
 from rasm.testing.outcomes import settled
 
-# --- [FIXTURES] -------------------------------------------------------------------------
-
-
-def _lut_view(name: str, gamma: float) -> PyOpenColorIO.ViewTransform:
-    table = PyOpenColorIO.Lut3DTransform(gridSize=5)
-    table.setData(numpy.power(table.getData(), gamma))
-    return PyOpenColorIO.ViewTransform(PyOpenColorIO.REFERENCE_SPACE_SCENE, name=name, fromReference=PyOpenColorIO.GroupTransform([table]))
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _assert_view(config: PyOpenColorIO.Config, name: str, gamma: float, /, *, atol: float = 1e-4) -> None:
@@ -27,6 +21,15 @@ def _assert_view(config: PyOpenColorIO.Config, name: str, gamma: float, /, *, at
     transformed = probes.copy()
     config.getProcessor(stage).getDefaultCPUProcessor().applyRGB(transformed)
     numpy.testing.assert_allclose(transformed, numpy.power(probes, gamma), atol=atol, err_msg=name)
+
+
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+
+def _lut_view(name: str, gamma: float) -> PyOpenColorIO.ViewTransform:
+    table = PyOpenColorIO.Lut3DTransform(gridSize=5)
+    table.setData(numpy.power(table.getData(), gamma))
+    return PyOpenColorIO.ViewTransform(PyOpenColorIO.REFERENCE_SPACE_SCENE, name=name, fromReference=PyOpenColorIO.GroupTransform([table]))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------

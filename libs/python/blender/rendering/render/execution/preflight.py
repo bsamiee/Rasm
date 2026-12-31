@@ -39,6 +39,7 @@ from rasm.render_jobs.workers.processes import spawn
 # --- [VALUES] ---------------------------------------------------------------------------
 
 INTERACTIVE_GPU_LIMIT: Final = 8192
+
 HDR_CODECS: Final = frozenset({"H265", "AV1"})
 HDR_DEPTHS: Final = frozenset({"10", "12"})
 
@@ -115,75 +116,6 @@ def open_library(call: Call) -> Outcome[OperatorResult]:
     return active_id(call.context).bind(opened)
 
 
-# --- [RENDER]
-
-
-def preflight_ocio() -> Outcome[None]:
-    """Read the active OCIO configuration status."""
-    colorspace = bpy.data.colorspace
-    status = ((colorspace.is_failed_opencolorio_config, "OpenColorIO configuration failed to load"), (colorspace.is_missing_opencolorio_config, "OpenColorIO colorspace, display, or view missing"))
-    config = colorspace.ocio_config_path or colorspace.ocio_config_source
-    return accumulated(Error(Fault.of(RenderReason.INVALID_OCIO_CONFIG, config, member=message)) for failed, message in status if failed).map(lambda _: None)
-
-
-def _movie(scene: bpy.types.Scene, /) -> Outcome[None]:
-    """Checks that this machine can encode the movie a scene writes, and that an HDR one keeps its range."""
-    render = scene.render
-    settings, encoder = render.image_settings, render.ffmpeg
-    if settings.media_type != "VIDEO" and not render.is_movie_format:
-        return Ok(None)
-    view = settings.view_settings if settings.color_management == "OVERRIDE" else scene.view_settings
-    choices = ((encoder.codec, "codec", HDR_CODECS), (settings.color_depth, "color depth", HDR_DEPTHS)) if view.is_hdr else ()
-    faults = (Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, value, member=f"HDR video requires {name} in {', '.join(sorted(allowed))}")) for value, name, allowed in choices if value not in allowed)
-    hardware = encoder.encoder == "HARDWARE" and not encoder.hardware_encoder_available
-    available = Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, encoder, member="hardware FFmpeg encoder unavailable on this host")) if hardware else Ok(None)
-    return accumulated((available, *faults)).map(lambda _: None)
-
-
-def _canvas(scene: bpy.types.Scene, size: tuple[int, int], /, *, interactive: bool) -> Outcome[None]:
-    """Checks that the compositor device takes a picture of this size, one of Blender's own Render commands stopping at 8192 pixels on any GPU."""
-    match scene.render.compositor_device:
-        case "GPU":
-            device = ensure_gpu().map(lambda _: gpu.capabilities.max_texture_size_get()).to_option().filter(lambda limit: limit > 0).default_value(INTERACTIVE_GPU_LIMIT)
-            bound = min(device, INTERACTIVE_GPU_LIMIT) if interactive else device
-        case _:
-            bound = 32768
-    return Ok(None) if max(size) <= bound else Error(Fault.of(Reason.OUTSIDE, "Compositor canvas", " x ".join(map(str, size)), member=f"at most {bound} pixels per side"))
-
-
-def preflight(scene: bpy.types.Scene, /, *, framing: Framing | None = None, interactive: bool = False) -> Outcome[None]:
-    """Checks what would stop a render of a scene, or leave its picture wrong, before it starts.
-
-    Args:
-        scene: Scene to render.
-        framing: Framing it will have, its own without one.
-        interactive: Whether Blender's own Render commands start it, whose GPU compositor takes smaller pictures than one a script or an add-on starts.
-
-    Returns:
-        Nothing, or every fault of the color configuration, the movie format and the size.
-    """
-
-    def canvas(framed: Framing) -> Outcome[None]:
-        return _canvas(scene, framed.size if interactive else framed.picture_size, interactive=interactive) if render_effects(scene) else Ok(None)
-
-    return accumulated((preflight_ocio(), _movie(scene), (framing or Framing.of(scene.render)).rendered().bind(canvas))).map(lambda _: None)
-
-
-def templated(path: OutputPath, scene: bpy.types.Scene, frames: Frames, *, layer: str | None) -> Outcome[None]:
-    """Accumulates output path faults and missing layer, pass, or frame template fields."""
-    layers = option.of_optional(layer).map(lambda layer: (layer,)).default_with(lambda: tuple(layer.name for layer in rendered_layers(scene)))
-    keys = path.name.keys
-    required = (
-        (TextKey.LAYER, len(layers) > 1 and TextKey.LAYER not in keys),
-        (TextKey.PASS, not keys & {TextKey.PASS, TextKey.OUTPUT}),
-        (NumberKey.FRAME, len(frames.numbers) > 1 and NumberKey.FRAME not in keys),
-    )
-    return accumulated((
-        *(path.file(name, output, frames.start) for name in layers for output in Output),
-        *(Error(Fault.of(BlenderReason.REQUIRED, f"{{{field}}} in output template to name one file per {field}")) for field, missing in required if missing),
-    )).map(lambda _: None)
-
-
 def active_id(context: bpy.types.Context) -> Outcome[bpy.types.ID]:
     """Reads editor `context.id`, absent when unset."""
     absent = partial(Fault.of, Reason.ABSENT, "bpy.context", member="id")
@@ -220,6 +152,75 @@ def shader_kinds() -> tuple[type[bpy.types.ShaderNode], ...]:
 def shader_rows(kinds: tuple[type[bpy.types.ShaderNode], ...]) -> tuple[tuple[str, str, str], ...]:
     """Returns enum rows of shader classes, cached so the host's dynamic enum reads keep their strings."""
     return tuple((kind.__name__, rna.name, rna.description) for kind in kinds for rna in (rna_definition(kind),))
+
+
+# --- [RENDER]
+
+
+def preflight(scene: bpy.types.Scene, /, *, framing: Framing | None = None, interactive: bool = False) -> Outcome[None]:
+    """Checks what would stop a render of a scene, or leave its picture wrong, before it starts.
+
+    Args:
+        scene: Scene to render.
+        framing: Framing it will have, its own without one.
+        interactive: Whether Blender's own Render commands start it, whose GPU compositor takes smaller pictures than one a script or an add-on starts.
+
+    Returns:
+        Nothing, or every fault of the color configuration, the movie format and the size.
+    """
+
+    def canvas(framed: Framing) -> Outcome[None]:
+        return _canvas(scene, framed.size if interactive else framed.picture_size, interactive=interactive) if render_effects(scene) else Ok(None)
+
+    return accumulated((preflight_ocio(), _movie(scene), (framing or Framing.of(scene.render)).rendered().bind(canvas))).map(lambda _: None)
+
+
+def preflight_ocio() -> Outcome[None]:
+    """Read the active OCIO configuration status."""
+    colorspace = bpy.data.colorspace
+    status = ((colorspace.is_failed_opencolorio_config, "OpenColorIO configuration failed to load"), (colorspace.is_missing_opencolorio_config, "OpenColorIO colorspace, display, or view missing"))
+    config = colorspace.ocio_config_path or colorspace.ocio_config_source
+    return accumulated(Error(Fault.of(RenderReason.INVALID_OCIO_CONFIG, config, member=message)) for failed, message in status if failed).map(lambda _: None)
+
+
+def _movie(scene: bpy.types.Scene, /) -> Outcome[None]:
+    """Checks that this machine can encode the movie a scene writes, and that an HDR one keeps its range."""
+    render = scene.render
+    settings, encoder = render.image_settings, render.ffmpeg
+    if settings.media_type != "VIDEO" and not render.is_movie_format:
+        return Ok(None)
+    view = settings.view_settings if settings.color_management == "OVERRIDE" else scene.view_settings
+    choices = ((encoder.codec, "codec", HDR_CODECS), (settings.color_depth, "color depth", HDR_DEPTHS)) if view.is_hdr else ()
+    faults = (Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, value, member=f"HDR video requires {name} in {', '.join(sorted(allowed))}")) for value, name, allowed in choices if value not in allowed)
+    hardware = encoder.encoder == "HARDWARE" and not encoder.hardware_encoder_available
+    available = Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, encoder, member="hardware FFmpeg encoder unavailable on this host")) if hardware else Ok(None)
+    return accumulated((available, *faults)).map(lambda _: None)
+
+
+def _canvas(scene: bpy.types.Scene, size: tuple[int, int], /, *, interactive: bool) -> Outcome[None]:
+    """Checks that the compositor device takes a picture of this size, one of Blender's own Render commands stopping at 8192 pixels on any GPU."""
+    match scene.render.compositor_device:
+        case "GPU":
+            device = ensure_gpu().map(lambda _: gpu.capabilities.max_texture_size_get()).to_option().filter(lambda limit: limit > 0).default_value(INTERACTIVE_GPU_LIMIT)
+            bound = min(device, INTERACTIVE_GPU_LIMIT) if interactive else device
+        case _:
+            bound = 32768
+    return Ok(None) if max(size) <= bound else Error(Fault.of(Reason.OUTSIDE, "Compositor canvas", " x ".join(map(str, size)), member=f"at most {bound} pixels per side"))
+
+
+def templated(path: OutputPath, scene: bpy.types.Scene, frames: Frames, *, layer: str | None) -> Outcome[None]:
+    """Accumulates output path faults and missing layer, pass, or frame template fields."""
+    layers = option.of_optional(layer).map(lambda layer: (layer,)).default_with(lambda: tuple(layer.name for layer in rendered_layers(scene)))
+    keys = path.name.keys
+    required = (
+        (TextKey.LAYER, len(layers) > 1 and TextKey.LAYER not in keys),
+        (TextKey.PASS, not keys & {TextKey.PASS, TextKey.OUTPUT}),
+        (NumberKey.FRAME, len(frames.numbers) > 1 and NumberKey.FRAME not in keys),
+    )
+    return accumulated((
+        *(path.file(name, output, frames.start) for name in layers for output in Output),
+        *(Error(Fault.of(BlenderReason.REQUIRED, f"{{{field}}} in output template to name one file per {field}")) for field, missing in required if missing),
+    )).map(lambda _: None)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

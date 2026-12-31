@@ -28,9 +28,6 @@ class Scoped[O: BpyStruct = BpyStruct](Protocol):
         ...
 
 
-type Scope = Scenes | ViewLayers | Selection | Objects
-
-
 class Scenes(Case, frozen=True, kw_only=True):
     """Named or every non-runtime scene in file order."""
 
@@ -78,6 +75,8 @@ class Objects(Case, frozen=True, kw_only=True):
         collections = bpy.data.collections
         return present(collections, self.collection, collections.get(self.collection)).map(lambda held: tuple(held.all_objects))
 
+
+type Scope = Scenes | ViewLayers | Selection | Objects
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -38,19 +38,6 @@ class Converting(bpy.types.PropertyGroup):
 # --- [SCENES]
 
 
-def added(members: Members, source: bpy.types.Scene, name: str, scope: ExitStack | None = None) -> Outcome[bpy.types.Scene]:
-    """Copies source as retained member under name, the host suffixing a taken name."""
-    return OWNERSHIP.acquire(members.addon.manifest.id, lambda: copy_id(source), fill=lambda scene: write(scene, {"name": name}).map(lambda _: scene), scope=scope, source=source)
-
-
-def dropped(source: bpy.types.Scene, scenes: tuple[bpy.types.Scene, ...]) -> tuple[Outcome[str], ...]:
-    """Shows source in place of copied members, then removes them, retaining their names for reports."""
-    held = frozenset(scenes)
-    for window in (window for manager in bpy.data.window_managers for window in manager.windows if window.scene in held):
-        window.scene = source
-    return tuple(bpy_call(name, bpy.data.scenes.remove, scene).map(lambda _: name) for scene in scenes for name in (scene.name,))
-
-
 def render_set_add(members: Members, call: Call) -> Outcome[OperatorResult]:
     """Copies the source scene as a new member."""
     return members.copies(call.context).bind(lambda scenes: added(members, scenes[0], f"{scenes[0].name} {len(scenes)}")).map(lambda scene: Finished(reports=(("INFO", f"Added {scene.name}"),)))
@@ -90,6 +77,19 @@ def render_set_restore(members: Members, call: Call, /, *, active: bool = False)
 def render_set_remove(members: Members, call: Call) -> Outcome[OperatorResult]:
     """Remove this copy of the scene and show the scene it was copied from."""
     return render_set_restore(members, call, active=True)
+
+
+def added(members: Members, source: bpy.types.Scene, name: str, scope: ExitStack | None = None) -> Outcome[bpy.types.Scene]:
+    """Copies source as retained member under name, the host suffixing a taken name."""
+    return OWNERSHIP.acquire(members.addon.manifest.id, lambda: copy_id(source), fill=lambda scene: write(scene, {"name": name}).map(lambda _: scene), scope=scope, source=source)
+
+
+def dropped(source: bpy.types.Scene, scenes: tuple[bpy.types.Scene, ...]) -> tuple[Outcome[str], ...]:
+    """Shows source in place of copied members, then removes them, retaining their names for reports."""
+    held = frozenset(scenes)
+    for window in (window for manager in bpy.data.window_managers for window in manager.windows if window.scene in held):
+        window.scene = source
+    return tuple(bpy_call(name, bpy.data.scenes.remove, scene).map(lambda _: name) for scene in scenes for name in (scene.name,))
 
 
 # --- [CAMERAS]

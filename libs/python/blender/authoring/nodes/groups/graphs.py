@@ -36,8 +36,10 @@ from rasm.records.iterables import grouped, reachable
 INPUTS: Final[Identifier] = "inputs"
 OUTPUTS: Final[Identifier] = "outputs"
 RESULT: Final[Identifier] = "result"
+
 COLORS: Final = frozenset({"Color", "Image"})
 """Names of the color input or output of a node that has a class of its own in each kind of tree."""
+
 COORDINATES: Final = ("GENERATED", "POSITION", "UNIFORM_IMAGE_COORDINATES")
 """What a texture reads its place from while nothing is linked, in the order of `BUILT_TREES`."""
 
@@ -236,6 +238,26 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
         return accumulated(conflicts).map(composed)
 
+    @cached_property
+    def contents(self) -> Mapping[Identifier, NodeContent]:
+        """Content each placed node holds, by key."""
+        return MappingProxyType({key: node.content for key, node in self.nodes.items() if node.content is not None})
+
+    @cached_property
+    def steps(self) -> Mapping[Identifier, ContentHash]:
+        """Hash of the declaration of each node, its links left out."""
+
+        def row(node: Node) -> tuple[object, ...]:
+            content = None if node.content is None else node.content.digest_form
+            return node.kind.__name__, node.members, tuple(node.inputs.items()), tuple(node.outputs.items()), content, node.parent, node.derived
+
+        return {key: digest(Node, *row(node)) for key, node in self.nodes.items()}
+
+    @cached_property
+    def digest_form(self) -> ContentHash:
+        """Hash of the topology and content, independent of the order of the nodes."""
+        return digest(Graph, self.kind.__name__, self.members, sorted(self.steps.items()), self.links, sorted(self.zones.items()))
+
     def within(self, tree: type[bpy.types.NodeTree], /) -> Outcome["Graph"]:
         """The same graph for another class of tree, each node and group inside it in the class that tree builds.
 
@@ -270,26 +292,6 @@ class Graph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return keyed((key, built(node)) for key, node in self.nodes.items()).map(moved)
 
-    @cached_property
-    def contents(self) -> Mapping[Identifier, NodeContent]:
-        """Content each placed node holds, by key."""
-        return MappingProxyType({key: node.content for key, node in self.nodes.items() if node.content is not None})
-
-    @cached_property
-    def steps(self) -> Mapping[Identifier, ContentHash]:
-        """Hash of the declaration of each node, its links left out."""
-
-        def row(node: Node) -> tuple[object, ...]:
-            content = None if node.content is None else node.content.digest_form
-            return node.kind.__name__, node.members, tuple(node.inputs.items()), tuple(node.outputs.items()), content, node.parent, node.derived
-
-        return {key: digest(Node, *row(node)) for key, node in self.nodes.items()}
-
-    @cached_property
-    def digest_form(self) -> ContentHash:
-        """Hash of the topology and content, independent of the order of the nodes."""
-        return digest(Graph, self.kind.__name__, self.members, sorted(self.steps.items()), self.links, sorted(self.zones.items()))
-
 
 class GroupDefinition(NodeContent, frozen=True, kw_only=True):
     """What a node group is made from, and the tree it is stored as."""
@@ -318,6 +320,12 @@ class GroupDefinition(NodeContent, frozen=True, kw_only=True):
     def node_form(self) -> object:
         return (self.key, self.graph.kind.__name__, self.single)
 
+    @property
+    @override
+    def outputs(self) -> Mapping[str | int, tuple[type[bpy.types.NodeSocket], StructureType]]:
+        ports = enumerate(self.interface.socket_items("OUTPUT"))
+        return {address: (port.refined, port.structure_type or "AUTO") for index, port in ports for address in (index, port.key)}
+
     def imported_ownership(self) -> tuple[Ownership[bpy.types.NodeTree], ...]:
         """Returns this definition and descendant ownership rows that opt into import reuse."""
         own = (self.ownership,) if self.reuse_imports else ()
@@ -340,12 +348,6 @@ class GroupDefinition(NodeContent, frozen=True, kw_only=True):
         if self.graph.kind is tree:
             return Ok(self)
         return self.graph.within(tree).map(lambda graph: msgspec.structs.replace(self, graph=graph, interface=self.interface.mapped(placed)))
-
-    @property
-    @override
-    def outputs(self) -> Mapping[str | int, tuple[type[bpy.types.NodeSocket], StructureType]]:
-        ports = enumerate(self.interface.socket_items("OUTPUT"))
-        return {address: (port.refined, port.structure_type or "AUTO") for index, port in ports for address in (index, port.key)}
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:

@@ -56,14 +56,14 @@ class ChartOutputs(bpy.types.PropertyGroup):
 class OnMetal(Condition, frozen=True, kw_only=True):
     """Machine that renders MaterialX graphs."""
 
-    @override
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return sys.platform == "darwin"
-
     @property
     @override
     def message(self) -> str:
         return "Metal, so MaterialX graphs render on a Mac"
+
+    @override
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
+        return sys.platform == "darwin"
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

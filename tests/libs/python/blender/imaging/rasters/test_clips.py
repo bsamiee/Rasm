@@ -21,7 +21,7 @@ from rasm.testing.outcomes import refused, settled
 
 TICK: Final = Fraction(1, 25)
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 def bar(moment: int, /) -> NDArray[numpy.uint8]:

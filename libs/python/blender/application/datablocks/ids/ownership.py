@@ -25,6 +25,14 @@ from rasm.records.transactions import commit
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+class _Origin(TypedDict, total=False):
+    """What tells the data-blocks of one purpose apart: the data-block each serves, the hash of its content, and a number."""
+
+    source: bpy.types.ID | None
+    content: ContentHash | None
+    slot: int | None
+
+
 class Persistence(Enum):
     """What a saved file keeps of an owned data-block: nothing, the block while it has users, or the block always through a fake user.
 
@@ -34,14 +42,6 @@ class Persistence(Enum):
     RUNTIME = auto()
     USED = auto()
     FAKE_USER = auto()
-
-
-class _Origin(TypedDict, total=False):
-    """What tells the data-blocks of one purpose apart: the data-block each serves, the hash of its content, and a number."""
-
-    source: bpy.types.ID | None
-    content: ContentHash | None
-    slot: int | None
 
 
 class OwnershipTag(msgspec.Struct, frozen=True, kw_only=True):
@@ -90,67 +90,6 @@ class OwnershipTag(msgspec.Struct, frozen=True, kw_only=True):
         if not isinstance(held, IDPropertyGroup) or not isinstance(key := held.get("key"), str):
             return NOTHING
         return Some(cls(key=key, source=try_downcast(bpy.types.ID, held.get("source")), content=try_downcast(bytes, held.get("content")), slot=try_downcast(int, held.get("slot"))))
-
-
-class _LibraryTags(msgspec.Struct, frozen=True):
-    """Tags of linked data-blocks and overrides, each a custom property of a hidden collection beside a pointer to its data-block.
-
-    A property is found by its name at once, where a script would read every one to find a data-block.
-    """
-
-    data: bpy.types.BlendData
-    namespace: str
-
-    @property
-    def name(self) -> str:
-        return f".{property_identifier(self.namespace, 'library_tags')}"
-
-    @property
-    def store(self) -> bpy.types.Collection | None:
-        return self.data.collections.get((self.name, None))
-
-    @staticmethod
-    def address(holder: bpy.types.ID, /) -> str:
-        """Returns the property a tag is kept under, short whatever the name of the data-block."""
-        return hashlib.blake2b(f"{holder.id_type} {holder.name_full}".encode(), digest_size=16).hexdigest()
-
-    def entries(self) -> dict[bpy.types.ID, tuple[str, IDPropertyGroup]]:
-        """Reads every tag, with the property it is kept under."""
-        held = () if (store := self.store) is None else store.items()
-        return {block: (name, entry) for name, entry in held if isinstance(entry, IDPropertyGroup) and isinstance(block := entry.get("block"), bpy.types.ID)}
-
-    def find(self, holder: bpy.types.ID, /) -> tuple[str, IDPropertyGroup] | None:
-        """Finds the tag of one data-block under its name, and among all of them once it or its library was renamed."""
-        if (store := self.store) is None:
-            return None
-        match store.get(name := self.address(holder)):
-            case IDPropertyGroup() as entry if entry.get("block") == holder:
-                return name, entry
-            case _:
-                return self.entries().get(holder) if store.user_of_id(holder) else None
-
-    def keep(self, holder: bpy.types.ID, fields: Mapping[str, object], /) -> None:
-        """Writes the tag of one data-block and no other, beside one kept under its name for a data-block that had the name before."""
-        self.drop(holder)
-        if (store := self.store) is None:
-            store = self.data.collections.new(self.name)
-            store.use_fake_user = True
-        there = store.get(name := self.address(holder))
-        store[uuid4().hex if isinstance(there, IDPropertyGroup) and there.get("block") is not None else name] = {**fields, "block": holder}
-
-    def drop(self, holder: bpy.types.ID, /) -> None:
-        if (store := self.store) is not None and (kept := self.find(holder)) is not None:
-            del store[kept[0]]
-
-    def prune(self) -> None:
-        """Drops the tags of data-blocks that are gone, and the collection with the last one."""
-        if (store := self.store) is None:
-            return
-        kept = frozenset(name for name, _ in self.entries().values())
-        for name in tuple(filterfalse(kept.__contains__, store.keys())):
-            del store[name]
-        if not kept:
-            self.data.collections.remove(store)
 
 
 class OwnedIds[T: bpy.types.ID = bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
@@ -217,17 +156,6 @@ class Ownership[T: bpy.types.ID](OwnedIds[T], frozen=True, kw_only=True):
         tag = OwnershipTag(key=self.key, **origin)
         return build_id(Ok(block), lambda held: tag.write(namespace, held, data=data).bind(lambda _: self._persist(held)).bind(fill), scope, data=data)
 
-    def _persist(self, block: T, /) -> Outcome[T]:
-        runtime, fake_user = self.persistence is Persistence.RUNTIME, self.persistence is Persistence.FAKE_USER
-
-        def persist() -> None:
-            if block.is_runtime_data != runtime:
-                block.is_runtime_data = runtime
-            if block.use_fake_user != fake_user:
-                block.use_fake_user = fake_user
-
-        return bpy_call(block, persist).map(lambda _: block)
-
     def replace(self, namespace: str, successors: Mapping[T, Callable[[], Outcome[T]]], /, *, data: bpy.types.BlendData | None = None) -> Outcome[tuple[T, ...]]:
         """Puts a new data-block in the place of each held one, under its name, tag and users, and removes the held ones, an override with its hierarchy.
 
@@ -271,6 +199,78 @@ class Ownership[T: bpy.types.ID](OwnedIds[T], frozen=True, kw_only=True):
             tags = accumulated(present(held, namespace, self.tag(namespace, held, data=database)) for held in successors)
             made = tags.bind(lambda found: completed(succeeded(held, build, tag) for (held, build), tag in zip(successors.items(), found, strict=True)))
             return commit(made, rollback).bind(replaced)
+
+    def _persist(self, block: T, /) -> Outcome[T]:
+        runtime, fake_user = self.persistence is Persistence.RUNTIME, self.persistence is Persistence.FAKE_USER
+
+        def persist() -> None:
+            if block.is_runtime_data != runtime:
+                block.is_runtime_data = runtime
+            if block.use_fake_user != fake_user:
+                block.use_fake_user = fake_user
+
+        return bpy_call(block, persist).map(lambda _: block)
+
+
+class _LibraryTags(msgspec.Struct, frozen=True):
+    """Tags of linked data-blocks and overrides, each a custom property of a hidden collection beside a pointer to its data-block.
+
+    A property is found by its name at once, where a script would read every one to find a data-block.
+    """
+
+    data: bpy.types.BlendData
+    namespace: str
+
+    @property
+    def name(self) -> str:
+        return f".{property_identifier(self.namespace, 'library_tags')}"
+
+    @property
+    def store(self) -> bpy.types.Collection | None:
+        return self.data.collections.get((self.name, None))
+
+    @staticmethod
+    def address(holder: bpy.types.ID, /) -> str:
+        """Returns the property a tag is kept under, short whatever the name of the data-block."""
+        return hashlib.blake2b(f"{holder.id_type} {holder.name_full}".encode(), digest_size=16).hexdigest()
+
+    def entries(self) -> dict[bpy.types.ID, tuple[str, IDPropertyGroup]]:
+        """Reads every tag, with the property it is kept under."""
+        held = () if (store := self.store) is None else store.items()
+        return {block: (name, entry) for name, entry in held if isinstance(entry, IDPropertyGroup) and isinstance(block := entry.get("block"), bpy.types.ID)}
+
+    def find(self, holder: bpy.types.ID, /) -> tuple[str, IDPropertyGroup] | None:
+        """Finds the tag of one data-block under its name, and among all of them once it or its library was renamed."""
+        if (store := self.store) is None:
+            return None
+        match store.get(name := self.address(holder)):
+            case IDPropertyGroup() as entry if entry.get("block") == holder:
+                return name, entry
+            case _:
+                return self.entries().get(holder) if store.user_of_id(holder) else None
+
+    def keep(self, holder: bpy.types.ID, fields: Mapping[str, object], /) -> None:
+        """Writes the tag of one data-block and no other, beside one kept under its name for a data-block that had the name before."""
+        self.drop(holder)
+        if (store := self.store) is None:
+            store = self.data.collections.new(self.name)
+            store.use_fake_user = True
+        there = store.get(name := self.address(holder))
+        store[uuid4().hex if isinstance(there, IDPropertyGroup) and there.get("block") is not None else name] = {**fields, "block": holder}
+
+    def drop(self, holder: bpy.types.ID, /) -> None:
+        if (store := self.store) is not None and (kept := self.find(holder)) is not None:
+            del store[kept[0]]
+
+    def prune(self) -> None:
+        """Drops the tags of data-blocks that are gone, and the collection with the last one."""
+        if (store := self.store) is None:
+            return
+        kept = frozenset(name for name, _ in self.entries().values())
+        for name in tuple(filterfalse(kept.__contains__, store.keys())):
+            del store[name]
+        if not kept:
+            self.data.collections.remove(store)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

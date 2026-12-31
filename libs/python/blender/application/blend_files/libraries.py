@@ -147,20 +147,6 @@ class OverrideResync(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _library[**P](load: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> AbstractContextManager[tuple[_Source, object]]:
-    context = load(*args, **kwargs)
-    if _is_library_context(context):
-        return context
-    raise RuntimeError("Blender library load did not return a context manager")
-
-
-def _is_library_context(value: object, /) -> TypeIs[AbstractContextManager[tuple[_Source, object]]]:
-    return isinstance(value, AbstractContextManager)
-
-
-# --- [OVERRIDES]
-
-
 @overload
 def create_override[T: bpy.types.ID](block: T, /, *, remap_local_usages: bool = False) -> Outcome[T]: ...
 @overload
@@ -226,6 +212,17 @@ def resync_overrides(
 
 def _override(block: bpy.types.ID, /) -> Outcome[bpy.types.IDOverrideLibrary]:
     return present(block, "library override", block.override_library)
+
+
+def _library[**P](load: Callable[P, object], /, *args: P.args, **kwargs: P.kwargs) -> AbstractContextManager[tuple[_Source, object]]:
+    context = load(*args, **kwargs)
+    if _is_library_context(context):
+        return context
+    raise RuntimeError("Blender library load did not return a context manager")
+
+
+def _is_library_context(value: object, /) -> TypeIs[AbstractContextManager[tuple[_Source, object]]]:
+    return isinstance(value, AbstractContextManager)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

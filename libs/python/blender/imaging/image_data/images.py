@@ -58,6 +58,34 @@ def load_image(path: str | Path, settings: ImageSettings | None = None, /, *, ch
         return commit(made, rollback, scope) if held is None else Ok(held)
 
 
+def udim_path(first: Path, *others: Path) -> Outcome[str]:
+    """Returns the `<UDIM>` path whose tiles are these files, or the path of a file given alone."""
+
+    def covering(group: tuple[str, tuple[Path, ...]]) -> Outcome[str]:
+        path, files = group
+        tiles = {path_key(str(file)) for file in files}
+        unmatched = tuple(file for file in (first, *others) if path_key(str(file)) not in tiles)
+        return Error(Fault.of(BlenderReason.TAKEN, unmatched, member=first)) if unmatched else Ok(path)
+
+    return _tiles(str(first)).bind(covering) if others else Ok(str(first))
+
+
+def image_files(image: bpy.types.Image, /, *, data: bpy.types.BlendData | None = None) -> tuple[Path, ...]:
+    """Lists the files an image reads: each tile and each frame on disk, or its one file, present or missing."""
+    files: list[Path] = []
+
+    def visited(_owner: bpy.types.ID, path: str, _metadata: bpy.types.BlendDataPathMeta) -> None:
+        files.append(Path(bpy.path.abspath(path, library=image.library)))
+
+    (bpy.data if data is None else data).file_path_foreach(visited, subset={image}, flags={"EXPAND_TOKENS", "EXPAND_SEQUENCES"})
+    return tuple(files)
+
+
+def awaited_files() -> frozenset[Path]:
+    """Names the file each image reads whose frames a program still writes, the ones an audit or a pack does without."""
+    return frozenset(Path(os.path.abspath(bpy.path.abspath(image.filepath, library=image.library))) for image in bpy.data.images if image.get(AWAITED))
+
+
 def _existing(image: bpy.types.Image, /) -> bpy.types.Image | None:
     """Finds a local image that reads the same file alike and that nobody edited, packed or marked as theirs."""
     if not has_colorspace(image):
@@ -100,34 +128,6 @@ def _tiles(path: str, /) -> Outcome[tuple[str, tuple[Path, ...]]]:
         loaded = bpy_call(path, data.images.load, bpy.path.abspath(path))
         covered = loaded.bind(lambda image: write(image, {"source": "TILED"}).map(lambda _: (image.filepath, image_files(image, data=data))))
         return covered.filter_with(lambda held: bool(held[1]), lambda _: Fault.of(Reason.ABSENT, path, member="tiles"))
-
-
-def udim_path(first: Path, *others: Path) -> Outcome[str]:
-    """Returns the `<UDIM>` path whose tiles are these files, or the path of a file given alone."""
-
-    def covering(group: tuple[str, tuple[Path, ...]]) -> Outcome[str]:
-        path, files = group
-        tiles = {path_key(str(file)) for file in files}
-        unmatched = tuple(file for file in (first, *others) if path_key(str(file)) not in tiles)
-        return Error(Fault.of(BlenderReason.TAKEN, unmatched, member=first)) if unmatched else Ok(path)
-
-    return _tiles(str(first)).bind(covering) if others else Ok(str(first))
-
-
-def image_files(image: bpy.types.Image, /, *, data: bpy.types.BlendData | None = None) -> tuple[Path, ...]:
-    """Lists the files an image reads: each tile and each frame on disk, or its one file, present or missing."""
-    files: list[Path] = []
-
-    def visited(_owner: bpy.types.ID, path: str, _metadata: bpy.types.BlendDataPathMeta) -> None:
-        files.append(Path(bpy.path.abspath(path, library=image.library)))
-
-    (bpy.data if data is None else data).file_path_foreach(visited, subset={image}, flags={"EXPAND_TOKENS", "EXPAND_SEQUENCES"})
-    return tuple(files)
-
-
-def awaited_files() -> frozenset[Path]:
-    """Names the file each image reads whose frames a program still writes, the ones an audit or a pack does without."""
-    return frozenset(Path(os.path.abspath(bpy.path.abspath(image.filepath, library=image.library))) for image in bpy.data.images if image.get(AWAITED))
 
 
 # --- [READING]
@@ -181,15 +181,6 @@ def read_image(
     return disk.map(lambda path: _decoded(path, image, config)).default_with(lambda: buffer_space(image, config).bind(buffered)).bind(converted)
 
 
-def buffer_space(image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[PyOpenColorIO.ColorSpace]:
-    """Returns the color space of the pixels Blender holds, that of the file but for one of floats, which Blender converts to the working space as it reads it."""
-    return image_colorspace(image, config).bind(lambda space: _linear_space(config) if image.is_float and image.source != "GENERATED" and not space.isData() else Ok(space))
-
-
-def _linear_space(config: PyOpenColorIO.Config, /) -> Outcome[PyOpenColorIO.ColorSpace]:
-    return working_space().resolved(config).or_else_with(lambda _: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR))
-
-
 def source_file(image: bpy.types.Image, /, *, image_user: bpy.types.ImageUser | None = None) -> Option[Path]:
     """Finds the file that holds exactly what an image shows, `NOTHING` for an edited, packed or multi-view one. `image_user` picks a frame or tile."""
     sources = {"FILE"} if image_user is None else {"FILE", "SEQUENCE", "TILED"}
@@ -199,6 +190,15 @@ def source_file(image: bpy.types.Image, /, *, image_user: bpy.types.ImageUser | 
         .map(lambda held: Path(held.filepath_from_user(image_user=image_user)).absolute())
         .filter(Path.is_file)
     )
+
+
+def buffer_space(image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[PyOpenColorIO.ColorSpace]:
+    """Returns the color space of the pixels Blender holds, that of the file but for one of floats, which Blender converts to the working space as it reads it."""
+    return image_colorspace(image, config).bind(lambda space: _linear_space(config) if image.is_float and image.source != "GENERATED" and not space.isData() else Ok(space))
+
+
+def _linear_space(config: PyOpenColorIO.Config, /) -> Outcome[PyOpenColorIO.ColorSpace]:
+    return working_space().resolved(config).or_else_with(lambda _: color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR))
 
 
 def _decoded(path: Path, image: bpy.types.Image, config: PyOpenColorIO.Config, /) -> Outcome[ImageFile]:

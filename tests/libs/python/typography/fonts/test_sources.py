@@ -54,7 +54,7 @@ _CONTEXTUAL_LOOKUPS = (
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [NAMES]
+# --- [METADATA]
 
 
 @pytest.mark.parametrize(
@@ -77,9 +77,6 @@ def test_glyph_name_roundtrips_parse_and_text_across_codes_forms_and_suffixes(co
     assert GlyphName.parse(name.text) == name
     assert GlyphName.parse(".notdef") == GlyphName(stem=".notdef")
     assert Form.joined(right=form.right, left=form.left) is form
-
-
-# --- [JOINING]
 
 
 @pytest.mark.parametrize(

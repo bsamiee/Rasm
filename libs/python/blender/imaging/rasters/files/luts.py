@@ -30,25 +30,6 @@ class LutLayout(IntEnum):
     HALD = 1
     KEYSHOT = 2
 
-    def written(self, table: PyOpenColorIO.Lut3DTransform, path: pathlib.Path) -> Outcome[pathlib.Path]:
-        """Writes stored cube nodes as 16-bit image to a UINT16 writer path.
-
-        Returns:
-            Path, `OUTSIDE` fault when a Hald size is no perfect square, or `UNWRITABLE` fault.
-        """
-        size = table.getGridSize()
-        cube = table.getData().reshape(size, size, size, 3).transpose(2, 1, 0, 3)
-        level = math.isqrt(size)
-        match self:
-            case LutLayout.HALD if level**2 != size:
-                return Error(Fault.of(Reason.OUTSIDE, path, size, member="Hald grid sizes that are perfect squares"))
-            case LutLayout.HALD:
-                side = level**3
-                pixels = cube.reshape(side, side, 3)
-            case LutLayout.KEYSHOT:
-                pixels = cube.transpose(1, 0, 2, 3)[::-1].reshape(size, size * size, 3)
-        return write_codes(path, Coding.ROUNDED.coded(pixels, Depth.UINT16))
-
     @classmethod
     def read(cls, path: pathlib.Path, config: PyOpenColorIO.Config) -> Outcome[PyOpenColorIO.GroupTransform]:
         """Reads a Hald or KeyShot image as a uniform cube, its dimensions selecting the layout.
@@ -72,6 +53,25 @@ class LutLayout(IntEnum):
             return ocio_call(Lattice(size=size).transform, path, cube.reshape(size, size * size, 3))
 
         return read_file(path, config, colorspace=PyOpenColorIO.ROLE_DATA, straight=True).bind(decoded)
+
+    def written(self, table: PyOpenColorIO.Lut3DTransform, path: pathlib.Path) -> Outcome[pathlib.Path]:
+        """Writes stored cube nodes as 16-bit image to a UINT16 writer path.
+
+        Returns:
+            Path, `OUTSIDE` fault when a Hald size is no perfect square, or `UNWRITABLE` fault.
+        """
+        size = table.getGridSize()
+        cube = table.getData().reshape(size, size, size, 3).transpose(2, 1, 0, 3)
+        level = math.isqrt(size)
+        match self:
+            case LutLayout.HALD if level**2 != size:
+                return Error(Fault.of(Reason.OUTSIDE, path, size, member="Hald grid sizes that are perfect squares"))
+            case LutLayout.HALD:
+                side = level**3
+                pixels = cube.reshape(side, side, 3)
+            case LutLayout.KEYSHOT:
+                pixels = cube.transpose(1, 0, 2, 3)[::-1].reshape(size, size * size, 3)
+        return write_codes(path, Coding.ROUNDED.coded(pixels, Depth.UINT16))
 
 
 class LutFormat(msgspec.Struct, frozen=True):

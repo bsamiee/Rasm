@@ -121,8 +121,7 @@ class _Numbers(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-
-# --- [EDITING]
+# --- [EDITS]
 
 
 def animate(channels: Iterable[tuple[BpyStruct, Animation]], /, *, slot: bpy.types.ActionSlot | None = None) -> Outcome[bool]:
@@ -342,7 +341,7 @@ def _handed(rollback: ExitStack, source: bpy.types.AnimData, owner: bpy.types.ID
     return (0 if curves is None else len(curves)) + sum(len(track.strips) for track in source.nla_tracks)
 
 
-# --- [REMOVAL]
+# --- [REMOVALS]
 
 
 def clear_animation(owner: BpyStruct, paths: Iterable[str] | None = None, /, *, slot: bpy.types.ActionSlot | None = None, drivers: bool = True, shared: bool = True) -> Outcome[int]:
@@ -372,6 +371,17 @@ def clear_animation(owner: BpyStruct, paths: Iterable[str] | None = None, /, *, 
     return _anchor(owner).bind(lambda at: bpy_call(owner, removed, at))
 
 
+def _removed(curves: bpy.types.ActionChannelbagFCurves | bpy.types.AnimDataDrivers, chosen: tuple[bpy.types.FCurve, ...], /) -> int:
+    for block in dict.fromkeys(block for curve in chosen if (block := curve.id_data) is not None):
+        editable(block)
+    for curve in chosen:
+        curves.remove(curve)
+    return len(chosen)
+
+
+# --- [PATHS]
+
+
 def curve_path(owner: RnaOwner, path: str, /) -> tuple[RnaOwner, tuple[str, int | None]]:
     """Returns the block and channels a path names, retaining an unresolved path so obsolete curves can be removed."""
     for holder, member in member_at(owner, path).to_list():
@@ -379,14 +389,6 @@ def curve_path(owner: RnaOwner, path: str, /) -> tuple[RnaOwner, tuple[str, int 
         return block, (joined(base, member.identifier), member.array_index.to_optional())
     block, base = anchor(owner)
     return block, (joined(base, path), None)
-
-
-def _removed(curves: bpy.types.ActionChannelbagFCurves | bpy.types.AnimDataDrivers, chosen: tuple[bpy.types.FCurve, ...], /) -> int:
-    for block in dict.fromkeys(block for curve in chosen if (block := curve.id_data) is not None):
-        editable(block)
-    for curve in chosen:
-        curves.remove(curve)
-    return len(chosen)
 
 
 def _anchor(struct: BpyStruct, /) -> Outcome[tuple[bpy.types.ID, str]]:
@@ -403,7 +405,7 @@ def _staged(path: str, /) -> str:
     return f'{path}["copy"]'
 
 
-# --- [READING]
+# --- [READS]
 
 
 def animated_paths(owner: BpyStruct, /, *, muted: bool = True) -> Outcome[tuple[str, ...]]:

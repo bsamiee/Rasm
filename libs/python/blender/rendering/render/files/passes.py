@@ -42,6 +42,7 @@ from rasm.render_jobs.outputs import Output, TextKey
 
 NUKE_LAYERS: Final = MappingProxyType({"Image": "rgba", "Position": "Pworld", PassFlags.depth.prop.name: "z"})
 NUKE_CHANNELS: Final = MappingProxyType({PassFlags.depth.prop.name: "Z"})
+
 PASS_FILES: Final = Ownership(kind=bpy.types.CompositorNodeTree, key="passes", persistence=Persistence.USED)
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -120,11 +121,50 @@ class FileSocket(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def seen_from(vector: Expr, camera: bpy.types.Object, /) -> Expr:
-    """Turns a vector of the world into the space of a camera."""
-    stand = Expr(kind=bpy.types.GeometryNodeObjectInfo, inputs=(("Object", IdName.of(camera)),), socket="Rotation")
-    back = Expr(kind=bpy.types.FunctionNodeInvertRotation, inputs=(("Rotation", stand),), socket="Rotation")
-    return Expr(kind=bpy.types.FunctionNodeRotateVector, inputs=(("Vector", vector), ("Rotation", back)), socket="Vector", socket_type=bpy.types.NodeSocketVector)
+def write_passes(scene: bpy.types.Scene, files: Mapping[str, PassFiles], path: OutputPath | Outcome[OutputPath], /, *, namespace: str, scope: ExitStack | None = None) -> Outcome[bool]:
+    """Has a scene write passes of its view layers to files whenever it renders.
+
+    The passes are turned on, and an effect at the end of the compositor holds a File Output node for each file. A second call changes what is different and keeps every node and link
+    a person added. The picture itself goes through unchanged.
+
+    Args:
+        scene: Scene that renders the layers.
+        files: What each view layer writes, by its name. A layer left out writes nothing.
+        path: Where the files go. A path fault matters only when a layer has a pass to write.
+        namespace: Owner of the nodes, an add-on's `manifest.id` or a script's own.
+        scope: Scope that takes everything back when it closes.
+
+    Returns:
+        Whether anything changed, or the fault of a missing layer, a pass its engine does not write, or a path that cannot be composed or that two files would share.
+    """
+    destination = Ok(path) if isinstance(path, OutputPath) else path
+    flags, tree = PassFlags.of(), PASS_FILES.find(namespace, source=scene).to_optional()
+    requests = tuple(msgspec.structs.replace(flags.request(chosen.totals, chosen.derived, chosen.ids), layer=name) for name, chosen in files.items())
+
+    with ExitStack() as rollback:
+
+        def installed(group: NodeGroup) -> Outcome[bool]:
+            if tree is not None:
+                return combined(reconcile_tree(group, tree, namespace, scope=rollback), run(tree)).map(lambda changed, added: changed or added)
+            return group.install(namespace, source=scene, scope=rollback).bind(run)
+
+        def run(group: bpy.types.NodeTree) -> Outcome[bool]:
+            """Runs the group. A copied scene runs that of the scene it is from, which would render that scene again over its files, so the effect takes the group of its own."""
+            effects = tuple(effect for effect in scene.compositor_effects if effect.node_group is not None and PASS_FILES.tag(namespace, effect.node_group).is_some())
+            if any(effect.node_group == group for effect in effects):
+                return Ok(False)
+            if effects:
+                return write(effects[0], {"node_group": group}, scope=rollback).map(bool)
+            return add_effect(scene, group, enables=frozenset({Enabled.RENDER}), scope=rollback).map(lambda _: True)
+
+        return commit(
+            enable_passes(scene, requests, scope=rollback)
+            .bind(lambda _: add_used_passes(scene, layers=(scene.view_layers[name] for name in files), scope=rollback))
+            .bind(lambda _: _pass_group(scene, files, destination, tree, namespace, flags))
+            .bind(installed),
+            rollback,
+            scope,
+        )
 
 
 def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, live: bpy.types.Node, files: PassFiles, flags: PassFlags) -> Outcome[tuple[FileSocket, ...]]:
@@ -193,10 +233,6 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
     )).map(lambda parts: tuple(source for source in parts if source is not None))
 
 
-def _cryptomatte_rank(name: str) -> bool:
-    return any(name.startswith(kind.pass_name) and name.removeprefix(kind.pass_name).isdigit() for kind in CryptomatteKind)
-
-
 def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], files: PassFiles, *, key: Identifier) -> Outcome[tuple[Expr, ...]]:
     """Routes layer sockets into native File Output nodes with independent lossless data storage."""
     layered = files.split is not FileSplit.PASSES
@@ -224,6 +260,13 @@ def file_nodes(path: OutputPath, layer: str, found: tuple[FileSocket, ...], file
         )
 
     return accumulated(node(output, selected) for output in Output if (selected := groups.get(output, ())))
+
+
+def seen_from(vector: Expr, camera: bpy.types.Object, /) -> Expr:
+    """Turns a vector of the world into the space of a camera."""
+    stand = Expr(kind=bpy.types.GeometryNodeObjectInfo, inputs=(("Object", IdName.of(camera)),), socket="Rotation")
+    back = Expr(kind=bpy.types.FunctionNodeInvertRotation, inputs=(("Rotation", stand),), socket="Rotation")
+    return Expr(kind=bpy.types.FunctionNodeRotateVector, inputs=(("Vector", vector), ("Rotation", back)), socket="Vector", socket_type=bpy.types.NodeSocketVector)
 
 
 def _pass_group(scene: bpy.types.Scene, files: Mapping[str, PassFiles], path: Outcome[OutputPath], tree: bpy.types.NodeTree | None, namespace: str, flags: PassFlags, /) -> Outcome[NodeGroup]:
@@ -268,50 +311,8 @@ def _pass_group(scene: bpy.types.Scene, files: Mapping[str, PassFiles], path: Ou
     return render_layers(scene, keys, frame, held).bind(assembled)
 
 
-def write_passes(scene: bpy.types.Scene, files: Mapping[str, PassFiles], path: OutputPath | Outcome[OutputPath], /, *, namespace: str, scope: ExitStack | None = None) -> Outcome[bool]:
-    """Has a scene write passes of its view layers to files whenever it renders.
-
-    The passes are turned on, and an effect at the end of the compositor holds a File Output node for each file. A second call changes what is different and keeps every node and link
-    a person added. The picture itself goes through unchanged.
-
-    Args:
-        scene: Scene that renders the layers.
-        files: What each view layer writes, by its name. A layer left out writes nothing.
-        path: Where the files go. A path fault matters only when a layer has a pass to write.
-        namespace: Owner of the nodes, an add-on's `manifest.id` or a script's own.
-        scope: Scope that takes everything back when it closes.
-
-    Returns:
-        Whether anything changed, or the fault of a missing layer, a pass its engine does not write, or a path that cannot be composed or that two files would share.
-    """
-    destination = Ok(path) if isinstance(path, OutputPath) else path
-    flags, tree = PassFlags.of(), PASS_FILES.find(namespace, source=scene).to_optional()
-    requests = tuple(msgspec.structs.replace(flags.request(chosen.totals, chosen.derived, chosen.ids), layer=name) for name, chosen in files.items())
-
-    with ExitStack() as rollback:
-
-        def installed(group: NodeGroup) -> Outcome[bool]:
-            if tree is not None:
-                return combined(reconcile_tree(group, tree, namespace, scope=rollback), run(tree)).map(lambda changed, added: changed or added)
-            return group.install(namespace, source=scene, scope=rollback).bind(run)
-
-        def run(group: bpy.types.NodeTree) -> Outcome[bool]:
-            """Runs the group. A copied scene runs that of the scene it is from, which would render that scene again over its files, so the effect takes the group of its own."""
-            effects = tuple(effect for effect in scene.compositor_effects if effect.node_group is not None and PASS_FILES.tag(namespace, effect.node_group).is_some())
-            if any(effect.node_group == group for effect in effects):
-                return Ok(False)
-            if effects:
-                return write(effects[0], {"node_group": group}, scope=rollback).map(bool)
-            return add_effect(scene, group, enables=frozenset({Enabled.RENDER}), scope=rollback).map(lambda _: True)
-
-        return commit(
-            enable_passes(scene, requests, scope=rollback)
-            .bind(lambda _: add_used_passes(scene, layers=(scene.view_layers[name] for name in files), scope=rollback))
-            .bind(lambda _: _pass_group(scene, files, destination, tree, namespace, flags))
-            .bind(installed),
-            rollback,
-            scope,
-        )
+def _cryptomatte_rank(name: str) -> bool:
+    return any(name.startswith(kind.pass_name) and name.removeprefix(kind.pass_name).isdigit() for kind in CryptomatteKind)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

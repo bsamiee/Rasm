@@ -69,6 +69,12 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
 
         return (*upstream(self.socket(source)), *_visible(reachable((source,), onward)))
 
+    def _ends(self, node: bpy.types.Node, /) -> Outcome[tuple[bpy.types.NodeTree, bpy.types.NodeSocket, bpy.types.NodeSocket]]:
+        """Tree of a node and the sockets a value enters and leaves it by."""
+        tree = present(node, bpy.types.NodeTree, owning_id(node, bpy.types.NodeTree))
+        inlet, outlet = (present(node, f"{side} that carries the value", self.socket(node, output=output)) for output, side in ((False, "input"), (True, "output")))
+        return combined(tree, inlet, outlet).outcome
+
     # --- [EDITS]
 
     def insert(
@@ -129,12 +135,6 @@ class Chain(msgspec.Struct, frozen=True, kw_only=True):
             return set_links(tree, _without(link_rows(tree), inlet, outlet, lambda _: True)).bind(lambda _: remove_item(tree, node))
 
         return self._ends(node).bind(lambda ends: parted(*ends))
-
-    def _ends(self, node: bpy.types.Node, /) -> Outcome[tuple[bpy.types.NodeTree, bpy.types.NodeSocket, bpy.types.NodeSocket]]:
-        """Tree of a node and the sockets a value enters and leaves it by."""
-        tree = present(node, bpy.types.NodeTree, owning_id(node, bpy.types.NodeTree))
-        inlet, outlet = (present(node, f"{side} that carries the value", self.socket(node, output=output)) for output, side in ((False, "input"), (True, "output")))
-        return combined(tree, inlet, outlet).outcome
 
     def _arranged(
         self, tree: bpy.types.NodeTree, node: bpy.types.Node, prior: tuple[bpy.types.Node, ...], lead: bpy.types.Node | None, follower: bpy.types.Node | None, rollback: ExitStack, /, *, aside: bool

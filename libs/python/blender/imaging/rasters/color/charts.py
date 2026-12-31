@@ -53,7 +53,7 @@ SPYDERCHECKR_24_PATCHES: Final[tuple[tuple[str, tuple[float, float, float]], ...
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [CHARTS]
+# --- [REFERENCES]
 
 
 class ChartData(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -129,8 +129,6 @@ class PublishedChart(IntEnum):
 
 # --- [PLACEMENT]
 
-type Finding = Reversed | Skewed | Wide | Clipped
-
 
 class Reversed(Case, frozen=True, kw_only=True):
     """Corner order reversing printed grid."""
@@ -155,6 +153,9 @@ class Clipped(Case, frozen=True, kw_only=True):
     """Patch indices with footprints past clipped source edge."""
 
     patches: tuple[int, ...]
+
+
+type Finding = Reversed | Skewed | Wide | Clipped
 
 
 class ChartPlacement(msgspec.Struct, frozen=True, kw_only=True):

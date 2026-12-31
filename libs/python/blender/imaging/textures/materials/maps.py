@@ -28,6 +28,7 @@ from rasm.textures.materials.listing import Channel, Listing, packaged_listing, 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 COVERAGE: Final = "coverage"
+
 PITCH: Final = "material:texel-meters"
 ADDRESSES: Final = ("material:vaddressmode", "material:uaddressmode")
 CHART: Final = "material:texcoord"
@@ -37,16 +38,26 @@ _COMPONENTS: Final = "material:components"
 _LIMITS: Final = "material:limits"
 _PROPERTIES: Final = "material:properties"
 _IDENTITY: Final = "material:identity"
+
 _HIGHLIGHTS: Final = MappingProxyType({
     "resolved_": ("specular_roughness", "anisotropy", ""),
     "coat_resolved_": ("coat_roughness", "coat_anisotropy", "coat_"),
     "haze_resolved_": ("haze_roughness", "haze_anisotropy", ""),
     "joined_": ("specular_roughness", "anisotropy", ""),
 })
+
 SLOPES: Final = MappingProxyType({f"geometry_{layer}normal": f"{layer}slope" for layer in ("", "coat_")})
-_WIRED: Final = frozenset({"fluorescence", "fluorescence_band", "metamerism", "fuzz_lean", "haze_lean", "retroreflection", "displacement", "spread_slope"}).union(
-    {"edge_tint", "scattering", "dispersion", "thickness", "coat_thickness", COVERAGE, "height", "coat_height"}
-)
+
+_WIRED: Final = frozenset({"fluorescence", "fluorescence_band", "metamerism", "fuzz_lean", "haze_lean", "retroreflection", "displacement", "spread_slope"}).union({
+    "edge_tint",
+    "scattering",
+    "dispersion",
+    "thickness",
+    "coat_thickness",
+    COVERAGE,
+    "height",
+    "coat_height",
+})
 """What a restatement reads that neither an input names nor a derived property follows from."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -147,45 +158,27 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
     limits: Mapping[str, Plane] = MappingProxyType({})
     repeats: tuple[bool, bool] = (True, True)
 
+    @classmethod
+    def of(cls, listing: Listing, values: Iterable[tuple[str, Plane]], /, *, pitch: float | None = None, uv_map: str | None = None) -> Self:
+        """Takes planes one after the other and keeps one texel of every property that is the same everywhere."""
+        held = {name: (plane.shape[:2], plane if numpy.ptp(plane, axis=(0, 1)).any() else plane[:1, :1].copy()) for name, plane in values}
+        rows, columns = numpy.broadcast_shapes((1, 1), *(extent for extent, _ in held.values()))
+        return cls(listing, {name: plane for name, (_, plane) in held.items()}, (rows, columns), pitch=pitch, uv_map=uv_map)
+
+    @classmethod
+    def composed(cls, parts: Iterable[tuple[NDArray[numpy.bool_], Self]], /) -> Self:
+        """Takes each texel from the part whose mask holds it, over parts of one listing and raster. The first part gives the texels no mask holds."""
+        masks, held = zip(*parts, strict=True)
+        first: Self = held[0]
+        channels, conditions = first.listing.channels, [mask[..., None] for mask in reversed(masks)]
+        names = (name for name in dict.fromkeys(chain.from_iterable(part.values for part in held)) if not channels[name].derived or all(name in part.values for part in held))
+        laid = ((name, numpy.select(conditions, [part[name] for part in reversed(held)], first[name])) for name in names)
+        return msgspec.structs.replace(first, values=cls.of(first.listing, laid).values)
+
     @property
     def extent(self) -> tuple[int, int]:
         """Rows and columns of the bake, including a completely uniform raster."""
         return self.shape or max((plane.shape[:2] for plane in self.values.values()), default=(1, 1))
-
-    def sampled(self, name: str, /, *, source: Mapping[str, Plane] | None = None) -> Plane | None:
-        """Reads a property or its packed lanes from the given planes, by default the bake itself."""
-        planes = self.values if source is None else source
-        match planes.get(name), self.listing.subchannels.get(name):
-            case None, (parent, lanes) if parent in planes:
-                return planes[parent][..., lanes]
-            case plane, _:
-                return plane
-
-    def __getitem__(self, name: str, /) -> Plane:
-        """Returns a property as stated. A stored one nobody stated has the value of an untouched surface, a slope that of its relief, and a derived one is formed at each read, as the shader library forms it."""
-        plane, channel = self.sampled(name), self.listing.channels[name]
-        if plane is not None:
-            return plane
-        if name in SLOPES.values():
-            return _slope(name.removesuffix("slope"), self)
-        return _DERIVED[name][1](self).astype(numpy.float32) if channel.derived else numpy.array([[channel.unformed]], numpy.float32)
-
-    def reach(self, name: str, /) -> Plane:
-        """Least and most of each lane of a property over the whole surface."""
-        ends = self.sampled(name, source=self.limits)
-        return extremes(self[name]) if ends is None else ends
-
-    @property
-    def surveyed(self) -> Self:
-        """The same maps with their extent and the limits of every property over the texels they cover, for whoever cuts many windows."""
-        missing = tuple(name for name in self.values if name not in self.limits)
-        return msgspec.structs.replace(self, shape=self.extent, limits={**self.limits, **self.covered_limits(missing)}) if missing or self.shape is None else self
-
-    def covered_limits(self, names: Iterable[str], /) -> dict[str, Plane]:
-        """Limits over painted texels, measuring coverage itself over the full raster."""
-        mask = self[COVERAGE][..., 0] > 0.0 if COVERAGE in self.listing.channels else None
-        covered = None if mask is None or mask.all() else mask
-        return {name: extremes(self[name], covered=None if name == COVERAGE else covered) for name in names}
 
     @property
     def varying(self) -> Mapping[str, Plane]:
@@ -219,22 +212,44 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
         """Whether fibers or layers inside the body send light back along themselves anywhere on the surface."""
         return bool(self.reach("haze_within")[1, 0] * self.reach("haze")[1, 3] > 0.0)
 
-    @classmethod
-    def of(cls, listing: Listing, values: Iterable[tuple[str, Plane]], /, *, pitch: float | None = None, uv_map: str | None = None) -> Self:
-        """Takes planes one after the other and keeps one texel of every property that is the same everywhere."""
-        held = {name: (plane.shape[:2], plane if numpy.ptp(plane, axis=(0, 1)).any() else plane[:1, :1].copy()) for name, plane in values}
-        rows, columns = numpy.broadcast_shapes((1, 1), *(extent for extent, _ in held.values()))
-        return cls(listing, {name: plane for name, (_, plane) in held.items()}, (rows, columns), pitch=pitch, uv_map=uv_map)
+    @property
+    def surveyed(self) -> Self:
+        """The same maps with their extent and the limits of every property over the texels they cover, for whoever cuts many windows."""
+        missing = tuple(name for name in self.values if name not in self.limits)
+        return msgspec.structs.replace(self, shape=self.extent, limits={**self.limits, **self.covered_limits(missing)}) if missing or self.shape is None else self
 
-    @classmethod
-    def composed(cls, parts: Iterable[tuple[NDArray[numpy.bool_], Self]], /) -> Self:
-        """Takes each texel from the part whose mask holds it, over parts of one listing and raster. The first part gives the texels no mask holds."""
-        masks, held = zip(*parts, strict=True)
-        first: Self = held[0]
-        channels, conditions = first.listing.channels, [mask[..., None] for mask in reversed(masks)]
-        names = (name for name in dict.fromkeys(chain.from_iterable(part.values for part in held)) if not channels[name].derived or all(name in part.values for part in held))
-        laid = ((name, numpy.select(conditions, [part[name] for part in reversed(held)], first[name])) for name in names)
-        return msgspec.structs.replace(first, values=cls.of(first.listing, laid).values)
+    # --- [CHANNELS]
+
+    def sampled(self, name: str, /, *, source: Mapping[str, Plane] | None = None) -> Plane | None:
+        """Reads a property or its packed lanes from the given planes, by default the bake itself."""
+        planes = self.values if source is None else source
+        match planes.get(name), self.listing.subchannels.get(name):
+            case None, (parent, lanes) if parent in planes:
+                return planes[parent][..., lanes]
+            case plane, _:
+                return plane
+
+    def __getitem__(self, name: str, /) -> Plane:
+        """Returns a property as stated. A stored one nobody stated has the value of an untouched surface, a slope that of its relief, and a derived one is formed at each read, as the shader library forms it."""
+        plane, channel = self.sampled(name), self.listing.channels[name]
+        if plane is not None:
+            return plane
+        if name in SLOPES.values():
+            return _slope(name.removesuffix("slope"), self)
+        return _DERIVED[name][1](self).astype(numpy.float32) if channel.derived else numpy.array([[channel.unformed]], numpy.float32)
+
+    def reach(self, name: str, /) -> Plane:
+        """Least and most of each lane of a property over the whole surface."""
+        ends = self.sampled(name, source=self.limits)
+        return extremes(self[name]) if ends is None else ends
+
+    def covered_limits(self, names: Iterable[str], /) -> dict[str, Plane]:
+        """Limits over painted texels, measuring coverage itself over the full raster."""
+        mask = self[COVERAGE][..., 0] > 0.0 if COVERAGE in self.listing.channels else None
+        covered = None if mask is None or mask.all() else mask
+        return {name: extremes(self[name], covered=None if name == COVERAGE else covered) for name in names}
+
+    # --- [TRANSFORMS]
 
     def window(self, window: Window, /) -> Self:
         """Cuts every varying property to one window, which keeps the limits of the whole and goes on at the opposite side only where it spans it."""
@@ -444,9 +459,6 @@ class MaterialMaps(msgspec.Struct, frozen=True, eq=False):
             return (yield from in_bands(shape, Ok(None), partial(written, scope), texels=texels)).bind(published)
 
 
-# --- [FILES]
-
-
 class MaterialFile(msgspec.Struct, frozen=True, eq=False):
     """Maps in an OpenEXR file, its header read once and its texels whole or in windows.
 
@@ -457,17 +469,6 @@ class MaterialFile(msgspec.Struct, frozen=True, eq=False):
     file: Multilayer
     summary: MaterialMaps
     layers: Mapping[str, Layer]
-
-    @property
-    def source(self) -> str:
-        """Identity of what its texels were formed from, blank where the file states none."""
-        return self.summary.metadata.get(_IDENTITY, "")
-
-    @property
-    def identity(self) -> str:
-        """Tells its texels from those of another file, by their source or else by when the file was written."""
-        written = self.file.path.stat()
-        return self.source or f"{written.st_mtime_ns} {written.st_size}"
 
     @classmethod
     def read(cls, path: Path, listing: Listing | None = None, /) -> Outcome[Self]:
@@ -502,6 +503,17 @@ class MaterialFile(msgspec.Struct, frozen=True, eq=False):
             return schema(texts).bind(partial(indexed, file, texts))
 
         return Multilayer.read(path).bind(opened)
+
+    @property
+    def source(self) -> str:
+        """Identity of what its texels were formed from, blank where the file states none."""
+        return self.summary.metadata.get(_IDENTITY, "")
+
+    @property
+    def identity(self) -> str:
+        """Tells its texels from those of another file, by their source or else by when the file was written."""
+        written = self.file.path.stat()
+        return self.source or f"{written.st_mtime_ns} {written.st_size}"
 
     def maps(self, channels: Iterable[str] | None = None, /, *, window: Window | None = None) -> Outcome[MaterialMaps]:
         """Reads the texels of every property or of some, over the whole surface or one window that keeps the limits of the whole."""
@@ -539,22 +551,7 @@ class MaterialFile(msgspec.Struct, frozen=True, eq=False):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-
-def in_bands[S](shape: tuple[int, int], start: Outcome[S], step: Callable[[S, Window], Generator[float, None, Outcome[S]]], /, *, texels: int = 2**22) -> Generator[float, None, Outcome[S]]:
-    """Carries a value over the full-width windows of a raster from the top down, about `texels` each.
-
-    Returns:
-        What the last step made of it, or the first fault, after which no window is taken.
-
-    Yields:
-        Share of the rows done.
-    """
-    rows, held = shape[0], start
-    for window in Window.bands(shape, texels=texels):
-        if isinstance(held, Error):
-            return held
-        held = yield from portion(step(held.ok, window), start=window.top / rows, share=window.height / rows)
-    return held
+# --- [FIELDS]
 
 
 def constants(fields: Mapping[str, str], /) -> Outcome[dict[str, float]]:
@@ -567,6 +564,19 @@ def decoded_field[T](fields: Mapping[str, str], name: str, form: TypeForm[T], ab
     """Reads what a text field of a file states as JSON."""
     decode = catch(msgspec.json.Decoder(form).decode, exception=msgspec.DecodeError)
     return decode(fields[name]).map_error(partial(Fault.of, Reason.INVALID, name)) if name in fields else Ok(absent)
+
+
+def _lanes(channel: Channel, /) -> tuple[str, ...]:
+    return tuple(("RGBA" if channel.color else "XYZW")[: channel.lanes])
+
+
+def _limits_text(limits: Mapping[str, Plane], /) -> str:
+    """States the least and most of each lane as JSON whose length follows from the names alone, so a header can take it once the texels are written."""
+
+    def row(lanes: Plane, /) -> str:
+        return ",".join(f"{value: .8e}" for value in numpy.nan_to_num(numpy.asarray(lanes, numpy.float32)).tolist())
+
+    return f"{{{','.join(f'"{name}":[[{row(least)}],[{row(most)}]]' for name, (least, most) in limits.items())}}}"
 
 
 # --- [DERIVED]
@@ -669,6 +679,23 @@ def _direction(lobe: str, maps: MaterialMaps, /) -> Plane:
 # --- [PLANES]
 
 
+def in_bands[S](shape: tuple[int, int], start: Outcome[S], step: Callable[[S, Window], Generator[float, None, Outcome[S]]], /, *, texels: int = 2**22) -> Generator[float, None, Outcome[S]]:
+    """Carries a value over the full-width windows of a raster from the top down, about `texels` each.
+
+    Returns:
+        What the last step made of it, or the first fault, after which no window is taken.
+
+    Yields:
+        Share of the rows done.
+    """
+    rows, held = shape[0], start
+    for window in Window.bands(shape, texels=texels):
+        if isinstance(held, Error):
+            return held
+        held = yield from portion(step(held.ok, window), start=window.top / rows, share=window.height / rows)
+    return held
+
+
 def averaged(plane: Plane | NDArray[numpy.bool], times: int, /) -> Plane:
     """Averages each complete square of texels into one sample, leaving out partial squares."""
     rows, columns, lanes = plane.shape[0] // times, plane.shape[1] // times, plane.shape[2]
@@ -702,19 +729,6 @@ def _level(limits: Mapping[str, Plane], /) -> dict[str, Plane]:
     return {name: reach[None, :1] for name, reach in limits.items() if (reach[0] == reach[1]).all()}
 
 
-def _lanes(channel: Channel, /) -> tuple[str, ...]:
-    return tuple(("RGBA" if channel.color else "XYZW")[: channel.lanes])
-
-
-def _limits_text(limits: Mapping[str, Plane], /) -> str:
-    """States the least and most of each lane as JSON whose length follows from the names alone, so a header can take it once the texels are written."""
-
-    def row(lanes: Plane, /) -> str:
-        return ",".join(f"{value: .8e}" for value in numpy.nan_to_num(numpy.asarray(lanes, numpy.float32)).tolist())
-
-    return f"{{{','.join(f'"{name}":[[{row(least)}],[{row(most)}]]' for name, (least, most) in limits.items())}}}"
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _DERIVED: Final[Mapping[str, tuple[str, Callable[[MaterialMaps], Plane]]]] = MappingProxyType({
@@ -723,6 +737,7 @@ _DERIVED: Final[Mapping[str, tuple[str, Callable[[MaterialMaps], Plane]]]] = Map
     **{f"{lobe}roughness": (width, lambda maps, lobe=lobe: _highlight(lobe, maps)[0]) for lobe, (width, _, _) in _HIGHLIGHTS.items()},
     **{f"{lobe.removesuffix('resolved_')}direction": (moment, partial(_direction, lobe)) for lobe, (_, moment, _) in _HIGHLIGHTS.items()},
 })
+
 STORED: Final = MappingProxyType({name: stored for name, (stored, _) in _DERIVED.items()})
 
 # --- [EXPORTS] --------------------------------------------------------------------------

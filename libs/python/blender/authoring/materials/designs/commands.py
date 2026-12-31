@@ -88,51 +88,6 @@ class InDesignEditor(Condition, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [CHOICES]
-
-
-def _choices(context: bpy.types.Context, /, *, fields: bool) -> tuple[tuple[str, str], ...]:
-    """Lists existing fields or designs first, then the stages and presets that can stand in their place."""
-    own, listing = MaterialDesign.tree_of(context).default_value(None), offered_listing().default_value(None)
-    if fields:
-        current = ((node.name, node.label or label(node.stage)) for node in (() if own is None else own.nodes) if isinstance(node, StageNode) and node.role is Role.FIELD)
-    else:
-        current = ((tree.name_full, "This File" if tree.library is None else tree.library.name) for tree in design_trees() if own is None or not tree.lays(own))
-    chains = ((name, "Library") for name in (() if fields or listing is None else listing.chains))
-    stages = () if listing is None else sorted(listing.stages.items(), key=lambda row: (row[1].role, row[0]))
-    choices = (
-        (name, label(stage.role)) if preset is None else (f"{name}.{preset.name}", " · ".join(filter(None, (label(stage.role), preset.source))))
-        for name, stage in stages
-        if fields is (stage.role is Role.FIELD)
-        for preset in (None, *stage.settings)
-    )
-    return (*current, *chains, *choices)
-
-
-# --- [LOOKUP]
-
-
-def _staged(call: Call[StepChoice], /) -> Outcome[tuple[DesignTree, StageNode | GroupNode]]:
-    """Finds the step a command names in the active material's design."""
-    name = call.properties.node
-
-    def found(tree: DesignTree, /) -> Outcome[tuple[DesignTree, StageNode | GroupNode]]:
-        node = tree.nodes.get(name)
-        return Ok((tree, node)) if isinstance(node, StageNode | GroupNode) else Error(Fault.of(Reason.ABSENT, tree, member=name))
-
-    return MaterialDesign.tree_of(call.context).bind(lambda tree: tree.editable).bind(found)
-
-
-def _grown(context: bpy.types.Context, name: str, /) -> Outcome[DesignTree]:
-    """Finds the design of the active material, or gives the active object a new material with an empty one."""
-
-    def started(receiver: bpy.types.Object, /) -> Outcome[DesignTree]:
-        with ExitStack() as scope:
-            return commit(DesignTree.new(name, scope).bind(lambda tree: MaterialDesign.place(receiver, tree).map(lambda _: tree)), scope)
-
-    return MaterialDesign.tree_of(context).map(lambda tree: tree.editable).default_with(lambda _: active_item(context).bind(started))
-
-
 # --- [STEPS]
 
 
@@ -303,33 +258,6 @@ def edit_material_design(call: Call) -> Outcome[None]:
     return MaterialDesign.tree_of(call.context).bind(partial(_opened, call.context))
 
 
-def _opened(context: bpy.types.Context, tree: DesignTree, node: StageNode | None = None, /) -> Outcome[None]:
-    editor = AreaQuery(space=bpy.types.SpaceNodeEditor).largest().or_else_with(lambda _: AreaQuery().largest(where=lambda at: at.area != context.area))
-    shown = editor.bind(lambda at: NodeEditor.open(at, tree))
-    return shown.bind(lambda space: space.frame() if node is None else select_node(node).bind(lambda _: space.frame(selected=True)))
-
-
-def _revealed(context: bpy.types.Context, tree: DesignTree, identities: dict[str, int], /) -> Outcome[OperatorResult]:
-    """Follows the same order as the design's program, each shared design once per place it is laid."""
-    wirings = tree.nested
-
-    def steps(held: DesignTree, /) -> Iterator[tuple[DesignTree, StageNode]]:
-        for node in wirings[held].steps:
-            if isinstance(node, StageNode):
-                yield held, node
-            elif isinstance(inner := node.node_tree, DesignTree):
-                for _ in range(node.times):
-                    yield from steps(inner)
-
-    picked = next((pair for index, pair in enumerate(steps(tree), 1) if index == identities["stage"]), None)
-    if picked is None:
-        return Error(Fault.of(Reason.ABSENT, tree, member="visible stage at this point"))
-    owner, stage = picked
-    keys = (f"{label(name)} {value}" for name, value in identities.items() if value and name != "stage")
-    report = " · ".join((stage.label or stage.draw_label(), *keys))
-    return _opened(context, owner, stage).map(lambda _: Finished(reports=(("INFO", report),)))
-
-
 @Operator.of(PickPoint, condition=Offered(), icon="EYEDROPPER", cursor_pending="EYEDROPPER", seed=lambda _call, event: {"x": event.mouse_x, "y": event.mouse_y})
 def pick_design_stage(call: Call[PickPoint]) -> Outcome[OperatorResult]:
     """Click a surface in a 3D View to open the stage showing there and read its piece, lot and substance."""
@@ -379,6 +307,33 @@ def pick_design_stage(call: Call[PickPoint]) -> Outcome[OperatorResult]:
     return combined(held.required, LIBRARY[call.addon]()).bind(read)
 
 
+def _opened(context: bpy.types.Context, tree: DesignTree, node: StageNode | None = None, /) -> Outcome[None]:
+    editor = AreaQuery(space=bpy.types.SpaceNodeEditor).largest().or_else_with(lambda _: AreaQuery().largest(where=lambda at: at.area != context.area))
+    shown = editor.bind(lambda at: NodeEditor.open(at, tree))
+    return shown.bind(lambda space: space.frame() if node is None else select_node(node).bind(lambda _: space.frame(selected=True)))
+
+
+def _revealed(context: bpy.types.Context, tree: DesignTree, identities: dict[str, int], /) -> Outcome[OperatorResult]:
+    """Follows the same order as the design's program, each shared design once per place it is laid."""
+    wirings = tree.nested
+
+    def steps(held: DesignTree, /) -> Iterator[tuple[DesignTree, StageNode]]:
+        for node in wirings[held].steps:
+            if isinstance(node, StageNode):
+                yield held, node
+            elif isinstance(inner := node.node_tree, DesignTree):
+                for _ in range(node.times):
+                    yield from steps(inner)
+
+    picked = next((pair for index, pair in enumerate(steps(tree), 1) if index == identities["stage"]), None)
+    if picked is None:
+        return Error(Fault.of(Reason.ABSENT, tree, member="visible stage at this point"))
+    owner, stage = picked
+    keys = (f"{label(name)} {value}" for name, value in identities.items() if value and name != "stage")
+    report = " · ".join((stage.label or stage.draw_label(), *keys))
+    return _opened(context, owner, stage).map(lambda _: Finished(reports=(("INFO", report),)))
+
+
 # --- [FILES]
 
 
@@ -402,6 +357,48 @@ def save_material_design(call: Call) -> Outcome[OperatorResult]:
 
     design = combined(LIBRARY[call.addon](), MaterialDesign.of(context)).bind(filed)
     return design.bind(lambda found: found.write(call.paths[0])).map(lambda path: Finished.wrote((path,)))
+
+
+# --- [LOOKUP]
+
+
+def _choices(context: bpy.types.Context, /, *, fields: bool) -> tuple[tuple[str, str], ...]:
+    """Lists existing fields or designs first, then the stages and presets that can stand in their place."""
+    own, listing = MaterialDesign.tree_of(context).default_value(None), offered_listing().default_value(None)
+    if fields:
+        current = ((node.name, node.label or label(node.stage)) for node in (() if own is None else own.nodes) if isinstance(node, StageNode) and node.role is Role.FIELD)
+    else:
+        current = ((tree.name_full, "This File" if tree.library is None else tree.library.name) for tree in design_trees() if own is None or not tree.lays(own))
+    chains = ((name, "Library") for name in (() if fields or listing is None else listing.chains))
+    stages = () if listing is None else sorted(listing.stages.items(), key=lambda row: (row[1].role, row[0]))
+    choices = (
+        (name, label(stage.role)) if preset is None else (f"{name}.{preset.name}", " · ".join(filter(None, (label(stage.role), preset.source))))
+        for name, stage in stages
+        if fields is (stage.role is Role.FIELD)
+        for preset in (None, *stage.settings)
+    )
+    return (*current, *chains, *choices)
+
+
+def _staged(call: Call[StepChoice], /) -> Outcome[tuple[DesignTree, StageNode | GroupNode]]:
+    """Finds the step a command names in the active material's design."""
+    name = call.properties.node
+
+    def found(tree: DesignTree, /) -> Outcome[tuple[DesignTree, StageNode | GroupNode]]:
+        node = tree.nodes.get(name)
+        return Ok((tree, node)) if isinstance(node, StageNode | GroupNode) else Error(Fault.of(Reason.ABSENT, tree, member=name))
+
+    return MaterialDesign.tree_of(call.context).bind(lambda tree: tree.editable).bind(found)
+
+
+def _grown(context: bpy.types.Context, name: str, /) -> Outcome[DesignTree]:
+    """Finds the design of the active material, or gives the active object a new material with an empty one."""
+
+    def started(receiver: bpy.types.Object, /) -> Outcome[DesignTree]:
+        with ExitStack() as scope:
+            return commit(DesignTree.new(name, scope).bind(lambda tree: MaterialDesign.place(receiver, tree).map(lambda _: tree)), scope)
+
+    return MaterialDesign.tree_of(context).map(lambda tree: tree.editable).default_with(lambda _: active_item(context).bind(started))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

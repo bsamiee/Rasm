@@ -42,6 +42,13 @@ from rasm.testing.outcomes import refused, settled
 
 STUDIO = "studio"
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _order(effects: SceneEffects) -> list[str]:
+    return [held.effect.kind for held in effects.entries()]
+
+
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
@@ -76,10 +83,6 @@ CATALOG = EffectCatalog(
 def effects(scene: bpy.types.Scene) -> SceneEffects:
     """Use the same studio catalog for individual effects and layer stacks."""
     return SceneEffects(scene, CATALOG, STUDIO)
-
-
-def _order(effects: SceneEffects) -> list[str]:
-    return [held.effect.kind for held in effects.entries()]
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -273,9 +276,6 @@ def test_twelve_layers_keep_values_and_keyframes_through_edits_undo_and_a_reopen
     assert bpy.context.scene is not None
     kept(bpy.context.scene)
     kept(blend_file.reload())
-
-
-# --- [WORKING_SPACE]
 
 
 def test_a_change_of_working_space_converts_light_and_keeps_amounts_and_display_colors(registered: Registered, scene: bpy.types.Scene, blend_file: BlendFile) -> None:

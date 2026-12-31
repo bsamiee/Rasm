@@ -28,7 +28,6 @@ from rasm.records.faults import Fault, Outcome, present, Reason
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Icon = rna_enums.IconItems | Path | bpy.types.ID | int
@@ -81,43 +80,6 @@ class LayoutIcon:
                 return {"icon_value": tinted(label_color(context, layout.emboss, widget, selected=selected))}
             case _, value:
                 return {"icon_value": value(CLEAR)}
-
-
-class _PackagedIcons:
-    """Preview collection of one extension's SVG files, each in the last eight colors it was drawn in."""
-
-    __slots__ = ("alpha", "collection", "drawn", "folder")
-
-    def __init__(self, collection: bpy.utils.previews.ImagePreviewCollection, folder: Path, /) -> None:
-        self.collection, self.folder = collection, folder
-        self.alpha: Callable[[Path], NDArray[numpy.float32]] = cache(partial(_rasterized, collection))
-        self.drawn: defaultdict[str, OrderedDict[str, int]] = defaultdict(OrderedDict)
-
-    def value(self, source: Path, /) -> Outcome[Callable[[Color], int]]:
-        file = self.folder / source
-        if source.suffix != ".svg" or source.is_absolute() or ".." in source.parts or not file.is_file():
-            return Error(Fault.of(Reason.ABSENT, self.folder, member=source))
-        try:
-            return Ok(partial(self._tinted, source.as_posix(), self.alpha(file)))
-        except (OSError, RuntimeError, ValueError) as error:
-            return Error(Fault.of(BlenderReason.REFUSED, self.folder / source, error))
-
-    def _tinted(self, source: str, coverage: NDArray[numpy.float32], color: Color, /) -> int:
-        channels = tuple(round(min(1.0, max(0.0, value)) * 255.0) for value in color)
-        name, drawn = f"{source}:{bytes(channels).hex()}", self.drawn[source]
-        if name not in drawn:
-            tinted = numpy.rint(coverage[..., None] * (channels[3] / 255.0) * numpy.asarray((*channels[:3], 255), dtype=numpy.float32)).astype(numpy.uint8)
-            preview = self.collection.new(name)
-            try:
-                filled_u8(preview, tinted)
-            except BaseException:
-                del self.collection[name]
-                raise
-            drawn[name] = preview.icon_id
-        drawn.move_to_end(name)
-        for oldest in tuple(drawn)[:-8]:
-            del drawn[oldest], self.collection[oldest]
-        return drawn[name]
 
 
 class PreviewKey(msgspec.Struct, frozen=True, kw_only=True):
@@ -206,6 +168,43 @@ class Previews:
         return notify()
 
 
+class _PackagedIcons:
+    """Preview collection of one extension's SVG files, each in the last eight colors it was drawn in."""
+
+    __slots__ = ("alpha", "collection", "drawn", "folder")
+
+    def __init__(self, collection: bpy.utils.previews.ImagePreviewCollection, folder: Path, /) -> None:
+        self.collection, self.folder = collection, folder
+        self.alpha: Callable[[Path], NDArray[numpy.float32]] = cache(partial(_rasterized, collection))
+        self.drawn: defaultdict[str, OrderedDict[str, int]] = defaultdict(OrderedDict)
+
+    def value(self, source: Path, /) -> Outcome[Callable[[Color], int]]:
+        file = self.folder / source
+        if source.suffix != ".svg" or source.is_absolute() or ".." in source.parts or not file.is_file():
+            return Error(Fault.of(Reason.ABSENT, self.folder, member=source))
+        try:
+            return Ok(partial(self._tinted, source.as_posix(), self.alpha(file)))
+        except (OSError, RuntimeError, ValueError) as error:
+            return Error(Fault.of(BlenderReason.REFUSED, self.folder / source, error))
+
+    def _tinted(self, source: str, coverage: NDArray[numpy.float32], color: Color, /) -> int:
+        channels = tuple(round(min(1.0, max(0.0, value)) * 255.0) for value in color)
+        name, drawn = f"{source}:{bytes(channels).hex()}", self.drawn[source]
+        if name not in drawn:
+            tinted = numpy.rint(coverage[..., None] * (channels[3] / 255.0) * numpy.asarray((*channels[:3], 255), dtype=numpy.float32)).astype(numpy.uint8)
+            preview = self.collection.new(name)
+            try:
+                filled_u8(preview, tinted)
+            except BaseException:
+                del self.collection[name]
+                raise
+            drawn[name] = preview.icon_id
+        drawn.move_to_end(name)
+        for oldest in tuple(drawn)[:-8]:
+            del drawn[oldest], self.collection[oldest]
+        return drawn[name]
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -217,6 +216,15 @@ def icon_declarations(icon: Icon | None, /) -> tuple[Declaration, ...]:
 def icon_folder(addon: Addon, /) -> Path:
     """Returns the installed extension's icon folder."""
     return addon.installed / "icons"
+
+
+def filled_u8(preview: bpy.types.ImagePreview, rgba_u8: NDArray[numpy.uint8], /) -> None:
+    """Writes bottom-first premultiplied RGBA into both native 8-bit preview buffers."""
+    height, width, _ = rgba_u8.shape
+    packed = numpy.ascontiguousarray(rgba_u8, dtype=numpy.uint8).reshape(height, width, 4).view(numpy.int32).ravel()
+    preview.image_size = preview.icon_size = width, height
+    preview.image_pixels.foreach_set(memoryview(packed))
+    preview.icon_pixels.foreach_set(memoryview(packed))
 
 
 def _rasterized(collection: bpy.utils.previews.ImagePreviewCollection, source: Path, /) -> NDArray[numpy.float32]:
@@ -246,15 +254,6 @@ def _builtin_icon(name: str, /) -> int | None:
     return None if item is None else item.value
 
 
-def filled_u8(preview: bpy.types.ImagePreview, rgba_u8: NDArray[numpy.uint8], /) -> None:
-    """Writes bottom-first premultiplied RGBA into both native 8-bit preview buffers."""
-    height, width, _ = rgba_u8.shape
-    packed = numpy.ascontiguousarray(rgba_u8, dtype=numpy.uint8).reshape(height, width, 4).view(numpy.int32).ravel()
-    preview.image_size = preview.icon_size = width, height
-    preview.image_pixels.foreach_set(memoryview(packed))
-    preview.icon_pixels.foreach_set(memoryview(packed))
-
-
 @contextmanager
 def _previews(_addon: object, /) -> Generator[Previews]:
     with closing(bpy.utils.previews.new()) as collection:
@@ -264,9 +263,7 @@ def _previews(_addon: object, /) -> Generator[Previews]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _PACKAGED: Final = Resource[_PackagedIcons](made=_opened)
-
 PREVIEWS: Final = Resource(made=_previews)
-
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

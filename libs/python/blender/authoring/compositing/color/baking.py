@@ -58,8 +58,6 @@ FORMATS: Final = MappingProxyType({row.name: row for row in (*LutFormat.writable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [EFFECTS]
-
 
 class ColorState(msgspec.Struct, frozen=True, kw_only=True):
     """What the colors of a scene's effects depend on, equal for as long as they stay the same."""
@@ -143,9 +141,6 @@ class ColorChain(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [FORMS]
-
-
 def _formats(rows: Iterable[LutFormat], /) -> tuple[EnumItem, ...]:
     return enum_items((row.name, f"{row.name} (.{row.extension})", "") for row in rows)
 
@@ -196,9 +191,6 @@ class EffectView(LatticeFields):
     description: Annotated[str, bpy.props.StringProperty(name="Description", description="Description of the installed view")]
 
 
-# --- [COMMANDS]
-
-
 class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Writes the colors of a scene's effects or of the active strip's modifiers to LUT files, and installs an effect as a view.
 
@@ -234,7 +226,7 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             options=frozenset(),
         )
 
-    # --- [EFFECTS]
+    # --- [HANDLERS]
 
     def bake_effects(self, call: Call[LutFile]) -> Outcome[OperatorResult]:
         """Bake the color effects of this scene and its view into a LUT file."""
@@ -267,13 +259,6 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return combined(entry, placed).bind(chain.check).bind(partial(configured, scene))
 
         return context_member(call.context, bpy.types.Scene).bind(found)
-
-    def _viewable(self, addon: Addon, _owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-        scenes = option.of_optional(context).bind(lambda held: context_member(held, bpy.types.Scene).to_option()).to_list()
-        placed = (held for scene in scenes for held in SceneEffects(scene, self.chain.catalog, addon.manifest.id).entries())
-        return enum_items((held.owner.name, held.owner.name, held.effect.title) for held in placed if held.effect.kind in self.viewed)
-
-    # --- [STRIPS]
 
     def bake_strip(self, call: Call[LutFile]) -> Outcome[OperatorResult]:
         """Bake active strip modifiers in one render over their native sequencer space."""
@@ -326,6 +311,11 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             folder = Path(scope.enter_context(TemporaryDirectory(dir=bpy.app.tempdir or None)))
             built = self.lattices.acquire(call.addon.manifest.id, lambda: bpy_call("LUT Lattice", bpy.data.scenes.new, "LUT Lattice"), scope=scope)
             return combined(built, lattice.samples()).bind(rendered).map(lattice.transform).bind(partial(_written, call))
+
+    def _viewable(self, addon: Addon, _owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+        scenes = option.of_optional(context).bind(lambda held: context_member(held, bpy.types.Scene).to_option()).to_list()
+        placed = (held for scene in scenes for held in SceneEffects(scene, self.chain.catalog, addon.manifest.id).entries())
+        return enum_items((held.owner.name, held.owner.name, held.effect.title) for held in placed if held.effect.kind in self.viewed)
 
     # --- [REGISTRATION]
 

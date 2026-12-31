@@ -92,38 +92,6 @@ class LayoutChoice(bpy.types.PropertyGroup):
     mode: Annotated[str, bpy.props.EnumProperty(name="Compare", description="Layout to show, hiding the before frame while it shows in this layout", items=_LAYOUTS)]
 
 
-class _Split(msgspec.Struct, frozen=True):
-    """The line between the two images, moved by its handle along `axis`, 0 across and 1 down."""
-
-    settings: ComparisonSettings
-    frame: Rect
-    visible: Rect
-
-    @property
-    def axis(self) -> int:
-        """Axis of movement of the active wipe."""
-        return int(ComparisonLayout[self.settings.mode] is ComparisonLayout.HORIZONTAL_WIPE)
-
-    @property
-    def position(self) -> float:
-        """Region pixel of the split, measured from the left or top of the frame."""
-        return self.frame.at(self.settings.split, 1.0 - self.settings.split)[self.axis]
-
-    def offset(self) -> tuple[float, ...]:
-        """Handle position from the frame's corner, halfway along the visible line."""
-        x, y = self.visible.center
-        return (self.position - self.frame.x, y - self.frame.y, 0.0) if self.axis == 0 else (x - self.frame.x, self.position - self.frame.y, 0.0)
-
-    def moved(self, offset: tuple[float, ...], /) -> Outcome[None]:
-        """Writes the split a dragged handle asks for."""
-        split = offset[0] / self.frame.width if self.axis == 0 else 1.0 - offset[1] / self.frame.height
-        return write(self.settings, {"split": split}).map(lambda _: None)
-
-    def section(self, bounds: Rect, start: float, end: float, /) -> Rect:
-        """Cuts a rectangle to an interval along the axis."""
-        return Rect(start, bounds.y, end - start, bounds.height) if self.axis == 0 else Rect(bounds.x, start, bounds.width, end - start)
-
-
 class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Draws an earlier image over editors where `shown` holds, with a split to drag, header buttons, and commands to show, mirror and swap it.
 
@@ -152,9 +120,6 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.settings.read(addon, context).map(lambda held: Some(held).filter(lambda settings: ComparisonLayout[settings.mode] is not ComparisonLayout.OFF))
 
     # --- [COMMANDS]
-
-    def _changed[T: bpy.types.PropertyGroup](self, call: Call[T], values: Callable[[ComparisonSettings], Mapping[str, Value]], /) -> Outcome[OperatorResult]:
-        return self.settings.read(call.addon, call.context).bind(lambda held: write(held, values(held))).map(lambda _: Finished())
 
     @cached_property
     def showing(self) -> Operator[LayoutChoice]:
@@ -186,6 +151,9 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return self._changed(call, lambda held: {"swapped": not held.swapped})
 
         return Operator.of(condition=self.shown, options=frozenset(), icon="ARROW_LEFTRIGHT", key=f"swap_{self.key}")(swap_sides)
+
+    def _changed[T: bpy.types.PropertyGroup](self, call: Call[T], values: Callable[[ComparisonSettings], Mapping[str, Value]], /) -> Outcome[OperatorResult]:
+        return self.settings.read(call.addon, call.context).bind(lambda held: write(held, values(held))).map(lambda _: Finished())
 
     # --- [REGISTRATION]
 
@@ -224,36 +192,41 @@ class ImageComparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         )
 
 
+class _Split(msgspec.Struct, frozen=True):
+    """The line between the two images, moved by its handle along `axis`, 0 across and 1 down."""
+
+    settings: ComparisonSettings
+    frame: Rect
+    visible: Rect
+
+    @property
+    def axis(self) -> int:
+        """Axis of movement of the active wipe."""
+        return int(ComparisonLayout[self.settings.mode] is ComparisonLayout.HORIZONTAL_WIPE)
+
+    @property
+    def position(self) -> float:
+        """Region pixel of the split, measured from the left or top of the frame."""
+        return self.frame.at(self.settings.split, 1.0 - self.settings.split)[self.axis]
+
+    def offset(self) -> tuple[float, ...]:
+        """Handle position from the frame's corner, halfway along the visible line."""
+        x, y = self.visible.center
+        return (self.position - self.frame.x, y - self.frame.y, 0.0) if self.axis == 0 else (x - self.frame.x, self.position - self.frame.y, 0.0)
+
+    def moved(self, offset: tuple[float, ...], /) -> Outcome[None]:
+        """Writes the split a dragged handle asks for."""
+        split = offset[0] / self.frame.width if self.axis == 0 else 1.0 - offset[1] / self.frame.height
+        return write(self.settings, {"split": split}).map(lambda _: None)
+
+    def section(self, bounds: Rect, start: float, end: float, /) -> Rect:
+        """Cuts a rectangle to an interval along the axis."""
+        return Rect(start, bounds.y, end - start, bounds.height) if self.axis == 0 else Rect(bounds.x, start, bounds.width, end - start)
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [DRAWING]
-
-
-def _placed(
-    settings: ComparisonSettings, frame: Rect, extent: Rect, size: tuple[float, float], captions: tuple[str, str], metrics: Metrics, /
-) -> tuple[Rect, Rect, Rect | None, tuple[tuple[str, tuple[float, float], float], ...]]:
-    """Returns where the earlier image goes, the part of it to show, the split line, and each caption with its place and anchor."""
-    visible = frame.intersection(extent)
-    gap, inset = metrics.line(1.0), metrics.margin
-    text = metrics.font(metrics.styles.widget)
-    plate = Rect.centered(frame.center, *size)
-    line = visible.top - inset - text
-    layout, swapped = ComparisonLayout[settings.mode], settings.swapped
-    if layout is ComparisonLayout.SIDE_BY_SIDE:
-        beside = Rect(frame.right + gap if swapped else frame.x - gap - plate.width, plate.y, plate.width, plate.height)
-        before, after = ((beside.x + inset, 0.0), (frame.right - inset, 1.0)) if swapped else ((beside.right - inset, 1.0), (frame.x + inset, 0.0))
-        return beside, beside, None, ((captions[0], (before[0], line), before[1]), (captions[1], (after[0], line), after[1]))
-
-    split = _Split(settings, frame, visible)
-    at, axis = split.position, split.axis
-    start, end = ((extent.x, extent.right), (extent.y, extent.top))[axis]
-    cut = max(start, min(at, end))
-    clip = split.section(extent, *((cut, end) if swapped == (axis == 0) else (start, cut)))
-    if not (start <= at < end and (visible.height, visible.width)[axis] > 0.0):
-        return plate, clip, None, ()
-    first, last = reversed(captions) if swapped else captions
-    named = ((first, (at - inset, line), 1.0), (last, (at + inset, line), 0.0)) if axis == 0 else ((first, (visible.x + inset, at + inset), 0.0), (last, (visible.x + inset, at - inset - text), 0.0))
-    return plate, clip, split.section(visible, at, at), named
 
 
 def _draw_comparison(state: tuple[ComparisonSettings, Captioned], canvas: Canvas, /) -> None:
@@ -288,6 +261,33 @@ def _draw_comparison(state: tuple[ComparisonSettings, Captioned], canvas: Canvas
         canvas.draw(_RULE, within=split, color=ink)
     for caption, at, anchor in captions:
         canvas.text(caption, at, color=ink, anchor=(anchor, 0.0))
+
+
+def _placed(
+    settings: ComparisonSettings, frame: Rect, extent: Rect, size: tuple[float, float], captions: tuple[str, str], metrics: Metrics, /
+) -> tuple[Rect, Rect, Rect | None, tuple[tuple[str, tuple[float, float], float], ...]]:
+    """Returns where the earlier image goes, the part of it to show, the split line, and each caption with its place and anchor."""
+    visible = frame.intersection(extent)
+    gap, inset = metrics.line(1.0), metrics.margin
+    text = metrics.font(metrics.styles.widget)
+    plate = Rect.centered(frame.center, *size)
+    line = visible.top - inset - text
+    layout, swapped = ComparisonLayout[settings.mode], settings.swapped
+    if layout is ComparisonLayout.SIDE_BY_SIDE:
+        beside = Rect(frame.right + gap if swapped else frame.x - gap - plate.width, plate.y, plate.width, plate.height)
+        before, after = ((beside.x + inset, 0.0), (frame.right - inset, 1.0)) if swapped else ((beside.right - inset, 1.0), (frame.x + inset, 0.0))
+        return beside, beside, None, ((captions[0], (before[0], line), before[1]), (captions[1], (after[0], line), after[1]))
+
+    split = _Split(settings, frame, visible)
+    at, axis = split.position, split.axis
+    start, end = ((extent.x, extent.right), (extent.y, extent.top))[axis]
+    cut = max(start, min(at, end))
+    clip = split.section(extent, *((cut, end) if swapped == (axis == 0) else (start, cut)))
+    if not (start <= at < end and (visible.height, visible.width)[axis] > 0.0):
+        return plate, clip, None, ()
+    first, last = reversed(captions) if swapped else captions
+    named = ((first, (at - inset, line), 1.0), (last, (at + inset, line), 0.0)) if axis == 0 else ((first, (visible.x + inset, at + inset), 0.0), (last, (visible.x + inset, at - inset - text), 0.0))
+    return plate, clip, split.section(visible, at, at), named
 
 
 # --- [ORIGINAL]

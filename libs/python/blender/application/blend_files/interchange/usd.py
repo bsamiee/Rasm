@@ -75,9 +75,6 @@ def by_translation(reports: Mapping[str, Outcome[tuple[Fault, ...]]], /) -> tupl
     return MappingProxyType(translated), MappingProxyType({prim: report.error for prim, report in held if isinstance(report, Error)})
 
 
-# --- [DEPENDENCIES]
-
-
 def publish_dependencies(staged: Path, destination: Path, /, *, relative: bool) -> Outcome[tuple[Path, ...]]:
     """Points a staged layer at its files and gives those their place, in a folder named for their content that a reader of the old layer never sees change."""
     bpy.utils.expose_bundled_modules()

@@ -59,24 +59,6 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
 
         return ocio_call(built, self.sources)
 
-    def _absorbed(self, base: PyOpenColorIO.Config, entry: tuple[PyOpenColorIO.Config, pathlib.Path], /) -> PyOpenColorIO.Config:
-        """Supply the source's interchange role and rebase its search paths."""
-        source, folder = entry
-        identifiers = _interop_ids(base, source)
-        interchange = base.getCanonicalName(PyOpenColorIO.ROLE_INTERCHANGE_SCENE)
-        source.addColorSpace(
-            PyOpenColorIO.ColorSpace(
-                name=interchange,
-                toReference=base.getProcessor(interchange, source.getCanonicalName(PyOpenColorIO.ROLE_REFERENCE)).createGroupTransform(),
-                interopID=option.of_optional(base.getColorSpace(interchange)).map(PyOpenColorIO.ColorSpace.getInteropID).default_value(""),
-            )
-        )
-        source.setRole(PyOpenColorIO.ROLE_INTERCHANGE_SCENE, interchange)
-        merged = PyOpenColorIO.ConfigMergingHelpers.MergeConfigs(self.merge, base, source)
-        _restore_interop_ids(merged, identifiers)
-        seq.iter(merged.addSearchPath)(str(folder / path) for path in source.getSearchPaths())
-        return merged
-
     def keeping(self, base: PyOpenColorIO.Config, prior: PyOpenColorIO.Config) -> Outcome[Self]:
         """Adds the view transforms an earlier merged config holds that neither `base` nor the build names, in their earlier order, each resolved into the operations its processor runs so no file it read stays referenced.
 
@@ -202,6 +184,24 @@ class ConfigBuild(msgspec.Struct, frozen=True, kw_only=True):
             Installed config path, or `FAILED` and `UNWRITABLE` faults.
         """
         return atomic_write(folder, lambda stage: self.staged(base, stage).bind(lambda config: atomic_write(stage / _CONFIG, config.serialize().encode()))).map(lambda installed: installed / _CONFIG)
+
+    def _absorbed(self, base: PyOpenColorIO.Config, entry: tuple[PyOpenColorIO.Config, pathlib.Path], /) -> PyOpenColorIO.Config:
+        """Supply the source's interchange role and rebase its search paths."""
+        source, folder = entry
+        identifiers = _interop_ids(base, source)
+        interchange = base.getCanonicalName(PyOpenColorIO.ROLE_INTERCHANGE_SCENE)
+        source.addColorSpace(
+            PyOpenColorIO.ColorSpace(
+                name=interchange,
+                toReference=base.getProcessor(interchange, source.getCanonicalName(PyOpenColorIO.ROLE_REFERENCE)).createGroupTransform(),
+                interopID=option.of_optional(base.getColorSpace(interchange)).map(PyOpenColorIO.ColorSpace.getInteropID).default_value(""),
+            )
+        )
+        source.setRole(PyOpenColorIO.ROLE_INTERCHANGE_SCENE, interchange)
+        merged = PyOpenColorIO.ConfigMergingHelpers.MergeConfigs(self.merge, base, source)
+        _restore_interop_ids(merged, identifiers)
+        seq.iter(merged.addSearchPath)(str(folder / path) for path in source.getSearchPaths())
+        return merged
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

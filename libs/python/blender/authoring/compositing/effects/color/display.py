@@ -50,7 +50,6 @@ DISPLAY_NODE: Final[Identifier] = "display"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-
 type Nits = Annotated[float, msgspec.Meta(ge=0.0, le=ST2084_CONSTANTS.peak, extra={"unit": "cd/m2"})]
 
 
@@ -78,13 +77,15 @@ class HDRPeakMapping(CompositorRecord, frozen=True, kw_only=True):
         return Ok(eetf(inputs.color, source=self.source_peak, target=self.target_peak, black=self.display_black, knee=self.knee_offset))
 
 
-# --- [DISPLAYS]
-
-
 class HdrWindow(Condition, frozen=True, kw_only=True):
     """Window showing HDR color while the context scene's preview forms an HDR frame, PQ alone under `absolute`."""
 
     absolute: bool = False
+
+    @property
+    @override
+    def message(self) -> str:
+        return f"frame formed for {'PQ' if self.absolute else 'HDR'} display in window with HDR color"
 
     def formed(self, context: bpy.types.Context) -> bool:
         """Whether the context scene's preview forms the frame into an HDR display space, absolute PQ under `absolute`, without mutating RNA or sampling curves."""
@@ -105,11 +106,6 @@ class HdrWindow(Condition, frozen=True, kw_only=True):
     @override
     def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         return self.formed(context) and any(window.support_hdr_color for window in option.of_optional(context.window).to_list())
-
-    @property
-    @override
-    def message(self) -> str:
-        return f"frame formed for {'PQ' if self.absolute else 'HDR'} display in window with HDR color"
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

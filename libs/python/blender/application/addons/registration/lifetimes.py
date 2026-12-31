@@ -32,11 +32,6 @@ class Handlers(Protocol):
         ...
 
 
-class _Named(Protocol):
-    @property
-    def __name__(self) -> str: ...
-
-
 FILE_CHANGING: tuple[Handlers, ...] = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
 FILE_CHANGED: tuple[Handlers, ...] = (bpy.app.handlers.load_post, bpy.app.handlers.load_post_fail, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
 
@@ -75,6 +70,11 @@ class EventListeners:
     def attached(self, stack: ExitStack, called: Listener, /, *events: Handlers) -> None:
         """Keep the listener on each event until the stack closes."""
         seq.iter(lambda event: stack.enter_context(self.joined(event, called)))(events)
+
+
+class _Named(Protocol):
+    @property
+    def __name__(self) -> str: ...
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

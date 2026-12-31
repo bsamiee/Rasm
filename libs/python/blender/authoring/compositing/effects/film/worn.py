@@ -24,6 +24,8 @@ from rasm.visual_effects.operations import Operation
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type Share = Annotated[float, msgspec.Meta(ge=0.0, le=100.0)]
+
 # --- [LOOKS]
 
 
@@ -113,8 +115,6 @@ class FilmJoint(DescribedEnum):
 
 
 # --- [CONTROLS]
-
-type Share = Annotated[float, msgspec.Meta(ge=0.0, le=100.0)]
 
 
 class StripMarks(msgspec.Struct, frozen=True, kw_only=True):

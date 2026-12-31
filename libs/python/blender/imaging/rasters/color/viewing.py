@@ -37,21 +37,6 @@ class DisplayView(ArrayRecord, frozen=True, kw_only=True, eq=False):
     curve_preserves_hue: bool = False
     curve_lut: NDArray[numpy.float32] | None = None
 
-    @override
-    def __eq__(self, other: object) -> bool:
-        """Compares viewing parameters and exact curve table identity."""
-        return self.content_key == other.content_key if isinstance(other, DisplayView) else NotImplemented
-
-    @override
-    def __hash__(self) -> int:
-        """Hashes the same viewing parameters and curve samples used for equality."""
-        return hash(self.content_key)
-
-    @property
-    def content_key(self) -> tuple[object, ...]:
-        """Portable viewing settings and exact curve samples in a serializable tuple."""
-        return tuple((value.shape, value.tobytes()) if isinstance(value, numpy.ndarray) else value for value in msgspec.structs.astuple(self))
-
     @classmethod
     def for_encoding(cls, config: PyOpenColorIO.Config, display: str, view: str | None = None, *, working: WorkingSpace | str | None = None) -> Outcome[Option[tuple[Self, PyOpenColorIO.Processor]]]:
         """Returns first lookless matrix-only scene view with its processor, absent when none qualifies."""
@@ -94,9 +79,24 @@ class DisplayView(ArrayRecord, frozen=True, kw_only=True, eq=False):
         )
 
     @property
+    def content_key(self) -> tuple[object, ...]:
+        """Portable viewing settings and exact curve samples in a serializable tuple."""
+        return tuple((value.shape, value.tobytes()) if isinstance(value, numpy.ndarray) else value for value in msgspec.structs.astuple(self))
+
+    @property
     def inverse_gamma(self) -> float:
         """Exponent of the display gamma, a zero gamma held at the smallest float32 step."""
         return 1.0 / max(self.gamma, float(numpy.spacing(numpy.float32(1))))
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        """Compares viewing parameters and exact curve table identity."""
+        return self.content_key == other.content_key if isinstance(other, DisplayView) else NotImplemented
+
+    @override
+    def __hash__(self) -> int:
+        """Hashes the same viewing parameters and curve samples used for equality."""
+        return hash(self.content_key)
 
     def luma(self, config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[NDArray[numpy.float64]]:
         """Returns the luminance coefficients of `working` seen under the view's white balance."""
@@ -117,18 +117,6 @@ class DisplayView(ArrayRecord, frozen=True, kw_only=True, eq=False):
         return Seq.of_iterable(
             chain((self,), (msgspec.structs.replace(self, view=name) for kind in (PyOpenColorIO.VIEW_DISPLAY_DEFINED, PyOpenColorIO.VIEW_SHARED) for name in config.getViews(kind, self.display)))
         ).try_pick(lambda view: view.colorspace(config).filter(_display_color))
-
-    def _curves(self) -> Outcome[tuple[PyOpenColorIO.Transform, ...]]:
-        def ranged(table: PyOpenColorIO.Lut1DTransform) -> tuple[PyOpenColorIO.Transform, ...]:
-            match self.curve_levels:
-                case None:
-                    return (table,)
-                case black, white:
-                    scale = 1.0 / numpy.maximum(numpy.subtract(white, black), 1e-5)
-                    return (PyOpenColorIO.MatrixTransform(matrix=numpy.diag([*scale, 1.0]).ravel().tolist(), offset=[*(-scale * black), 0.0]), table)
-
-        hue = PyOpenColorIO.HUE_DW3 if self.curve_preserves_hue else PyOpenColorIO.HUE_NONE
-        return Ok(()) if self.curve_lut is None else curve_transform(self.curve_lut, hue=hue).map(ranged)
 
     def curve_processor(self) -> Outcome[PyOpenColorIO.Processor]:
         """Compiles the curve and its input levels without applying display color management."""
@@ -212,12 +200,20 @@ class DisplayView(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
         return color_space(config, working).bind(tagged)
 
+    def _curves(self) -> Outcome[tuple[PyOpenColorIO.Transform, ...]]:
+        def ranged(table: PyOpenColorIO.Lut1DTransform) -> tuple[PyOpenColorIO.Transform, ...]:
+            match self.curve_levels:
+                case None:
+                    return (table,)
+                case black, white:
+                    scale = 1.0 / numpy.maximum(numpy.subtract(white, black), 1e-5)
+                    return (PyOpenColorIO.MatrixTransform(matrix=numpy.diag([*scale, 1.0]).ravel().tolist(), offset=[*(-scale * black), 0.0]), table)
+
+        hue = PyOpenColorIO.HUE_DW3 if self.curve_preserves_hue else PyOpenColorIO.HUE_NONE
+        return Ok(()) if self.curve_lut is None else curve_transform(self.curve_lut, hue=hue).map(ranged)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _display_color(space: PyOpenColorIO.ColorSpace) -> bool:
-    return space.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_DISPLAY and not space.isData()
 
 
 def captured_scene_source(config: PyOpenColorIO.Config, space: str) -> Outcome[Option[PyOpenColorIO.Processor]]:
@@ -241,6 +237,10 @@ def converted_image(config: PyOpenColorIO.Config, target: str, file: ImageFile, 
         return processor(config, PyOpenColorIO.GroupTransform(stages)).map(lambda built: file.transformed(built.getDefaultCPUProcessor(), name))
 
     return source.map(lambda captured: color_space(config, target).bind(partial(transformed, captured))).default_value(Ok(file))
+
+
+def _display_color(space: PyOpenColorIO.ColorSpace) -> bool:
+    return space.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_DISPLAY and not space.isData()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

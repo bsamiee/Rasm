@@ -159,9 +159,6 @@ def sheet_mesh(
         return commit(build_id(made, fill, rollback), rollback, scope)
 
 
-# --- [SUBDIVISION]
-
-
 def subdivided(receiver: bpy.types.Object, material: bpy.types.Material, spacing_m: float | None, namespace: str, /, *, meters_per_unit: float = 1.0, scope: ExitStack | None = None) -> Outcome[None]:
     """Divides an object until its edges are at most `spacing_m` meters long while a material on it asks for that, `None` ending the request.
 

@@ -42,15 +42,24 @@ class Log(AbstractContextManager["Log"]):
         self._listeners, self._scope, self._lock = listeners or EventListeners(), ExitStack(), Lock()
         self._recorded: set[str] = set()
 
-    @staticmethod
-    def bound_logger(package: str, /) -> BoundLogger:
-        """Return the structured logger over the standard library's logger of the package."""
-        return BoundLogger(LoggerFactory()(package), (filter_by_level, ConsoleRenderer(colors=False, pad_event_to=0)), {})
+    @override
+    def __enter__(self) -> Self:
+        self._opened()
+        return self
+
+    @override
+    def __exit__(self, *_: object) -> None:
+        self._scope.close()
 
     @property
     def path(self) -> Path:
         """Log file of the add-on."""
         return self.folder / f"{self.service}.log"
+
+    @staticmethod
+    def bound_logger(package: str, /) -> BoundLogger:
+        """Return the structured logger over the standard library's logger of the package."""
+        return BoundLogger(LoggerFactory()(package), (filter_by_level, ConsoleRenderer(colors=False, pad_event_to=0)), {})
 
     def handler(self, path: Path, /) -> logging.Handler:
         """Return the handler writing a rotated log file in the add-on's format, for its own log or a program it starts.
@@ -64,21 +73,6 @@ class Log(AbstractContextManager["Log"]):
 
     # --- [LIFECYCLE]
 
-    @override
-    def __enter__(self) -> Self:
-        self._opened()
-        return self
-
-    @override
-    def __exit__(self, *_: object) -> None:
-        self._scope.close()
-
-    def _opened(self) -> None:
-        with ExitStack() as stack:
-            self.acquire(stack)
-            self._listeners.attached(stack, self._renewed, bpy.app.handlers.load_post)
-            self._scope.push(stack.pop_all())
-
     def acquire(self, stack: ExitStack, /) -> None:
         """Open the log file until the stack closes."""
         handler = stack.enter_context(closing(self.handler(self.path)))
@@ -90,6 +84,12 @@ class Log(AbstractContextManager["Log"]):
     def configure(self, held: bpy.types.PropertyGroup, /) -> Outcome[None]:
         """Apply the settings of the `preferences` form, which a subclass stating one overrides."""
         return Error(Fault.of(Reason.ABSENT, type(self), member=type(held)))
+
+    def _opened(self) -> None:
+        with ExitStack() as stack:
+            self.acquire(stack)
+            self._listeners.attached(stack, self._renewed, bpy.app.handlers.load_post)
+            self._scope.push(stack.pop_all())
 
     def _renewed(self, *_: object) -> None:
         with self._lock:

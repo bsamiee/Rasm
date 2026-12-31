@@ -22,10 +22,11 @@ from rasm.records.hashes import content_hash, ContentHash
 # --- [VALUES] ---------------------------------------------------------------------------
 
 SEED_BOUND: Final = 2 ** (numpy.finfo(numpy.float32).nmant + 1)
+FLOAT_BITS: Final = numpy.finfo(numpy.float64).nmant + 1
+
 SPLITMIX_GAMMA: Final = numpy.uint64(0x9E3779B97F4A7C15)
 SPLITMIX_MUL1: Final = numpy.uint64(0xBF58476D1CE4E5B9)
 SPLITMIX_MUL2: Final = numpy.uint64(0x94D049BB133111EB)
-FLOAT_BITS: Final = numpy.finfo(numpy.float64).nmant + 1
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -172,16 +173,6 @@ def gaussian_tile(generator: numpy.random.Generator, side: int, channels: int, d
 # --- [STATISTICS]
 
 
-def standardized(plane: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float32]:
-    """Shifts and scales each channel to zero mean and unit second moment, with constant channels mapped to zero."""
-    offsets = numpy.subtract(plane, plane[:1, :1], dtype=numpy.float64)
-    centered = numpy.subtract(offsets, offsets.mean(axis=(0, 1)), out=offsets)
-    deviation = numpy.sqrt(numpy.einsum("ij...,ij...->...", centered, centered) / math.prod(plane.shape[:2]))
-    normalized = numpy.zeros(plane.shape, dtype=numpy.float32)
-    numpy.divide(centered, deviation, out=normalized, where=deviation != 0.0)
-    return normalized
-
-
 def normal_scores(plane: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float32]:
     """Maps each channel to standardized normal scores, averaging tied ranks."""
     values = plane.reshape(-1, plane.shape[-1])
@@ -193,6 +184,16 @@ def correlated(plane: NDArray[numpy.float32]) -> NDArray[numpy.float64]:
     right, down = numpy.roll(plane, -1, axis=1), numpy.roll(plane, -1, axis=0)
     pairs = ((plane, right), (plane, down), (plane, numpy.roll(right, -1, axis=0)), (right, down))
     return numpy.stack([numpy.einsum("ijc,ijc->c", a, b, dtype=numpy.float64) for a, b in pairs], dtype=numpy.float64) / math.prod(plane.shape[:2])
+
+
+def standardized(plane: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.float32]:
+    """Shifts and scales each channel to zero mean and unit second moment, with constant channels mapped to zero."""
+    offsets = numpy.subtract(plane, plane[:1, :1], dtype=numpy.float64)
+    centered = numpy.subtract(offsets, offsets.mean(axis=(0, 1)), out=offsets)
+    deviation = numpy.sqrt(numpy.einsum("ij...,ij...->...", centered, centered) / math.prod(plane.shape[:2]))
+    normalized = numpy.zeros(plane.shape, dtype=numpy.float32)
+    numpy.divide(centered, deviation, out=normalized, where=deviation != 0.0)
+    return normalized
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

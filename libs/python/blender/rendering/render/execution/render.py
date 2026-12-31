@@ -37,9 +37,15 @@ from rasm.render.view_layers.selection import layer_of, rendered_layers
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_PRIVATE: Final = Counter[int]()
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type FrameFinished = Callable[[int, tuple[Written, ...]], Outcome[object]]
+type RenderSteps[T] = Generator[NativeRender, Outcome[object], Outcome[T]]
+"""Yields native render requests and receives each operator's outcome. Use `run_render_steps` in scripts or `render_job_steps` in modal operators."""
 
 
 class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
@@ -96,9 +102,6 @@ class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     instant: bool = False
     silent: bool = False
 
-    def _run(self, context: "rna_enums.OperatorContextItems") -> Outcome[object]:
-        return call_operator(self.operator, self.properties, context=context, override=render_context(self.scene))
-
     def answered(self, *, job: bool) -> Generator[float, None, Outcome[object]]:
         """Renders inside the call, or as a `job` of Blender's, which draws its windows meanwhile and ends on Escape.
 
@@ -118,9 +121,8 @@ class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return Error((cancelled[0], *cancelled[1:]))
         return started.filter_with(lambda _: not self.silent or active_slot(self.scene).filter(lambda slot: slot.is_animation).is_some(), lambda _: Fault.of(BlenderReason.CANCELLED, self.scene))
 
-
-type RenderSteps[T] = Generator[NativeRender, Outcome[object], Outcome[T]]
-"""Yields native render requests and receives each operator's outcome. Use `run_render_steps` in scripts or `render_job_steps` in modal operators."""
+    def _run(self, context: "rna_enums.OperatorContextItems") -> Outcome[object]:
+        return call_operator(self.operator, self.properties, context=context, override=render_context(self.scene))
 
 
 class Renderer(Protocol):
@@ -133,6 +135,31 @@ class Renderer(Protocol):
     def steps(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> RenderSteps[tuple[Written, ...]]:
         """Renders part of a scene, one run of Blender's own after another, and returns every file it wrote."""
         ...
+
+
+class NativeRenderer(Renderer):
+    """Renders through Blender alone."""
+
+    @override
+    def prepares(self, scene: bpy.types.Scene, /, *, namespace: str) -> Outcome[bool]:
+        """Needs nothing beyond Blender."""
+        return Ok(False)
+
+    @override
+    def steps(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> RenderSteps[tuple[Written, ...]]:
+        """Render with native overrides, yielding each invocation of Blender's renderer."""
+        part = call or RenderCall()
+        run = partial(_rendered, scene, part, namespace, finished)
+
+        def entered() -> RenderSteps[tuple[Written, ...]]:
+            with render_overrides(scene, part) as ready:
+                spans = ready.bind(lambda _: part.spans(scene))
+                groups = yield from continued(
+                    spans, lambda held: within(partial(render_context, scene), each(held, run if part.passes is None else partial(_replayed, scene, part.passes, namespace, run)))
+                )
+                return groups.map(lambda found: tuple(chain.from_iterable(found)))
+
+        return within(lambda: bpy.context.temp_override(scene=scene), entered())
 
 
 class _Listener(msgspec.Struct, frozen=True, eq=False):
@@ -148,8 +175,6 @@ class _Listener(msgspec.Struct, frozen=True, eq=False):
         if _scene_id(scene) == self.scene:
             self.keep(self.held.copy().run(bpy_call, self.body, self.body, scene).bind(lambda answer: answer).swap().default_value(()))
 
-
-_PRIVATE: Final = Counter[int]()
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -209,6 +234,11 @@ def render_job_steps[T](steps: RenderSteps[T], /) -> Generator[float, None, Outc
             _closed(going, scope.pop_all())
             raise
     return answer[0] if answer else Error(Fault.of(BlenderReason.CANCELLED, "Render"))
+
+
+def rendering(scene: bpy.types.Scene, /) -> bool:
+    """Answers whether a `render` call is under way for a scene, whose caller hears of its frames, so handlers can leave them alone."""
+    return any(isinstance(held, _Listener) and held.scene == _scene_id(scene) for held in bpy.app.handlers.render_pre)
 
 
 def _closed(going: Generator[float], scope: ExitStack, /) -> None:
@@ -303,11 +333,6 @@ def _scene_id(scene: bpy.types.Scene, /) -> int:
     return (scene.original or scene).session_uid
 
 
-def rendering(scene: bpy.types.Scene, /) -> bool:
-    """Answers whether a `render` call is under way for a scene, whose caller hears of its frames, so handlers can leave them alone."""
-    return any(isinstance(held, _Listener) and held.scene == _scene_id(scene) for held in bpy.app.handlers.render_pre)
-
-
 # --- [SCOPES]
 
 
@@ -391,6 +416,12 @@ def framed_region(scope: ExitStack, settings: bpy.types.RenderSettings, region: 
     return write(settings, bordered(region, crop=settings.use_crop_to_border if crop is None else crop), scope=scope).map(lambda _: None)
 
 
+def _sized(scope: ExitStack, sources: tuple[bpy.types.Scene, ...], framing: Framing, /) -> Outcome[None]:
+    width, height = framing.size
+    size = {"resolution_x": width, "resolution_y": height, "resolution_percentage": 100, **bordered(framing.border, crop=framing.crop)}
+    return accumulated(write(source.render, size, scope=scope) for source in sources).map(lambda _: None)
+
+
 # --- [SCENES]
 
 
@@ -404,39 +435,7 @@ def rendered_scenes(scene: bpy.types.Scene) -> tuple[bpy.types.Scene, ...]:
     return tuple(reachable((scene,), lambda owner: (source for tree in render_trees(owner) for node in tree.nodes if not node.mute and reads_render(node) and (source := node.scene) is not None)))
 
 
-def _sized(scope: ExitStack, sources: tuple[bpy.types.Scene, ...], framing: Framing, /) -> Outcome[None]:
-    width, height = framing.size
-    size = {"resolution_x": width, "resolution_y": height, "resolution_percentage": 100, **bordered(framing.border, crop=framing.crop)}
-    return accumulated(write(source.render, size, scope=scope) for source in sources).map(lambda _: None)
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-class NativeRenderer(Renderer):
-    """Renders through Blender alone."""
-
-    @override
-    def prepares(self, scene: bpy.types.Scene, /, *, namespace: str) -> Outcome[bool]:
-        """Needs nothing beyond Blender."""
-        return Ok(False)
-
-    @override
-    def steps(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> RenderSteps[tuple[Written, ...]]:
-        """Render with native overrides, yielding each invocation of Blender's renderer."""
-        part = call or RenderCall()
-        run = partial(_rendered, scene, part, namespace, finished)
-
-        def entered() -> RenderSteps[tuple[Written, ...]]:
-            with render_overrides(scene, part) as ready:
-                spans = ready.bind(lambda _: part.spans(scene))
-                groups = yield from continued(
-                    spans, lambda held: within(partial(render_context, scene), each(held, run if part.passes is None else partial(_replayed, scene, part.passes, namespace, run)))
-                )
-                return groups.map(lambda found: tuple(chain.from_iterable(found)))
-
-        return within(lambda: bpy.context.temp_override(scene=scene), entered())
-
 
 NATIVE_RENDERER: Final = NativeRenderer()
 

@@ -66,15 +66,6 @@ class StatedLamp(_Standing, frozen=True, kw_only=True):
     temperature: NonNegative
     gel: Gel
 
-    @property
-    def glow(self) -> Highlight:
-        """Glow it has in a picture, whose middle faces the camera and whose edges face aside."""
-        right, up, back = self.angle.direction
-        aside, reach = math.hypot(right, up), 2.0 / math.pi * math.acos(min(max(back, -1.0), 1.0))
-        center = (reach * right / aside, reach * up / aside) if aside > 1e-6 else (0.0, reach)
-        gel, intensity = Gel.of(math.exp2(self.stops) * shining(self.temperature, self.gel.color))
-        return Highlight(center=center, sharpness=max(_softness(self.size) + _MATTE * self.focus, 0.0), intensity=intensity, gel=gel)
-
     @classmethod
     def glowing(cls, center: tuple[float, float], sharpness: float, light: NDArray[numpy.float64], /) -> Self:
         """Returns the softbox whose glow in a picture has this middle, sharpness and light."""
@@ -93,6 +84,15 @@ class StatedLamp(_Standing, frozen=True, kw_only=True):
             stops=math.log2(float(light @ _LUMINANCE)),
             gel=Gel.of(light)[0],
         )
+
+    @property
+    def glow(self) -> Highlight:
+        """Glow it has in a picture, whose middle faces the camera and whose edges face aside."""
+        right, up, back = self.angle.direction
+        aside, reach = math.hypot(right, up), 2.0 / math.pi * math.acos(min(max(back, -1.0), 1.0))
+        center = (reach * right / aside, reach * up / aside) if aside > 1e-6 else (0.0, reach)
+        gel, intensity = Gel.of(math.exp2(self.stops) * shining(self.temperature, self.gel.color))
+        return Highlight(center=center, sharpness=max(_softness(self.size) + _MATTE * self.focus, 0.0), intensity=intensity, gel=gel)
 
 
 class StatedSky(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
@@ -156,24 +156,6 @@ class StatedRig(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields
             dapples=None if dapples is None else dapples.scaled(whole),
         )
 
-    # --- [FILES]
-
-    @staticmethod
-    def read(path: Path, /) -> "Outcome[tuple[str, StatedRig]]":
-        """Reads a saved rig with its name, from a file that holds the rig alone and is named for it, or one that holds `Name` beside the rig in `Value`."""
-
-        def named(saved: object) -> Outcome[tuple[str, StatedRig]]:
-            name, look = (saved["Name"], saved["Value"]) if is_look(saved) and saved.keys() >= {"Name", "Value"} else (path.stem, saved)
-            stated = {key: value for key, value in look.items() if key != "name"} if is_look(look) else look
-            whole = catch(laid, exception=KeyError)("shading_light_rig", stated, _UNLIT).map_error(lambda error: Fault.of(Reason.ABSENT, path, member=error.args[0]))
-            return whole.bind(lambda held: converted_value(tuple[str, StatedRig], path, (name, {**_DARK, **held})))
-
-        return read_with(Path.read_bytes, path).bind(lambda data: catch(msgspec.json.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.UNREADABLE, path))).bind(named)
-
-    def write(self, path: Path, /) -> Outcome[Path]:
-        """Writes a rig every host opens, under the name of its file."""
-        return atomic_write(path, msgspec.json.format(msgspec.json.encode(self), indent=4))
-
     # --- [LIGHT]
 
     @property
@@ -231,6 +213,24 @@ class StatedRig(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields
             dapples=None if dapples is None or not dapples.count else dapples.scaled(whole),
             highlights=tuple(lamp.glow for lamp in self.lit),
         )
+
+    # --- [FILES]
+
+    @staticmethod
+    def read(path: Path, /) -> "Outcome[tuple[str, StatedRig]]":
+        """Reads a saved rig with its name, from a file that holds the rig alone and is named for it, or one that holds `Name` beside the rig in `Value`."""
+
+        def named(saved: object) -> Outcome[tuple[str, StatedRig]]:
+            name, look = (saved["Name"], saved["Value"]) if is_look(saved) and saved.keys() >= {"Name", "Value"} else (path.stem, saved)
+            stated = {key: value for key, value in look.items() if key != "name"} if is_look(look) else look
+            whole = catch(laid, exception=KeyError)("shading_light_rig", stated, _UNLIT).map_error(lambda error: Fault.of(Reason.ABSENT, path, member=error.args[0]))
+            return whole.bind(lambda held: converted_value(tuple[str, StatedRig], path, (name, {**_DARK, **held})))
+
+        return read_with(Path.read_bytes, path).bind(lambda data: catch(msgspec.json.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.UNREADABLE, path))).bind(named)
+
+    def write(self, path: Path, /) -> Outcome[Path]:
+        """Writes a rig every host opens, under the name of its file."""
+        return atomic_write(path, msgspec.json.format(msgspec.json.encode(self), indent=4))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

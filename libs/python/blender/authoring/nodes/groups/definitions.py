@@ -83,14 +83,10 @@ class NodeGroup(GroupDefinition, frozen=True, kw_only=True):
         """
         return KeyedTree.of(tree, namespace).definition.map(lambda held: NodeGroup(**msgspec.structs.asdict(held)))
 
-    # --- [NODES]
-
     def node(self, inputs: Mapping[Identifier, Input], output: Identifier, /) -> Expr:
         """Builds a group node over values by input key, read at one output key."""
         shape, structure = self.outputs[output]
         return Expr(kind=bpy.types.ShaderNodeGroup, inputs=tuple(inputs.items()), content=self, socket=output, socket_type=shape, structure_type=structure, region=None if self.single else object())
-
-    # --- [TREES]
 
     @overload
     def install(self, namespace: str, /, *, source: bpy.types.ID | None = None, versioned: bool = False, scope: ExitStack | None = None) -> Outcome[bpy.types.NodeTree]: ...
@@ -270,6 +266,19 @@ def group_input(key: Identifier | Socket, socket_type: type[bpy.types.NodeSocket
     return Expr(kind=bpy.types.NodeGroupInput, socket=item, socket_type=shape, structure_type=structure, key=INPUTS)
 
 
+def node_group[**P](
+    kind: type[bpy.types.NodeTree], /, *, key: Identifier | None = None, name: str | None = None, members: Mapping[str, Value] = MappingProxyType({})
+) -> Callable[[Body[P]], GroupFunction[P]]:
+    """Declares a node group from a function, each record among its parameters a panel."""
+
+    def group(body: Body[P]) -> GroupFunction[P]:
+        title = body.__name__.lstrip("_")
+        own = item_key(body.__module__.rpartition(".")[2].lstrip("_"), title) if key is None else key
+        return GroupFunction(body=body, kind=kind, key=own, name=name or bpy.path.display_name(key or title), members=members, __signature__=inspect.signature(body))
+
+    return group
+
+
 def shaped(part: Part, /) -> object:
     """What of a part shapes the graph: a value no socket holds, and the content or absence of one no placement can pass."""
     match part.value:
@@ -304,19 +313,6 @@ def operand(control: Part, /) -> Input:
             return value
         case value:
             raise TypeError(f"{control.name} takes a value or an expression, not {value!r}")
-
-
-def node_group[**P](
-    kind: type[bpy.types.NodeTree], /, *, key: Identifier | None = None, name: str | None = None, members: Mapping[str, Value] = MappingProxyType({})
-) -> Callable[[Body[P]], GroupFunction[P]]:
-    """Declares a node group from a function, each record among its parameters a panel."""
-
-    def group(body: Body[P]) -> GroupFunction[P]:
-        title = body.__name__.lstrip("_")
-        own = item_key(body.__module__.rpartition(".")[2].lstrip("_"), title) if key is None else key
-        return GroupFunction(body=body, kind=kind, key=own, name=name or bpy.path.display_name(key or title), members=members, __signature__=inspect.signature(body))
-
-    return group
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

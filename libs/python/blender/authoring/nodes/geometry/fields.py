@@ -113,10 +113,6 @@ def closure_to_list[S: InputRecord](count: Input, body: Callable[[Expr], S], /) 
 # --- [MESHES]
 
 
-def _on_face(value: Input, face: Expr, /) -> Expr:
-    return Expr.of(bpy.types.GeometryNodeFieldAtIndex, value, face, domain="FACE")
-
-
 def next_edge_value(value: Input, /) -> Expr:
     """Reads the value on the outgoing edge at a corner."""
     return Expr.of(bpy.types.GeometryNodeFieldAtIndex, value, Expr.of(bpy.types.GeometryNodeEdgesOfCorner), domain="EDGE")
@@ -138,6 +134,10 @@ def sum_points_on_faces[S: InputRecord](mesh: Input, arrivals: Input, destinatio
     merged, sums = capture_attribute(joined, "POINT", mapped(held, lambda value: Expr.of(bpy.types.GeometryNodeAccumulateField, value, group, socket="Total", domain="POINT")))
     totals = Expr.of(bpy.types.GeometryNodeSeparateGeometry, merged, site["Receives"])
     return mapped(sums, lambda value: Expr.of(bpy.types.GeometryNodeSampleIndex, totals, value, INDEX))
+
+
+def _on_face(value: Input, face: Expr, /) -> Expr:
+    return Expr.of(bpy.types.GeometryNodeFieldAtIndex, value, face, domain="FACE")
 
 
 # --- [OBJECTS]

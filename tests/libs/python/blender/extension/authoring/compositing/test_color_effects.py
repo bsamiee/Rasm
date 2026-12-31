@@ -44,13 +44,13 @@ from rasm.testing.outcomes import settled
 LINEAR, TIMING, REC709 = PyOpenColorIO.ROLE_SCENE_LINEAR, PyOpenColorIO.ROLE_COLOR_TIMING, "lin_rec709_scene"
 TO_REC709 = PyOpenColorIO.ColorSpaceTransform(src=LINEAR, dst=REC709)
 FROM_REC709 = PyOpenColorIO.ColorSpaceTransform(src=REC709, dst=LINEAR)
+GAMUT_COMPRESSION = PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13, [1.147, 1.264, 1.312, 0.815, 0.803, 0.880, 1.2])
+
 TONES = (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)
 LUMA = (0.2126, 0.7152, 0.0722)
 BRIGHTNESS = 1023.0 / 6.25
 GRAY = (0.18, 0.18, 0.18)
 LIGHT = (GRAY, (0.05, 0.18, 0.6), (0.8, 0.2, 0.05), (0.5, 0.2, 0.08), (0.04, 0.25, 0.7), (0.9, 0.3, 0.1), (1.5, 0.8, 0.4), (1.4, -0.15, 0.3), (-0.001, 0.0, 0.002), (2.0, -0.3, -0.2))
-
-GAMUT_COMPRESSION = PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13, [1.147, 1.264, 1.312, 0.815, 0.803, 0.880, 1.2])
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -396,9 +396,6 @@ def test_peak_mapping_keeps_the_picture_below_the_knee_and_reaches_the_peak(show
     assert float(mapped[-1]) == pytest.approx(1000.0, abs=0.5)
     assert 400.0 < mapped[4] < 600.0
     assert mapped[4] < mapped[5] < 1000.0
-
-
-# --- [DEVICES]
 
 
 @pytest.mark.usefixtures("gpu_backend")

@@ -58,12 +58,16 @@ class Mix(Enum):
 
     INPUT = auto()
     """Associated color under the alpha of the picture."""
+
     OVER = auto()
     """Associated color with an alpha of its own, laid over the picture, which shows around and through it."""
+
     RESULT = auto()
     """Associated color with an alpha of its own, as an effect needs that reads other pixels than its own: their coverage comes with their color."""
+
     STRAIGHT = auto()
     """Straight color made from the same pixel, associated again under the alpha of the picture. Light at zero alpha loses what the effect adds to black."""
+
     REPLACE = auto()
     """No mix: the result takes the place of the picture."""
 
@@ -326,8 +330,6 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         """Inputs the scene writes and no panel shows."""
         return tuple(msgspec.structs.replace(socket, hide_in_modifier=True) for part in self.derives for socket in part.sockets)
 
-    # --- [CONTROLS]
-
     @property
     def default(self) -> R | None:
         """Record at its class defaults, `None` for a class only a scene or a file can fill."""
@@ -386,10 +388,6 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
             if socket is not None and (isinstance(part.value, EditorSettings) or socket.default_value is not None)
         }
 
-    @cached_property
-    def _defaults(self) -> Mapping[Identifier, object]:
-        return {} if (record := self.default) is None else MappingProxyType({key: part.value for key, part in self.controls(Entry(record)).items()})
-
     def structure[T: CompositorRecord](self, entry: Entry[T], /) -> Entry[T]:
         """Returns the entry with every control at its default, which leaves what shapes the group: fixed fields, and which masks there are."""
         masks = () if entry.blend is None else tuple(BlendMask(key=mask.key) for mask in entry.blend.masks)
@@ -404,6 +402,10 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         return decode_controls(structure.record, plain).bind(
             lambda record: decode_controls(blend, plain, Entry.blend).map(lambda mixing: Entry(record, blend=mixing, key=structure.key).with_controls(drawn))
         )
+
+    @cached_property
+    def _defaults(self) -> Mapping[Identifier, object]:
+        return {} if (record := self.default) is None else MappingProxyType({key: part.value for key, part in self.controls(Entry(record)).items()})
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

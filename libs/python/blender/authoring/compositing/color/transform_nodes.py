@@ -229,15 +229,6 @@ def curved(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, 
 # --- [FILES]
 
 
-@cache
-def _session() -> tuple[Path, dict[str, tuple[tuple[int, int, int, int, int], str]]]:
-    """Keeps the temporary folder and the last stamp and active path of each LUT for this Blender session."""
-    base = Path(bpy.app.tempdir) if bpy.app.tempdir and Path(bpy.app.tempdir).is_dir() else None
-    folder = TemporaryDirectory(prefix="luts_", dir=base)
-    atexit.register(folder.cleanup)
-    return Path(folder.name), {}
-
-
 def reloaded(path: str, config: PyOpenColorIO.Config, /) -> Outcome[str]:
     """Returns a resolved LUT path bypassing OCIO's C++ file cache on disk changes via stamp-keyed session aliases without global cache eviction."""
     resolved = Path(bpy.path.abspath(path)).resolve()
@@ -267,6 +258,15 @@ def reloaded(path: str, config: PyOpenColorIO.Config, /) -> Outcome[str]:
         )
 
     return read_with(Path.stat, resolved).bind(held)
+
+
+@cache
+def _session() -> tuple[Path, dict[str, tuple[tuple[int, int, int, int, int], str]]]:
+    """Keeps the temporary folder and the last stamp and active path of each LUT for this Blender session."""
+    base = Path(bpy.app.tempdir) if bpy.app.tempdir and Path(bpy.app.tempdir).is_dir() else None
+    folder = TemporaryDirectory(prefix="luts_", dir=base)
+    atexit.register(folder.cleanup)
+    return Path(folder.name), {}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

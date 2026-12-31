@@ -15,6 +15,8 @@ from rasm.records.transactions import unwrap
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type MessageKey = bpy.types.bpy_prop | bpy.types.Struct | type[BpyStruct] | tuple[bpy.types.Struct | type[BpyStruct], str] | Descriptor
+
 
 class UpdateKind(Flag):
     """Change kinds depsgraph update reports, in the order of the update flags reading them."""
@@ -29,8 +31,6 @@ class UpdateKind(Flag):
         flags = (update.is_updated_geometry, update.is_updated_transform, update.is_updated_shading)
         return reduce(cls.__or__, (kind for kind, flagged in zip(cls, flags) if flagged), cls(0))
 
-
-type MessageKey = bpy.types.bpy_prop | bpy.types.Struct | type[BpyStruct] | tuple[bpy.types.Struct | type[BpyStruct], str] | Descriptor
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -23,6 +23,7 @@ from rasm.render_jobs.queues.progress import Heartbeats, Progress, Status
 # --- [VALUES] ---------------------------------------------------------------------------
 
 LOCKS: Final = ".leases"
+
 _TIMEOUT: Final = datetime.timedelta(seconds=30)
 
 _QUEUE_DECODER: Final = msgspec.json.Decoder(RenderQueue)
@@ -128,6 +129,9 @@ class QueueFile(msgspec.Struct, frozen=True, kw_only=True):
         written = catch(path.write_text, exception=OSError)(datetime.datetime.now(datetime.UTC).isoformat(), encoding="utf-8").map_error(partial(Fault.of, Reason.UNWRITABLE, path))
         return written.bind(lambda _: self.read()).bind(observed)
 
+    def _beat(self, machine: str, /) -> Path:
+        return self.folder / machine / "beat"
+
     # --- [DIRECTING]
 
     def stop(self, machines: Collection[str] = (), *, timeout: datetime.timedelta = _TIMEOUT) -> Outcome[Update[Progress]]:
@@ -178,18 +182,15 @@ class QueueFile(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [RENDERING]
 
-    def lease(self, machine: str, /) -> Path:
-        """Returns the lock file a machine holds for as long as it takes part, so it takes part once."""
-        return self.path.parent / LOCKS / self.key / machine
-
     @property
     def cleared(self) -> bool:
         """Whether someone removed the queue, told apart from a drive that is away by the locks kept beside every queue."""
         names = catch(os.listdir, exception=OSError)(self.path.parent).default_value([])
         return LOCKS in names and self.key not in names
 
-    def _beat(self, machine: str, /) -> Path:
-        return self.folder / machine / "beat"
+    def lease(self, machine: str, /) -> Path:
+        """Returns the lock file a machine holds for as long as it takes part, so it takes part once."""
+        return self.path.parent / LOCKS / self.key / machine
 
 
 class QueueFiles(msgspec.Struct, frozen=True, kw_only=True):

@@ -24,6 +24,15 @@ from rasm.records.iterables import reachable
 from rasm.records.transactions import commit, remove_on_exit
 from rasm.render_jobs.outputs import Fields, NumberKey, OutputName, TextKey
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+SATURATION: Final = 0.7
+VALUE: Final = 0.36
+
+RESTRICTIONS: Final[Mapping[str, Descriptor[bpy.types.BoolProperty]]] = MappingProxyType({
+    prop.identifier: Descriptor(root=bpy.types.LayerCollection, prop=prop) for prop in bpy.types.LayerCollection.bl_rna.properties if isinstance(prop, bpy.types.BoolProperty) and not prop.is_readonly
+})
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -32,10 +41,6 @@ class Role(Enum):
 
     BEAUTY = auto()
     DATA = auto()
-
-
-SATURATION: Final = 0.7
-VALUE: Final = 0.36
 
 
 class Palette(Enum):
@@ -91,12 +96,6 @@ class LayerScope(Enum):
             return context_member(context, self.owner_type).map(lambda layer: (layer,))
         return context_member(context, bpy.types.Scene).map(lambda scene: rendered_layers(scene) if self is LayerScope.USED else tuple(scene.view_layers))
 
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-RESTRICTIONS: Final[Mapping[str, Descriptor[bpy.types.BoolProperty]]] = MappingProxyType({
-    prop.identifier: Descriptor(root=bpy.types.LayerCollection, prop=prop) for prop in bpy.types.LayerCollection.bl_rna.properties if isinstance(prop, bpy.types.BoolProperty) and not prop.is_readonly
-})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -157,9 +156,6 @@ def rename_layers(scene: bpy.types.Scene, template: str, /, *, scope: ExitStack 
     return OutputName.of(template).bind(composed).bind(renamed)
 
 
-# --- [COLLECTIONS]
-
-
 def restrict_collection(layer: bpy.types.ViewLayer, collection: bpy.types.LayerCollection, restriction: str, /, *, value: bool = True, extent: Extent = Extent.ONE) -> Outcome[int]:
     """Sets what a collection does in a view layer.
 
@@ -215,7 +211,6 @@ def split_layers(scene: bpy.types.Scene, others: str = "indirect_only", /, *, sc
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 LAYER_TAG: Final = Attachment(key="layer", form=LayerTag, owner=bpy.types.ViewLayer)
-
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

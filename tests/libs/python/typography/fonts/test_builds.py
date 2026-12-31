@@ -46,17 +46,6 @@ def test_a_font_shapes_alike_from_its_bytes_its_tables_and_its_woff2() -> None:
     assert (empty.glyphs, empty.serialized) == ((), "")
 
 
-def test_corpus_derives_languages_lines_zwj_forms_pairs_and_isolated_mark_word_runs() -> None:
-    """A corpus shapes under each language and the default one, keeps each line once, opens a letter's four forms by joiners, pairs letters in order, and keeps a word of marks between its neighbours."""
-    filled = Corpus(prose=frozendict(fa=("اب", "اب"), ar=("با",)), words=("\u0627 \u064e ب",), letters=(0x0628, 0x062A))
-    assert filled.languages == ("fa", "ar", None)
-    assert filled.plain == ("اب", "اب", "با")
-    assert filled.lines == ("اب", "با", "\u0627 \u064e ب")
-    assert Corpus.forms(0x0628, "\u064e") == ("ب\u064e", "ب\u064e\u200d", "\u200dب\u064e\u200d", "\u200dب\u064e")
-    assert filled.pairs() == ("بب", "بت", "تب", "تت")
-    assert filled.word_runs == ("\u0627", "\u0627 \u064e \u0628", "\u0628")
-
-
 @pytest.mark.limit_memory("16 MB")
 def test_repeated_shaping_is_deterministic_within_memory_budget(spelled: tuple[bytes, tuple[str, ...]]) -> None:
     """Repeated runs through a warm font produce identical shaping within the peak memory budget."""
@@ -74,20 +63,18 @@ def test_a_font_that_shaped_text_reaches_another_process() -> None:
     assert copy.deepcopy(font).shaped("a") == run
 
 
+def test_corpus_derives_languages_lines_zwj_forms_pairs_and_isolated_mark_word_runs() -> None:
+    """A corpus shapes under each language and the default one, keeps each line once, opens a letter's four forms by joiners, pairs letters in order, and keeps a word of marks between its neighbours."""
+    filled = Corpus(prose=frozendict(fa=("اب", "اب"), ar=("با",)), words=("\u0627 \u064e ب",), letters=(0x0628, 0x062A))
+    assert filled.languages == ("fa", "ar", None)
+    assert filled.plain == ("اب", "اب", "با")
+    assert filled.lines == ("اب", "با", "\u0627 \u064e ب")
+    assert Corpus.forms(0x0628, "\u064e") == ("ب\u064e", "ب\u064e\u200d", "\u200dب\u064e\u200d", "\u200dب\u064e")
+    assert filled.pairs() == ("بب", "بت", "تب", "تت")
+    assert filled.word_runs == ("\u0627", "\u0627 \u064e \u0628", "\u0628")
+
+
 # --- [CONSTRUCTION]
-
-
-def test_an_ornament_set_builds_to_a_font_its_woff2_reads_back() -> None:
-    """A set of one rosette and a space maps the space, the no-break space beside it and the rosette, draws the rosette where the original does, and states its axis values."""
-    data = draw_ttf({"space": (300, ()), "rosette": (400, ((40, 0, 360, 400),))}, cmap={0x0020: "space", 0xE000: "rosette"})
-    font = settled(Build.from_font(OpenTypeFont(data=data), OrnamentFace(family="Flora", style="Regular"))).font
-    assert font.outline(font.encoded[0xE000]).bounds == Box(40, 0, 360, 400)
-    with TTFont(BytesIO(font.woff2)) as read:
-        cmap = read.getBestCmap() or {}
-        assert (read.flavor, tuple(read.getGlyphOrder())) == ("woff2", font.order)
-        assert cmap.keys() == {0x0020, 0x00A0, 0xE000}
-        assert cmap[0x0020] == cmap[0x00A0]
-        assert "STAT" in read
 
 
 def test_a_face_builds_to_equal_bytes_and_to_a_ufo_that_shapes_as_its_font(naskh: Face, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -130,6 +117,19 @@ def test_contextual_rules_over_one_class_share_a_subtable(naskh: Face) -> None:
     data = draw_ttf(dict.fromkeys(ascii_letters, (300, ((0, 0, 100, 100),))), features=f"feature calt {{ {rules} ignore sub {before[0]} {root}' {root}; }} calt;")
     lookups = settled(Build.from_font(OpenTypeFont(data=data), naskh, steps=())).font.tables["GSUB"].table.LookupList.Lookup
     assert [len(lookup.SubTable) for lookup in lookups if lookup.LookupType == 6] == [2]
+
+
+def test_an_ornament_set_builds_to_a_font_its_woff2_reads_back() -> None:
+    """A set of one rosette and a space maps the space, the no-break space beside it and the rosette, draws the rosette where the original does, and states its axis values."""
+    data = draw_ttf({"space": (300, ()), "rosette": (400, ((40, 0, 360, 400),))}, cmap={0x0020: "space", 0xE000: "rosette"})
+    font = settled(Build.from_font(OpenTypeFont(data=data), OrnamentFace(family="Flora", style="Regular"))).font
+    assert font.outline(font.encoded[0xE000]).bounds == Box(40, 0, 360, 400)
+    with TTFont(BytesIO(font.woff2)) as read:
+        cmap = read.getBestCmap() or {}
+        assert (read.flavor, tuple(read.getGlyphOrder())) == ("woff2", font.order)
+        assert cmap.keys() == {0x0020, 0x00A0, 0xE000}
+        assert cmap[0x0020] == cmap[0x00A0]
+        assert "STAT" in read
 
 
 def test_ornaments_deduplicates_shapes_keeps_tiles_drops_text_and_adds_nbsp() -> None:

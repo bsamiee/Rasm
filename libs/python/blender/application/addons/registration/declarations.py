@@ -35,6 +35,8 @@ type Declarations = tuple[Declaration, ...]
 type _Answer = Declarations | Outcome[Declarations] | AbstractContextManager[Declarations | Outcome[Declarations]]
 type _Entry = type | Interface | AbstractContextManager[Outcome[None]]
 
+# --- [PROTOCOLS]
+
 
 @runtime_checkable
 class Registrable(Protocol):
@@ -65,6 +67,9 @@ class Gathering(Protocol):
     def gathered(self, addon: Addon, declared: Declarations, /) -> _Answer:
         """Return what registers in the value's place, given what every other declaration came to."""
         ...
+
+
+# --- [RECORDS]
 
 
 class Keyed(msgspec.Struct, frozen=True, kw_only=True):
@@ -213,6 +218,11 @@ class Registration:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def declared_by(items: Iterable[object], /) -> Declarations:
+    """Return the items that declare something, leaving out draw functions, native operators and other plain values."""
+    return tuple(item for item in items if isinstance(item, Registrable | Gathering | Dependent | OwnedIds))
+
+
 def _is_held(item: Declaration, /) -> TypeIs[AbstractContextManager[Outcome[None]]]:
     return isinstance(item, AbstractContextManager)
 
@@ -223,11 +233,6 @@ def _is_made(item: object, /) -> TypeIs[Callable[[Addon], _Answer]]:
 
 def _is_scope(answer: _Answer, /) -> TypeIs[AbstractContextManager[Declarations | Outcome[Declarations]]]:
     return isinstance(answer, AbstractContextManager)
-
-
-def declared_by(items: Iterable[object], /) -> Declarations:
-    """Return the items that declare something, leaving out draw functions, native operators and other plain values."""
-    return tuple(item for item in items if isinstance(item, Registrable | Gathering | Dependent | OwnedIds))
 
 
 def _merging(addon: Addon, declared: Iterable[Declaration], /) -> tuple[Handler, ...]:

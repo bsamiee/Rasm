@@ -54,16 +54,6 @@ class OutputFormat(msgspec.Struct, frozen=True):
             return Error(Fault.of(Reason.OUTSIDE, "File Output class", output.name, member=", ".join(member.name for member in Output if member is not Output.PREVIEW)))
         return Ok(cls(cls._exr(layered=layered, beauty=output is Output.BEAUTY)))
 
-    @staticmethod
-    def _exr(*, layered: bool, beauty: bool = False) -> Mapping[str, Value]:
-        return {
-            "media_type": "MULTI_LAYER_IMAGE" if layered else "IMAGE",
-            "file_format": "OPEN_EXR_MULTILAYER" if layered else "OPEN_EXR",
-            **({"use_exr_interleave": False} if layered else {}),
-            "color_depth": "16" if beauty else "32",
-            "exr_codec": "DWAB" if beauty else "ZIP",
-        }
-
     @classmethod
     def lossless(cls, space: str | None = None, /, *, layered: bool = False) -> Self:
         """Returns the EXR that keeps every pixel as it is, with alpha and every view, in the working space of the scene or a linear space."""
@@ -89,6 +79,16 @@ class OutputFormat(msgspec.Struct, frozen=True):
             if leaf.restorable(holder).is_some()
         })
 
+    @staticmethod
+    def _exr(*, layered: bool, beauty: bool = False) -> Mapping[str, Value]:
+        return {
+            "media_type": "MULTI_LAYER_IMAGE" if layered else "IMAGE",
+            "file_format": "OPEN_EXR_MULTILAYER" if layered else "OPEN_EXR",
+            **({"use_exr_interleave": False} if layered else {}),
+            "color_depth": "16" if beauty else "32",
+            "exr_codec": "DWAB" if beauty else "ZIP",
+        }
+
     # --- [FACTS]
 
     @property
@@ -100,14 +100,6 @@ class OutputFormat(msgspec.Struct, frozen=True):
     def layered(self) -> bool:
         """Whether the format writes one multilayer file."""
         return self.values.get("media_type") == "MULTI_LAYER_IMAGE" or self.file_format == "OPEN_EXR_MULTILAYER"
-
-    @property
-    def _bits(self) -> int:
-        return int(str(self.values.get("color_depth", 0)))
-
-    @property
-    def _is_float(self) -> bool:
-        return self.file_format in EXR or self.file_format == "HDR"
 
     @property
     def depth(self) -> Depth | None:
@@ -128,6 +120,14 @@ class OutputFormat(msgspec.Struct, frozen=True):
     def extension(self) -> str | None:
         """Suffix of a still, `.j2c` for a JPEG 2000 codestream, `None` for a movie."""
         return ".j2c" if (self.file_format, self.values.get("jpeg2k_codec")) == ("JPEG2000", "J2K") else EXTENSIONS.get(str(self.file_format))
+
+    @property
+    def _bits(self) -> int:
+        return int(str(self.values.get("color_depth", 0)))
+
+    @property
+    def _is_float(self) -> bool:
+        return self.file_format in EXR or self.file_format == "HDR"
 
     # --- [WRITES]
 
@@ -165,7 +165,6 @@ def _matching(_addon: Addon, context: bpy.types.Context, stored: tuple[Snapshot,
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 FORMATS: Final = PresetList(preset=Preset(key="output_formats", decoder=msgspec.json.Decoder(Snapshot)), current=_current, apply=_applied, matches=_matching)
-
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

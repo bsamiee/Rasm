@@ -84,29 +84,6 @@ class Project(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [LIBRARIES]
-
-
-def _place_library(library: AssetLibrary, project: bpy.types.BlenderProject, scope: ExitStack, /) -> Outcome[object]:
-    """Adds a library, or edits the row with its UUID, else the one with its name and kind."""
-    rows, source = project.asset_libraries, library.source
-    remote, place, location = (True, "remote_url", source.geturl()) if isinstance(source, SplitResult) else (False, "path", str(source))
-    uuid = str(library.uuid or uuid4())
-    prior = next((row for row in rows if (row.uuid == uuid if library.uuid is not None else (row.name, row.use_remote_url) == (library.name, remote))), None)
-    match prior:
-        case None if remote and not location:
-            return Error(Fault.of(Reason.ABSENT, library.name, member=place))
-        case None:
-            made = rows.new(name=library.name, uuid=uuid, directory="" if remote else location, remote_url=location if remote else "")
-            return remove_on_exit(scope, rows.remove, present(rows, library.name, made)).bind(lambda row: write(row, library.settings))
-        case row if row.use_remote_url == remote:
-            return write(row, {"name": library.name, place: location, **library.settings}, scope=scope)
-        case _:
-            return Error(Fault.of(Reason.INVALID, library.uuid, "asset library kind differs from the registered UUID"))
-
-
-# --- [VARIABLES]
-
 
 def _variable_value(variable: bpy.types.ProjectVariable, /) -> VariableValue | None:
     match variable:
@@ -143,6 +120,24 @@ def _place_variable(rows: bpy.types.ProjectVariables, scope: ExitStack, name: st
         rows.remove(prior)
         scope.callback(lambda: unwrap(added(*held)))
     return added(kind, fields, scope)
+
+
+def _place_library(library: AssetLibrary, project: bpy.types.BlenderProject, scope: ExitStack, /) -> Outcome[object]:
+    """Adds a library, or edits the row with its UUID, else the one with its name and kind."""
+    rows, source = project.asset_libraries, library.source
+    remote, place, location = (True, "remote_url", source.geturl()) if isinstance(source, SplitResult) else (False, "path", str(source))
+    uuid = str(library.uuid or uuid4())
+    prior = next((row for row in rows if (row.uuid == uuid if library.uuid is not None else (row.name, row.use_remote_url) == (library.name, remote))), None)
+    match prior:
+        case None if remote and not location:
+            return Error(Fault.of(Reason.ABSENT, library.name, member=place))
+        case None:
+            made = rows.new(name=library.name, uuid=uuid, directory="" if remote else location, remote_url=location if remote else "")
+            return remove_on_exit(scope, rows.remove, present(rows, library.name, made)).bind(lambda row: write(row, library.settings))
+        case row if row.use_remote_url == remote:
+            return write(row, {"name": library.name, place: location, **library.settings}, scope=scope)
+        case _:
+            return Error(Fault.of(Reason.INVALID, library.uuid, "asset library kind differs from the registered UUID"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

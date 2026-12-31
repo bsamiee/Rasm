@@ -84,11 +84,6 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [COMMANDS]
 
-    def _followed(self, addon: Addon, /) -> Outcome[None]:
-        """Draws the editors by the preferences as they are now, and makes what they newly show."""
-        self.pictures.refresh(addon)
-        return self.pictures.changed(addon).fired()
-
     @cached_property
     def cache(self) -> tuple[Operator, Operator]:
         """Commands refreshing the shown thumbnails and clearing every stored picture."""
@@ -202,6 +197,11 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             Overlay(area=NODE_EDITORS, read=self.shown, draw=draw_thumbnails, draw_type="POST_VIEW", triggers=(self.pictures.changed(addon),)),
             Subscription(NODE_PREVIEWS, None, partial(self._followed, addon)),
         )
+
+    def _followed(self, addon: Addon, /) -> Outcome[None]:
+        """Draws the editors by the preferences as they are now, and makes what they newly show."""
+        self.pictures.refresh(addon)
+        return self.pictures.changed(addon).fired()
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

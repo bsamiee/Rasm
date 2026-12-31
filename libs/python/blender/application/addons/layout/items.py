@@ -121,10 +121,6 @@ class Layout:
         """Acquires what the stated and built items reach."""
         return self._content(addon).map(declared_by)
 
-    def _content(self, addon: Addon, /) -> Outcome[tuple[Content, ...]]:
-        build = self.options.get("build")
-        return Ok(self.items) if build is None else build(addon).map(lambda built: (*self.items, *built))
-
     def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Realizes the items once, reading the conditions and context members each redraw."""
         style = tuple((name, value) for name, value in self.options.items() if name in LayoutStyle.__annotations__)
@@ -148,6 +144,10 @@ class Layout:
             draw(inner, context, data, held)
 
         return self._content(addon).map(lambda items: partial(opened, drawing(addon, items)))
+
+    def _content(self, addon: Addon, /) -> Outcome[tuple[Content, ...]]:
+        build = self.options.get("build")
+        return Ok(self.items) if build is None else build(addon).map(lambda built: (*self.items, *built))
 
 
 # --- [TEXT]

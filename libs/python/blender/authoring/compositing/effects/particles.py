@@ -128,10 +128,16 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         """Unit travel direction."""
         return numpy.array((math.cos(self.direction), math.sin(self.direction)))
 
-    def _blur(self, scales: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-        if self.nearest and self.lens.focus > self.lens.focal_length:
-            return self.lens.confusion(self.nearest / scales, ARRAYS)
-        return self.defocus * abs(scales - math.pow(self.depth, -self.focus))
+    @property
+    def reach(self) -> Outcome[float]:
+        """Largest wind displacement either side of the cut's middle as a share of the sway, zero without turbulence, cell color scaling the cut where it sets density."""
+        match self.turbulence, self.wind.texture:
+            case 0.0, _:
+                return Ok(0.0)
+            case _, Voronoi(cell_color=True) as wind:
+                return combined(wind.cut.bounds(), wind.feature_cells.color_bounds()).map(lambda bounds, color_bounds: swing(numpy.multiply.outer(bounds, color_bounds, dtype=numpy.float32)))
+            case _, wind:
+                return wind.cut.bounds().map(swing)
 
     def moment(self, scene: bpy.types.Scene, /) -> Moment:
         """The scene's current frame, under its frame rate and shutter."""
@@ -174,18 +180,31 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
         order = numpy.argsort(numpy.concatenate([-held.scales for held in layers]), stable=True)
         return Cells(**{name: numpy.concatenate([getattr(held, name) for held in layers])[order] for name in Cells.__struct_fields__})
 
-    @property
-    def reach(self) -> Outcome[float]:
-        """Largest wind displacement either side of the cut's middle as a share of the sway, zero without turbulence, cell color scaling the cut where it sets density."""
-        match self.turbulence, self.wind.texture:
-            case 0.0, _:
-                return Ok(0.0)
-            case _, Voronoi(cell_color=True) as wind:
-                return combined(wind.cut.bounds(), wind.feature_cells.color_bounds()).map(lambda bounds, color_bounds: swing(numpy.multiply.outer(bounds, color_bounds, dtype=numpy.float32)))
-            case _, wind:
-                return wind.cut.bounds().map(swing)
+    def _blur(self, scales: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+        if self.nearest and self.lens.focus > self.lens.focal_length:
+            return self.lens.confusion(self.nearest / scales, ARRAYS)
+        return self.defocus * abs(scales - math.pow(self.depth, -self.focus))
 
-    # --- [INTEGRATION]
+    # --- [PREPARATION]
+
+    @override
+    def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
+        """Draws the particles over the picture, the nearer hiding the farther.
+
+        Returns:
+            The picture with the error of its pixels, none where no particle can show, or the faults of the image, the colors and the nodes.
+        """
+        moment, working, precision = self.moment(stage.scene), working_space(), stage.precision
+        address = partial(content_hash, Particles, self, stage.rasters[0], moment, precision, stage.config.getCacheID(), working, providers=(numpy, scipy, PyOpenColorIO))
+
+        def covered(plane: NDArray[numpy.float32], scatter: NDArray[numpy.float64]) -> Outcome[Option[Prepared]]:
+            observations = plane[None].astype(numpy.float64) * (1.0 - scatter[..., 3:4])
+            estimate = Estimate.of(numpy.add(observations, scatter, out=observations), precision)
+            return located(estimate.value.astype(numpy.float32), stage.image).map(lambda image: Some(estimate.holding(value=image)))
+
+        if not self.has_preparation:
+            return Ok(NOTHING)
+        return combined(pixels(stage.image), sampled_plane(address, lambda: self.reach.bind(partial(self.scattered, stage, moment, working)))).bind(covered)
 
     def scattered(self, stage: Stage, moment: Moment, working: WorkingSpace, reach: float, /) -> Outcome[NDArray[numpy.float64]]:
         """Draws the particles alone, as associated RGBA of each repeat of the sampling."""
@@ -260,27 +279,6 @@ class Particles(StagedEffect, frozen=True, kw_only=True):
             squeeze=self.squeeze,
             flicker=flicker if emission is not None and self.twinkle else None,
         )
-
-    # --- [RENDERING]
-
-    @override
-    def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
-        """Draws the particles over the picture, the nearer hiding the farther.
-
-        Returns:
-            The picture with the error of its pixels, none where no particle can show, or the faults of the image, the colors and the nodes.
-        """
-        moment, working, precision = self.moment(stage.scene), working_space(), stage.precision
-        address = partial(content_hash, Particles, self, stage.rasters[0], moment, precision, stage.config.getCacheID(), working, providers=(numpy, scipy, PyOpenColorIO))
-
-        def covered(plane: NDArray[numpy.float32], scatter: NDArray[numpy.float64]) -> Outcome[Option[Prepared]]:
-            observations = plane[None].astype(numpy.float64) * (1.0 - scatter[..., 3:4])
-            estimate = Estimate.of(numpy.add(observations, scatter, out=observations), precision)
-            return located(estimate.value.astype(numpy.float32), stage.image).map(lambda image: Some(estimate.holding(value=image)))
-
-        if not self.has_preparation:
-            return Ok(NOTHING)
-        return combined(pixels(stage.image), sampled_plane(address, lambda: self.reach.bind(partial(self.scattered, stage, moment, working)))).bind(covered)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

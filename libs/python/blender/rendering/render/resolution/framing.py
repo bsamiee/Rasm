@@ -94,15 +94,15 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
                 low, high = int(numpy.float32(region.bottom) * up), int(numpy.float32(region.top) * up)
                 return (width, height), OpenImageIO.ROI(int(numpy.float32(region.left) * across), int(numpy.float32(region.right) * across), height - high, height - low)
 
-    def pixels(self) -> tuple[int, int]:
-        """Returns the pixels a render covers, the canvas of a whole frame and the window of a border."""
-        canvas, window = self.bounds
-        return canvas if self.border is None else (window.width, window.height)
-
     @property
     def picture_size(self) -> tuple[int, int]:
         """Pixels of the picture a render writes, the full frame around a border that does not crop it."""
         return self.pixels() if self.border is None or self.crop else self.size
+
+    def pixels(self) -> tuple[int, int]:
+        """Returns the pixels a render covers, the canvas of a whole frame and the window of a border."""
+        canvas, window = self.bounds
+        return canvas if self.border is None else (window.width, window.height)
 
     def rasters(self, camera: Self) -> tuple[Raster, Raster]:
         """Builds data and original camera rasters from positive native dimensions and pixel windows."""
@@ -213,24 +213,6 @@ def projected_region(scene: bpy.types.Scene, objects: Iterable[bpy.types.Object]
 # --- [OVERSCAN]
 
 
-def _edit(namespace: str, /) -> RevertibleEdit[Framing]:
-    return RevertibleEdit.of(namespace, "framing_recovery", Framing)
-
-
-def _widened(camera: bpy.types.Camera, factor: float, /) -> Option[Snapshot]:
-    """Returns a wider camera that keeps the center of its view and its stereo convergence, Nothing for a panoramic one."""
-    match camera.type, camera.sensor_fit:
-        case "ORTHO", _:
-            optics = ("ortho_scale",)
-        case "PERSP", "VERTICAL":
-            optics = ("sensor_width", "sensor_height")
-        case "PERSP", _:
-            optics = ("sensor_width",)
-        case _:
-            return NOTHING
-    return Some(Snapshot.of(bpy.types.Camera, {**{name: getattr(camera, name) * factor for name in optics}, "shift_x": camera.shift_x / factor, "shift_y": camera.shift_y / factor}))
-
-
 def add_overscan(scene: bpy.types.Scene, share: float, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[Framing]:
     """Grows the frame of a scene past every edge, so an effect that moves or blurs the picture finds something to draw there.
 
@@ -275,11 +257,25 @@ def base_framing(scene: bpy.types.Scene, namespace: str, /) -> Outcome[Framing |
     return _edit(namespace).detail(scene).map(lambda held: held.to_optional())
 
 
+def _edit(namespace: str, /) -> RevertibleEdit[Framing]:
+    return RevertibleEdit.of(namespace, "framing_recovery", Framing)
+
+
+def _widened(camera: bpy.types.Camera, factor: float, /) -> Option[Snapshot]:
+    """Returns a wider camera that keeps the center of its view and its stereo convergence, Nothing for a panoramic one."""
+    match camera.type, camera.sensor_fit:
+        case "ORTHO", _:
+            optics = ("ortho_scale",)
+        case "PERSP", "VERTICAL":
+            optics = ("sensor_width", "sensor_height")
+        case "PERSP", _:
+            optics = ("sensor_width",)
+        case _:
+            return NOTHING
+    return Some(Snapshot.of(bpy.types.Camera, {**{name: getattr(camera, name) * factor for name in optics}, "shift_x": camera.shift_x / factor, "shift_y": camera.shift_y / factor}))
+
+
 # --- [PIXEL_GRIDS]
-
-
-def _stated(namespace: str, /) -> RecordProperty[tuple[Raster, Raster]]:
-    return RecordProperty.of(namespace, "stated_rasters", msgspec.msgpack.Decoder(tuple[Raster, Raster]))
 
 
 def state_rasters(scope: ExitStack, scene: bpy.types.Scene, namespace: str, rasters: tuple[Raster, Raster], /) -> Outcome[None]:
@@ -309,6 +305,10 @@ def render_rasters(scene: bpy.types.Scene, namespace: str, /) -> Outcome[tuple[R
         return combined(current.rendered(), base_framing(scene, namespace)).map(lambda _, base: current.rasters(base or current))
 
     return _stated(namespace).read(scene).bind(lambda stated: stated.map(Ok).default_with(framed))
+
+
+def _stated(namespace: str, /) -> RecordProperty[tuple[Raster, Raster]]:
+    return RecordProperty.of(namespace, "stated_rasters", msgspec.msgpack.Decoder(tuple[Raster, Raster]))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

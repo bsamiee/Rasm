@@ -123,33 +123,13 @@ def test_marks_and_dots_are_read_on_every_form_of_a_letter() -> None:
     assert _subjects(_found(Check.DOTS, draw_ttf(lost_medi_dot), active, original=draw_ttf(glyphs))) == ("uni0628.medi",)
 
 
-@pytest.mark.parametrize(
-    "corner,subjects",
-    [pytest.param((500, 600), (), id="whole"), pytest.param((500, 150), ("uni0644_uni0627 area",), id="thin"), pytest.param((100, 600), ("uni0644_uni0627 area", "uni0644_uni0627 span"), id="narrow")],
-)
-def test_a_ligature_fills_its_letters_area_and_its_advance(corner: tuple[int, int], subjects: tuple[str, ...]) -> None:
-    """A ligature drawn at a third of its two letters' area is found, and one narrower than half its advance is found for that as well."""
-    letters, features = dict.fromkeys(("uni0644", "uni0627"), (300, ((0, 0, 200, 600),))), "feature rlig { sub uni0644 uni0627 by uni0644_uni0627; } rlig;"
-    data = draw_ttf(letters | {"uni0644_uni0627": (600, ((0, 0, *corner),))}, features=features)
-    assert _subjects(_found(Check.LIGATURES, data)) == subjects
-
-
-def test_kerning_two_joined_letters_apart_is_found() -> None:
-    """A pair joined without kerning passes, and one `kern` moves by 60 of 1000 units is found with that distance."""
-    glyphs = {"uni0628": (500, ((0, 0, 500, 150),)), "uni0628.init": (500, ((0, 0, 500, 150),)), "uni0627": (300, ((100, 0, 200, 700),)), "uni0627.fina": (300, ((100, 0, 300, 700),))}
-    kerned_fea = "feature kern { pos uni0628.init <-60 0 -60 0> uni0627.fina <0 0 0 0>; } kern;"
-    active = Corpus(words=("با",))
-    assert not _found(Check.JOIN_KERNING, draw_ttf(glyphs), active)
-    (finding,) = _found(Check.JOIN_KERNING, draw_ttf(glyphs, features=kerned_fea), active)
-    assert (abs(float(finding.measured)), finding.text) == (60.0, "با")
-
-
-def test_a_tail_under_the_next_part_is_found() -> None:
-    """A returning yeh drawn under the next part is found with the 30 of 1000 units it has to keep, the collision across ZWNJ no published checker reports."""
-    glyphs = {"uni06CC": (400, ((-300, -100, 400, 100),)), "uni062E": (400, ((0, 0, 400, 300),))}
-    (finding,) = _found(Check.LETTER_CLEARANCE, draw_ttf(glyphs), Corpus(zwnj=("یخ",)))
-    assert (finding.subject, finding.text, finding.bound) == ("uni062E uni06CC", "یخ", 30.0)
-    assert str(finding).startswith("letter_clearance uni062E uni06CC in یخ: -")
+@pytest.mark.parametrize("tail,dots,found", [((100, 850, 160, 871), 2, ()), ((100, 850, 161, 870), 1, ("uni062A",))])
+def test_a_piece_at_the_size_of_a_fragment_is_the_same_piece_and_a_lost_dot_is_found(tail: tuple[int, int, int, int], dots: int, found: tuple[str, ...]) -> None:
+    """A wasla tail at a quarter nuqta in the original and just over it in the build is the same piece, as on Sorb's `ٱ`, and a teh drawn with one dot loses one."""
+    stem, head, teh = (100, 0, 160, 700), (60, 760, 260, 820), ((0, 0, 600, 150), (200, 250, 270, 320), (330, 250, 400, 320))
+    original = draw_ttf(BEH | {"uni062A": (600, teh), "uni0671": (300, (stem, head, (100, 850, 161, 870)))})
+    built = draw_ttf(BEH | {"uni062A": (600, teh[: 1 + dots]), "uni0671": (300, (stem, head, tail))})
+    assert _subjects(_found(Check.DOTS, built, Corpus(letters=(0x0628, 0x062A, 0x0671)), original=original)) == found
 
 
 def test_mark_side_finds_a_kasra_over_the_baseline() -> None:
@@ -172,6 +152,27 @@ def test_mark_clearance_reads_a_stencil_stroke_at_a_join_as_body(stroke: tuple[i
     assert _places(_found(Check.MARK_CLEARANCE, draw_ttf(glyphs), Corpus(words=("با",)))) == found
 
 
+@pytest.mark.parametrize(
+    "corner,subjects",
+    [pytest.param((500, 600), (), id="whole"), pytest.param((500, 150), ("uni0644_uni0627 area",), id="thin"), pytest.param((100, 600), ("uni0644_uni0627 area", "uni0644_uni0627 span"), id="narrow")],
+)
+def test_a_ligature_fills_its_letters_area_and_its_advance(corner: tuple[int, int], subjects: tuple[str, ...]) -> None:
+    """A ligature drawn at a third of its two letters' area is found, and one narrower than half its advance is found for that as well."""
+    letters, features = dict.fromkeys(("uni0644", "uni0627"), (300, ((0, 0, 200, 600),))), "feature rlig { sub uni0644 uni0627 by uni0644_uni0627; } rlig;"
+    data = draw_ttf(letters | {"uni0644_uni0627": (600, ((0, 0, *corner),))}, features=features)
+    assert _subjects(_found(Check.LIGATURES, data)) == subjects
+
+
+def test_kerning_two_joined_letters_apart_is_found() -> None:
+    """A pair joined without kerning passes, and one `kern` moves by 60 of 1000 units is found with that distance."""
+    glyphs = {"uni0628": (500, ((0, 0, 500, 150),)), "uni0628.init": (500, ((0, 0, 500, 150),)), "uni0627": (300, ((100, 0, 200, 700),)), "uni0627.fina": (300, ((100, 0, 300, 700),))}
+    kerned_fea = "feature kern { pos uni0628.init <-60 0 -60 0> uni0627.fina <0 0 0 0>; } kern;"
+    active = Corpus(words=("با",))
+    assert not _found(Check.JOIN_KERNING, draw_ttf(glyphs), active)
+    (finding,) = _found(Check.JOIN_KERNING, draw_ttf(glyphs, features=kerned_fea), active)
+    assert (abs(float(finding.measured)), finding.text) == (60.0, "با")
+
+
 @pytest.mark.parametrize("reach,found", [pytest.param(12, (), id="overlap-at-floor"), pytest.param(11, (("a b at 12 ppem", "ab"),), id="overlap-under-floor")])
 def test_a_join_overlapping_by_the_least_reach_composites_at_or_above_the_band_floor(reach: int, found: tuple[tuple[str, str], ...]) -> None:
     """Two glyphs overlapping by twice the reach about the middle of a 12 ppem pixel composite at the 0.87 band floor from 12 units each, the overlap `(1 - 2 * sqrt(1 - 0.87)) / 24` em rounded up, and under it from 11."""
@@ -180,13 +181,12 @@ def test_a_join_overlapping_by_the_least_reach_composites_at_or_above_the_band_f
     assert _places(_found(Check.JOINS, draw_ttf(glyphs), Corpus(joins=("ab",)), face=face)) == found
 
 
-@pytest.mark.parametrize("tail,dots,found", [((100, 850, 160, 871), 2, ()), ((100, 850, 161, 870), 1, ("uni062A",))])
-def test_a_piece_at_the_size_of_a_fragment_is_the_same_piece_and_a_lost_dot_is_found(tail: tuple[int, int, int, int], dots: int, found: tuple[str, ...]) -> None:
-    """A wasla tail at a quarter nuqta in the original and just over it in the build is the same piece, as on Sorb's `ٱ`, and a teh drawn with one dot loses one."""
-    stem, head, teh = (100, 0, 160, 700), (60, 760, 260, 820), ((0, 0, 600, 150), (200, 250, 270, 320), (330, 250, 400, 320))
-    original = draw_ttf(BEH | {"uni062A": (600, teh), "uni0671": (300, (stem, head, (100, 850, 161, 870)))})
-    built = draw_ttf(BEH | {"uni062A": (600, teh[: 1 + dots]), "uni0671": (300, (stem, head, tail))})
-    assert _subjects(_found(Check.DOTS, built, Corpus(letters=(0x0628, 0x062A, 0x0671)), original=original)) == found
+def test_a_tail_under_the_next_part_is_found() -> None:
+    """A returning yeh drawn under the next part is found with the 30 of 1000 units it has to keep, the collision across ZWNJ no published checker reports."""
+    glyphs = {"uni06CC": (400, ((-300, -100, 400, 100),)), "uni062E": (400, ((0, 0, 400, 300),))}
+    (finding,) = _found(Check.LETTER_CLEARANCE, draw_ttf(glyphs), Corpus(zwnj=("یخ",)))
+    assert (finding.subject, finding.text, finding.bound) == ("uni062E uni06CC", "یخ", 30.0)
+    assert str(finding).startswith("letter_clearance uni062E uni06CC in یخ: -")
 
 
 # --- [FONT]

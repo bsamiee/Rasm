@@ -15,6 +15,7 @@ from rasm.textures.materialx.networks import Feed, Network, Operand, Stated
 # --- [VALUES] ---------------------------------------------------------------------------
 
 OPENPBR: Final = "open_pbr_surface"
+
 OPENPBR_LENGTHS: Final[Mapping[str, str]] = MappingProxyType({"transmission_depth": "centimeter", "subsurface_radius": "centimeter", "thin_film_thickness": "micron"})
 """Unit OpenPBR reads each length in where a document states none."""
 
@@ -192,4 +193,4 @@ def _scaled(component: float | SurfaceLane, gain: float, offset: float, /) -> fl
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["OPENPBR", "OPENPBR_LENGTHS"]
+__all__ = ["OPENPBR", "OPENPBR_LENGTHS", "Direction", "SurfaceLane", "Texture", "surface_document"]

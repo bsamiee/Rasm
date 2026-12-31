@@ -76,17 +76,6 @@ def _installed(group: NodeGroup, item: bpy.types.Object, addon: Addon) -> bpy.ty
     return tree
 
 
-# --- [FIXTURES] -------------------------------------------------------------------------
-
-
-@pytest.fixture
-def triangle(linked: Callable[[bpy.types.Mesh], bpy.types.Object]) -> bpy.types.Object:
-    """Link a triangle with three distinct side lengths."""
-    mesh = bpy.data.meshes.new("Triangle")
-    mesh.from_pydata([(0, 0, 0), (2, 0, 0), (0, 4, 0)], [], [(0, 1, 2)])
-    return linked(mesh)
-
-
 def _translate_group(offset: Socket, *others: Socket) -> NodeGroup:
     source, result = (Socket(key=side, name="Geometry", kind=bpy.types.NodeSocketGeometry) for side in ("source", "result"))
     interface = Interface(inputs=(source, offset, *others), outputs=(result,))
@@ -113,6 +102,17 @@ def _nested(**offsets: tuple[float, float, float]) -> NodeGroup:
     total, summed = reduce(lambda held, socket: vector_math("ADD", held, group_input(socket)), others, group_input(first)), Socket(key="total", kind=bpy.types.NodeSocketVector)
     inner = settled(NodeGroup.of("inner_offset", Interface(inputs=(first, *others), outputs=(summed,)), {summed.key: total}, bpy.types.GeometryNodeTree))
     return _moving("outer_offset", inner.node(offsets, summed.key))
+
+
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+
+@pytest.fixture
+def triangle(linked: Callable[[bpy.types.Mesh], bpy.types.Object]) -> bpy.types.Object:
+    """Link a triangle with three distinct side lengths."""
+    mesh = bpy.data.meshes.new("Triangle")
+    mesh.from_pydata([(0, 0, 0), (2, 0, 0), (0, 4, 0)], [], [(0, 1, 2)])
+    return linked(mesh)
 
 
 # --- [TESTS] ----------------------------------------------------------------------------

@@ -74,7 +74,7 @@ class QueueChoice(bpy.types.PropertyGroup):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [SENT_QUEUES]
+# --- [COMMANDS]
 
 
 @Operator.of(QueueChoice, icon="PLAY", options=frozenset())
@@ -145,7 +145,7 @@ def pack_blend(call: Call) -> Generator[float, None, Outcome[Finished]]:
     return packed.map(lambda held: msgspec.structs.replace(Finished.wrote((held.blend,)), skipped=held.skipped))
 
 
-# --- [AUDIT]
+# --- [RUNS]
 
 
 def changed_alone(addon: Addon, plan: Plan, /) -> Outcome[Plan]:
@@ -185,9 +185,6 @@ def shared_files(target: Target, /) -> Outcome[None]:
         target.shared(bpy.data.filepath, *(file.path for file in external_files(caches=True))),
         accumulated(Error(Fault.of(Reason.OUTSIDE, library, path, member="paths relative to it, for machines that mount the drive elsewhere")) for library, path in fixed),
     ).map(lambda *_: None)
-
-
-# --- [SUPERVISION]
 
 
 def supervised(addon: Addon, run: Run) -> Outcome[int]:
@@ -281,12 +278,6 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
         return send_queue
 
-    def _planned(self, call: Call[QueueScope], revise: Callable[[Addon, Plan], Outcome[Plan]] | None, /) -> Outcome[Plan]:
-        """Plans what the dialog asks for, without what is unchanged where it says so, with the second deliveries and what the extension changes."""
-        steps = (changed_alone if call.properties.changed else None, self.temporal.planned if self.temporal is not None else None, revise)
-        chosen = self.sets.bound(call.addon).bind(partial(plan_scenes, call.context, call.properties))
-        return reduce(lambda plan, step: plan.bind(partial(step, call.addon)), filter(None, steps), chosen)
-
     @staticmethod
     def submit(addon: Addon, plan: Plan, /) -> Outcome[None]:
         """Audits every job of a plan, one a script built or the dialog's, then prepares their files in a background process and sends them where the preferences say."""
@@ -300,40 +291,22 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         ready = combined(QUEUE_PREFERENCES.read(addon), context_member(bpy.context, bpy.types.Preferences))
         return ready.bind(sent).bind(lambda _: QUEUES[addon].follow())
 
-    # --- [COMMAND_LINE]
-
-    def cli(self, addon: Addon, /) -> tuple[CliCommand[PrepareArguments], CliCommand[Run], CliCommand[tuple[str, ...]], CliCommand[RenderFrames]]:
-        """Returns `prepare`, `supervise`, `work`, and `render` command rows."""
-
-        def delivery() -> FrameDelivery:
-            return FrameDelivery(namespace=addon.manifest.id, renderer=self.render, renders=RENDERS[addon])
-
-        def worked(arguments: tuple[str, ...]) -> Outcome[int]:
-            temporal = None if self.temporal is None else partial(self.temporal.blended_frame, addon)
-            refused = Fault.of(Reason.OUTSIDE, RunCommand.WORK, arguments, member="no arguments")
-            return Error(refused) if arguments else receive_batch(partial(open_batch, delivery(), temporal=temporal)).map(lambda _: 0)
-
-        def rendered(arguments: RenderFrames, trailing: tuple[str, ...]) -> Outcome[int]:
-            """Renders frames of a scene under the output root given after the record."""
-
-            def placed(scene: bpy.types.Scene, root: Path) -> Outcome[tuple[Path, ...]]:
-                ready = ScenePaths.path(addon, scene).bind(lambda path: FileOutputs.set_up(addon, scene, path.under(root)))
-                return ready.bind(lambda _: delivery().deliver(scene, RenderCall(frames=arguments.frames), RunCommand.RENDER, frames=len(arguments.frames)))
-
-            match trailing:
-                case (root,):
-                    return scene_of(arguments.scene).bind(lambda scene: placed(scene, Path(root).absolute())).map(lambda _: 0)
-                case _:
-                    return Error(Fault.of(Reason.OUTSIDE, RunCommand.RENDER, trailing, member="<output root>"))
-
-        return (
-            CliCommand(key=RunCommand.PREPARE, decoder=msgspec.json.Decoder(PrepareArguments), run=lambda arguments: QUEUES[addon].prepare(arguments, partial(captured_queue, addon, self.render))),
-            CliCommand(key=RunCommand.SUPERVISE, decoder=msgspec.json.Decoder(Run), run=partial(supervised, addon)),
-            CliCommand(key=RunCommand.WORK, decoder=Ok, run=worked),
-            CliCommand(key=RunCommand.RENDER, decoder=msgspec.json.Decoder(RenderFrames), run=rendered),
-        )
+    def _planned(self, call: Call[QueueScope], revise: Callable[[Addon, Plan], Outcome[Plan]] | None, /) -> Outcome[Plan]:
+        """Plans what the dialog asks for, without what is unchanged where it says so, with the second deliveries and what the extension changes."""
+        steps = (changed_alone if call.properties.changed else None, self.temporal.planned if self.temporal is not None else None, revise)
+        chosen = self.sets.bound(call.addon).bind(partial(plan_scenes, call.context, call.properties))
+        return reduce(lambda plan, step: plan.bind(partial(step, call.addon)), filter(None, steps), chosen)
 
     # --- [SECTIONS]
+
+    @property
+    def panel(self) -> Panel:
+        """Panel that sends a queue and lists every one sent, each with the commands that fit it."""
+        return Panel(
+            key=QUEUE_PREFERENCES.key,
+            items=(Button(self.send), Layout(self.draw_progress, prerequisites=(self,)), Layout.row(*(Button(command, text="") for command in (cancel_shutdown, pack_blend)), align=True)),
+            default_closed=True,
+        )
 
     @staticmethod
     def runs(addon: Addon, /) -> tuple[SentQueue, ...]:
@@ -374,21 +347,43 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
             row.label(text=f"{held.title} · {held.plan.moment.astimezone():%d %b %H:%M}", translate=False, icon=ICONS[Status.SUCCEEDED])
             Button(OperatorCall(open_queue_log, {"queue": held.folder.key}), text="").draw(row, context, addon)
 
-    @property
-    def panel(self) -> Panel:
-        """Panel that sends a queue and lists every one sent, each with the commands that fit it."""
-        return Panel(
-            key=QUEUE_PREFERENCES.key,
-            items=(Button(self.send), Layout(self.draw_progress, prerequisites=(self,)), Layout.row(*(Button(command, text="") for command in (cancel_shutdown, pack_blend)), align=True)),
-            default_closed=True,
-        )
-
     # --- [REGISTRATION]
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers what is read of queues, render sets, framing, output routing, and the renderer."""
         return (QUEUES, *self.sets.prerequisites, *FileOutputs.prerequisites, RENDERS)
+
+    def cli(self, addon: Addon, /) -> tuple[CliCommand[PrepareArguments], CliCommand[Run], CliCommand[tuple[str, ...]], CliCommand[RenderFrames]]:
+        """Returns `prepare`, `supervise`, `work`, and `render` command rows."""
+
+        def delivery() -> FrameDelivery:
+            return FrameDelivery(namespace=addon.manifest.id, renderer=self.render, renders=RENDERS[addon])
+
+        def worked(arguments: tuple[str, ...]) -> Outcome[int]:
+            temporal = None if self.temporal is None else partial(self.temporal.blended_frame, addon)
+            refused = Fault.of(Reason.OUTSIDE, RunCommand.WORK, arguments, member="no arguments")
+            return Error(refused) if arguments else receive_batch(partial(open_batch, delivery(), temporal=temporal)).map(lambda _: 0)
+
+        def rendered(arguments: RenderFrames, trailing: tuple[str, ...]) -> Outcome[int]:
+            """Renders frames of a scene under the output root given after the record."""
+
+            def placed(scene: bpy.types.Scene, root: Path) -> Outcome[tuple[Path, ...]]:
+                ready = ScenePaths.path(addon, scene).bind(lambda path: FileOutputs.set_up(addon, scene, path.under(root)))
+                return ready.bind(lambda _: delivery().deliver(scene, RenderCall(frames=arguments.frames), RunCommand.RENDER, frames=len(arguments.frames)))
+
+            match trailing:
+                case (root,):
+                    return scene_of(arguments.scene).bind(lambda scene: placed(scene, Path(root).absolute())).map(lambda _: 0)
+                case _:
+                    return Error(Fault.of(Reason.OUTSIDE, RunCommand.RENDER, trailing, member="<output root>"))
+
+        return (
+            CliCommand(key=RunCommand.PREPARE, decoder=msgspec.json.Decoder(PrepareArguments), run=lambda arguments: QUEUES[addon].prepare(arguments, partial(captured_queue, addon, self.render))),
+            CliCommand(key=RunCommand.SUPERVISE, decoder=msgspec.json.Decoder(Run), run=partial(supervised, addon)),
+            CliCommand(key=RunCommand.WORK, decoder=Ok, run=worked),
+            CliCommand(key=RunCommand.RENDER, decoder=msgspec.json.Decoder(RenderFrames), run=rendered),
+        )
 
     def declarations(self, addon: Addon) -> Declarations:
         """Registers the commands, and reads the queues of each file as it opens."""

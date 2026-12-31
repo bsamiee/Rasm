@@ -8,7 +8,7 @@ from rasm.blender_host.plugin import BlendFile
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.testing.outcomes import settled
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Selection(msgspec.Struct, frozen=True, kw_only=True):

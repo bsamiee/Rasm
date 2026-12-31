@@ -46,6 +46,8 @@ from rasm.render.view_layers.passes import PassFlags, PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type Coefficient = Annotated[float, msgspec.Meta(gt=-1.0, le=sys.float_info.max)]
+
 # --- [DEFOCUS]
 
 
@@ -84,6 +86,8 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
     tilt_shift: TiltShift = TiltShift()
     iris: Iris = Iris()
 
+    requested = PassRequest(passes=frozenset({PassFlags.depth.path}))
+
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Gathers the picture through the iris at each pixel's radius, or convolves it whole at one radius.
@@ -112,8 +116,6 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
         seen = switch(radius.at(MenuItem.of(FocusMode.UNIFORM).name), varying, even)
         return Ok(switch(math("LESS_THAN", self.iris.obstruction, 1.0), inputs.color, seen))
 
-    requested = PassRequest(passes=frozenset({PassFlags.depth.path}))
-
     def through(self, camera: bpy.types.CameraDOFSettings) -> Outcome["Defocus"]:
         """Returns the blur by depth through a camera's own f-stop and iris."""
         if camera.aperture_fstop <= 0.0:
@@ -124,8 +126,6 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
 
 
 # --- [DISTORTION]
-
-type Coefficient = Annotated[float, msgspec.Meta(gt=-1.0, le=sys.float_info.max)]
 
 
 class DistortionDirection(DescribedEnum):

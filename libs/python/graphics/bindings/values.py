@@ -89,6 +89,18 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         return declared
 
+    @cached_property
+    def structured(self) -> "Callable[[str], numpy.dtype[numpy.void]]":
+        """Looks up a record's array dtype by name, keeping the declared member offsets and row size."""
+
+        @cache
+        def declared(kind: str, /) -> "numpy.dtype[numpy.void]":
+            layout = self.listing.interface.records[kind]
+            parts = [numpy.dtype((self.rows(member.type), (member.count,) if member.count > 1 else ())) for member in layout.fields]
+            return numpy.dtype({"names": [member.name for member in layout.fields], "formats": parts, "offsets": [member.offset for member in layout.fields], "itemsize": layout.size or 0})
+
+        return declared
+
     def ctype(self, value: NativeType, /) -> "type[ctypes._CDataType]":
         """Returns the ctypes class of a native type at its declared pointer depth."""
         interface, name, depth = self.listing.interface, value.type, value.pointer
@@ -164,17 +176,15 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             return numpy.dtype((row[0], (len(names),)))
         return row
 
-    @cached_property
-    def structured(self) -> "Callable[[str], numpy.dtype[numpy.void]]":
-        """Looks up a record's array dtype by name, keeping the declared member offsets and row size."""
+    def canvas(self, kind: str, values: Mapping[str, object], place: str, /) -> Outcome[tuple[ctypes.Structure, ctypes.Structure | None]]:
+        """Pairs a drawing record with the field graph its controls follow."""
 
-        @cache
-        def declared(kind: str, /) -> "numpy.dtype[numpy.void]":
-            layout = self.listing.interface.records[kind]
-            parts = [numpy.dtype((self.rows(member.type), (member.count,) if member.count > 1 else ())) for member in layout.fields]
-            return numpy.dtype({"names": [member.name for member in layout.fields], "formats": parts, "offsets": [member.offset for member in layout.fields], "itemsize": layout.size or 0})
+        def attached(record: ctypes.Structure, held: dict[str, object], /) -> Outcome[tuple[ctypes.Structure, ctypes.Structure | None]]:
+            if not held:
+                return Ok((record, None))
+            return self._filled(self.structure("field_graph")(), held, _Place(place)).map(lambda graph: (record, graph))
 
-        return declared
+        return self._followed(kind, values, place, _Fields(), attached)
 
     # --- [PRESETS]
 
@@ -348,16 +358,6 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     # --- [FIELDS]
 
-    def canvas(self, kind: str, values: Mapping[str, object], place: str, /) -> Outcome[tuple[ctypes.Structure, ctypes.Structure | None]]:
-        """Pairs a drawing record with the field graph its controls follow."""
-
-        def attached(record: ctypes.Structure, held: dict[str, object], /) -> Outcome[tuple[ctypes.Structure, ctypes.Structure | None]]:
-            if not held:
-                return Ok((record, None))
-            return self._filled(self.structure("field_graph")(), held, _Place(place)).map(lambda graph: (record, graph))
-
-        return self._followed(kind, values, place, _Fields(), attached)
-
     def _followed[T](self, kind: str, values: object, place: str, fields: _Fields, attach: Callable[[ctypes.Structure, dict[str, object]], Outcome[T]], /) -> Outcome[T]:
         """Number named fields before inline fields, then attach their controls."""
         stated = _members(values) if isinstance(values, Mapping) else values
@@ -420,8 +420,6 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [VALUES]
 
 
 def to_builtins(value: object, /) -> object:

@@ -61,6 +61,7 @@ CLAY: Final = Ownership(kind=bpy.types.Material, key="preview_clay", persistence
 SWATCH: Final = Ownership(kind=bpy.types.Material, key="preview_swatch", persistence=Persistence.RUNTIME)
 
 SUFFIX: Final = ".exr"
+
 CLAY_AIM: Final = Vector((0.3, -0.6, 0.9)).normalized().to_track_quat("Z", "Y").to_euler()
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -229,16 +230,6 @@ def lighting_for(kind: type[bpy.types.NodeSocket], requested: PreviewLighting) -
     return msgspec.structs.replace(requested, strength=0.25, key=4.0, aim=(CLAY_AIM.x, CLAY_AIM.y, CLAY_AIM.z)) if kind is bpy.types.NodeSocketGeometry else requested
 
 
-def _node(tree: bpy.types.NodeTree, name: str) -> Outcome[bpy.types.Node]:
-    """Reads one native node, retaining its missing-key cause."""
-    return present(tree.nodes, name, tree.nodes.get(name))
-
-
-def _copied[T: bpy.types.ID](addon: Addon, block: T, copies: ExitStack) -> Outcome[T]:
-    """Copies a block under the preview route ownership for the copies' scope."""
-    return Ownership(kind=type(block), key="preview_route", persistence=Persistence.RUNTIME, single=False).acquire(addon.manifest.id, lambda: copy_id(block), scope=copies)
-
-
 def rendered(addon: Addon, preview: PreviewScene, target: PreviewTarget, size: int, lighting: PreviewLighting, view: DisplayView) -> Outcome[Readback]:
     """Renders a geometry or field target through routed copies in the preview scene, as the view shows it."""
 
@@ -336,6 +327,16 @@ def _exposed(addon: Addon, copies: ExitStack, target: PreviewTarget, root: bpy.t
                 parents.append((parent, tree))
     source = _node(tree, target.node).bind(lambda node: socket_at(node.outputs, target.socket))
     return reduce(lambda held, pair: held.bind(lambda socket: lifted(socket, *pair)), reversed(parents), source)
+
+
+def _node(tree: bpy.types.NodeTree, name: str) -> Outcome[bpy.types.Node]:
+    """Reads one native node, retaining its missing-key cause."""
+    return present(tree.nodes, name, tree.nodes.get(name))
+
+
+def _copied[T: bpy.types.ID](addon: Addon, block: T, copies: ExitStack) -> Outcome[T]:
+    """Copies a block under the preview route ownership for the copies' scope."""
+    return Ownership(kind=type(block), key="preview_route", persistence=Persistence.RUNTIME, single=False).acquire(addon.manifest.id, lambda: copy_id(block), scope=copies)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

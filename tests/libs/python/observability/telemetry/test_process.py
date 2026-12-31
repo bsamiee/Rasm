@@ -39,7 +39,6 @@ pytestmark = pytest.mark.usefixtures("quiet_telemetry")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-
 _scope = functools.partial(instrument_process, service="suite", version="1.2.3")
 
 
@@ -67,6 +66,8 @@ class _Stuck(SpanProcessor):
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [LEVELS]
+
 
 def test_entries_and_records_pass_the_levels_their_loggers_take(tmp_path: Path) -> None:
     """Loggers of the service and of `packages` pass the settings' level, a logger the filter names its own, and every other logger `WARNING`, structured entries and standard library records alike, into `<service>.log`."""
@@ -91,6 +92,9 @@ def test_the_yielded_call_applies_other_settings_and_exit_restores_levels(tmp_pa
     assert (_bodies(tmp_path), held.level) == ([("suite.reloaded", "after")], logging.CRITICAL)
 
 
+# --- [STATE]
+
+
 def test_exit_restores_the_process_state_entry_changed(tmp_path: Path) -> None:
     """Root handlers, structlog's configuration, the stdlib logger class, and warning capture are what they were before entry."""
     root = logging.getLogger()
@@ -113,6 +117,9 @@ def test_the_trace_context_and_baggage_a_parent_wrote_are_current_inside_the_sco
     assert baggage.get_baggage("tenant") is None
 
 
+# --- [HOOKS]
+
+
 def test_an_unhandled_exception_logs_under_the_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An exception reaching `sys.excepthook` inside the scope is a `FATAL` line of the service's logger."""
     monkeypatch.setattr(sys, "excepthook", lambda *_: None)
@@ -131,6 +138,9 @@ def test_warnings_are_captured_under_py_warnings(tmp_path: Path) -> None:
     assert len(entries) == 1
     assert entries[0][0] == "py.warnings"
     assert "legacy setting ignored" in str(entries[0][1])
+
+
+# --- [EXPORT]
 
 
 def test_entries_are_exported_and_sdk_diagnostics_are_not(tmp_path: Path) -> None:
@@ -203,6 +213,21 @@ def test_otel_sdk_disabled_leaves_providers_recording_and_exporting_nothing(tmp_
     assert not exported.get_finished_spans()
 
 
+def test_exit_waits_no_longer_than_the_timeout_for_a_stuck_export(tmp_path: Path) -> None:
+    """A span processor whose shutdown blocks is entered on exit, yet exit returns before that shutdown unblocks."""
+    stuck = _Stuck()
+    with ExitStack() as cleanup:
+        cleanup.callback(stuck.released.set)
+        with _scope(tmp_path, span_processors=(stuck,), shutdown_timeout=timedelta(milliseconds=40)):
+            pass
+        assert stuck.started.is_set()
+        assert not stuck.finished.is_set()
+    assert stuck.finished.wait(timeout=2.0)
+
+
+# --- [SINKS]
+
+
 def test_unwritable_log_folder_raises_oserror(tmp_path: Path) -> None:
     """Passing a sink under a non-directory file raises `OSError` at scope entry."""
     blocker = tmp_path / "occupied"
@@ -253,16 +278,7 @@ def test_a_stream_without_a_descriptor_takes_the_log(written: io.StringIO) -> No
     assert msgspec.json.decode(written.getvalue(), type=dict[str, object])["body"] == "kept"
 
 
-def test_exit_waits_no_longer_than_the_timeout_for_a_stuck_export(tmp_path: Path) -> None:
-    """A span processor whose shutdown blocks is entered on exit, yet exit returns before that shutdown unblocks."""
-    stuck = _Stuck()
-    with ExitStack() as cleanup:
-        cleanup.callback(stuck.released.set)
-        with _scope(tmp_path, span_processors=(stuck,), shutdown_timeout=timedelta(milliseconds=40)):
-            pass
-        assert stuck.started.is_set()
-        assert not stuck.finished.is_set()
-    assert stuck.finished.wait(timeout=2.0)
+# --- [CRASH_LOGS]
 
 
 def test_processes_with_one_id_on_a_shared_folder_have_a_crash_log_each(tmp_path: Path) -> None:

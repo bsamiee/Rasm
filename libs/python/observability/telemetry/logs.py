@@ -30,26 +30,12 @@ from structlog.typing import EventDict, ExcInfo, Processor, WrappedLogger
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _LOCATION: Final = MappingProxyType({CallsiteParameter.PATHNAME.value: CODE_FILE_PATH, CallsiteParameter.LINENO.value: CODE_LINE_NUMBER, CallsiteParameter.FUNC_NAME.value: CODE_FUNCTION_NAME})
-_SENSITIVE: Final = re.compile(r"passw(or)?d|secret|credential|authorization|cookie|(api|private)[._-]?key|(^|[._-])token$", re.IGNORECASE)
 _CALLSITE: Final = CallsiteParameterAdder([CallsiteParameter(key) for key in _LOCATION], additional_ignores=[__name__])
+_SENSITIVE: Final = re.compile(r"passw(or)?d|secret|credential|authorization|cookie|(api|private)[._-]?key|(^|[._-])token$", re.IGNORECASE)
 _CONTEXT_KEYS: Final = ("trace_id", "span_id", "trace_flags")
 _FIELDS: Final = frozenset(("timestamp", "body", OTEL_EVENT_NAME, *_CONTEXT_KEYS))
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class _Entry(UserDict[str, object]):
-    """Entry a formatter outside structlog prints as its event."""
-
-    @override
-    def __str__(self) -> str:
-        """Returns the event."""
-        return str(self["event"])
-
-    @override
-    def copy(self) -> Self:
-        """Copies the entry without disturbing the message held by other handlers."""
-        return type(self)(self.data)
 
 
 class RotatedFile(ConcurrentTimedRotatingFileHandler):
@@ -88,6 +74,20 @@ class RotatedFile(ConcurrentTimedRotatingFileHandler):
             sys.stderr.write(f"{opening}{self._entry}\n")
         except OSError:
             return
+
+
+class _Entry(UserDict[str, object]):
+    """Entry a formatter outside structlog prints as its event."""
+
+    @override
+    def __str__(self) -> str:
+        """Returns the event."""
+        return str(self["event"])
+
+    @override
+    def copy(self) -> Self:
+        """Copies the entry without disturbing the message held by other handlers."""
+        return type(self)(self.data)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

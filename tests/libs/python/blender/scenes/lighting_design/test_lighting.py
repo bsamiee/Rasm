@@ -16,9 +16,22 @@ from rasm.rasters.analysis.lighting import Lighting, LightingReading, PaletteEnt
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _RIM = Some((0.9, 0.6, 0.3))
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _outdoors(degrees: float, config: PyOpenColorIO.Config, **air: float) -> tuple[float, float]:
+    elevation = math.radians(degrees)
+    placed = settled(Rig.daylight(elevation, **air).place(1.0, config))
+    assert placed.sky is not None
+    assert placed.sky.level is not None
+    return LUMENS_PER_WATT * math.sin(elevation) * placed.lights[0].irradiance, LUMENS_PER_WATT * placed.strength * placed.sky.level
+
+
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 def _reading(
@@ -114,7 +127,7 @@ def test_lamp_without_a_face_or_a_distance_is_refused() -> None:
     refused(PlacedLight.measured(Light(), (0.0, 0.0, 0.0), power=1.0, width=1.0), Reason.OUTSIDE)
 
 
-# --- [FIXTURES]
+# --- [MEASUREMENTS]
 
 
 @pytest.mark.parametrize("offset, location, radius, watts_per_pi", [((3.0, -4.0, 12.0), (3.0, 12.0, 4.0), 3.0, 890.0), ((3.0, -4.0, 0.0), (3.0, 0.0, 4.0), 12.0, 845.0)])
@@ -287,14 +300,6 @@ def test_every_catalog_rig_places_finite_lights_and_power_as_stated_and_after_a_
 
 
 # --- [DAYLIGHT]
-
-
-def _outdoors(degrees: float, config: PyOpenColorIO.Config, **air: float) -> tuple[float, float]:
-    elevation = math.radians(degrees)
-    placed = settled(Rig.daylight(elevation, **air).place(1.0, config))
-    assert placed.sky is not None
-    assert placed.sky.level is not None
-    return LUMENS_PER_WATT * math.sin(elevation) * placed.lights[0].irradiance, LUMENS_PER_WATT * placed.strength * placed.sky.level
 
 
 @pytest.mark.parametrize("degrees, lux", [(5.0, 1_276.0), (10.0, 6_851.0), (30.0, 41_940.0), (60.0, 86_660.0)])

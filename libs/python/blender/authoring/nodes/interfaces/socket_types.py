@@ -47,6 +47,7 @@ DATA_TYPES: Final[Mapping[type[bpy.types.NodeSocket], "rna_enums.NodeSocketDataT
     bpy.types.NodeSocketSound: "SOUND",
     bpy.types.NodeSocketIntVector3D: "INT_VECTOR",
 })
+
 _ALTERNATIVES: Final[Mapping[type[bpy.types.NodeSocket], tuple[str, ...]]] = MappingProxyType({
     bpy.types.NodeSocketInt: ("FLOAT",),
     bpy.types.NodeSocketBool: ("INT", "FLOAT"),
@@ -55,6 +56,7 @@ _ALTERNATIVES: Final[Mapping[type[bpy.types.NodeSocket], tuple[str, ...]]] = Map
     bpy.types.NodeSocketRotation: ("QUATERNION",),
     bpy.types.NodeSocketMatrix: ("FLOAT4X4", "TRANSFORM"),
 })
+
 SOCKET_TYPES: Final = MappingProxyType({
     **{name: socket for socket, names in reversed(tuple(_ALTERNATIVES.items())) for name in names},
     **{kind: socket for socket, kind in DATA_TYPES.items()},
@@ -81,6 +83,7 @@ type DefaultInput = Literal[
     "TANGENT",
     "AUTO",
 ]
+
 type StructureType = Literal["AUTO", "DYNAMIC", "FIELD", "GRID", "LIST", "SINGLE"]
 
 

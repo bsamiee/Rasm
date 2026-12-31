@@ -37,7 +37,6 @@ from rasm.textures.materials.listing import Control, ControlValue, Listing, nest
 # --- [VALUES] ---------------------------------------------------------------------------
 
 TREE: Final = "MaterialDesignTree"
-
 GAP: Final = 80.0
 
 _WRITING: Final = ContextVar("writing", default=False)
@@ -206,6 +205,15 @@ class Answering(Listed):
                 before, after = max(pairwise(self.curve), key=lambda gap: gap[1][0] - gap[0][0])
                 self._add((before[0] + after[0]) / 2.0, msgspec.convert(numpy.mean(numpy.asarray((before[1], after[1]), numpy.float64), axis=0).tolist(), ControlValue))
 
+    def draw_answer(self, layout: bpy.types.UILayout, /) -> None:
+        """Draws how a control answers its field: how it reads and blends, then each point in the units of both."""
+        seq.iter(lambda name: layout.prop(self.held, f'["{name}"]', text=label(name), translate=False))(self.held.keys())
+        layout.prop(self, "points")
+        for knot in sorted(self.knots, key=lambda held: held["at"]):
+            row = layout.row(align=True)
+            row.prop(knot, '["at"]', text="")
+            row.prop(knot, '["value"]', text="")
+
     def _add(self, at: float, value: ControlValue, /) -> None:
         knot, measured = self.knots.add(), self.measured
         knot["at"] = at
@@ -215,15 +223,6 @@ class Answering(Listed):
             control, unit = measured
             whole = (value,) * control.lanes if control.lanes > 1 and isinstance(value, int | float) else value
             hold(knot, "value", control, whole, whole, unit)
-
-    def draw_answer(self, layout: bpy.types.UILayout, /) -> None:
-        """Draws how a control answers its field: how it reads and blends, then each point in the units of both."""
-        seq.iter(lambda name: layout.prop(self.held, f'["{name}"]', text=label(name), translate=False))(self.held.keys())
-        layout.prop(self, "points")
-        for knot in sorted(self.knots, key=lambda held: held["at"]):
-            row = layout.row(align=True)
-            row.prop(knot, '["at"]', text="")
-            row.prop(knot, '["value"]', text="")
 
 
 def _refreshed(slot: object, _context: bpy.types.Context) -> None:
@@ -449,8 +448,6 @@ class StageNode(DesignNode, bpy.types.Node):
     unit: Annotated[float, bpy.props.FloatProperty(description="Meters one length of the node stands for, which it takes along to another file", default=1.0, min=1e-9, options={"HIDDEN"})]
     number: Annotated[int, bpy.props.IntProperty(description="Input of every node that lays this design, none at zero", min=0, options={"HIDDEN"})]
 
-    # --- [LISTING]
-
     @property
     def listed(self) -> Stage | None:
         """The stage as its listing states it, none for one the listing lacks."""
@@ -466,13 +463,6 @@ class StageNode(DesignNode, bpy.types.Node):
         """Controls, records and slots at the present list lengths, the entries of lists under their names."""
         return self._sized(self.listed or _UNLISTED)
 
-    def _sized(self, stage: Stage, /) -> Step:
-        """Lays a stage out at the list lengths the node has."""
-        sizes, titles = {slot.name: 0 if slot.drawn is not None or slot.edges else slot.size for slot in self.slots}, {slot.name: slot.title for slot in self.slots}
-        entries = dict.fromkeys((*(f"{path}[{index}]" for path, size in sizes.items() for index in range(size)), *(path for path in sizes if path.endswith("]"))))
-        standing = (path for path in entries if all(int(step[1]) < sizes.get(path[: step.start()], math.inf) for step in re.finditer(r"\[(\d+)\]", path)))
-        return _outlined(stage, tuple((path, titles.get(path, "")) for path in standing))
-
     @property
     def tree(self) -> StagedTree:
         """The design the node stands in."""
@@ -480,18 +470,11 @@ class StageNode(DesignNode, bpy.types.Node):
             raise TypeError(self.id_data)
         return self.id_data
 
-    # --- [CONTENT]
-
     @property
     def value(self) -> ControlValue | None:
         """The value a constant field gives everywhere, none for any other node."""
         control = self.outline.controls.get("value") if self.stage == CONSTANT else None
         return None if control is None or "value" not in self.controls else control_value(self.controls, "value", control, self.unit)
-
-    def sources(self, kind: SlotKind | None = None, /) -> dict[str, MaterialDesignSlot]:
-        """Picture and stroke slots by path, optionally limited to one kind."""
-        held = self.outline.slots
-        return {slot.name: slot for slot in self.slots if (place := held.get(slot.name)) is not None and (place.kind is SlotKind.PICTURE or place.part == WAYPOINT) and kind in {None, place.kind}}
 
     @property
     def pointers(self) -> dict[str, Pointer]:
@@ -505,6 +488,11 @@ class StageNode(DesignNode, bpy.types.Node):
         if stage is None:
             raise LookupError(self.stage)
         return Step(place=self.name, stage=stage, document=self.document({socket.identifier: "" for socket in self.inputs if isinstance(socket, ControlSocket) and socket.enabled}))
+
+    def sources(self, kind: SlotKind | None = None, /) -> dict[str, MaterialDesignSlot]:
+        """Picture and stroke slots by path, optionally limited to one kind."""
+        held = self.outline.slots
+        return {slot.name: slot for slot in self.slots if (place := held.get(slot.name)) is not None and (place.kind is SlotKind.PICTURE or place.part == WAYPOINT) and kind in {None, place.kind}}
 
     def document(
         self, following: Mapping[str, object] = MappingProxyType({}), supplied: Mapping[str, object] = MappingProxyType({}), /, *, paused: Collection[str] = (), value: ControlValue | None = None
@@ -591,8 +579,6 @@ class StageNode(DesignNode, bpy.types.Node):
         for socket in self.inputs:
             if isinstance(socket, ControlSocket) and socket.identifier in answers:
                 socket.respond(answers[socket.identifier])
-
-    # --- [PRESETS]
 
     def refresh(self) -> None:
         """Brings values, records, slots and sockets to a newly chosen stage, preset, length, name or picture, keeping each value and link that still has a place.
@@ -685,35 +671,9 @@ class StageNode(DesignNode, bpy.types.Node):
         for document in tuple(_given(prior, parts, {place: bases.get(place, "")}) for place in (bases if places is None else places)):
             self._withdraw(Text.of_stage(listing, document))
 
-    def _withdraw(self, text: Text, /) -> None:
-        links = tuple(self.tree.links)
-        sources = {(link.to_node, link.to_socket.identifier): link.from_node for link in reversed(links) if link.to_socket is not None}
-        readers = Counter(link.from_node for link in links)
-        held: dict[str, StageNode] = dict.fromkeys(text.wiring.steps, self)
-        for place, inputs in text.wiring.sources.items():
-            for path, source in inputs.items() if place in held else ():
-                field, given = sources.get((held[place], path)), text.holds[source]
-                if isinstance(field, StageNode) and isinstance(given, Step) and readers[field] == 1 and field.gives(given):
-                    held[source] = field
-        seq.iter(self.drop_socket)(path for place in text.wiring.steps for path, source in text.wiring.sources[place].items() if source in held)
-        seq.iter(self.tree.nodes.remove)(tuple(field for field in held.values() if field != self))
-
     def gives(self, step: Step, /) -> bool:
         """Whether the node still holds what a step states."""
         return self.stage == step.stage.name and not self.label and step.values.items() <= self.step.values.items()
-
-    @property
-    def _prior(self) -> tuple[Stage | None, Mapping[str, str]]:
-        """The stage it last settled as, with the preset it stood on and those of the records inside it by path."""
-        name, bases = msgspec.json.decode(self.settled, type=tuple[str, dict[str, str]])
-        return self.listing().map(lambda listing: listing.stages.get(name)).default_value(None), bases
-
-    @property
-    def _signature(self) -> str:
-        """The stage with every preset it stands on, as `_prior` reads it back."""
-        return msgspec.json.encode((self.stage, {"": self.base, **{slot.name: slot.base for slot in self.slots if slot.base}}), order="deterministic").decode()
-
-    # --- [SOCKETS]
 
     def arrange(self, shown: Iterable[str] = (), /) -> None:
         """Brings the sockets to what the stage takes and gives. A control has one once it is shown, and one for each channel where one of those is."""
@@ -780,8 +740,6 @@ class StageNode(DesignNode, bpy.types.Node):
         seq.iter(self.inputs.remove)(
             tuple(socket for socket in self.inputs if isinstance(socket, ControlSocket) and (socket.identifier.startswith(f"{path}[") or (socket.identifier == path and not lanes)))
         )
-
-    # --- [INTERFACE]
 
     @override
     def insert_link(self, link: bpy.types.NodeLink) -> None:
@@ -881,6 +839,37 @@ class StageNode(DesignNode, bpy.types.Node):
         seq.iter(lambda name: layout.prop(self, name))(("base", "source"))
         seq.iter(lambda path: entry(layout, path))(inside.get("", ()))
 
+    @property
+    def _prior(self) -> tuple[Stage | None, Mapping[str, str]]:
+        """The stage it last settled as, with the preset it stood on and those of the records inside it by path."""
+        name, bases = msgspec.json.decode(self.settled, type=tuple[str, dict[str, str]])
+        return self.listing().map(lambda listing: listing.stages.get(name)).default_value(None), bases
+
+    @property
+    def _signature(self) -> str:
+        """The stage with every preset it stands on, as `_prior` reads it back."""
+        return msgspec.json.encode((self.stage, {"": self.base, **{slot.name: slot.base for slot in self.slots if slot.base}}), order="deterministic").decode()
+
+    def _sized(self, stage: Stage, /) -> Step:
+        """Lays a stage out at the list lengths the node has."""
+        sizes, titles = {slot.name: 0 if slot.drawn is not None or slot.edges else slot.size for slot in self.slots}, {slot.name: slot.title for slot in self.slots}
+        entries = dict.fromkeys((*(f"{path}[{index}]" for path, size in sizes.items() for index in range(size)), *(path for path in sizes if path.endswith("]"))))
+        standing = (path for path in entries if all(int(step[1]) < sizes.get(path[: step.start()], math.inf) for step in re.finditer(r"\[(\d+)\]", path)))
+        return _outlined(stage, tuple((path, titles.get(path, "")) for path in standing))
+
+    def _withdraw(self, text: Text, /) -> None:
+        links = tuple(self.tree.links)
+        sources = {(link.to_node, link.to_socket.identifier): link.from_node for link in reversed(links) if link.to_socket is not None}
+        readers = Counter(link.from_node for link in links)
+        held: dict[str, StageNode] = dict.fromkeys(text.wiring.steps, self)
+        for place, inputs in text.wiring.sources.items():
+            for path, source in inputs.items() if place in held else ():
+                field, given = sources.get((held[place], path)), text.holds[source]
+                if isinstance(field, StageNode) and isinstance(given, Step) and readers[field] == 1 and field.gives(given):
+                    held[source] = field
+        seq.iter(self.drop_socket)(path for place in text.wiring.steps for path, source in text.wiring.sources[place].items() if source in held)
+        seq.iter(self.tree.nodes.remove)(tuple(field for field in held.values() if field != self))
+
 
 class GroupNode(DesignNode, bpy.types.Node):
     """A shared design laid as one node. Its named fields are inputs, and everything else follows the design wherever it is used.
@@ -912,18 +901,21 @@ class GroupNode(DesignNode, bpy.types.Node):
         ),
     ]
 
+    @override
+    def init(self, context: bpy.types.Context) -> None:
+        _sockets(self.inputs, {"on": (SurfaceSocket, "Surface")})
+        _sockets(self.outputs, {"out": (SurfaceSocket, "Surface")})
+
     @property
     def fields(self) -> Mapping[str, StageNode]:
         """Named fields of the shared design, by the input each one stands behind."""
         held = (node for node in self.node_tree.nodes if isinstance(node, StageNode) and node.number) if self.node_tree is not None else ()
         return {f"input_{node.number}": node for node in held}
 
-    # --- [CONTENT]
-
-    @override
-    def init(self, context: bpy.types.Context) -> None:
-        _sockets(self.inputs, {"on": (SurfaceSocket, "Surface")})
-        _sockets(self.outputs, {"out": (SurfaceSocket, "Surface")})
+    @property
+    def varied(self) -> dict[str, ControlValue]:
+        """Values held here in place of those of the shared design, by the name of the input."""
+        return {socket.name: value for socket in self.inputs if isinstance(socket, InputSocket) and (value := socket.value) is not None}
 
     def arrange(self) -> None:
         """Brings the inputs to the named fields of the shared design, keeping the link and value of each one that is still there.
@@ -935,11 +927,6 @@ class GroupNode(DesignNode, bpy.types.Node):
             names, counting = tree.names, tuple(socket.identifier for socket in self.inputs if socket.name == self.counter)
             _sockets(self.inputs, {"on": (SurfaceSocket, "Surface"), **{identifier: (InputSocket, names[field]) for identifier, field in self.fields.items()}})
             self.counter = next((socket.name for socket in self.inputs if socket.identifier in counting), self.counter)
-
-    @property
-    def varied(self) -> dict[str, ControlValue]:
-        """Values held here in place of those of the shared design, by the name of the input."""
-        return {socket.name: value for socket in self.inputs if isinstance(socket, InputSocket) and (value := socket.value) is not None}
 
     def vary(self, values: Mapping[str, ControlValue | None], /) -> Outcome[None]:
         """Holds values here for inputs by their names, in the units of the listing. `None` gives an input back to the shared design.
@@ -953,8 +940,6 @@ class GroupNode(DesignNode, bpy.types.Node):
         for name, value in values.items():
             offered[name].vary(value)
         return Ok(None)
-
-    # --- [INTERFACE]
 
     @override
     def draw_label(self) -> str:

@@ -31,57 +31,6 @@ _RELIEF: Final[Mapping[str, str]] = MappingProxyType({name: slope.removesuffix("
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class _Cells(msgspec.Struct, frozen=True, eq=False):
-    """The part of each patch in each cell of a grid over the target, which leveling shifts as one.
-
-    - `keys`: Cell and patch of each part as one number, in order
-    - `area`: Texels of each, and `row` and `column` one of them
-    """
-
-    extent: tuple[int, int]
-    grid: tuple[int, int]
-    keys: NDArray[numpy.int64]
-    area: NDArray[numpy.float64]
-    row: NDArray[numpy.intp]
-    column: NDArray[numpy.intp]
-
-    @classmethod
-    def of(cls, owners: NDArray[numpy.int32], extent: tuple[int, int], side: int, /) -> Self:
-        """Divides a target into cells of about `side` texels, 3 at least, so the parts around a texel at a seam hold the patch beyond it."""
-        grid = max(1, extent[0] // side), max(1, extent[1] // side)
-
-        def parted(band: "slice[int, int, None]", /) -> NDArray[numpy.int64]:
-            rows, columns = (owners[band] >= 0).nonzero()
-            rows += band.start
-            found, first, count = numpy.unique(_key(rows, columns, grid, extent, owners[rows, columns]), return_index=True, return_counts=True)
-            return numpy.stack((found, count, rows[first], columns[first]))
-
-        parts, counts, rows, columns = numpy.concatenate(map_row_bands(parted, owners.shape[0], owners.shape[1]), axis=1)
-        keys, first, member = numpy.unique(parts, return_index=True, return_inverse=True)
-        return cls(extent, grid, keys, summed(member, counts, len(keys)), rows[first], columns[first])
-
-    def part(self, rows: NDArray[numpy.int64], columns: NDArray[numpy.int64], patches: NDArray[numpy.int32], extent: tuple[int, int] | None = None, /) -> NDArray[numpy.intp]:
-        """Part of patches in cells by row and column, or in those under texels of an `extent`, -1 where a patch has none."""
-        keys = _key(rows, columns, self.grid, extent or self.grid, patches)
-        place = numpy.minimum(numpy.searchsorted(self.keys, keys), len(self.keys) - 1)
-        return numpy.where(self.keys[place] == keys, place, -1)
-
-    def beside(self, down: int, across: int, /) -> NDArray[numpy.intp]:
-        """Part of the same patch a few cells away from every part, -1 where it has none."""
-        row, column = numpy.divmod(self.keys >> 32, self.grid[1])
-        return self.part(row + down, column + across, (self.keys & (2**32 - 1)).astype(numpy.int32))
-
-    def around(self, patches: NDArray[numpy.int32], rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /) -> Callable[[Plane], Plane]:
-        """Reads the shifts of parts at texels of patches, each from the four parts around it, so shifts run smoothly over the cells a patch reaches."""
-        at = numpy.stack([(texels + 0.5) * count / size - 0.5 for texels, count, size in zip((rows, columns), self.grid, self.extent, strict=True)])
-        low = numpy.floor(at).astype(numpy.int64)
-        (below, right), corners = at - low, ((0, 0), (0, 1), (1, 0), (1, 1))
-        parts = numpy.stack([self.part(low[0] + down, low[1] + across, patches) for down, across in corners])
-        shares = (parts >= 0) * numpy.stack([(below if down else 1.0 - below) * (right if across else 1.0 - right) for down, across in corners])
-        weights = (shares / shares.sum(axis=0)).astype(numpy.float32)
-        return lambda shifts: numpy.einsum("ct,ctl->tl", weights, shifts[parts])
-
-
 class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Patches chosen for a target, each texel naming the one it shows. It holds nothing of the exemplars, which are given again wherever it is read.
 
@@ -154,6 +103,57 @@ class PatchPlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     return Error(faults)
 
         return Raster(listing=listing, shape=(rows, columns), texel=self.pitch, repeats=(rows == self.extent[0], columns == self.extent[1]), read=read)
+
+
+class _Cells(msgspec.Struct, frozen=True, eq=False):
+    """The part of each patch in each cell of a grid over the target, which leveling shifts as one.
+
+    - `keys`: Cell and patch of each part as one number, in order
+    - `area`: Texels of each, and `row` and `column` one of them
+    """
+
+    extent: tuple[int, int]
+    grid: tuple[int, int]
+    keys: NDArray[numpy.int64]
+    area: NDArray[numpy.float64]
+    row: NDArray[numpy.intp]
+    column: NDArray[numpy.intp]
+
+    @classmethod
+    def of(cls, owners: NDArray[numpy.int32], extent: tuple[int, int], side: int, /) -> Self:
+        """Divides a target into cells of about `side` texels, 3 at least, so the parts around a texel at a seam hold the patch beyond it."""
+        grid = max(1, extent[0] // side), max(1, extent[1] // side)
+
+        def parted(band: "slice[int, int, None]", /) -> NDArray[numpy.int64]:
+            rows, columns = (owners[band] >= 0).nonzero()
+            rows += band.start
+            found, first, count = numpy.unique(_key(rows, columns, grid, extent, owners[rows, columns]), return_index=True, return_counts=True)
+            return numpy.stack((found, count, rows[first], columns[first]))
+
+        parts, counts, rows, columns = numpy.concatenate(map_row_bands(parted, owners.shape[0], owners.shape[1]), axis=1)
+        keys, first, member = numpy.unique(parts, return_index=True, return_inverse=True)
+        return cls(extent, grid, keys, summed(member, counts, len(keys)), rows[first], columns[first])
+
+    def part(self, rows: NDArray[numpy.int64], columns: NDArray[numpy.int64], patches: NDArray[numpy.int32], extent: tuple[int, int] | None = None, /) -> NDArray[numpy.intp]:
+        """Part of patches in cells by row and column, or in those under texels of an `extent`, -1 where a patch has none."""
+        keys = _key(rows, columns, self.grid, extent or self.grid, patches)
+        place = numpy.minimum(numpy.searchsorted(self.keys, keys), len(self.keys) - 1)
+        return numpy.where(self.keys[place] == keys, place, -1)
+
+    def beside(self, down: int, across: int, /) -> NDArray[numpy.intp]:
+        """Part of the same patch a few cells away from every part, -1 where it has none."""
+        row, column = numpy.divmod(self.keys >> 32, self.grid[1])
+        return self.part(row + down, column + across, (self.keys & (2**32 - 1)).astype(numpy.int32))
+
+    def around(self, patches: NDArray[numpy.int32], rows: NDArray[numpy.intp], columns: NDArray[numpy.intp], /) -> Callable[[Plane], Plane]:
+        """Reads the shifts of parts at texels of patches, each from the four parts around it, so shifts run smoothly over the cells a patch reaches."""
+        at = numpy.stack([(texels + 0.5) * count / size - 0.5 for texels, count, size in zip((rows, columns), self.grid, self.extent, strict=True)])
+        low = numpy.floor(at).astype(numpy.int64)
+        (below, right), corners = at - low, ((0, 0), (0, 1), (1, 0), (1, 1))
+        parts = numpy.stack([self.part(low[0] + down, low[1] + across, patches) for down, across in corners])
+        shares = (parts >= 0) * numpy.stack([(below if down else 1.0 - below) * (right if across else 1.0 - right) for down, across in corners])
+        weights = (shares / shares.sum(axis=0)).astype(numpy.float32)
+        return lambda shifts: numpy.einsum("ct,ctl->tl", weights, shifts[parts])
 
 
 class _Reading(msgspec.Struct, frozen=True, eq=False):

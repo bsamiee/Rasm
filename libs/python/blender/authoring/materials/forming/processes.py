@@ -28,7 +28,6 @@ type Formed = Annotated[
 type _Tint = Annotated[Expr, bpy.types.NodeSocketColor]
 type _Vector = Annotated[Expr, bpy.types.NodeSocketVector]
 
-
 # --- [SURFACE]
 
 
@@ -197,8 +196,6 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     footprint: Expr = number(0.0)
     meters_per_unit: Expr = number(1.0)
 
-    # --- [LINKS]
-
     @classmethod
     def entered(cls, surface: Input, /) -> Self:
         """Reads the surface a link carries, bare stock standing in for each property the link lacks."""
@@ -218,21 +215,29 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         fields = (state.edge_distance, state.hardness, state.heat, state.age, state.pores, state.moisture, state.water, state.deposit)
         return {name: getattr(self, name) for name in map(item_key, fields)}
 
-    # --- [PIECES]
-
     @property
     def inward(self) -> Expr:
         """Distances from the piece's straight sides, along it and up it."""
         return self.half_extent - abs(self.within)
 
-    def draw(self, seed: Expr, stream: float, /) -> Expr:
-        """Three uniform numbers of the piece, apart for every stream."""
-        return draws(self.element, seed + stream)
-
     @property
     def hollow(self) -> Expr:
         """Depth below the face the piece was given."""
         return self.plane - self.coat_height
+
+    @property
+    def bare(self) -> Expr:
+        """Share of the body no layer hides."""
+        return prod((1.0 - layer.opacity for layer in self.layers), start=number(1.0))
+
+    @property
+    def visible(self) -> Substance:
+        """Dry substance that shows through every layer."""
+        return reduce(lambda lower, layer: layer.over(lower), self.layers, self.body)
+
+    def draw(self, seed: Expr, stream: float, /) -> Expr:
+        """Three uniform numbers of the piece, apart for every stream."""
+        return draws(self.element, seed + stream)
 
     def sunk(self, reach: Input[float], /) -> Expr:
         """How far a place lies in a hollow of a depth, from 1 at its floor to -1 on a crest as high."""
@@ -245,8 +250,6 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     def years(self, age: Input[float], /) -> Expr:
         """Time weather had, the lesser of its own and the age of the face."""
         return math("MINIMUM", age, self.age)
-
-    # --- [SUBSTANCE]
 
     def made(self, material: Input | Substance, solid: Solid, /) -> Self:
         """Gives the body a substance or color while keeping its place, pieces and relief."""
@@ -264,13 +267,6 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
     def toned(self, change: Input[float], /) -> Self:
         """The same surface lighter or darker, through every layer, by the logarithm of what its color is multiplied by."""
         return self.changed(lambda substance: substance.toned(change))
-
-    @property
-    def bare(self) -> Expr:
-        """Share of the body no layer hides."""
-        return prod((1.0 - layer.opacity for layer in self.layers), start=number(1.0))
-
-    # --- [RELIEF]
 
     def raised(self, rise: Expr, pitch: Input[float] | None = None, /, *, deviation: Input[float] = 0.0) -> Self:
         """Moves the body and what lies on it, a pitch leaving relief finer than the mesh to the normal and finer than a pixel to the highlight."""
@@ -338,11 +334,6 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         """Turns the finest marks the way a tool ran in the frame of the piece, where it left more of them than there were."""
         heading = vector_rotate(direction, self.turn)
         return msgspec.structs.replace(self, lay=mix(share > self.anisotropy, self.lay, heading), anisotropy=math("MAXIMUM", self.anisotropy, share))
-
-    @property
-    def visible(self) -> Substance:
-        """Dry substance that shows through every layer."""
-        return reduce(lambda lower, layer: layer.over(lower), self.layers, self.body)
 
     def joined(self, other: Self, share: Expr, /) -> Self:
         """Another surface over a share of the area, each point keeping the piece and place of the surface that covers it."""
@@ -425,25 +416,6 @@ class _Body:
         held, stated = SurfaceState.entered(surface), msgspec.structs.replace(self.plain, **controls)
         process = in_meters(stated, stated.meters_per_unit if isinstance(stated, Stock) else held.meters_per_unit)
         return process.formed(held, held.object + process.seed).bundle
-
-
-def picked[R: msgspec.Struct](kind: type[Enum], choice: Enum | Expr, custom: R, /) -> R:
-    """Record a named case holds, one menu selecting every control of it, a case that holds none taking the custom one."""
-    defaults = inputs(custom)
-    rows = {case: tuple((defaults if case.value is None else inputs(case.value)).values()) for case in kind}
-    return replace_controls(custom, dict(zip(defaults, menu_switches(choice, rows), strict=True)))
-
-
-def summary(documented: object, /) -> str:
-    """First paragraph a process or a node says of itself, on one line."""
-    return " ".join(cleandoc(documented.__doc__ or "").split("\n\n")[0].split()).removesuffix(".")
-
-
-@cache
-def _group(kind: type[Process], /) -> Callable[[Process, Expr | None], Expr]:
-    """Builds a process group once per type and binds the controls from each instance."""
-    group = node_group(bpy.types.ShaderNodeTree, members={"description": summary(kind), "color_tag": "SHADER", "default_group_node_width": 220})(_Body(kind))
-    return lambda process, surface: group(surface, **msgspec.structs.asdict(process))
 
 
 # --- [STOCK]
@@ -531,6 +503,25 @@ class Stock(Process, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def picked[R: msgspec.Struct](kind: type[Enum], choice: Enum | Expr, custom: R, /) -> R:
+    """Record a named case holds, one menu selecting every control of it, a case that holds none taking the custom one."""
+    defaults = inputs(custom)
+    rows = {case: tuple((defaults if case.value is None else inputs(case.value)).values()) for case in kind}
+    return replace_controls(custom, dict(zip(defaults, menu_switches(choice, rows), strict=True)))
+
+
+def summary(documented: object, /) -> str:
+    """First paragraph a process or a node says of itself, on one line."""
+    return " ".join(cleandoc(documented.__doc__ or "").split("\n\n")[0].split()).removesuffix(".")
+
+
+@cache
+def _group(kind: type[Process], /) -> Callable[[Process, Expr | None], Expr]:
+    """Builds a process group once per type and binds the controls from each instance."""
+    group = node_group(bpy.types.ShaderNodeTree, members={"description": summary(kind), "color_tag": "SHADER", "default_group_node_width": 220})(_Body(kind))
+    return lambda process, surface: group(surface, **msgspec.structs.asdict(process))
 
 
 @node_group(bpy.types.ShaderNodeTree)

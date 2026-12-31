@@ -34,6 +34,8 @@ OWNERSHIP: Final = Ownership(kind=bpy.types.Scene, key="render_set", persistence
 
 type Owner = bpy.types.Scene | bpy.types.ViewLayer
 
+# --- [SETTINGS]
+
 
 class Form(Enum):
     """Render set form."""
@@ -79,6 +81,9 @@ class Category(msgspec.Struct, frozen=True, kw_only=True):
         return Preset(key=self.key, decoder=msgspec.json.Decoder(Snapshot))
 
 
+# --- [SCOPES]
+
+
 class Members(msgspec.Struct, frozen=True, kw_only=True):
     """Stores and resolved descriptors every set operation reads."""
 
@@ -88,8 +93,6 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
     layers: Attached[Membership]
     categories: Mapping[Category, tuple[Descriptor, ...]]
     recovery: RevertibleEdit
-
-    # --- [MEMBERSHIP]
 
     def form(self, context: bpy.types.Context) -> Outcome[Form]:
         """Reads file render set form from window manager."""
@@ -136,8 +139,6 @@ class Members(msgspec.Struct, frozen=True, kw_only=True):
     def unlocked[O: Owner](self, owners: Iterable[O]) -> tuple[O, ...]:
         """Returns unlocked owners in given order."""
         return tuple(owner for owner in owners if not self.membership(owner).locked)
-
-    # --- [SETTINGS]
 
     def selected(self, root: type[bpy.types.Scene] | type[bpy.types.ViewLayer]) -> tuple[Descriptor, ...]:
         """Resolved settings of every category on root."""

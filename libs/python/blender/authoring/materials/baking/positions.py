@@ -298,17 +298,6 @@ class UnwrappedObject:
     _tiles: dict[tuple[int, tuple[int, int], int], _Tile] = field(default_factory=dict)
     _earlier: dict[tuple[int, tuple[int, int], int], _Tile] = field(default_factory=dict)
 
-    @property
-    def wearing(self) -> Mapping[int, bpy.types.Material]:
-        """Material each slot of the object holds now, and those a modifier fills held when it was read."""
-        own = tuple(slot.material for slot in self.receiver.material_slots)
-        return {slot: material for slot, material in enumerate((*own, *self.materials[len(own) :])) if material is not None}
-
-    @property
-    def kept_texels(self) -> int:
-        """Texels of this reading and the one before, at every resolution still held."""
-        return sum(value.domain.charts.size for value in (*self._earlier.values(), *self._tiles.values()))
-
     @classmethod
     def read(
         cls,
@@ -387,6 +376,17 @@ class UnwrappedObject:
             return _scene(bodies).bind(lambda held: joined(*held))
 
         return bpy_call(receiver, measured).bind(identity)
+
+    @property
+    def wearing(self) -> Mapping[int, bpy.types.Material]:
+        """Material each slot of the object holds now, and those a modifier fills held when it was read."""
+        own = tuple(slot.material for slot in self.receiver.material_slots)
+        return {slot: material for slot, material in enumerate((*own, *self.materials[len(own) :])) if material is not None}
+
+    @property
+    def kept_texels(self) -> int:
+        """Texels of this reading and the one before, at every resolution still held."""
+        return sum(value.domain.charts.size for value in (*self._earlier.values(), *self._tiles.values()))
 
     # --- [TEXELS]
 
@@ -588,25 +588,6 @@ def _curvature(atlas: MeshAtlas, radii: tuple[float, ...], /) -> Generator[float
 # --- [CHARTS]
 
 
-def _chart_of(mesh: bpy.types.Mesh, receiver: bpy.types.Object, uv_map: str, /, *, repeats: bool) -> bpy.types.MeshUVLoopLayer | None:
-    """UV map of an evaluated object that a bake fills: the one named, else the active one where an artist laid the surface out on UDIM tiles, else the one that `unfold` makes.
-
-    One that `repeats` a texture over the surface, whose faces run across tiles, serves for a tile alone. Those of
-    a curve or a text never do, as Blender puts every span on the same square and the face of a letter on a line.
-
-    Returns:
-        The layer, `None` where the object has none that serves.
-    """
-    drawn = mesh.uv_layers.active or next(iter(mesh.uv_layers), None)
-    if uv_map or drawn is None or not isinstance(receiver.data, bpy.types.Mesh):
-        return mesh.uv_layers.get(uv_map or _UNFOLDED)
-    corners = member_values(drawn, "uv", "vector", numpy.float32)[_corner_rows(mesh)["CORNER"]]
-    low, high = (numpy.floor(ends) for ends in (corners.min(axis=1) + _EDGE, corners.max(axis=1) - _EDGE))
-    standing = (low == high).all(axis=1) & (low >= 0.0).all(axis=1) & (low[:, 0] < 10.0)
-    spread = bool(len(corners)) and bool(numpy.ptp(corners, axis=(0, 1)).all())
-    return drawn if spread and (repeats or standing.mean() > 0.95) else mesh.uv_layers.get(_UNFOLDED)
-
-
 def unfold(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types.Object, wearer: bpy.types.Object, uv_map: str = "", /, *, repeats: bool = False) -> str:
     """Gives `wearer`, the receiver or a copy of it, a UV map until the scope closes where the receiver has none that serves, through a modifier behind the others, so it follows whatever changes the object.
 
@@ -619,21 +600,6 @@ def unfold(scope: ExitStack, context: bpy.types.Context, receiver: bpy.types.Obj
         unwrap(attach_modifier(_unfolded.group, wearer, "object_charts", scope=scope))
         return _UNFOLDED
     return chart or uv_map
-
-
-@node_group(bpy.types.GeometryNodeTree, members={"is_modifier": True})
-def _unfolded(geometry: Annotated[Expr, bpy.types.NodeSocketGeometry]) -> Annotated[Expr, bpy.types.NodeSocketGeometry]:
-    """Cuts a surface where it turns from one of its six sides to another, and lays the pieces beside each other in the proportions the object gives them. X comes a little ahead of Y and Y of Z, so faces that stand between two agree."""
-    scale = vector_math("ABSOLUTE", Expr.of(bpy.types.GeometryNodeObjectInfo, Expr.of(bpy.types.GeometryNodeSelfObject), socket="Scale"))
-    normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
-    held, (place,) = capture_attribute(geometry, "POINT", (POSITION,))
-    sized = Expr.of(bpy.types.GeometryNodeSetPosition, held, None, vector_math("MULTIPLY", POSITION, scale))
-    ways = normal["X"], normal["Y"], normal["Z"]
-    toward = tuple((way, abs(way) * lead) for way, lead in zip(ways, (1.0, 0.99, 0.98), strict=True))
-    most = reduce(partial(math, "MAXIMUM"), (reach for _, reach in toward))
-    side = reduce(Expr.__add__, ((reach >= most) * (2.0 * order + (way < 0.0)) for order, (way, reach) in enumerate(toward, 1)))
-    chart = Expr.of(bpy.types.GeometryNodeUVUnwrap, None, ~EdgeFaces.of(side).shared, 0.01, None, "Conformal")
-    return Expr.of(bpy.types.GeometryNodeSetPosition, store_chart(sized, _UNFOLDED, chart), None, place)
 
 
 def store_chart(geometry: Input, name: Input, chart: Input, /) -> Expr:
@@ -676,18 +642,41 @@ def uv_densities(mesh: bpy.types.Mesh, /, *, stretch: NDArray[numpy.float64] | N
     return {name: (covered / area) ** 0.5 if area > 0.0 and covered > 0.0 else 1.0 for name, covered in laid.items()}
 
 
+def _chart_of(mesh: bpy.types.Mesh, receiver: bpy.types.Object, uv_map: str, /, *, repeats: bool) -> bpy.types.MeshUVLoopLayer | None:
+    """UV map of an evaluated object that a bake fills: the one named, else the active one where an artist laid the surface out on UDIM tiles, else the one that `unfold` makes.
+
+    One that `repeats` a texture over the surface, whose faces run across tiles, serves for a tile alone. Those of
+    a curve or a text never do, as Blender puts every span on the same square and the face of a letter on a line.
+
+    Returns:
+        The layer, `None` where the object has none that serves.
+    """
+    drawn = mesh.uv_layers.active or next(iter(mesh.uv_layers), None)
+    if uv_map or drawn is None or not isinstance(receiver.data, bpy.types.Mesh):
+        return mesh.uv_layers.get(uv_map or _UNFOLDED)
+    corners = member_values(drawn, "uv", "vector", numpy.float32)[_corner_rows(mesh)["CORNER"]]
+    low, high = (numpy.floor(ends) for ends in (corners.min(axis=1) + _EDGE, corners.max(axis=1) - _EDGE))
+    standing = (low == high).all(axis=1) & (low >= 0.0).all(axis=1) & (low[:, 0] < 10.0)
+    spread = bool(len(corners)) and bool(numpy.ptp(corners, axis=(0, 1)).all())
+    return drawn if spread and (repeats or standing.mean() > 0.95) else mesh.uv_layers.get(_UNFOLDED)
+
+
+@node_group(bpy.types.GeometryNodeTree, members={"is_modifier": True})
+def _unfolded(geometry: Annotated[Expr, bpy.types.NodeSocketGeometry]) -> Annotated[Expr, bpy.types.NodeSocketGeometry]:
+    """Cuts a surface where it turns from one of its six sides to another, and lays the pieces beside each other in the proportions the object gives them. X comes a little ahead of Y and Y of Z, so faces that stand between two agree."""
+    scale = vector_math("ABSOLUTE", Expr.of(bpy.types.GeometryNodeObjectInfo, Expr.of(bpy.types.GeometryNodeSelfObject), socket="Scale"))
+    normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
+    held, (place,) = capture_attribute(geometry, "POINT", (POSITION,))
+    sized = Expr.of(bpy.types.GeometryNodeSetPosition, held, None, vector_math("MULTIPLY", POSITION, scale))
+    ways = normal["X"], normal["Y"], normal["Z"]
+    toward = tuple((way, abs(way) * lead) for way, lead in zip(ways, (1.0, 0.99, 0.98), strict=True))
+    most = reduce(partial(math, "MAXIMUM"), (reach for _, reach in toward))
+    side = reduce(Expr.__add__, ((reach >= most) * (2.0 * order + (way < 0.0)) for order, (way, reach) in enumerate(toward, 1)))
+    chart = Expr.of(bpy.types.GeometryNodeUVUnwrap, None, ~EdgeFaces.of(side).shared, 0.01, None, "Conformal")
+    return Expr.of(bpy.types.GeometryNodeSetPosition, store_chart(sized, _UNFOLDED, chart), None, place)
+
+
 # --- [MESHES]
-
-
-def _corner_rows(mesh: bpy.types.Mesh, /) -> Mapping[str, NDArray[numpy.int32]]:
-    """Row of the element behind each corner of each triangle, by the domain of that element, and the material slot of each triangle."""
-    mesh.calc_loop_triangles()
-    points, corners, faces, slots = (member_values(mesh, "loop_triangles", member, numpy.int32) for member in ("vertices", "loops", "polygon_index", "material_index"))
-    return {"POINT": points, "CORNER": corners, "FACE": faces[:, None].repeat(3, axis=1), "slot": slots}
-
-
-def _body(mesh: bpy.types.Mesh, rows: Mapping[str, NDArray[numpy.int32]], stretch: NDArray[numpy.float64], /) -> MeshBody:
-    return MeshBody(positions=member_values(mesh, "vertices", "co", numpy.float32), triangles=rows["POINT"].astype(numpy.uint32), frame=stretch)
 
 
 def rendered_materials(context: bpy.types.Context, receiver: bpy.types.Object, /) -> Outcome[tuple[bpy.types.Material | None, ...]]:
@@ -706,6 +695,17 @@ def slot_materials(evaluated: bpy.types.Object, mesh: bpy.types.Mesh, /) -> tupl
     """Material of each slot, the object's own choice before that of its mesh, with slots a modifier adds after them."""
     worn = (slot.material if slot is not None and slot.link == "OBJECT" else held for slot, held in zip_longest(evaluated.material_slots, mesh.materials))
     return tuple(held if isinstance(held := None if material is None else material.original, bpy.types.Material) else None for material in worn)
+
+
+def _corner_rows(mesh: bpy.types.Mesh, /) -> Mapping[str, NDArray[numpy.int32]]:
+    """Row of the element behind each corner of each triangle, by the domain of that element, and the material slot of each triangle."""
+    mesh.calc_loop_triangles()
+    points, corners, faces, slots = (member_values(mesh, "loop_triangles", member, numpy.int32) for member in ("vertices", "loops", "polygon_index", "material_index"))
+    return {"POINT": points, "CORNER": corners, "FACE": faces[:, None].repeat(3, axis=1), "slot": slots}
+
+
+def _body(mesh: bpy.types.Mesh, rows: Mapping[str, NDArray[numpy.int32]], stretch: NDArray[numpy.float64], /) -> MeshBody:
+    return MeshBody(positions=member_values(mesh, "vertices", "co", numpy.float32), triangles=rows["POINT"].astype(numpy.uint32), frame=stretch)
 
 
 def _corner(tile: int, /) -> tuple[int, int]:

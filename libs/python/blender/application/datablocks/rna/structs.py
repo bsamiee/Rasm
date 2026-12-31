@@ -12,14 +12,6 @@ from expression.extra.result import catch
 from rasm.datablocks.rna.paths import item, joined, steps
 from rasm.records.faults import Outcome, present
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type BpyStruct = bpy.types.bpy_struct[object]
-type PropertyArray[T: bool | int | float] = bpy.types.bpy_prop_array[T]
-type PropertyCollection[T] = bpy.types.bpy_prop_collection_idprop[T]
-type RnaCollection[T: BpyStruct] = bpy.types.bpy_prop_collection[T]
-type RnaOwner = BpyStruct | RnaCollection[BpyStruct]
-
 # --- [VALUES] ---------------------------------------------------------------------------
 
 LINEAR_SPACE: Final = bpy.types.ImageFormatSettings.bl_rna.properties["linear_colorspace_settings"].identifier
@@ -40,6 +32,14 @@ GATED: Final[tuple[tuple[type, bpy.types.Property, bpy.types.Property, frozenset
     for properties in (kind.bl_rna.properties,)
     for member in members
 )
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type BpyStruct = bpy.types.bpy_struct[object]
+type PropertyArray[T: bool | int | float] = bpy.types.bpy_prop_array[T]
+type PropertyCollection[T] = bpy.types.bpy_prop_collection_idprop[T]
+type RnaCollection[T: BpyStruct] = bpy.types.bpy_prop_collection[T]
+type RnaOwner = BpyStruct | RnaCollection[BpyStruct]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -74,12 +74,8 @@ def property_at(struct: BpyStruct, path: str, /, *, coerce: bool = False) -> obj
 
 @overload
 def struct_at(root: RnaOwner, path: str) -> Option[RnaOwner]: ...
-
-
 @overload
 def struct_at[K](root: RnaOwner, path: str, kind: type[K]) -> Option[K]: ...
-
-
 def struct_at(root: RnaOwner, path: str, kind: type[object] = object) -> Option[object]:
     """Returns the struct or collection at a data path, narrowed to kind when given, Nothing for a value, a removed struct, or another kind.
 
@@ -124,6 +120,17 @@ def recast(owner: RnaOwner, /) -> RnaOwner:
     return owner if isinstance(owner, type(found)) else found
 
 
+def find_struct[K: BpyStruct](holder: BpyStruct, kind: type[K], /) -> Outcome[K]:
+    """Returns the holder itself when it is of kind, else the first struct of kind its pointers hold, one its settings disable left out."""
+    hidden = tuple(disabled(holder))
+    members = (
+        prop.identifier
+        for prop in rna_definition(holder).properties
+        if isinstance(prop, bpy.types.PointerProperty) and prop not in hidden and (target := target_type(prop)) is not None and issubclass(target, kind)
+    )
+    return present(holder, kind, next((struct for path in ("", *members) for struct in struct_at(holder, path, kind).to_list()), None))
+
+
 # --- [HOLDERS]
 
 
@@ -145,18 +152,6 @@ def path_from_id(struct: RnaOwner) -> Option[str]:
             return catch(struct.path_from_id, exception=ValueError)().to_option().filter(lambda path: steps(path).is_ok()).or_else_with(parent_path)
 
 
-def held_path(struct: BpyStruct, parent: BpyStruct) -> Option[str]:
-    """Returns path of the pointer member or collection element of parent holding struct, the first holding member read alone."""
-    found = (
-        joined(prop.identifier, suffix)
-        for prop in rna_definition(parent).properties
-        if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty) and (kind := target_type(prop)) is not None and isinstance(struct, kind)
-        for value in (getattr(parent, prop.identifier),)
-        for suffix in ((item(index) for index, held in enumerate(value) if held == struct) if isinstance(prop, bpy.types.CollectionProperty) else ("",) if value == struct else ())
-    )
-    return option.of_optional(next(found, None)).bind(lambda path: path_from_id(parent).map(lambda base: joined(base, path)))
-
-
 def path_from_context(owner: RnaOwner, name: str = "", /) -> Option[str]:
     """Returns the context data path of an owner, or of its member under name, through `blend_data` or preferences, Nothing for other data or a partial host path."""
     return (
@@ -173,6 +168,18 @@ def path_from_context(owner: RnaOwner, name: str = "", /) -> Option[str]:
 def owning_id[K: bpy.types.ID](struct: BpyStruct, kind: type[K], /) -> Option[K]:
     """Returns the ID holding a struct, the struct itself for an ID, Nothing where that ID is of another kind."""
     return Some(owner) if isinstance(owner := struct.id_data, kind) else NOTHING
+
+
+def held_path(struct: BpyStruct, parent: BpyStruct) -> Option[str]:
+    """Returns path of the pointer member or collection element of parent holding struct, the first holding member read alone."""
+    found = (
+        joined(prop.identifier, suffix)
+        for prop in rna_definition(parent).properties
+        if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty) and (kind := target_type(prop)) is not None and isinstance(struct, kind)
+        for value in (getattr(parent, prop.identifier),)
+        for suffix in ((item(index) for index, held in enumerate(value) if held == struct) if isinstance(prop, bpy.types.CollectionProperty) else ("",) if value == struct else ())
+    )
+    return option.of_optional(next(found, None)).bind(lambda path: path_from_id(parent).map(lambda base: joined(base, path)))
 
 
 # --- [DEFINITIONS]
@@ -229,6 +236,9 @@ def bpy_type[T: BpyStruct](base: type[T], identifier: str) -> Outcome[type[T]]:
     return present(f"bpy.types.{base.__name__}", identifier, kind if isinstance(kind, type) and issubclass(kind, base) and kind is not base else None)
 
 
+# --- [GATING]
+
+
 def has_linear_space(settings: bpy.types.ImageFormatSettings, /) -> bool:
     """Whether Blender has initialized the output space whose name can be read, even while the scene's format leaves it inactive."""
     return settings.has_linear_colorspace or settings.color_management == "OVERRIDE" or not isinstance(settings.id_data, bpy.types.Scene) or settings.linear_colorspace_settings.interop_id != "NONE"
@@ -247,17 +257,6 @@ def effective(struct: RnaOwner) -> bool:
         for member in disabled(parent)
         if isinstance(member, bpy.types.PointerProperty)
     )
-
-
-def find_struct[K: BpyStruct](holder: BpyStruct, kind: type[K], /) -> Outcome[K]:
-    """Returns the holder itself when it is of kind, else the first struct of kind its pointers hold, one its settings disable left out."""
-    hidden = tuple(disabled(holder))
-    members = (
-        prop.identifier
-        for prop in rna_definition(holder).properties
-        if isinstance(prop, bpy.types.PointerProperty) and prop not in hidden and (target := target_type(prop)) is not None and issubclass(target, kind)
-    )
-    return present(holder, kind, next((struct for path in ("", *members) for struct in struct_at(holder, path, kind).to_list()), None))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

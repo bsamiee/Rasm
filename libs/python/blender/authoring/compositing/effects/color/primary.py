@@ -31,6 +31,10 @@ from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+NEUTRAL: Final = PyOpenColorIO.GradingTone(PyOpenColorIO.GRADING_LIN)
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Triple = tuple[float, float, float]
@@ -138,25 +142,6 @@ class LiftGammaGain(msgspec.Struct, frozen=True, kw_only=True):
         return saturated(bent(lined, self.gamma.rgb, self.black, self.white), self.saturation)
 
 
-# --- [ZONES]
-
-
-class Zone(msgspec.Struct, frozen=True, kw_only=True):
-    """Tonal range with an adjustment of its own, placed in stops from middle gray."""
-
-    reach: ClassVar[float] = 0.9
-    color: Annotated[Input[Triple], msgspec.Meta(description="Brightness per channel, unchanged at white, darkest at black and brightest at twice white", extra={"color": True})] = (1.0, 1.0, 1.0)
-    master: Annotated[Input[float], msgspec.Meta(ge=0.1, le=1.9, description="Brightness of the range, unchanged at 1")] = 1.0
-    start: Annotated[Input[Stops], msgspec.Meta(description="Stops from middle gray where the range starts, or the center of the midtones")]
-    width: Annotated[Input[float], msgspec.Meta(ge=0.01, description="Stops the range spans")]
-
-    @property
-    def adjustments(self) -> tuple[Expr, Expr, Expr]:
-        """Adjustment of each channel."""
-        tint = vector_math("MULTIPLY_ADD", self.color, (self.reach,) * 3, (1.0 - self.reach,) * 3)
-        return tint["X"], tint["Y"], tint["Z"]
-
-
 # --- [EFFECTS]
 
 
@@ -234,7 +219,21 @@ class Saturation(CompositorRecord, frozen=True, kw_only=True):
         return luminance(inputs.context.config, color).map(lambda level: vector_math("MULTIPLY_ADD", vector_math("SUBTRACT", color, level), factor, level))
 
 
-NEUTRAL: Final = PyOpenColorIO.GradingTone(PyOpenColorIO.GRADING_LIN)
+class Zone(msgspec.Struct, frozen=True, kw_only=True):
+    """Tonal range with an adjustment of its own, placed in stops from middle gray."""
+
+    reach: ClassVar[float] = 0.9
+
+    color: Annotated[Input[Triple], msgspec.Meta(description="Brightness per channel, unchanged at white, darkest at black and brightest at twice white", extra={"color": True})] = (1.0, 1.0, 1.0)
+    master: Annotated[Input[float], msgspec.Meta(ge=0.1, le=1.9, description="Brightness of the range, unchanged at 1")] = 1.0
+    start: Annotated[Input[Stops], msgspec.Meta(description="Stops from middle gray where the range starts, or the center of the midtones")]
+    width: Annotated[Input[float], msgspec.Meta(ge=0.01, description="Stops the range spans")]
+
+    @property
+    def adjustments(self) -> tuple[Expr, Expr, Expr]:
+        """Adjustment of each channel."""
+        tint = vector_math("MULTIPLY_ADD", self.color, (self.reach,) * 3, (1.0 - self.reach,) * 3)
+        return tint["X"], tint["Y"], tint["Z"]
 
 
 class TonalZones(CompositorRecord, frozen=True, kw_only=True):
@@ -292,6 +291,8 @@ class ChannelMixer(CompositorRecord, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [CURVES]
 
 
 def bent(values: Expr, gamma: Expr, black: Input, white: Input, /) -> Expr:
@@ -420,6 +421,9 @@ def tone_contrast_end(value: Expr, gain: Expr, limit: Expr | float) -> Expr:
     return where(value < end, where(value < start, value * gain, tone_segment(value, start, end, level, gain, slope)), tail)
 
 
+# --- [MEASUREMENTS]
+
+
 def auto_levels(placed: PlacedEffect[PrimaryGrade], file: ImageFile, /) -> Outcome[bool]:
     """Set offset and gain so that the darkest light in the picture turns black and the brightest white."""
 
@@ -467,7 +471,6 @@ primary_grade: Final = measuring(
     auto_levels,
     icon="SEQ_HISTOGRAM",
 )
-
 white_balance: Final = measuring(
     CompositorEffect(
         WhiteBalance,
@@ -479,11 +482,9 @@ white_balance: Final = measuring(
     sample_white,
     spot=True,
 )
-
 saturation: Final = CompositorEffect(
     Saturation, mix=Mix.STRAIGHT, pointwise=True, synonyms=("saturation", "vibrance", "chroma", "desaturate", "monochrome", "black and white", "vivid", "muted"), main=(Saturation.saturation,)
 )
-
 tonal_zones: Final = CompositorEffect(
     TonalZones,
     mix=Mix.STRAIGHT,
@@ -491,7 +492,6 @@ tonal_zones: Final = CompositorEffect(
     synonyms=("zones", "blacks", "shadows", "midtones", "highlights", "whites", "contrast", "s-curve", "tonal", "hdr wheels", "grading tone"),
     main=(TonalZones.contrast,),
 )
-
 channel_mixer: Final = CompositorEffect(ChannelMixer, mix=Mix.STRAIGHT, pointwise=True, synonyms=("channel mixer", "matrix", "rgb mixer", "infrared", "calibration", "primaries"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------

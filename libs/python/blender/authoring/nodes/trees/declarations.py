@@ -67,8 +67,6 @@ class DeclaredNode(msgspec.Struct, frozen=True, omit_defaults=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [RECORDS]
-
 
 def read_declaration[T](holder: bpy.types.ID | bpy.types.Node, namespace: str, form: type[T], /, *, slot: str = "declared") -> T | None:
     """Reads the declaration stored under `namespace` and `slot`. Returns `None` if it is missing or cannot be decoded as `form`."""
@@ -89,18 +87,6 @@ def write_declaration(holder: bpy.types.ID | bpy.types.Node, namespace: str, rec
     return Ok(False) if encoded == prior else bpy_call(name, holder.__setitem__, name, encoded).map(stored)
 
 
-# --- [MATCHING]
-
-
-def matched_items[K: Hashable, T](live: Iterable[tuple[K, T]], requests: Iterable[K], /) -> tuple[T | None, ...]:
-    """Matches each request to the next live item with that key in native order."""
-    available = {key: iter(items) for key, items in grouped(live).items()}
-    return tuple(next(available.get(request, iter(())), None) for request in requests)
-
-
-# --- [MEMBERS]
-
-
 def member_changes(owner: BpyStruct, before: Mapping[str, Value], now: Mapping[str, Value], /) -> tuple[dict[str, Value], tuple[str, ...]]:
     """Returns members to write and paths to reset. An artist's edits stand until the declaration changes those values."""
     edited = differing(owner, before)
@@ -118,6 +104,12 @@ def native_defaults(struct: BpyStruct, paths: Iterable[str], /) -> dict[str, Val
 def writable_members(struct: BpyStruct, /) -> dict[str, Value]:
     """Copies every member that can be written back, the name left out and a choice that stands on no item."""
     return {descriptor.path: snapshot_value(value) for descriptor in Descriptor.saved(struct) if descriptor.valued() for value in descriptor.restorable(struct).to_list()}
+
+
+def matched_items[K: Hashable, T](live: Iterable[tuple[K, T]], requests: Iterable[K], /) -> tuple[T | None, ...]:
+    """Matches each request to the next live item with that key in native order."""
+    available = {key: iter(items) for key, items in grouped(live).items()}
+    return tuple(next(available.get(request, iter(())), None) for request in requests)
 
 
 def applied_changes(changes: Iterable[Outcome[bool]], /) -> Outcome[bool]:

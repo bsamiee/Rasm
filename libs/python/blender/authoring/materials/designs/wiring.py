@@ -51,10 +51,6 @@ class Wiring[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=False, d
     surface: K | None
     relief: K | None
 
-    def is_field(self, key: K, /) -> bool:
-        """Whether controls follow it, where any other forms the surface."""
-        return self.roles[key] is Role.FIELD
-
     @property
     def role(self) -> Role:
         """A chain of wear stages can itself be laid as wear."""
@@ -76,10 +72,6 @@ class Wiring[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=False, d
         last = self.relief if self.relief in self.steps else next((key for key in main if self.roles[key] is not Role.WEAR), None)
         return 0 if last is None else self.steps.index(last) + 1
 
-    def followed(self, steps: Iterable[K], /) -> frozenset[K]:
-        """Fields some steps follow, through the fields those read."""
-        return frozenset(filter(self.is_field, reachable(steps, lambda key: filter(self.is_field, self.sources[key].values()))))
-
     @cached_property
     def fields(self) -> tuple[K, ...]:
         """Fields the surface follows, with those named for others to set."""
@@ -97,6 +89,14 @@ class Wiring[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=False, d
         held = grouped((source, (key, path)) for key in self.used for path, source in self.sources[key].items())
         return {key: held.get(key, ()) for key in self.roles}
 
+    def is_field(self, key: K, /) -> bool:
+        """Whether controls follow it, where any other forms the surface."""
+        return self.roles[key] is Role.FIELD
+
+    def followed(self, steps: Iterable[K], /) -> frozenset[K]:
+        """Fields some steps follow, through the fields those read."""
+        return frozenset(filter(self.is_field, reachable(steps, lambda key: filter(self.is_field, self.sources[key].values()))))
+
 
 class Text(msgspec.Struct, frozen=True, eq=False):
     """The text of a design, or of one chain of it, with what stands at each place. `borrowed` names the fields a chain leaves to the design that lays it."""
@@ -104,6 +104,25 @@ class Text(msgspec.Struct, frozen=True, eq=False):
     wiring: Wiring[str]
     holds: Mapping[str, Step | Laying]
     borrowed: tuple[str, ...] = ()
+
+    @staticmethod
+    def read(design: Design, /) -> Outcome[Mapping[str, "Text"]]:
+        """Reads a design under a blank name after every chain it lays, or answers a fault naming the stage, field or chain that nothing defines."""
+        listing, document = design.library.listing, design.document
+
+        def whole() -> Mapping[str, Text]:
+            chains, shared, definitions = dict[str, Text](), _record(document.get("fields")), {**listing.chains, **_record(document.get("chains"))}
+            fields = dict.fromkeys((*shared, *(name for held in definitions.values() for name in _record(_record(held).get("fields")))))
+            called = distinct_names(zip(fields, fields), most=63)
+            main = _Reader(listing, definitions, chains, shared, shared, called).read(document.get("formed"), document.get("weathered"))
+            return {**chains, "": main}
+
+        return catch(whole, exception=LookupError)().map_error(partial(Fault.of, Reason.INVALID, "material design"))
+
+    @staticmethod
+    def of_stage(listing: Listing, document: Mapping[str, object], /) -> "Text":
+        """Reads one stage with the fields it states in line."""
+        return _Reader(listing, {}, {}, {}, {}, {}).read([document], None)
 
     def matched[H: Hashable](self, live: Wiring[H], stages: Mapping[H, str | None], /) -> dict[str, H]:
         """Finds the live counterpart of each step and field: by name, then by what reads it, then the first free one that is alike."""
@@ -124,25 +143,6 @@ class Text(msgspec.Struct, frozen=True, eq=False):
                 if held is not None:
                     found[key] = held
         return found
-
-    @staticmethod
-    def read(design: Design, /) -> Outcome[Mapping[str, "Text"]]:
-        """Reads a design under a blank name after every chain it lays, or answers a fault naming the stage, field or chain that nothing defines."""
-        listing, document = design.library.listing, design.document
-
-        def whole() -> Mapping[str, Text]:
-            chains, shared, definitions = dict[str, Text](), _record(document.get("fields")), {**listing.chains, **_record(document.get("chains"))}
-            fields = dict.fromkeys((*shared, *(name for held in definitions.values() for name in _record(_record(held).get("fields")))))
-            called = distinct_names(zip(fields, fields), most=63)
-            main = _Reader(listing, definitions, chains, shared, shared, called).read(document.get("formed"), document.get("weathered"))
-            return {**chains, "": main}
-
-        return catch(whole, exception=LookupError)().map_error(partial(Fault.of, Reason.INVALID, "material design"))
-
-    @staticmethod
-    def of_stage(listing: Listing, document: Mapping[str, object], /) -> "Text":
-        """Reads one stage with the fields it states in line."""
-        return _Reader(listing, {}, {}, {}, {}, {}).read([document], None)
 
 
 @dataclasses.dataclass(slots=True, eq=False)

@@ -190,9 +190,6 @@ def _recorded(argument: object, /) -> object:
         return repr(argument)
 
 
-# --- [SIGNALS]
-
-
 def _interrupted(error: BaseException | None, /) -> bool:
     return isinstance(error, KeyboardInterrupt) or (isinstance(error, BaseExceptionGroup) and error.subgroup(KeyboardInterrupt) is not None)
 

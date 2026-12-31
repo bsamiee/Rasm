@@ -17,8 +17,6 @@ from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math,
 
 type Throw = Annotated[Input[float], msgspec.Meta(ge=-1.0, le=1.0, extra={"unit": "m"})]
 
-# --- [ATTITUDE]
-
 
 class Attitude(msgspec.Struct, frozen=True, kw_only=True):
     """How planes lie in the block."""

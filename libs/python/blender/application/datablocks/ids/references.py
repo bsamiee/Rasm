@@ -79,30 +79,10 @@ class IdReference[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _resolved[T: bpy.types.ID](references: Iterable[IdReference[T]], data: bpy.types.BlendData | None, /) -> Iterator[tuple[IdReference[T], T]]:
-    database = bpy.data if data is None else data
-    collections = grouped((collection_name(reference.kind if reference.owner is None else reference.owner[0]), reference) for reference in references)
-    for name, wanted in collections.items():
-        by_address = grouped(((reference.uid, reference.name), reference) for reference in wanted)
-        matching = ((reference, root) for root in getattr(database, name) for reference in by_address.get(_address(root), ()))
-        for reference, root in matching:
-            value = root if reference.owner is None else getattr(root, reference.owner[1].identifier)
-            if isinstance(value, reference.kind):
-                yield reference, value
-
-
 @cache
 def collection_name(kind: type[bpy.types.ID]) -> str:
     """Returns BlendData collection name for kind's nearest MRO type."""
     return next(ID_COLLECTIONS[parent] for parent in kind.__mro__ if parent in ID_COLLECTIONS)
-
-
-def _address(root: bpy.types.ID, /) -> tuple[int, str | None]:
-    library = root.library
-    return (root.session_uid, None) if library is None else (library.session_uid, root.name)
-
-
-# --- [EMBEDDED]
 
 
 def embedded_ids[T: bpy.types.ID](block: bpy.types.ID, kind: type[T], /) -> Iterator[T]:
@@ -110,18 +90,14 @@ def embedded_ids[T: bpy.types.ID](block: bpy.types.ID, kind: type[T], /) -> Iter
     return (child for prop in _embedded_properties(type(block)) if isinstance(child := getattr(block, prop.identifier), kind) and child.is_embedded_data)
 
 
-@cache
-def _embedded_properties(kind: type[bpy.types.ID], /) -> tuple[bpy.types.PointerProperty, ...]:
-    return tuple(
-        prop
-        for prop in kind.bl_rna.properties
-        if isinstance(prop, bpy.types.PointerProperty) and prop.is_readonly and prop.identifier not in bpy.types.ID.bl_rna.properties and issubclass(type(prop.fixed_type), bpy.types.ID)
-    )
-
-
 def embedding_id(block: bpy.types.ID, /, *, data: bpy.types.BlendData | None = None) -> Option[bpy.types.ID]:
     """Returns the owning block of an embedded ID, or the original block for ordinary IDs."""
     return option.of_optional(embedding(block.original or block, bpy.data if data is None else data)).map(lambda found: found[0])
+
+
+def node_trees(data: bpy.types.BlendData, /) -> tuple[bpy.types.NodeTree, ...]:
+    """Returns standalone and embedded node trees once."""
+    return tuple(dict.fromkeys(chain(data.node_groups, (tree for block in data.all_ids for tree in embedded_ids(block, bpy.types.NodeTree)))))
 
 
 def embedding(block: bpy.types.ID, data: bpy.types.BlendData, /) -> tuple[bpy.types.ID, bpy.types.PointerProperty | None] | None:
@@ -142,9 +118,30 @@ def embedding(block: bpy.types.ID, data: bpy.types.BlendData, /) -> tuple[bpy.ty
     )
 
 
-def node_trees(data: bpy.types.BlendData, /) -> tuple[bpy.types.NodeTree, ...]:
-    """Returns standalone and embedded node trees once."""
-    return tuple(dict.fromkeys(chain(data.node_groups, (tree for block in data.all_ids for tree in embedded_ids(block, bpy.types.NodeTree)))))
+def _resolved[T: bpy.types.ID](references: Iterable[IdReference[T]], data: bpy.types.BlendData | None, /) -> Iterator[tuple[IdReference[T], T]]:
+    database = bpy.data if data is None else data
+    collections = grouped((collection_name(reference.kind if reference.owner is None else reference.owner[0]), reference) for reference in references)
+    for name, wanted in collections.items():
+        by_address = grouped(((reference.uid, reference.name), reference) for reference in wanted)
+        matching = ((reference, root) for root in getattr(database, name) for reference in by_address.get(_address(root), ()))
+        for reference, root in matching:
+            value = root if reference.owner is None else getattr(root, reference.owner[1].identifier)
+            if isinstance(value, reference.kind):
+                yield reference, value
+
+
+def _address(root: bpy.types.ID, /) -> tuple[int, str | None]:
+    library = root.library
+    return (root.session_uid, None) if library is None else (library.session_uid, root.name)
+
+
+@cache
+def _embedded_properties(kind: type[bpy.types.ID], /) -> tuple[bpy.types.PointerProperty, ...]:
+    return tuple(
+        prop
+        for prop in kind.bl_rna.properties
+        if isinstance(prop, bpy.types.PointerProperty) and prop.is_readonly and prop.identifier not in bpy.types.ID.bl_rna.properties and issubclass(type(prop.fixed_type), bpy.types.ID)
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

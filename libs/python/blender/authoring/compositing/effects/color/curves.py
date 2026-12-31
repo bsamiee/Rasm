@@ -102,18 +102,6 @@ class HueCurves(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _picked(config: PyOpenColorIO.Config, file: ImageFile, /) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.float32]]]:
-    """Mean light of a picked spot, and gray of the same luminance."""
-    return Samples.of(config, file.rgba(), working=file.colorspace).bind(
-        lambda samples: (
-            samples
-            .mean()
-            .map(lambda mean: (mean.astype(numpy.float32), numpy.full(3, samples.basis[1] @ mean, dtype=numpy.float32)))
-            .to_result_with(partial(Fault.of, Reason.OUTSIDE, file.colorspace, member="a spot of the picture that holds light"))
-        )
-    )
-
-
 def add_curve_points(effect: PlacedEffect[Curves], file: ImageFile, /) -> Outcome[bool]:
     """Add a point to every curve at the color you click on."""
     config = PyOpenColorIO.GetCurrentConfig()
@@ -143,6 +131,18 @@ def add_hue_points(effect: PlacedEffect[HueCurves], file: ImageFile, /) -> Outco
         return combined(converted(raw, PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_RGB_TO_HSY_LIN), light), converted(raw, lin_to_log(), gray)).bind(placed)
 
     return _picked(config, file).bind(lambda picked: located(*picked))
+
+
+def _picked(config: PyOpenColorIO.Config, file: ImageFile, /) -> Outcome[tuple[NDArray[numpy.float32], NDArray[numpy.float32]]]:
+    """Mean light of a picked spot, and gray of the same luminance."""
+    return Samples.of(config, file.rgba(), working=file.colorspace).bind(
+        lambda samples: (
+            samples
+            .mean()
+            .map(lambda mean: (mean.astype(numpy.float32), numpy.full(3, samples.basis[1] @ mean, dtype=numpy.float32)))
+            .to_result_with(partial(Fault.of, Reason.OUTSIDE, file.colorspace, member="a spot of the picture that holds light"))
+        )
+    )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

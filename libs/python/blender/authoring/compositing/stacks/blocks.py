@@ -69,17 +69,6 @@ class PackedBlock(Case, frozen=True, dict=True, forbid_unknown_fields=True):
         """Hash of the file."""
         return content_hash(PackedBlock, self.data)
 
-    def _marked(self, block: bpy.types.ID) -> Outcome[Self]:
-        """Reuses a mark across saves, giving a copy that inherited it a mark of its own."""
-        marks = {held: tag.content for held, tag in OwnershipTag.local(bpy.data, _ORIGIN, type(block))}
-        origin = marks.get(block)
-        if origin is not None and next(held for held, mark in marks.items() if mark == origin) == block:
-            return Ok(msgspec.structs.replace(self, origin=origin))
-        return self._mark(block).map(lambda _: msgspec.structs.replace(self, origin=self.identity))
-
-    def _mark(self, block: bpy.types.ID) -> Outcome[bpy.types.ID]:
-        return OwnershipTag(key=_ORIGIN, content=self.origin or self.identity).write(_ORIGIN, block).map(lambda _: block)
-
     def found(self, *, compare: bool = True) -> Outcome[bpy.types.ID | None]:
         """Returns the data-block of the open file that came from this one, as somebody left it since, else one that holds the same when comparing contents, `None` where there is neither."""
 
@@ -114,6 +103,17 @@ class PackedBlock(Case, frozen=True, dict=True, forbid_unknown_fields=True):
                 return commit(block.bind(self._mark).bind(lambda held: remove_ids(empty).map(lambda _: held)), rollback, scope)
 
         return self.found().bind(lambda held: Ok(held) if held is not None else bpy_type(bpy.types.ID, self.id_type).bind(appended))
+
+    def _marked(self, block: bpy.types.ID) -> Outcome[Self]:
+        """Reuses a mark across saves, giving a copy that inherited it a mark of its own."""
+        marks = {held: tag.content for held, tag in OwnershipTag.local(bpy.data, _ORIGIN, type(block))}
+        origin = marks.get(block)
+        if origin is not None and next(held for held, mark in marks.items() if mark == origin) == block:
+            return Ok(msgspec.structs.replace(self, origin=origin))
+        return self._mark(block).map(lambda _: msgspec.structs.replace(self, origin=self.identity))
+
+    def _mark(self, block: bpy.types.ID) -> Outcome[bpy.types.ID]:
+        return OwnershipTag(key=_ORIGIN, content=self.origin or self.identity).write(_ORIGIN, block).map(lambda _: block)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -71,6 +71,10 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
     """Compositor effects of one strip. A modifier of the strip runs each one, and a compositor strip runs one more itself, ahead of them, which stays where it is."""
 
     @override
+    def settle(self, *, replacing: PlacedEffect | None = None, scope: ExitStack | None = None) -> Outcome[bool]:
+        return Ok(False)
+
+    @override
     def _held[R: CompositorRecord](self, effect: CompositorEffect[R], owner: GroupUser | bpy.types.CompositorNodeGroup, /) -> PlacedEffect[R]:
         return StripEffect(effect=effect, scene=self.scene, owner=owner, namespace=self.namespace, display=self.catalog.reads_display(effect.kind))
 
@@ -104,10 +108,6 @@ class StripEffects(EffectSequence[bpy.types.Strip], frozen=True, dict=True):
         modifiers = self.holder.modifiers
         return clear_animation(held.owner, shared=False).bind(lambda _: bpy_call(self.holder, modifiers.remove, modifiers[held.owner.name]))
 
-    @override
-    def settle(self, *, replacing: PlacedEffect | None = None, scope: ExitStack | None = None) -> Outcome[bool]:
-        return Ok(False)
-
     def _operated(self, operator: OperatorFunction, name: str, /, *, index: int | None = None) -> Outcome[object]:
         """Runs an operator on a modifier, which Blender looks for on the active strip of the sequencer's scene."""
         editor = present(self.scene, "sequence_editor", self.scene.sequence_editor)
@@ -131,11 +131,11 @@ class StripChoice(Choice):
 class StripCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Offers the effects of a catalog that need no render pass to the active strip, in Blender's own menu of strip modifiers."""
 
+    catalog: EffectCatalog
     active: ClassVar[Descriptor[bpy.types.PointerProperty]] = Descriptor.of(bpy.types.Context, ACTIVE_STRIP_PATH, bpy.types.PointerProperty)
     placeable: ClassVar[Condition] = Present(descriptor=active) & ~Equals(
         descriptor=Descriptor(root=bpy.types.Context, owner=ACTIVE_STRIP_PATH, prop=bpy.types.Strip.bl_rna.properties["type"]), accepted=("SOUND",)
     )
-    catalog: EffectCatalog
 
     @cached_property
     def adding(self) -> Operator[StripChoice]:
@@ -146,19 +146,6 @@ class StripCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def menu(self) -> Menu:
         """Menu of every effect a strip can run."""
         return Menu(key=self.adding.key, description=self.adding.description, condition=self.placeable, items=(self._drawn,), search=True)
-
-    def _choices(self, addon: Addon, _owner: StripChoice, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-        offered = option.of_optional(context).bind(addon.log.logging_faults(self._offered))
-        return offered.map(lambda found: enum_items(row.item for row in found)).default_value(())
-
-    def _drawn(self, layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon) -> None:
-        for row in addon.log.to_option(self._offered(context)).default_value(()):
-            Button(OperatorCall(self.adding, {"kind": row.key}), text=row.title).draw(layout, context, addon)
-
-    def _offered(self, context: bpy.types.Context, /) -> Outcome[tuple[Offer, ...]]:
-        return present(
-            context.workspace, ACTIVE_STRIP_PATH.partition(".")[2], struct_at(context, self.active.owner, bpy.types.SequenceEditor).bind(lambda struct: owning_id(struct, bpy.types.Scene))
-        ).bind(self.catalog.standalone)
 
     def add_strip_effect(self, call: Call[StripChoice]) -> Outcome[OperatorResult]:
         """Run the chosen effect on the active strip, as a modifier or as a strip over it."""
@@ -183,6 +170,19 @@ class StripCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the groups strips hold, the command and its menu inside Blender's menu of strip modifiers."""
         owned = (msgspec.structs.replace(effect.ownership, key=key) for key, effect in self.catalog.strip_effects.items())
         return (*owned, self.adding, self.menu, Append(target=SEQUENCER_MT_modifier_add, items=(Button(self.menu),)))
+
+    def _choices(self, addon: Addon, _owner: StripChoice, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+        offered = option.of_optional(context).bind(addon.log.logging_faults(self._offered))
+        return offered.map(lambda found: enum_items(row.item for row in found)).default_value(())
+
+    def _drawn(self, layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon) -> None:
+        for row in addon.log.to_option(self._offered(context)).default_value(()):
+            Button(OperatorCall(self.adding, {"kind": row.key}), text=row.title).draw(layout, context, addon)
+
+    def _offered(self, context: bpy.types.Context, /) -> Outcome[tuple[Offer, ...]]:
+        return present(
+            context.workspace, ACTIVE_STRIP_PATH.partition(".")[2], struct_at(context, self.active.owner, bpy.types.SequenceEditor).bind(lambda struct: owning_id(struct, bpy.types.Scene))
+        ).bind(self.catalog.standalone)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

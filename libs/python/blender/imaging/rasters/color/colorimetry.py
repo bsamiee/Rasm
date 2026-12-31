@@ -55,16 +55,6 @@ class WhitePoint(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the white point of a photo editor's temperature and tint, 3000 tint units to one Duv, keeping a tint past the field bound."""
         return cls(temperature=temperature, duv=tint / cls.tint_per_duv)
 
-    @property
-    def tint(self) -> float:
-        """Duv in the tint units of photo editors and Blender."""
-        return self.duv * self.tint_per_duv
-
-    @property
-    def xyz(self) -> NDArray[numpy.float64]:
-        """Float64 XYZ at Y = 1."""
-        return numpy.asarray(colour.models.xy_to_XYZ(colour.models.UCS_uv_to_xy(colour.temperature.CCT_to_uv_Robertson1968((self.temperature, self.duv)))), dtype=numpy.float64)
-
     @classmethod
     def of(cls, tristimulus: NDArray[numpy.float64]) -> Option[Self]:
         """Solves the white point of a neutral XYZ pick of shape `(3,)`, absent off the uv plane, at or past the hottest isotherm, or outside field bounds."""
@@ -74,6 +64,16 @@ class WhitePoint(msgspec.Struct, frozen=True, kw_only=True):
             return catch(lambda: msgspec.convert({"temperature": temperature, "duv": duv}, type=cls), exception=msgspec.ValidationError)().to_option()
 
         return Some(tristimulus).filter(lambda neutral: bool(neutral @ (1.0, 15.0, 3.0) > 0.0)).bind(solved).filter(lambda white: white.temperature < cls.hottest)
+
+    @property
+    def tint(self) -> float:
+        """Duv in the tint units of photo editors and Blender."""
+        return self.duv * self.tint_per_duv
+
+    @property
+    def xyz(self) -> NDArray[numpy.float64]:
+        """Float64 XYZ at Y = 1."""
+        return numpy.asarray(colour.models.xy_to_XYZ(colour.models.UCS_uv_to_xy(colour.temperature.CCT_to_uv_Robertson1968((self.temperature, self.duv)))), dtype=numpy.float64)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -151,7 +151,7 @@ def oklab_to_xyz(lab: NDArray[numpy.float32 | numpy.float64]) -> NDArray[numpy.f
     return numpy.asarray(numpy.power(lms, 3) @ colour.models.oklab.MATRIX_1_LMS_TO_XYZ.T, dtype=numpy.float64)
 
 
-# --- [TRANSFER_FUNCTIONS]
+# --- [ENCODING]
 
 
 def srgb_eotf(signal: NDArray[numpy.float32 | numpy.float64] | float) -> NDArray[numpy.float64]:
@@ -162,9 +162,6 @@ def srgb_eotf(signal: NDArray[numpy.float32 | numpy.float64] | float) -> NDArray
 def srgb_oetf(linear: NDArray[numpy.float32 | numpy.float64] | float) -> NDArray[numpy.float64]:
     """Applies the IEC 61966-2-1 sRGB inverse EOTF (OETF) encoding linear light to electrical signal."""
     return numpy.asarray(colour.models.eotf_inverse_sRGB(linear), dtype=numpy.float64)
-
-
-# --- [YCBCR]
 
 
 def ycbcr_weights(standard: YCbCrStandard = "BT.709") -> tuple[float, float]:

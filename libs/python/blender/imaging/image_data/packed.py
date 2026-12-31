@@ -35,6 +35,7 @@ class PackedImage(Case, frozen=True, dict=True, forbid_unknown_fields=True):
     """A picture a blend file holds itself, as the file another one packs. `block` names it where it comes from."""
 
     id_type: ClassVar[str] = bpy.types.Image.__name__
+
     block: IdName
     data: bytes
     settings: ImageSettings

@@ -78,43 +78,6 @@ class Pen(msgspec.Struct, frozen=True, kw_only=True):
     dash: tuple[float, float] | None = None
     values: Mapping[str, Value] = msgspec.field(default_factory=dict)
 
-    @property
-    def step(self) -> float:
-        """Distance between the points of a dashed line on the page, 0 for an unbroken one."""
-        return 0.0 if self.dash is None else min(self.dash) / 2.0
-
-    def modifiers(self, ink: bpy.types.Material, tree: bpy.types.NodeTree, /, *, first: bool) -> dict[str, StackEntry["rna_enums.ObjectModifierTypeItems"]]:
-        """Returns the modifiers that draw its lines, by name."""
-        fewest, most = self.hidden
-        lines: dict[str, Value | BpyStruct] = {
-            **SCENE,
-            **self.values,
-            **{kind: kind in self.kinds for kind in KINDS},
-            "radius": self.width,
-            "use_multiple_levels": True,
-            "level_start": fewest,
-            "level_end": most,
-            "target_layer": self.name,
-            "target_material": ink,
-            "use_cache": not first,
-        }
-        drawn: dict[str, StackEntry[rna_enums.ObjectModifierTypeItems]] = {self.name: StackEntry(kind="LINEART", values=lines), self.placed: StackEntry(kind="NODES", values={"node_group": tree})}
-        if self.dash is None:
-            return drawn
-        length, gap = self.dash
-        broken = {"tree_node_filter": self.name, "segments[0].dash": round(length / self.step) + 1, "segments[0].gap": round(gap / self.step) - 1}
-        return {**drawn, self.dashes: StackEntry(kind="GREASE_PENCIL_DASH", values=broken)}
-
-    @property
-    def placed(self) -> str:
-        """Name of the modifier that gives its lines their width on the page."""
-        return f"{self.name} Width"
-
-    @property
-    def dashes(self) -> str:
-        """Name of the modifier that breaks its lines into dashes."""
-        return f"{self.name} Dashes"
-
     @classmethod
     def read(cls, modifier: bpy.types.GreasePencilLineartModifier, drawing: bpy.types.Object, namespace: str, /) -> Outcome[Self]:
         """Reads a pen from its Line Art modifier and those that place and break its lines."""
@@ -139,6 +102,43 @@ class Pen(msgspec.Struct, frozen=True, kw_only=True):
                 return KeyedTree.of(tree, namespace).value(placed, "step").map(lambda step: dashed(step, segments[0]))
             case _:
                 return Ok(held)
+
+    @property
+    def step(self) -> float:
+        """Distance between the points of a dashed line on the page, 0 for an unbroken one."""
+        return 0.0 if self.dash is None else min(self.dash) / 2.0
+
+    @property
+    def placed(self) -> str:
+        """Name of the modifier that gives its lines their width on the page."""
+        return f"{self.name} Width"
+
+    @property
+    def dashes(self) -> str:
+        """Name of the modifier that breaks its lines into dashes."""
+        return f"{self.name} Dashes"
+
+    def modifiers(self, ink: bpy.types.Material, tree: bpy.types.NodeTree, /, *, first: bool) -> dict[str, StackEntry["rna_enums.ObjectModifierTypeItems"]]:
+        """Returns the modifiers that draw its lines, by name."""
+        fewest, most = self.hidden
+        lines: dict[str, Value | BpyStruct] = {
+            **SCENE,
+            **self.values,
+            **{kind: kind in self.kinds for kind in KINDS},
+            "radius": self.width,
+            "use_multiple_levels": True,
+            "level_start": fewest,
+            "level_end": most,
+            "target_layer": self.name,
+            "target_material": ink,
+            "use_cache": not first,
+        }
+        drawn: dict[str, StackEntry[rna_enums.ObjectModifierTypeItems]] = {self.name: StackEntry(kind="LINEART", values=lines), self.placed: StackEntry(kind="NODES", values={"node_group": tree})}
+        if self.dash is None:
+            return drawn
+        length, gap = self.dash
+        broken = {"tree_node_filter": self.name, "segments[0].dash": round(length / self.step) + 1, "segments[0].gap": round(gap / self.step) - 1}
+        return {**drawn, self.dashes: StackEntry(kind="GREASE_PENCIL_DASH", values=broken)}
 
 
 class LineArt(msgspec.Struct, frozen=True, kw_only=True):

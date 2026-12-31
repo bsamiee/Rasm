@@ -47,6 +47,12 @@ class FieldEnum(StrEnum):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+@cache
+def case_types(union: TypeAliasType, /) -> Mapping[str, type[Case]]:
+    """Returns the record classes of a tagged union by tag, in declaration order."""
+    return MappingProxyType({str(case.__struct_config__.tag): case for kind in get_args(union.__value__) for case in (get_origin(kind) or kind,)})
+
+
 def layered[S: msgspec.Struct](first: S, /, *others: msgspec.Struct) -> S:
     """Lays records over each other by the names of their fields, those the others lack left to the next.
 
@@ -69,12 +75,6 @@ def layered[S: msgspec.Struct](first: S, /, *others: msgspec.Struct) -> S:
                 return next((value for value in held if value != usual), usual)
 
     return type(first)(**{field.name: laid(field) for field in msgspec.structs.fields(first)})
-
-
-@cache
-def case_types(union: TypeAliasType, /) -> Mapping[str, type[Case]]:
-    """Returns the record classes of a tagged union by tag, in declaration order."""
-    return MappingProxyType({str(case.__struct_config__.tag): case for kind in get_args(union.__value__) for case in (get_origin(kind) or kind,)})
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

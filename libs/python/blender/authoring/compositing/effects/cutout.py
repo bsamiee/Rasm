@@ -120,6 +120,33 @@ class Cutout(DrawnEffect, frozen=True, kw_only=True):
 
         return pictures
 
+    @override
+    def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
+        """Names a layer without an outline before looking for stored frames. A transparent render has one even where its subject fills the frame."""
+        if self.matte is MatteSource.LAYER and not stage.scene.render.film_transparent and (matte := stage.pictures.get("matte")) is not None and numpy.all(matte[..., 0] >= 1.0):
+            layer = self.view_layer or stage.layer or next((held.name for held in rendered_layers(stage.scene)), stage.name)
+            return Error(Fault.of(Reason.ABSENT, layer, member="layer matte"))
+        return super().prepare(stage)
+
+    @override
+    def drawing(self, stage: Stage, picture: NDArray[numpy.float32], before: NDArray[numpy.float32] | None, queue: Queue, /) -> Outcome[Drawing]:
+        """Fits the matte in scene light, carrying coverage along the motion of a shot."""
+        rows, columns, _ = picture.shape
+        size, interval = (columns, rows), stage.scene.frame_step / rate(stage.scene)
+        background = stage.pictures.get("scene")
+
+        def drawn(light: Texture, matte: Texture, scene: Texture | None, previous: Texture | None) -> Drawing:
+            inputs: dict[str, Texture | Result] = {"picture": light, "matte": matte, **({"scene": scene} if scene is not None else {})}
+            record: dict[str, object] = {**msgspec.structs.asdict(self.separation), "half_life": self.half_life, "interval": interval}
+            if previous is not None:
+                inputs["motion"], record["motion"] = backward_motion(size, interval, previous, light)
+            operation = Operation(name="imaging_foreground", record=record, size=size, inputs=inputs, outputs=(self.output.name.lower(),))
+            return Drawing(operation=operation, finished=rgba)
+
+        return combined(
+            queue.upload(picture), queue.upload(stage.pictures["matte"][..., 0]), Ok(None) if background is None else queue.upload(background), Ok(None) if before is None else queue.upload(before)
+        ).map(drawn)
+
     def _coverage(self, context: GroupContext, entering: Expr) -> Outcome[Expr]:
         scene = context.scene
         match self.matte:
@@ -149,33 +176,6 @@ class Cutout(DrawnEffect, frozen=True, kw_only=True):
             return Error(Fault.of(Reason.ABSENT, source, member=self.name or self.matte.name.lower()))
         return Ok(Expr(kind=bpy.types.CompositorNodeCryptomatteV2, members={"source": "RENDER", "scene": IdName.of(scene), "layer_name": source, "matte_id": self.name}, socket="Matte"))
 
-    @override
-    def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
-        """Names a layer without an outline before looking for stored frames. A transparent render has one even where its subject fills the frame."""
-        if self.matte is MatteSource.LAYER and not stage.scene.render.film_transparent and (matte := stage.pictures.get("matte")) is not None and numpy.all(matte[..., 0] >= 1.0):
-            layer = self.view_layer or stage.layer or next((held.name for held in rendered_layers(stage.scene)), stage.name)
-            return Error(Fault.of(Reason.ABSENT, layer, member="layer matte"))
-        return super().prepare(stage)
-
-    @override
-    def drawing(self, stage: Stage, picture: NDArray[numpy.float32], before: NDArray[numpy.float32] | None, queue: Queue, /) -> Outcome[Drawing]:
-        """Fits the matte in scene light, carrying coverage along the motion of a shot."""
-        rows, columns, _ = picture.shape
-        size, interval = (columns, rows), stage.scene.frame_step / rate(stage.scene)
-        background = stage.pictures.get("scene")
-
-        def drawn(light: Texture, matte: Texture, scene: Texture | None, previous: Texture | None) -> Drawing:
-            inputs: dict[str, Texture | Result] = {"picture": light, "matte": matte, **({"scene": scene} if scene is not None else {})}
-            record: dict[str, object] = {**msgspec.structs.asdict(self.separation), "half_life": self.half_life, "interval": interval}
-            if previous is not None:
-                inputs["motion"], record["motion"] = backward_motion(size, interval, previous, light)
-            operation = Operation(name="imaging_foreground", record=record, size=size, inputs=inputs, outputs=(self.output.name.lower(),))
-            return Drawing(operation=operation, finished=rgba)
-
-        return combined(
-            queue.upload(picture), queue.upload(stage.pictures["matte"][..., 0]), Ok(None) if background is None else queue.upload(background), Ok(None) if before is None else queue.upload(before)
-        ).map(drawn)
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -190,7 +190,6 @@ def covering(image: Expr, frame: Expr) -> Expr:
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
-
 
 cutout: Final = CompositorEffect(
     Cutout,

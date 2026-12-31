@@ -30,6 +30,8 @@ LUMINANCE: Final = Socket(key="luminance", kind=bpy.types.NodeSocketFloat)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [OPTIONS]
+
 
 class MaskSource(DescribedEnum):
     """Where a mask comes from."""
@@ -52,6 +54,9 @@ class MatteChannel(DescribedEnum):
 
     ALPHA = auto(), "How much the layer beneath covers"
     LUMINANCE = auto(), "How bright the layer beneath is"
+
+
+# --- [COMPONENTS]
 
 
 class MaskShape(msgspec.Struct, frozen=True, kw_only=True):
@@ -108,6 +113,9 @@ class Transition(msgspec.Struct, frozen=True, kw_only=True):
     completion: Annotated[Input[Unit], msgspec.Meta(description="Share of the way across, hidden at 0 and shown at 1")] = 0.5
     direction: Annotated[Input[float], msgspec.Meta(description="Way the wipe travels, counterclockwise from the right", extra={"unit": "rad"})] = 0.0
     softness: Annotated[Input[Unit], msgspec.Meta(description="Width of the edge over the way across")] = 0.1
+
+
+# --- [MASKS]
 
 
 class Mask(msgspec.Struct, frozen=True, kw_only=True):

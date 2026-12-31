@@ -109,8 +109,6 @@ class Depth(IntEnum):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [THREADS]
-
 
 def map_row_bands[T](work: Callable[["slice[int, int, None]"], T], rows: int, width: int, /) -> tuple[T, ...]:
     """Calls `work` with consecutive row slices.
@@ -130,6 +128,23 @@ def map_row_bands[T](work: Callable[["slice[int, int, None]"], T], rows: int, wi
 
 
 # --- [DITHER]
+
+
+@functools.cache
+def blue_noise_tpdf() -> NDArray[numpy.float32]:
+    """Returns the RGB triangular-PDF blue-noise tile on `[-1, 1]`."""
+    centered = 2.0 * native_blue_noise()[..., :3] - 1.0
+    tile = numpy.asarray(numpy.copysign(1.0 - numpy.sqrt(1.0 - numpy.abs(centered)), centered), dtype=numpy.float32)
+    tile.setflags(write=False)
+    return tile
+
+
+@functools.cache
+def native_blue_noise() -> NDArray[numpy.float32]:
+    """Returns the uniform read-only float32 blue-noise tile supplied by OpenImageIO."""
+    tile = numpy.asarray(OpenImageIO.ImageBufAlgo.bluenoise_image().get_pixels(OpenImageIO.FLOAT), dtype=numpy.float32)
+    tile.setflags(write=False)
+    return tile
 
 
 def diffused(color: NDArray[numpy.float32], levels: float) -> None:
@@ -153,23 +168,6 @@ def diffused(color: NDArray[numpy.float32], levels: float) -> None:
         ring[low : high + 1, (step + 1) % 4] += error * (7 / 16)
 
     seq.iter(wavefront)(range(width + 2 * height - 2))
-
-
-@functools.cache
-def native_blue_noise() -> NDArray[numpy.float32]:
-    """Returns the uniform read-only float32 blue-noise tile supplied by OpenImageIO."""
-    tile = numpy.asarray(OpenImageIO.ImageBufAlgo.bluenoise_image().get_pixels(OpenImageIO.FLOAT), dtype=numpy.float32)
-    tile.setflags(write=False)
-    return tile
-
-
-@functools.cache
-def blue_noise_tpdf() -> NDArray[numpy.float32]:
-    """Returns the RGB triangular-PDF blue-noise tile on `[-1, 1]`."""
-    centered = 2.0 * native_blue_noise()[..., :3] - 1.0
-    tile = numpy.asarray(numpy.copysign(1.0 - numpy.sqrt(1.0 - numpy.abs(centered)), centered), dtype=numpy.float32)
-    tile.setflags(write=False)
-    return tile
 
 
 # --- [ACCESS]
@@ -271,6 +269,13 @@ def reduced[P: (numpy.uint8, numpy.uint16, numpy.float32)](plane: NDArray[P], re
     return Ok(out)
 
 
+@functools.cache
+def srgb_curve(direction: PyOpenColorIO.TransformDirection, /) -> PyOpenColorIO.CPUProcessor:
+    """IEC 61966-2-1 transfer curve, forward from display values to light."""
+    curve = PyOpenColorIO.ExponentWithLinearTransform(gamma=[2.4, 2.4, 2.4, 1.0], offset=[0.055, 0.055, 0.055, 0.0], direction=direction)
+    return PyOpenColorIO.Config.CreateRaw().getProcessor(curve).getOptimizedCPUProcessor(PyOpenColorIO.OPTIMIZATION_LOSSLESS)
+
+
 def _area_means(plane: NDArray[Coded | numpy.float64], edges: NDArray[numpy.float64], axis: int, /) -> NDArray[numpy.float64]:
     """Averages between consecutive fractional positions along an axis, each the difference of the running sum there."""
     total = numpy.cumulative_sum(plane, axis=axis, dtype=numpy.float64, include_initial=True)
@@ -280,19 +285,7 @@ def _area_means(plane: NDArray[Coded | numpy.float64], edges: NDArray[numpy.floa
     return numpy.asarray(numpy.diff(lower + (upper - lower) * (edges - below).reshape(-1, *trailing), axis=axis) / numpy.diff(edges).reshape(-1, *trailing), dtype=numpy.float64)
 
 
-@functools.cache
-def srgb_curve(direction: PyOpenColorIO.TransformDirection, /) -> PyOpenColorIO.CPUProcessor:
-    """IEC 61966-2-1 transfer curve, forward from display values to light."""
-    curve = PyOpenColorIO.ExponentWithLinearTransform(gamma=[2.4, 2.4, 2.4, 1.0], offset=[0.055, 0.055, 0.055, 0.0], direction=direction)
-    return PyOpenColorIO.Config.CreateRaw().getProcessor(curve).getOptimizedCPUProcessor(PyOpenColorIO.OPTIMIZATION_LOSSLESS)
-
-
 # --- [CHANNELS]
-
-
-def channel_indices(count: int, alpha_channel: int | None) -> tuple[tuple[int, ...], int]:
-    alpha = (3 if count >= 4 else -1) if alpha_channel is None else alpha_channel
-    return tuple(index for index in range(min(count, 4)) if index != alpha)[:3], alpha
 
 
 def rgba(values: NDArray[numpy.float32], *, alpha_channel: int | None = None) -> NDArray[numpy.float32]:
@@ -308,7 +301,9 @@ def rgba(values: NDArray[numpy.float32], *, alpha_channel: int | None = None) ->
     return out
 
 
-# --- [ASSOCIATION]
+def channel_indices(count: int, alpha_channel: int | None) -> tuple[tuple[int, ...], int]:
+    alpha = (3 if count >= 4 else -1) if alpha_channel is None else alpha_channel
+    return tuple(index for index in range(min(count, 4)) if index != alpha)[:3], alpha
 
 
 def channel_selection(channels: tuple[int, ...]) -> "slice[int, int, None] | tuple[int, ...]":
@@ -317,22 +312,7 @@ def channel_selection(channels: tuple[int, ...]) -> "slice[int, int, None] | tup
     return slice(first, last) if channels == tuple(range(first, last)) else channels
 
 
-def _weighted(operation: numpy.ufunc, values: NDArray[numpy.float32], alpha_channel: int | None, *, hidden: bool) -> NDArray[numpy.float32]:
-    """Combines color with its alpha, `hidden` keeping the color stored where alpha is zero."""
-    colors, alpha = channel_indices(values.shape[-1], alpha_channel)
-    selection = channel_selection(colors)
-    if alpha < 0:
-        return numpy.array(values, dtype=numpy.float32, order="C", copy=True)
-    out = numpy.empty(values.shape, dtype=numpy.float32)
-
-    def weigh(rows: "slice[int, int, None]") -> None:
-        held = out[rows]
-        held[...] = values[rows]
-        coverage, color = held[..., alpha : alpha + 1], held[..., selection]
-        held[..., selection] = operation(color, coverage, out=color, where=coverage > 0.0 if hidden else True)
-
-    map_row_bands(weigh, values.shape[0], math.prod(values.shape[1:]))
-    return out
+# --- [ASSOCIATION]
 
 
 def unassociated(values: NDArray[numpy.float32], *, alpha_channel: int | None = None) -> NDArray[numpy.float32]:
@@ -396,6 +376,24 @@ def applied(
         map_row_bands(transform, values.shape[0], math.prod(values.shape[1:]))
     else:
         transform(...)
+    return out
+
+
+def _weighted(operation: numpy.ufunc, values: NDArray[numpy.float32], alpha_channel: int | None, *, hidden: bool) -> NDArray[numpy.float32]:
+    """Combines color with its alpha, `hidden` keeping the color stored where alpha is zero."""
+    colors, alpha = channel_indices(values.shape[-1], alpha_channel)
+    selection = channel_selection(colors)
+    if alpha < 0:
+        return numpy.array(values, dtype=numpy.float32, order="C", copy=True)
+    out = numpy.empty(values.shape, dtype=numpy.float32)
+
+    def weigh(rows: "slice[int, int, None]") -> None:
+        held = out[rows]
+        held[...] = values[rows]
+        coverage, color = held[..., alpha : alpha + 1], held[..., selection]
+        held[..., selection] = operation(color, coverage, out=color, where=coverage > 0.0 if hidden else True)
+
+    map_row_bands(weigh, values.shape[0], math.prod(values.shape[1:]))
     return out
 
 

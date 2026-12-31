@@ -60,6 +60,16 @@ def call_operator(
     return _handle(operator).bind(invoked)
 
 
+def operator_type(operator: OperatorFunction | str, /) -> Outcome[bpy.types.Struct]:
+    """Returns the RNA definition of the operator callable or identifier."""
+    return _handle(operator).bind(lambda held: catch(held.get_rna_type, exception=KeyError)().map_error(lambda error: Fault.of(Reason.ABSENT, "bpy.ops", error, member=held.idname_py())))
+
+
+def operator_idname(operator: OperatorFunction | str, /) -> str:
+    """Returns the `category.name` Python identifier of an operator."""
+    return unwrap(_handle(operator)).idname_py()
+
+
 def _handle(operator: OperatorFunction | str, /) -> Outcome[_Handle]:
     """Returns the native callable of a `bpy.ops` function or of its `category.name`."""
     match operator:
@@ -69,16 +79,6 @@ def _handle(operator: OperatorFunction | str, /) -> Outcome[_Handle]:
         case _:
             found = operator
     return Ok(found) if isinstance(found, _Handle) else Error(Fault.of(Reason.INVALID, operator, "expected a function of bpy.ops or its 'category.name'"))
-
-
-def operator_type(operator: OperatorFunction | str, /) -> Outcome[bpy.types.Struct]:
-    """Returns the RNA definition of the operator callable or identifier."""
-    return _handle(operator).bind(lambda held: catch(held.get_rna_type, exception=KeyError)().map_error(lambda error: Fault.of(Reason.ABSENT, "bpy.ops", error, member=held.idname_py())))
-
-
-def operator_idname(operator: OperatorFunction | str, /) -> str:
-    """Returns the `category.name` Python identifier of an operator."""
-    return unwrap(_handle(operator)).idname_py()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

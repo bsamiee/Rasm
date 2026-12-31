@@ -85,7 +85,10 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     chain: EffectChain
     suffix: ClassVar[str] = ".clf"
 
-    # --- [COMMANDS]
+    @cached_property
+    def decoder(self) -> msgspec.json.Decoder[LookFile]:
+        """Decoder over the records of the effects the chain offers."""
+        return msgspec.json.Decoder(GenericAlias(LookFile, (self.chain.catalog.form,)))
 
     @cached_property
     def saving(self) -> Operator:
@@ -119,27 +122,6 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return combined(self.read(path), context_member(call.context, bpy.types.Scene)).bind(given)
 
         return Operator.of(condition=~JobRunning(kind="RENDER"), invoke=OpenFiles(extensions=(self.suffix,)), icon="IMPORT")(open_look)
-
-    def declarations(self, _addon: Addon, /) -> Declarations:
-        """Returns the menu entries of both commands and the handler of dropped files, which takes the suffix from the LUT effect."""
-        spaces: frozenset[rna_enums.SpaceTypeItems] = frozenset({"IMAGE_EDITOR", "NODE_EDITOR", "VIEW_3D"})
-        return (
-            FileHandler(key="look", extensions=(self.suffix,), importing=self.opening, drop=spaces, exclusive=True),
-            Append(target=TOPBAR_MT_file_import, items=(Button(self.opening, text=f"Look ({self.suffix})"),)),
-            Append(target=TOPBAR_MT_file_export, items=(Button(self.saving, text=f"Look ({self.suffix})"),)),
-        )
-
-    # --- [RECIPES]
-
-    @cached_property
-    def decoder(self) -> msgspec.json.Decoder[LookFile]:
-        """Decoder over the records of the effects the chain offers."""
-        return msgspec.json.Decoder(GenericAlias(LookFile, (self.chain.catalog.form,)))
-
-    @property
-    def prerequisites(self) -> Declarations:
-        """The chain, whose effects a look holds."""
-        return (self.chain,)
 
     # --- [SCENES]
 
@@ -259,7 +241,7 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return reloaded(str(path), raw).bind(held)
 
-    # --- [TABLES]
+    # --- [EFFECTS]
 
     def title(self, entry: Entry, /) -> str:
         """Title of the effect of an entry."""
@@ -269,6 +251,22 @@ class LookFiles(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Whether an effect changes each pixel by its own color alone."""
         plain = entry.blend is None or not entry.blend.masks
         return plain and self.chain.catalog.find(entry).map(lambda effect: effect.pointwise).default_value(value=False)
+
+    # --- [REGISTRATION]
+
+    @property
+    def prerequisites(self) -> Declarations:
+        """The chain, whose effects a look holds."""
+        return (self.chain,)
+
+    def declarations(self, _addon: Addon, /) -> Declarations:
+        """Returns the menu entries of both commands and the handler of dropped files, which takes the suffix from the LUT effect."""
+        spaces: frozenset[rna_enums.SpaceTypeItems] = frozenset({"IMAGE_EDITOR", "NODE_EDITOR", "VIEW_3D"})
+        return (
+            FileHandler(key="look", extensions=(self.suffix,), importing=self.opening, drop=spaces, exclusive=True),
+            Append(target=TOPBAR_MT_file_import, items=(Button(self.opening, text=f"Look ({self.suffix})"),)),
+            Append(target=TOPBAR_MT_file_export, items=(Button(self.saving, text=f"Look ({self.suffix})"),)),
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

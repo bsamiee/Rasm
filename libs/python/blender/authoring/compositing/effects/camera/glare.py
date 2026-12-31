@@ -224,8 +224,6 @@ class Ghosts(CompositorRecord, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [KERNELS]
-
 
 def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Raster, Raster]) -> GeneratedImage:
     """Diffraction pattern of a pupil in the file's working RGB space, one image shared by the effects that ask for it."""
@@ -235,9 +233,6 @@ def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Rast
 
     plane = partial(pupil.kernel, config, data, camera=camera, working=working)
     return GeneratedImage(ownership=KERNELS, content=content, name="Spectral Pupil", pixels=plane, settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA))
-
-
-# --- [GIZMO]
 
 
 def read_bloom_ring(addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[PlacedEffect[Bloom], float, Rect]]]:

@@ -40,7 +40,9 @@ lazy from rasm.records.iterables import grouped, reachable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [FINDINGS]
+type _Breach = tuple[str, float | str, float | str, str | None]
+
+# --- [REPORTS]
 
 
 class Finding(msgspec.Struct, frozen=True, kw_only=True):
@@ -66,6 +68,23 @@ class Finding(msgspec.Struct, frozen=True, kw_only=True):
         place = self.subject if self.text is None else f"{self.subject} in {self.text}"
         measured, bound = (value if isinstance(value, str) else f"{value:.4g}" for value in (self.measured, self.bound))
         return f"{self.check} {place}: {measured}, asked {bound}"
+
+
+class _Result(msgspec.Struct, frozen=True, kw_only=True):
+    severity: str
+    code: str | None = None
+    message: str | None = None
+
+
+class _Checked(msgspec.Struct, frozen=True, kw_only=True):
+    check_id: str
+    subresults: tuple[_Result, ...] = ()
+
+
+class _Report(msgspec.Struct, frozen=True, kw_only=True):
+    """Fontspector's checks by the file or folder they ran on, then by profile section."""
+
+    results: frozendict[str, frozendict[str, tuple[_Checked, ...]]]
 
 
 # --- [APPROVALS]
@@ -131,36 +150,7 @@ class ShapingTests(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True
         )
 
 
-def _by_word(text: str, serialized: str, /) -> dict[tuple[int, str], tuple[str, ...]]:
-    """Glyphs of a serialized run by the word their cluster starts in, a space with the word before it."""
-    parts = re.findall(r"\s+|\S+", text)
-    offsets = accumulate((len(part.encode()) for part in parts), initial=0)
-    words = ((0, text), *((offset, part) for offset, part in zip(offsets, parts, strict=False) if not part.isspace()))
-    starts = tuple(offset for offset, _ in words)
-    clusters = ((int(cluster[1]) if (cluster := re.search(r"=(\d+)", glyph)) else 0, glyph) for glyph in serialized.split("|"))
-    return grouped((words[bisect_right(starts, cluster) - 1], glyph) for cluster, glyph in clusters)
-
-
 # --- [SUBJECTS]
-
-type _Breach = tuple[str, float | str, float | str, str | None]
-
-
-class _Result(msgspec.Struct, frozen=True, kw_only=True):
-    severity: str
-    code: str | None = None
-    message: str | None = None
-
-
-class _Checked(msgspec.Struct, frozen=True, kw_only=True):
-    check_id: str
-    subresults: tuple[_Result, ...] = ()
-
-
-class _Report(msgspec.Struct, frozen=True, kw_only=True):
-    """Fontspector's checks by the file or folder they ran on, then by profile section."""
-
-    results: frozendict[str, frozendict[str, tuple[_Checked, ...]]]
 
 
 class _Letters(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -198,7 +188,6 @@ class _Subject(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
 
 # --- [TEXT]
 
@@ -534,6 +523,16 @@ def _letter(font: OpenTypeFont, form: str, language: str | None, /) -> str:
     cluster = len(form.encode()) - len(form.lstrip(JOINER).encode())
     found = max((glyph for glyph, _ in font.inked(form, language) if glyph.cluster <= cluster and glyph.name not in font.marks), key=lambda glyph: glyph.cluster, default=None)
     return font.order[0] if found is None else found.name
+
+
+def _by_word(text: str, serialized: str, /) -> dict[tuple[int, str], tuple[str, ...]]:
+    """Glyphs of a serialized run by the word their cluster starts in, a space with the word before it."""
+    parts = re.findall(r"\s+|\S+", text)
+    offsets = accumulate((len(part.encode()) for part in parts), initial=0)
+    words = ((0, text), *((offset, part) for offset, part in zip(offsets, parts, strict=False) if not part.isspace()))
+    starts = tuple(offset for offset, _ in words)
+    clusters = ((int(cluster[1]) if (cluster := re.search(r"=(\d+)", glyph)) else 0, glyph) for glyph in serialized.split("|"))
+    return grouped((words[bisect_right(starts, cluster) - 1], glyph) for cluster, glyph in clusters)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

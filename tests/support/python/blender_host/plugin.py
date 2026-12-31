@@ -22,9 +22,10 @@ import pytest
 
 from rasm.blender_host.runner import extension_logs, logged_errors, RunMode, VERDICT
 
+pytest.register_assert_rewrite(*(f"{__name__.rpartition('.')[0]}.{module}" for module in ("addons", "compositing", "pixels", "scenes")))
+
 # --- [VALUES] ---------------------------------------------------------------------------
 
-pytest.register_assert_rewrite(*(f"{__name__.rpartition('.')[0]}.{module}" for module in ("addons", "compositing", "pixels", "scenes")))
 FAULTS = pytest.StashKey[tuple[str, ...]]()
 METRICS = pytest.StashKey[dict[str, float | None]]()
 _CONSOLE = pytest.StashKey[int]()
@@ -111,8 +112,6 @@ def no_datablock_leaks(*, ignore: Collection[str] = ()) -> Generator[None]:
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
-# --- [FILES]
-
 
 @pytest.fixture(autouse=True)
 def scene(tmp_path: Path) -> Iterator[bpy.types.Scene]:  # ruff: ignore[unused-function-parameter]
@@ -163,9 +162,6 @@ def render_output_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     return directory
 
 
-# --- [EXTENSION]
-
-
 @pytest.fixture(scope="session")
 def extension() -> Extension:
     """Return the extension under test, the one the session's profile holds."""
@@ -194,9 +190,6 @@ def run_script(tmp_path: Path) -> Callable[[str], None]:
         assert ended.returncode == 0, ended.stdout + ended.stderr
 
     return run
-
-
-# --- [GPU]
 
 
 @pytest.fixture

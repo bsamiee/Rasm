@@ -29,6 +29,8 @@ _GLOWS: Final = (800.0, 2600.0)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [SMOKE]
+
 
 def smoke_volume(look: SmokeLook, fuel: FluidFuel | None, /, *, dyed: bool, density: float, brightness: float, scale: float) -> Outcome[Expr]:
     """Builds the volume of solved smoke, whose files hold kilograms in a cubic meter, kelvin, and kilograms of fuel burned in a second.
@@ -73,18 +75,13 @@ def smoke_volume(look: SmokeLook, fuel: FluidFuel | None, /, *, dyed: bool, dens
     return Records.read(EffectLibrary.shipped).bind(built)
 
 
+def _absorbing(tint: Expr, /) -> Expr:
+    """What a dye takes of each color so that its own is left after one length."""
+    channels = (elementwise("MULTIPLY", values.math("LOGARITHM", values.math("MAXIMUM", tint[axis], 1e-4), math.e), -1.0) for axis in ("X", "Y", "Z"))
+    return combine_xyz(*channels)
+
+
 # --- [FIRE]
-
-
-def _glow(absorption: Expr, /) -> Expr:
-    """Light hot soot gives, which is what it takes times that of a black body as hot, in the watts Blender's lights are stated in."""
-    kelvin = shader_attribute(Quantity.TEMPERATURE.grid)
-    constant, *slopes = glow_curve()
-    warmth = values.math("MAXIMUM", kelvin, 1.0)
-    power = sum((slope / warmth**order for order, slope in enumerate(slopes, 1)), start=values.math("ADD", constant, 0.0))
-    color = Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", kelvin),), socket="Color", socket_type=bpy.types.NodeSocketColor)
-    seen = values.math("EXPONENT", power) * (kelvin > _GLOWS[0])
-    return vector_math("SCALE", vector_math("MULTIPLY", absorption, color), seen)
 
 
 @cache
@@ -101,6 +98,17 @@ def glow_curve() -> tuple[float, ...]:
     terms = numpy.column_stack([(_GLOWS[0] / kelvin) ** order for order in range(3)])
     fitted = numpy.linalg.lstsq(terms, numpy.log(seen), rcond=None)[0]
     return tuple((fitted * _GLOWS[0] ** numpy.arange(3)).tolist())
+
+
+def _glow(absorption: Expr, /) -> Expr:
+    """Light hot soot gives, which is what it takes times that of a black body as hot, in the watts Blender's lights are stated in."""
+    kelvin = shader_attribute(Quantity.TEMPERATURE.grid)
+    constant, *slopes = glow_curve()
+    warmth = values.math("MAXIMUM", kelvin, 1.0)
+    power = sum((slope / warmth**order for order, slope in enumerate(slopes, 1)), start=values.math("ADD", constant, 0.0))
+    color = Expr(kind=bpy.types.ShaderNodeBlackbody, inputs=(("Temperature", kelvin),), socket="Color", socket_type=bpy.types.NodeSocketColor)
+    seen = values.math("EXPONENT", power) * (kelvin > _GLOWS[0])
+    return vector_math("SCALE", vector_math("MULTIPLY", absorption, color), seen)
 
 
 def _burning(records: Records, fuel: FluidFuel, config: PyOpenColorIO.Config, /) -> Outcome[Expr]:
@@ -120,12 +128,6 @@ def _burning(records: Records, fuel: FluidFuel, config: PyOpenColorIO.Config, /)
 
 
 # --- [NUMBERS]
-
-
-def _absorbing(tint: Expr, /) -> Expr:
-    """What a dye takes of each color so that its own is left after one length."""
-    channels = (elementwise("MULTIPLY", values.math("LOGARITHM", values.math("MAXIMUM", tint[axis], 1e-4), math.e), -1.0) for axis in ("X", "Y", "Z"))
-    return combine_xyz(*channels)
 
 
 def _number(values: Mapping[str, tuple[float, ...]], path: str, /) -> float:

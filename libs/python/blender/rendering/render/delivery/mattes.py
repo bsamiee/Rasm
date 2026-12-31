@@ -127,7 +127,6 @@ def paint(canvas: NDArray[numpy.float32], matte: ObjectMatte, color: tuple[float
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 ids_export: Final = Finish(run=exported, formats=frozenset({"OPEN_EXR_MULTILAYER"}))
-
 matte_layering: Final = Layering(key=ROUTING.key, document=document)
 
 # --- [EXPORTS] --------------------------------------------------------------------------

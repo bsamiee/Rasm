@@ -192,9 +192,6 @@ def storm(
     return Exposed.under(attribute).published(switch(playing, opened, played), attribute, "POINT")
 
 
-# --- [DROPS]
-
-
 def _let_go(donor: Expr, spacing: Expr, spread: Input[float], /) -> Expr:
     """Places drops over the faces of a source, along its edges and curves and at its lone vertices, a spacing apart, those of a face to run on somewhere below it."""
     points, area = bpy.types.NodeSocketGeometry, Expr.of(bpy.types.GeometryNodeInputMeshFaceArea, socket="Area")

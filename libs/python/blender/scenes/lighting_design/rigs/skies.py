@@ -29,6 +29,11 @@ CLEAR_HAZE: Final = msgspec.convert(laid("shading_light_sky", "clear")["haze"], 
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type Haze = Annotated[float, msgspec.Meta(ge=0.0, le=1.5)]
+type Projection = Equirectangular | MirrorBall | Fisheye
+
+# --- [TABLES]
+
 
 class _Daylight(msgspec.Struct, frozen=True, kw_only=True):
     clear: float
@@ -43,8 +48,7 @@ _DAYLIGHT: Final = msgspec.convert(laid("shading_light_daylight", "measured"), _
 _KNOTS: Final = (numpy.array(_DAYLIGHT.elevations), numpy.array(_DAYLIGHT.depths))
 _LIGHT: Final = numpy.log(numpy.array((_DAYLIGHT.sun, _DAYLIGHT.sky))).reshape(2, len(_DAYLIGHT.elevations), len(_DAYLIGHT.depths), 3)
 
-type Haze = Annotated[float, msgspec.Meta(ge=0.0, le=1.5)]
-type Projection = Equirectangular | MirrorBall | Fisheye
+# --- [MODELS]
 
 
 class OvercastSky(Case, frozen=True, kw_only=True):
@@ -55,6 +59,7 @@ class OvercastSky(Case, frozen=True, kw_only=True):
 
     file: ClassVar[None] = None
     sun: ClassVar[None] = None
+
     horizon: Positive = msgspec.convert(laid("shading_light_sky", "overcast")["horizon"], float)
     ground: Unit | None = None
     temperature: Positive | None = None
@@ -83,6 +88,7 @@ class ClearSky(Case, frozen=True, kw_only=True, dict=True):
     """
 
     file: ClassVar[None] = None
+
     sun: Angle = Angle(elevation=math.pi / 4.0)
     haze: Haze = CLEAR_HAZE
     altitude: Finite = 0.0
@@ -204,6 +210,7 @@ class RoomSky(Case, frozen=True, kw_only=True):
     file: ClassVar[None] = None
     sun: ClassVar[None] = None
     level: ClassVar[float] = math.pi
+
     room: Room
     turn: Bearing = 0.0
     color: Rgb = (1.0, 1.0, 1.0)

@@ -66,25 +66,25 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
 
         return accumulated(held.fits(owner) for held in (self, current)).map(lambda _: split())
 
-    def _free(self, locked: frozenset[str], /) -> dict[str, Value]:
-        return {path: value for path, value in self.values.items() if not any(beneath(path, root) for root in locked)}
-
     def fits(self, owner: RnaOwner, /) -> Outcome[None]:
         """Whether an owner is of the struct type the values are from, a fault naming both otherwise."""
         identifier = rna_definition(owner).identifier
         return Ok(None) if self.struct == identifier else Error(Fault.of(Reason.OUTSIDE, owner, self.struct, member=identifier))
 
-    # --- [TEXT]
+    def _free(self, locked: frozenset[str], /) -> dict[str, Value]:
+        return {path: value for path, value in self.values.items() if not any(beneath(path, root) for root in locked)}
 
-    @property
-    def text(self) -> str:
-        """JSON text of the snapshot in deterministic key order, the form a clipboard or text block holds."""
-        return msgspec.json.encode(self, order="deterministic").decode()
+    # --- [TEXT]
 
     @staticmethod
     def parsed(subject: object, text: str) -> Outcome["Snapshot"]:
         """Returns the snapshot JSON text holds, unreadable fault over subject for text no snapshot wrote."""
         return catch(_DECODER.decode, exception=msgspec.DecodeError)(text).map_error(partial(Fault.of, Reason.UNREADABLE, subject))
+
+    @property
+    def text(self) -> str:
+        """JSON text of the snapshot in deterministic key order, the form a clipboard or text block holds."""
+        return msgspec.json.encode(self, order="deterministic").decode()
 
     def copied(self, manager: bpy.types.WindowManager) -> None:
         """Copies snapshot to the system clipboard as JSON."""

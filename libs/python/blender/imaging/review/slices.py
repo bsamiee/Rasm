@@ -61,8 +61,6 @@ MOST_STRIPS: Final = max(DIGIT_KEYS.values()) + 1
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [SLICES]
-
 
 class SlicePicture[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """One picture to choose: display RGBA with the top row first under a caption. `token` tells one revision of the pixels from another, their hash while it is left out, and a `pinned` one shows on every page."""
@@ -360,10 +358,6 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
             case _:
                 return Ok(Cancelled(reason="Open comparison interactively in an Image Editor or 3D View"))
 
-    def _active(self, addon: Addon, context: bpy.types.Context, /) -> Option[SliceComparison[K]]:
-        held = None if context.area is None else self.sessions[addon].get(context.area.as_pointer())
-        return option.of_optional(held).filter(lambda session: _shown_in(context) == session.origin)
-
     def declarations(self, addon: Addon) -> Declarations:
         """Registers the operator, with the drawing and refreshes of its open comparisons."""
 
@@ -388,6 +382,10 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
 
         overlays = tuple(Overlay(area=AreaQuery(space=space), read=reading, draw=lambda state, canvas: state[0].drawn(state[1], canvas), respect_overlays=False) for space in self.spaces)
         return (self.opening, *overlays, *triggered(addon, self.refreshes, refreshed))
+
+    def _active(self, addon: Addon, context: bpy.types.Context, /) -> Option[SliceComparison[K]]:
+        held = None if context.area is None else self.sessions[addon].get(context.area.as_pointer())
+        return option.of_optional(held).filter(lambda session: _shown_in(context) == session.origin)
 
     def _modal(self) -> Modal[SliceComparison[K]]:
         def began(call: Call, _travel: Travel) -> Outcome[SliceComparison[K]]:
@@ -436,9 +434,6 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
             use_cursor_region=True,
             asks=True,
         )
-
-
-# --- [EFFECTS]
 
 
 class Candidate[K: Hashable](msgspec.Struct, frozen=True, kw_only=True):
@@ -493,14 +488,14 @@ class Comparable(Condition, frozen=True, kw_only=True, eq=False):
     tiles: EffectTiles
     addon: Addon
 
-    @override
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return captured(self.tiles, self.addon, context).is_some()
-
     @property
     @override
     def message(self) -> str:
         return "the latest render in this editor"
+
+    @override
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
+        return captured(self.tiles, self.addon, context).is_some()
 
 
 class EffectComparison(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
@@ -634,17 +629,6 @@ def partition(visible: Rect, weights: tuple[float, ...], /) -> tuple[Rect, ...]:
     return tuple(Rect(x=float(left), y=float(y), width=float(right - left), height=float(height)) for left, right in pairwise(edges))
 
 
-def _shown_in(context: bpy.types.Context, /) -> tuple[Hashable, ...]:
-    """Names an editor with the scene and image it shows, across slot, stage, layer, pass, view, tile and frame."""
-    held = context.window, context.area, context.scene, context.space_data
-    match context.space_data:
-        case bpy.types.SpaceImageEditor(image_user=user) as editor:
-            viewer = (editor.render_scene, editor.render_stage, editor.render_slot, editor.render_display_compositor) if editor.is_render_viewer else ()
-            return (*held, editor.image, *viewer, user.layer_name, user.pass_name, user.multilayer_view, user.tile, user.frame_current)
-        case _:
-            return held
-
-
 def captured(tiles: EffectTiles, addon: Addon, context: bpy.types.Context) -> Option[tuple[bpy.types.Scene, ContentHash]]:
     """Returns the scene of the render an Image Editor shows, with the identity of its pixels, while effect previews hold them."""
     active, space = context.scene, context.space_data
@@ -656,6 +640,17 @@ def captured(tiles: EffectTiles, addon: Addon, context: bpy.types.Context) -> Op
         return source.map(lambda pixels: (scene, content_hash(bpy.types.SpaceImageEditor, slot.as_pointer(), pixels)))
 
     return shown_slot(active, space).filter(lambda shown: shown[0] == active).bind(lambda shown: held(*shown))
+
+
+def _shown_in(context: bpy.types.Context, /) -> tuple[Hashable, ...]:
+    """Names an editor with the scene and image it shows, across slot, stage, layer, pass, view, tile and frame."""
+    held = context.window, context.area, context.scene, context.space_data
+    match context.space_data:
+        case bpy.types.SpaceImageEditor(image_user=user) as editor:
+            viewer = (editor.render_scene, editor.render_stage, editor.render_slot, editor.render_display_compositor) if editor.is_render_viewer else ()
+            return (*held, editor.image, *viewer, user.layer_name, user.pass_name, user.multilayer_view, user.tile, user.frame_current)
+        case _:
+            return held
 
 
 def _slice_side(region: bpy.types.Region, count: int, /, *, memory: int = 512 * 2**20) -> int:

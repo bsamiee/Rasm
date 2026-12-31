@@ -117,6 +117,7 @@ class Comparison(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Metric measures, difference planes, and SSIM map."""
 
     structural_window: ClassVar[int] = 7
+
     measures: Mapping[Metric, float]
     difference: NDArray[numpy.float32]
     perceptual: NDArray[numpy.float32]
@@ -201,12 +202,6 @@ def perceptual_difference(
     return _paired(perceptual_difference, reference, test).bind(lambda _: named).bind(compared)
 
 
-def _paired(subject: object, reference: NDArray[numpy.float32], test: NDArray[numpy.float32], /) -> Outcome[None]:
-    if test.shape == reference.shape and reference.ndim == 3 and reference.shape[2] in {3, 4} and reference.size:
-        return Ok(None)
-    return Error(Fault.of(Reason.OUTSIDE, subject, test.shape, member=f"nonempty RGB or RGBA planes of the reference shape {reference.shape}"))
-
-
 def box_ssim(reference: NDArray[numpy.float32], test: NDArray[numpy.float32], *, data_range: float, win_size: int) -> tuple[float, NDArray[numpy.float32]]:
     """Computes box-window SSIM with sample covariance, as `skimage.metrics.structural_similarity` does, over a plane or each of its channels.
 
@@ -234,6 +229,12 @@ def box_ssim(reference: NDArray[numpy.float32], test: NDArray[numpy.float32], *,
     map_row_bands(measure, height, 8 * math.prod(reference.shape[1:]))
     whole = sums[margin : height - margin]
     return float(whole.sum() / (whole.size * math.prod(reference.shape[2:]) * (reference.shape[1] - 2 * margin))), ssim
+
+
+def _paired(subject: object, reference: NDArray[numpy.float32], test: NDArray[numpy.float32], /) -> Outcome[None]:
+    if test.shape == reference.shape and reference.ndim == 3 and reference.shape[2] in {3, 4} and reference.size:
+        return Ok(None)
+    return Error(Fault.of(Reason.OUTSIDE, subject, test.shape, member=f"nonempty RGB or RGBA planes of the reference shape {reference.shape}"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

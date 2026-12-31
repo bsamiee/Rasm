@@ -87,6 +87,23 @@ class RenderOverride(bpy.types.PropertyGroup):
     catcher: Annotated[bool, bpy.props.BoolProperty(name="Shadow Catcher")]
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def viewport_effects(context: bpy.types.Context, scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
+    """Returns the compositor effects a render of the context's 3D View goes through, in order, none where its shading runs no compositor."""
+    match context.space_data, context.region_data:
+        case bpy.types.SpaceView3D(shading=bpy.types.View3DShading(type="MATERIAL" | "RENDERED", use_compositor=mode)), bpy.types.RegionView3D(view_perspective=seen) if mode == "ALWAYS" or (
+            mode == "CAMERA" and seen == "CAMERA"
+        ):
+            return tuple(entry for entry in scene.compositor_effects if entry.enable_for_preview)
+        case _:
+            return ()
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+
 class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Render operators with temporary scene overrides, each render running through `render`. From a button Blender draws its windows meanwhile and Escape stops the render, from a script it is over with the call."""
 
@@ -168,12 +185,6 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         steps = continued(context_member(call.context, bpy.types.Scene).bind(placed), lambda place: started(*place))
         return (yield from render_job_steps(steps)) if call.options is not None and call.options.is_invoke and not bpy.app.background else run_render_steps(steps)
 
-    # --- [REGISTRATION]
-
-    def declarations(self, _addon: Addon) -> Declarations:
-        """Returns the commands and the presets of the overrides and of bakes."""
-        return PresetList.settings(self.presets, Scenes(), ("render", "cycles", "eevee")).menu(), self.bake_presets, self.rendering, self.viewporting
-
     # --- [SECTIONS]
 
     @cached_property
@@ -186,19 +197,11 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Reads the render history retention."""
         return RENDER_HISTORY.read(addon).map(lambda held: held.retention)
 
+    # --- [REGISTRATION]
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def viewport_effects(context: bpy.types.Context, scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
-    """Returns the compositor effects a render of the context's 3D View goes through, in order, none where its shading runs no compositor."""
-    match context.space_data, context.region_data:
-        case bpy.types.SpaceView3D(shading=bpy.types.View3DShading(type="MATERIAL" | "RENDERED", use_compositor=mode)), bpy.types.RegionView3D(view_perspective=seen) if mode == "ALWAYS" or (
-            mode == "CAMERA" and seen == "CAMERA"
-        ):
-            return tuple(entry for entry in scene.compositor_effects if entry.enable_for_preview)
-        case _:
-            return ()
+    def declarations(self, _addon: Addon) -> Declarations:
+        """Returns the commands and the presets of the overrides and of bakes."""
+        return PresetList.settings(self.presets, Scenes(), ("render", "cycles", "eevee")).menu(), self.bake_presets, self.rendering, self.viewporting
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

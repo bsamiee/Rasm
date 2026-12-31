@@ -38,19 +38,6 @@ class Reason(StrEnum):
     LOCKED = "{subject} is already locked"
 
 
-class _Bounded(reprlib.Repr):
-    """Bounded containers with complete strings and NumPy's array display."""
-
-    @override
-    def repr_instance(self, x: object, level: int) -> str:
-        """Returns an array's text without its constructor, and any other instance's `repr`."""
-        array_type = getattr(sys.modules.get("numpy"), "ndarray", ())
-        return str(x) if isinstance(x, array_type) else super().repr_instance(x, level)
-
-
-_BOUNDED: Final = _Bounded(maxstring=sys.maxsize, maxother=sys.maxsize)
-
-
 class Fault(msgspec.Struct, frozen=True, kw_only=True):
     """Refused or unmet operation, its subject and member held as the text they showed when it was built."""
 
@@ -89,6 +76,18 @@ class _Combined[*Ts](msgspec.Struct, frozen=True):
         """Runs a step that can fail on the values."""
         return self.outcome.bind(lambda values: step(*values))
 
+
+class _Bounded(reprlib.Repr):
+    """Bounded containers with complete strings and NumPy's array display."""
+
+    @override
+    def repr_instance(self, x: object, level: int) -> str:
+        """Returns an array's text without its constructor, and any other instance's `repr`."""
+        array_type = getattr(sys.modules.get("numpy"), "ndarray", ())
+        return str(x) if isinstance(x, array_type) else super().repr_instance(x, level)
+
+
+_BOUNDED: Final = _Bounded(maxstring=sys.maxsize, maxother=sys.maxsize)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

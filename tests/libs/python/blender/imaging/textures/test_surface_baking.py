@@ -22,6 +22,14 @@ from rasm.textures.materials.search import Appearance, Comparison
 _BUILT = material_library() if sys.platform == "darwin" else None
 pytestmark = [pytest.mark.skipif(_BUILT is None, reason="Metal device and a built material library"), pytest.mark.timeout(30, method="thread")]
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _texture(library: MaterialLibrary, /, *, base: str = "photograph", **controls: object) -> Outcome[Design]:
+    """Read a one-stage `material_texture` design over `base` and `controls`."""
+    return Design.read(library, {"formed": [{"stage": "material_texture", "base": base, **controls}]})
+
+
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
@@ -36,11 +44,6 @@ def built() -> Path:
 def library(built: Path) -> MaterialLibrary:
     """Open the library built last."""
     return settled(MaterialLibrary.open(path=built))
-
-
-def _texture(library: MaterialLibrary, /, *, base: str = "photograph", **controls: object) -> Outcome[Design]:
-    """Read a one-stage `material_texture` design over `base` and `controls`."""
-    return Design.read(library, {"formed": [{"stage": "material_texture", "base": base, **controls}]})
 
 
 # --- [TESTS] ----------------------------------------------------------------------------

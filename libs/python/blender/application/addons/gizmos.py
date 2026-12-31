@@ -43,8 +43,6 @@ _NATIVE_TARGETS: Final[Mapping[str, str]] = MappingProxyType({
     **dict.fromkeys(("GIZMO_GT_arrow_3d", "GIZMO_GT_dial_3d", "GIZMO_GT_move_3d"), "offset"),
     **dict.fromkeys(("GIZMO_GT_cage_2d", "GIZMO_GT_cage_3d"), "matrix"),
 })
-_DATA: Final = Resource[object](made=lambda _addon: nullcontext(object()), file_scoped=True)
-"""Changes with each undo and file load, which free the data a drag holds."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -187,9 +185,6 @@ class GizmoShape(Keyed, frozen=True, kw_only=True):
 
         targets = tuple({"id": target, "type": "FLOAT", "array_length": length} for target, length in self.targets.items())
         return _DATA, native_class(Shaped if start is None else Dragged, addon.name(bpy.types.Gizmo, self.key), bl_target_properties=targets)
-
-
-# --- [GIZMOS]
 
 
 class Gizmo[S](msgspec.Struct, frozen=True, kw_only=True):
@@ -466,6 +461,11 @@ def _runs_operators[S](target: Target[S] | Mapping[str, Target[S]] | tuple[Opera
 def _assigned(struct: bpy.types.Gizmo | bpy.types.OperatorProperties, members: Mapping[str, object], /) -> Outcome[None]:
     return accumulated(bpy_call(struct, setattr, struct, member, set(value) if isinstance(value, frozenset) else value) for member, value in members.items()).map(lambda _: None)
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+_DATA: Final = Resource[object](made=lambda _addon: nullcontext(object()), file_scoped=True)
+"""Changes with each undo and file load, which free the data a drag holds."""
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

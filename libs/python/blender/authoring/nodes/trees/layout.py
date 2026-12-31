@@ -39,6 +39,31 @@ SPACING: Final = Spacing()
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def arrange_tree(tree: bpy.types.NodeTree, namespace: str, *, spacing: Spacing = SPACING, nodes: Iterable[bpy.types.Node] | None = None) -> Outcome[bool]:
+    """Arranges owned nodes, frames wrapping their members, or places supplied nodes above the first of the rest that reads them, right of the tree where none does."""
+    scale = context_member(bpy.context, bpy.types.Preferences).to_option().map(lambda preferences: preferences.system.ui_scale).default_value(1.0)
+    chosen = tuple(KeyedTree.of(tree, namespace).nodes.values() if nodes is None else nodes)
+    enclosed = frozenset(reachable(chosen, lambda node: () if node.parent is None else (node.parent,)))
+    rest = tuple(node for node in tree.nodes if nodes is not None and node not in enclosed)
+    sizes = {node: node_size(node, scale, spacing) for node in chosen if not isinstance(node, bpy.types.NodeFrame)}
+    slots = {socket: slot for node in sizes for slot, socket in enumerate(node.outputs)}
+    wires = tuple(endpoints(link) for link in tree.links if link.is_valid)
+    links = ((source, slots[outlet], target) for source, outlet, target, _ in wires if source != target and outlet in slots and target in sizes)
+    positions = arranged_positions(sizes, links, lambda node: node.parent, lambda node: node.location_absolute.to_tuple(), spacing=spacing)
+
+    def offset() -> tuple[float, float]:
+        """Moves the supplied nodes as one block clear of the rest."""
+        reader = min((target.location_absolute.to_tuple() for source, _, target, _ in wires if source in sizes and target in rest), default=None)
+        if reader is None:
+            edge = max((node.location_absolute.x + node_size(node, scale, spacing)[0] + spacing.across for node in rest), default=-math.inf)
+            return max(edge - min(x for x, _ in positions.values()), 0.0), 0.0
+        right, bottom = max(x + sizes[node][0] for node, (x, _) in positions.items()), min(y - sizes[node][1] for node, (_, y) in positions.items())
+        return reader[0] - spacing.across - right, reader[1] + spacing.band - bottom
+
+    across, up = offset() if positions and rest else (0.0, 0.0)
+    return accumulated(LOCATION.write(node, (x + across, y + up)) for node, (x, y) in positions.items()).map(any)
+
+
 def arranged_positions[K: Hashable](
     sizes: Mapping[K, tuple[float, float]], links: Iterable[tuple[K, int, K]], banded: Callable[[K], Hashable], origin: Callable[[K], tuple[float, float]], *, spacing: Spacing = SPACING
 ) -> dict[K, tuple[float, float]]:
@@ -82,31 +107,6 @@ def node_size(node: bpy.types.Node, scale: float, spacing: Spacing, /) -> tuple[
         return width / scale, height / scale
     rows = 0 if node.hide else sum(socket.enabled and not socket.hide for socket in chain(node.inputs, node.outputs))
     return max(node.width, node.bl_width_default), max(node.height, node.bl_height_default, spacing.header + spacing.row * rows)
-
-
-def arrange_tree(tree: bpy.types.NodeTree, namespace: str, *, spacing: Spacing = SPACING, nodes: Iterable[bpy.types.Node] | None = None) -> Outcome[bool]:
-    """Arranges owned nodes, frames wrapping their members, or places supplied nodes above the first of the rest that reads them, right of the tree where none does."""
-    scale = context_member(bpy.context, bpy.types.Preferences).to_option().map(lambda preferences: preferences.system.ui_scale).default_value(1.0)
-    chosen = tuple(KeyedTree.of(tree, namespace).nodes.values() if nodes is None else nodes)
-    enclosed = frozenset(reachable(chosen, lambda node: () if node.parent is None else (node.parent,)))
-    rest = tuple(node for node in tree.nodes if nodes is not None and node not in enclosed)
-    sizes = {node: node_size(node, scale, spacing) for node in chosen if not isinstance(node, bpy.types.NodeFrame)}
-    slots = {socket: slot for node in sizes for slot, socket in enumerate(node.outputs)}
-    wires = tuple(endpoints(link) for link in tree.links if link.is_valid)
-    links = ((source, slots[outlet], target) for source, outlet, target, _ in wires if source != target and outlet in slots and target in sizes)
-    positions = arranged_positions(sizes, links, lambda node: node.parent, lambda node: node.location_absolute.to_tuple(), spacing=spacing)
-
-    def offset() -> tuple[float, float]:
-        """Moves the supplied nodes as one block clear of the rest."""
-        reader = min((target.location_absolute.to_tuple() for source, _, target, _ in wires if source in sizes and target in rest), default=None)
-        if reader is None:
-            edge = max((node.location_absolute.x + node_size(node, scale, spacing)[0] + spacing.across for node in rest), default=-math.inf)
-            return max(edge - min(x for x, _ in positions.values()), 0.0), 0.0
-        right, bottom = max(x + sizes[node][0] for node, (x, _) in positions.items()), min(y - sizes[node][1] for node, (_, y) in positions.items())
-        return reader[0] - spacing.across - right, reader[1] + spacing.band - bottom
-
-    across, up = offset() if positions and rest else (0.0, 0.0)
-    return accumulated(LOCATION.write(node, (x + across, y + up)) for node, (x, y) in positions.items()).map(any)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -46,12 +46,6 @@ class Edit(Enum):
     MATTE = "MOD_MASK"
 
 
-def view_layer_items(_owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-    """Lists the view layers of the context scene that render."""
-    scene = None if context is None else context.scene
-    return enum_items((layer.name, layer.name, "") for layer in (() if scene is None else rendered_layers(scene)))
-
-
 class StackChoice(bpy.types.PropertyGroup):
     """A layer stack of the file."""
 
@@ -72,6 +66,12 @@ class LayerTarget(bpy.types.PropertyGroup):
     mask: Annotated[str, bpy.props.StringProperty(name="Mask", description="Key of the mask on the blend")]
     action: Annotated[str, bpy.props.EnumProperty(name="Edit", items=enum_items(Edit))]
     output: Annotated[str, bpy.props.StringProperty(name="Output", description="Output of the source node")]
+
+
+def view_layer_items(_owner: BpyStruct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+    """Lists the view layers of the context scene that render."""
+    scene = None if context is None else context.scene
+    return enum_items((layer.name, layer.name, "") for layer in (() if scene is None else rendered_layers(scene)))
 
 
 class PassSource(bpy.types.PropertyGroup):
@@ -112,6 +112,43 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     commands: EffectCommands
     accepted: tuple[Offer, ...]
 
+    @cached_property
+    def operators(self) -> Mapping[Callable[[Call[Never]], object], OperatorType]:
+        """Operators by the commands they run."""
+
+        def stacks(_owner: BpyStruct, _context: bpy.types.Context | None, namespace: str) -> tuple[EnumItem, ...]:
+            return enum_items((name, name, "") for name in self._every(namespace))
+
+        def layers(owner: StackChoice, _context: bpy.types.Context | None, namespace: str) -> tuple[EnumItem, ...]:
+            held = option.of_optional(self._every(namespace).get(owner.stack)).to_list()
+            return enum_items((layer.key, layer.name, "") for stack in held for found in stack.structure().to_option().to_list() for layer in found.layers)
+
+        def choosing[T: StackChoice](form: type[T], run: Callable[[Call[T]], Outcome[OperatorResult]], popup: Popup) -> Operator[T]:
+            return Operator(
+                form=form,
+                run=run,
+                invoke=popup,
+                callbacks=lambda addon: {
+                    "stack": PropertyCallbacks(items=lambda owner, context: stacks(owner, context, addon.manifest.id)),
+                    **({"layer": PropertyCallbacks(items=lambda owner, context: layers(owner, context, addon.manifest.id))} if issubclass(form, LayerChoice) else {}),
+                },
+            )
+
+        effects = enum_items(row.item for row in self.accepted)
+        suffixes = tuple(sorted({*IMAGE_EXTENSIONS, *bpy.path.__dict__["extensions_movie"]}))
+        made = (
+            *(Operator(run=run) for run in (self.new_stack, self.duplicate_stack, self.remove_stack, self.edit_nested_stack, self.clear_layers, self.add_adjustment_layer)),
+            *(choosing(StackChoice, run, Popup.search()) for run in (self.switch_stack, self.copy_all_layers, self.add_nested_stack)),
+            choosing(LayerChoice, self.copy_layer, Popup.dialog()),
+            Operator(form=PassSource, run=self.add_render_pass_layer, invoke=Popup.dialog()),
+            Operator(form=RecombinedSource, run=self.add_recombined_layer, invoke=Popup.dialog()),
+            Operator(form=NodeKind, run=self.add_node_layer, invoke=Popup.search()),
+            Operator(run=self.add_media, invoke=OpenFiles(extensions=suffixes)),
+            *(Operator(form=LayerTarget, run=run) for run in (self.select_output, self.add_mask, self.edit_layer)),
+            Operator(form=Choice, run=self.add_effect_to_layer, callbacks={"kind": PropertyCallbacks(items=effects)}),
+        )
+        return {operator.run: operator for operator in made}
+
     # --- [SELECTION]
 
     def stacks[F: bpy.types.PropertyGroup](self, call: Call[F], /) -> Outcome[SceneStacks]:
@@ -122,14 +159,14 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the stack that runs in the context scene."""
         return self.stacks(call).bind(SceneStacks.find)
 
-    def _every(self, namespace: str, /) -> dict[str, PlacedStack]:
-        scenes = (SceneStacks(SceneEffects(scene, self.commands.catalog, namespace)) for scene in bpy.data.scenes)
-        return {f"{stack.scene.name_full}/{stack.owner.name}": stack for stacks in scenes for stack in stacks.entries()}
-
     def chosen[F: StackChoice](self, call: Call[F], /) -> Outcome[PlacedStack]:
         """Returns the stack a form names."""
         found = self._every(call.addon.manifest.id).get(call.properties.stack)
         return present("layer stacks", call.properties.stack, found)
+
+    def _every(self, namespace: str, /) -> dict[str, PlacedStack]:
+        scenes = (SceneStacks(SceneEffects(scene, self.commands.catalog, namespace)) for scene in bpy.data.scenes)
+        return {f"{stack.scene.name_full}/{stack.owner.name}": stack for stacks in scenes for stack in stacks.entries()}
 
     # --- [STACKS]
 
@@ -162,17 +199,6 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [SOURCES]
 
-    def _added[F: bpy.types.PropertyGroup](self, call: Call[F], name: str, source: Source, /) -> Outcome[OperatorResult]:
-        def added(stack: PlacedStack) -> Outcome[None]:
-            def grown(held: LayerStack, wanted: LayerStack) -> Outcome[None]:
-                known = frozenset(layer.key for layer in held.layers)
-                made = next(layer.key for layer in wanted.layers if layer.key not in known)
-                return stack.write(wanted).bind(lambda _: select_layer(stack, made))
-
-            return stack.read().bind(lambda held: held.added(selected_place(stack), StackLayer(name=name, source=source)).bind(partial(grown, held)))
-
-        return self.running(call).bind(added).map(lambda _: Finished())
-
     def add_adjustment_layer(self, call: Call) -> Outcome[OperatorResult]:
         """Add layer that changes the composite beneath."""
         return self._added(call, "Adjustment", Adjustment())
@@ -198,6 +224,17 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Add image or movie files."""
         image = bpy.types.CompositorNodeImage.__name__
         return completed(self._added(call, path.stem, NodeSource(node=image, picture=PictureFile(path=str(path)))) for path in call.paths).map(lambda _: Finished())
+
+    def _added[F: bpy.types.PropertyGroup](self, call: Call[F], name: str, source: Source, /) -> Outcome[OperatorResult]:
+        def added(stack: PlacedStack) -> Outcome[None]:
+            def grown(held: LayerStack, wanted: LayerStack) -> Outcome[None]:
+                known = frozenset(layer.key for layer in held.layers)
+                made = next(layer.key for layer in wanted.layers if layer.key not in known)
+                return stack.write(wanted).bind(lambda _: select_layer(stack, made))
+
+            return stack.read().bind(lambda held: held.added(selected_place(stack), StackLayer(name=name, source=source)).bind(partial(grown, held)))
+
+        return self.running(call).bind(added).map(lambda _: Finished())
 
     # --- [LAYERS]
 
@@ -288,45 +325,6 @@ class LayerCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return seeded(held.effects[place.effect][1]).map(partial(held.replaced, place))
         plain = held.structure(catalog).bind(lambda found: found.layer(place.layer))
         return plain.map(lambda layer: held.changed(place.layer, lambda _: msgspec.structs.replace(layer, blend=Blend(), matte=None)))
-
-    # --- [OPERATORS]
-
-    @cached_property
-    def operators(self) -> Mapping[Callable[[Call[Never]], object], OperatorType]:
-        """Operators by the commands they run."""
-
-        def stacks(_owner: BpyStruct, _context: bpy.types.Context | None, namespace: str) -> tuple[EnumItem, ...]:
-            return enum_items((name, name, "") for name in self._every(namespace))
-
-        def layers(owner: StackChoice, _context: bpy.types.Context | None, namespace: str) -> tuple[EnumItem, ...]:
-            held = option.of_optional(self._every(namespace).get(owner.stack)).to_list()
-            return enum_items((layer.key, layer.name, "") for stack in held for found in stack.structure().to_option().to_list() for layer in found.layers)
-
-        def choosing[T: StackChoice](form: type[T], run: Callable[[Call[T]], Outcome[OperatorResult]], popup: Popup) -> Operator[T]:
-            return Operator(
-                form=form,
-                run=run,
-                invoke=popup,
-                callbacks=lambda addon: {
-                    "stack": PropertyCallbacks(items=lambda owner, context: stacks(owner, context, addon.manifest.id)),
-                    **({"layer": PropertyCallbacks(items=lambda owner, context: layers(owner, context, addon.manifest.id))} if issubclass(form, LayerChoice) else {}),
-                },
-            )
-
-        effects = enum_items(row.item for row in self.accepted)
-        suffixes = tuple(sorted({*IMAGE_EXTENSIONS, *bpy.path.__dict__["extensions_movie"]}))
-        made = (
-            *(Operator(run=run) for run in (self.new_stack, self.duplicate_stack, self.remove_stack, self.edit_nested_stack, self.clear_layers, self.add_adjustment_layer)),
-            *(choosing(StackChoice, run, Popup.search()) for run in (self.switch_stack, self.copy_all_layers, self.add_nested_stack)),
-            choosing(LayerChoice, self.copy_layer, Popup.dialog()),
-            Operator(form=PassSource, run=self.add_render_pass_layer, invoke=Popup.dialog()),
-            Operator(form=RecombinedSource, run=self.add_recombined_layer, invoke=Popup.dialog()),
-            Operator(form=NodeKind, run=self.add_node_layer, invoke=Popup.search()),
-            Operator(run=self.add_media, invoke=OpenFiles(extensions=suffixes)),
-            *(Operator(form=LayerTarget, run=run) for run in (self.select_output, self.add_mask, self.edit_layer)),
-            Operator(form=Choice, run=self.add_effect_to_layer, callbacks={"kind": PropertyCallbacks(items=effects)}),
-        )
-        return {operator.run: operator for operator in made}
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

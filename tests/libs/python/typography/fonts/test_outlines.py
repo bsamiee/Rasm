@@ -105,7 +105,7 @@ def test_union_satisfies_inclusion_exclusion_and_commutativity_for_rectangles(a:
     assert joined.area + overlap == pytest.approx(aw * ah + bw * bh, rel=1e-3, abs=2.0)
 
 
-# --- [PARTS]
+# --- [CONTOURS]
 
 
 def test_pieces_pair_holes_with_their_ring_and_groups_hold_the_islands_inside_it() -> None:

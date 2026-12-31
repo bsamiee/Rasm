@@ -91,11 +91,6 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
     ranks: Annotated[tuple[Layer, ...], msgspec.Meta(min_length=1)]
     file: Multilayer
 
-    @property
-    def view(self) -> Option[str]:
-        """Native view of the held parts, absent for the default view."""
-        return Some(next(iter(self.file.parts.values())).get_string_attribute("view")).filter(bool)
-
     @classmethod
     def found(cls, file: Multilayer, *, header: OpenImageIO.ImageSpec) -> Outcome[tuple[Self, ...]]:
         """Decodes `header` Cryptomatte declarations into actual rank groups, partitioned by native part view.
@@ -138,6 +133,11 @@ class Matte(msgspec.Struct, frozen=True, kw_only=True):
             )
 
         return accumulated((*refused, *itertools.starmap(decoded, jobs))).map(lambda groups: tuple(itertools.chain.from_iterable(groups)))
+
+    @property
+    def view(self) -> Option[str]:
+        """Native view of the held parts, absent for the default view."""
+        return Some(next(iter(self.file.parts.values())).get_string_attribute("view")).filter(bool)
 
     def read(self) -> Outcome[Ranks]:
         """Decodes every rank once.

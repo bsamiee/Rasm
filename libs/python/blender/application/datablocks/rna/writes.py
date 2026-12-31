@@ -37,11 +37,6 @@ class WriteReport(msgspec.Struct, frozen=True, kw_only=True):
     skipped: tuple[str, ...] = ()
     outcome: Outcome[None] = Ok(None)
 
-    @property
-    def written(self) -> tuple[str, ...]:
-        """Paths whose value the write changed, `prior` holding what each was."""
-        return tuple(self.prior)
-
     @classmethod
     def join(cls, reports: Iterable[Self]) -> Self:
         """Concatenates reports in operation order, a path written twice keeping the value it held first."""
@@ -53,6 +48,11 @@ class WriteReport(msgspec.Struct, frozen=True, kw_only=True):
             skipped=tuple(path for report in held for path in report.skipped),
             outcome=accumulated(report.outcome for report in held).map(lambda _: None),
         )
+
+    @property
+    def written(self) -> tuple[str, ...]:
+        """Paths whose value the write changed, `prior` holding what each was."""
+        return tuple(self.prior)
 
     def beneath(self, owner: str) -> "WriteReport":
         """Returns the report with each path reached from where the owner's path starts."""
@@ -124,16 +124,6 @@ def put(values: Mapping[Address, Held], /) -> WriteReport:
 
 
 # --- [PASSES]
-
-
-def _read(owner: RnaOwner, rows: Mapping[str, Assignable], /) -> dict[str, Reading]:
-    """Reads the member values and the order in which Blender can accept them."""
-    return {
-        path: Reading(held, member.equal(held, value), (not isinstance(prop, bpy.types.CollectionProperty), not isinstance(prop, bpy.types.EnumProperty)))
-        for path, value in rows.items()
-        for holder, member in member_at(owner, path).to_list()
-        for held, prop in ((member.live(holder), member.prop if isinstance(member, Descriptor) else None),)
-    }
 
 
 def scoped(owner: RnaOwner, rows: Mapping[str, Assignable], scope: ExitStack | None = None, /, *, record: Callable[[Mapping[Address, Held]], object] | None = None) -> WriteReport:
@@ -258,9 +248,6 @@ def holding_curves(struct: RnaOwner, /) -> Iterator[bpy.types.CurveMapping | bpy
         yield from (held for held in (*struct.rna_ancestors(), struct) if isinstance(held, bpy.types.CurveMapping | bpy.types.CurveProfile))
 
 
-# --- [TRACES]
-
-
 @contextmanager
 def noting() -> Generator[Mapping[Address, Held]]:
     """Yields what every member held before the writes of the scope that can be taken back, by data-block and path, as they come."""
@@ -270,6 +257,16 @@ def noting() -> Generator[Mapping[Address, Held]]:
         yield noted
     finally:
         _NOTED.reset(token)
+
+
+def _read(owner: RnaOwner, rows: Mapping[str, Assignable], /) -> dict[str, Reading]:
+    """Reads the member values and the order in which Blender can accept them."""
+    return {
+        path: Reading(held, member.equal(held, value), (not isinstance(prop, bpy.types.CollectionProperty), not isinstance(prop, bpy.types.EnumProperty)))
+        for path, value in rows.items()
+        for holder, member in member_at(owner, path).to_list()
+        for held, prop in ((member.live(holder), member.prop if isinstance(member, Descriptor) else None),)
+    }
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -79,6 +79,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     editors: AreaQuery = msgspec.field(default_factory=lambda: image_editors(VIEWER_IMAGE))
     units: float = 10.0
     samples: int = 256
+
     levels: ClassVar[tuple[float, ...]] = (*(GRAY * 2.0**stop for stop in range(-4, 3)), 1.0)
     key: ClassVar[Identifier] = "tone_response"
     attachment: ClassVar[Attachment[ResponseChart]] = CHARTED
@@ -141,6 +142,11 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         gray = numpy.repeat(levels[None, :, None], 3, axis=2)
         return request.state.scene.resolve().bind(lambda scene: self.chain.steps(addon, scene).sampled(addon, gray)).map(plotted)
 
+    @classmethod
+    def header_row(cls) -> Append:
+        """Returns the Image Editor header toggle button for `ResponseChart.shown`."""
+        return Append(target=IMAGE_HT_header, items=(Layout(Property(DataPath(CHARTED, "shown"), icon_only=True, icon="GRAPH"), visible=VIEWER_IMAGE),))
+
     @staticmethod
     def _probe(presented: DrawnPlot, canvas: Canvas) -> None:
         """Highlights the closest presented sample and displays its source and encoded levels."""
@@ -164,11 +170,6 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 canvas.clipped(presented.clip, drawn)
             case _:
                 pass
-
-    @classmethod
-    def header_row(cls) -> Append:
-        """Returns the Image Editor header toggle button for `ResponseChart.shown`."""
-        return Append(target=IMAGE_HT_header, items=(Layout(Property(DataPath(CHARTED, "shown"), icon_only=True, icon="GRAPH"), visible=VIEWER_IMAGE),))
 
     # --- [REGISTRATION]
 

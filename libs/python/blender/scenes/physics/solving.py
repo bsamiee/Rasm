@@ -161,9 +161,6 @@ def _stored(solvers: Mapping[str, Solver], recording: Recording, path: Path, mar
     return grids.bind(lambda held: write_grids(path, held, numpy.asarray(box.origin) / unit, numpy.asarray(box.size) / unit, mark))
 
 
-# --- [SCENES]
-
-
 def _meshes(value: object, take: Callable[[MeshField], object], /) -> object:
     """Takes each mesh as its mark for the frame hash or as a fresh field that releases its measured volume after the solver reads it."""
     match value:

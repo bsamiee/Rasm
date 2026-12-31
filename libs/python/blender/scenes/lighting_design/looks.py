@@ -43,6 +43,11 @@ def laid(kind: str, stated: object, under: Mapping[str, object] = MappingProxyTy
     return {**held, **changes, **{key: _part(part, changes[key], held.get(key)) for key, part in _PARTS.items() if key in changes}}
 
 
+def is_look(value: object, /) -> TypeIs[dict[str, object]]:
+    """Returns whether a decoded value states fields, as a look does."""
+    return isinstance(value, dict)
+
+
 def _part(kind: str, stated: object, under: object, /) -> object:
     """Lays a part of a look over the one under it, the entries of a list by their names."""
     if isinstance(stated, list):
@@ -50,11 +55,6 @@ def _part(kind: str, stated: object, under: object, /) -> object:
     if isinstance(under, list) and is_look(stated):
         return [laid(kind, stated.get(name, {}), entry) for entry in under if is_look(entry) and stated.get(name := str(entry["name"]), entry) is not None]
     return laid(kind, stated, under if is_look(under) else MappingProxyType({})) if isinstance(stated, str | dict) else stated
-
-
-def is_look(value: object, /) -> TypeIs[dict[str, object]]:
-    """Returns whether a decoded value states fields, as a look does."""
-    return isinstance(value, dict)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

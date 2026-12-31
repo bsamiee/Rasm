@@ -23,13 +23,16 @@ from rasm.datablocks.evaluation.updates import publish_rna
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.testing.outcomes import settled
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _shown() -> bpy.types.Scene:
     scene = bpy.context.scene
     assert scene is not None
     return scene
+
+
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @contextmanager
@@ -148,7 +151,7 @@ def test_handler_skips_runtime_scenes_of_every_extension(registered: Registered,
     assert seen == [(scene.name, 3), (scene.name, 9)]
 
 
-# --- [RESOURCES]
+# --- [RUNTIME]
 
 
 def test_resource_lifecycle_and_load_post_renewal(extension: Extension, blend_file: BlendFile) -> None:
@@ -171,9 +174,6 @@ def test_resource_lifecycle_and_load_post_renewal(extension: Extension, blend_fi
     assert (state.get(addon), closed) == (NOTHING, [1])
     blend_file.open()
     assert (state.get(addon), closed) == (NOTHING, [1])
-
-
-# --- [BACKGROUND]
 
 
 def test_background_work_runs_in_order_to_its_end_inside_the_call(addon: Addon) -> None:

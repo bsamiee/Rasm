@@ -56,6 +56,18 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [DRAWING]
 
+    @cached_property
+    def headed(self) -> Mapping[Identifier, tuple[OperatorType, ...]]:
+        """Header commands of each offered effect by record key: its commands selecting an entry by name, then reset."""
+        return MappingProxyType({
+            row.kind: (
+                *(held for held in row.registers if isinstance(held, Operator) and held.form is not None and issubclass(held.form, EffectForm)),
+                self.commands.edits[self.commands.duplicate_effect],
+                self.commands.edits[self.commands.reset_effect],
+            )
+            for row in self.commands.catalog.effects
+        })
+
     def parts(self, addon: Addon, *, include_inputs: bool) -> Outcome[Draw[BpyStruct]]:
         """Realizes each offered effect's controls, including direct socket inputs when the stock list is absent."""
 
@@ -81,18 +93,6 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case _:
                 pass
 
-    @cached_property
-    def headed(self) -> Mapping[Identifier, tuple[OperatorType, ...]]:
-        """Header commands of each offered effect by record key: its commands selecting an entry by name, then reset."""
-        return MappingProxyType({
-            row.kind: (
-                *(held for held in row.registers if isinstance(held, Operator) and held.form is not None and issubclass(held.form, EffectForm)),
-                self.commands.edits[self.commands.duplicate_effect],
-                self.commands.edits[self.commands.reset_effect],
-            )
-            for row in self.commands.catalog.effects
-        })
-
     def commanded(self, layout: bpy.types.UILayout, context: bpy.types.Context, holder: BpyStruct, addon: Addon) -> None:
         """Draws the owned entry's header commands."""
         for entry in option.of_optional(try_downcast(bpy.types.SceneCompositorEffect, holder)).to_list():
@@ -114,18 +114,6 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [SECTIONS]
 
-    def panel(self, *, include_inputs: bool = False) -> Panel:
-        """Section over the active entry, open by default and dimmed while the scene renders without compositing."""
-        header = Layout.row(self.commanded, align=True)
-        body = Layout(build=lambda addon: self.parts(addon, include_inputs=include_inputs).map(lambda draw: (draw,)))
-        return Panel(
-            key="active_effect",
-            items=(*self.leading, body, self.viewers, *self.trailing),
-            header=(*self.header, header),
-            data=ACTIVE_ENTRY,
-            active=Equals(descriptor=Descriptor.of(bpy.types.Scene, "render.use_compositing", bpy.types.BoolProperty)),
-        )
-
     @cached_property
     def stack(self) -> Layout:
         """Native scene effect list and inspector for editors outside Compositor Properties."""
@@ -138,6 +126,18 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             sort_lock=True,
         )
         return Layout(listed, self.panel(include_inputs=True), prerequisites=(self,))
+
+    def panel(self, *, include_inputs: bool = False) -> Panel:
+        """Section over the active entry, open by default and dimmed while the scene renders without compositing."""
+        header = Layout.row(self.commanded, align=True)
+        body = Layout(build=lambda addon: self.parts(addon, include_inputs=include_inputs).map(lambda draw: (draw,)))
+        return Panel(
+            key="active_effect",
+            items=(*self.leading, body, self.viewers, *self.trailing),
+            header=(*self.header, header),
+            data=ACTIVE_ENTRY,
+            active=Equals(descriptor=Descriptor.of(bpy.types.Scene, "render.use_compositing", bpy.types.BoolProperty)),
+        )
 
     def stack_actions(self, layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon) -> None:
         """Draws catalog edits of the active owned effect."""

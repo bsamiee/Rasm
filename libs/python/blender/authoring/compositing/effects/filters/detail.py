@@ -95,6 +95,12 @@ class Denoise(LightTermEffect, frozen=True, kw_only=True):
     light_passes: LightPasses = LightPasses()
     light_groups: Filter = Filter()
 
+    @property
+    @override
+    def requested(self) -> PassRequest:
+        """Requests the albedo and normal the engine stores for its denoiser."""
+        return PassRequest.denoising()
+
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[ResultOverBase]:
         """Filters the frame, to be mixed over the picture without its fireflies. A layer that filters its own terms passes through."""
@@ -124,12 +130,6 @@ class Denoise(LightTermEffect, frozen=True, kw_only=True):
             return switch(active, term, mix(opacity, clean.at("noisy", bpy.types.NodeSocketColor), clean))
 
         return Ok(filtered)
-
-    @property
-    @override
-    def requested(self) -> PassRequest:
-        """Requests the albedo and normal the engine stores for its denoiser."""
-        return PassRequest.denoising()
 
 
 class Sharpen(CompositorRecord, frozen=True, kw_only=True):

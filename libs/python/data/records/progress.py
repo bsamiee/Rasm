@@ -14,18 +14,12 @@ from rasm.records.faults import Outcome
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def replied[Y, S, T, Z](steps: Generator[Y, S, T], reply: Callable[[Y], Generator[Z, None, S]], answer: list[T], /) -> Generator[Z]:
-    """Runs an operation that asks for something at each step, and goes on with what `reply` returns for it.
+def _answering[Y, S, T](steps: Generator[Y, S, T], answer: list[T], /) -> Generator[Y, S]:
+    """Yields what an operation yields, and puts what it returns into a list, which stays empty where it is closed before its end."""
+    answer.append((yield from steps))
 
-    What the operation returns goes into the list, which stays empty where it is closed before its end.
 
-    Yields:
-        What each reply yields.
-    """
-    with closing(_answering(steps, answer)) as running, suppress(StopIteration):
-        asked = next(running)
-        while True:
-            asked = running.send((yield from reply(asked)))
+# --- [COMBINATORS]
 
 
 def portion[T](steps: Generator[float, None, T], /, *, start: float, share: float, stopped: Callable[[T], object] | None = None) -> Generator[float, None, T]:
@@ -84,6 +78,36 @@ def each[A, B, Y, S](items: Iterable[A], run: Callable[[A], Generator[Y, S, Outc
     return Ok(tuple(held))
 
 
+def chained[A, B](steps: Generator[float, None, Outcome[A]], then: Callable[[A], Generator[float, None, Outcome[B]]], /, *, share: float) -> Generator[float, None, Outcome[B]]:
+    """Runs an operation that takes `share` of the time, then the one that goes on with its value.
+
+    Returns:
+        What the second returns, or the faults of the first.
+
+    Yields:
+        Share of both done.
+    """
+    first = yield from portion(steps, start=0.0, share=share)
+    return (yield from continued(first, lambda value: portion(then(value), start=share, share=1.0 - share)))
+
+
+# --- [RUNNERS]
+
+
+def replied[Y, S, T, Z](steps: Generator[Y, S, T], reply: Callable[[Y], Generator[Z, None, S]], answer: list[T], /) -> Generator[Z]:
+    """Runs an operation that asks for something at each step, and goes on with what `reply` returns for it.
+
+    What the operation returns goes into the list, which stays empty where it is closed before its end.
+
+    Yields:
+        What each reply yields.
+    """
+    with closing(_answering(steps, answer)) as running, suppress(StopIteration):
+        asked = next(running)
+        while True:
+            asked = running.send((yield from reply(asked)))
+
+
 def within[Y, S, R](place: Callable[[], AbstractContextManager[object]], steps: Generator[Y, S, R], /) -> Generator[Y, S, R]:
     """Runs every step of an operation in a context entered for that step, for one that cannot stay open while others run, as Blender's `temp_override` cannot.
 
@@ -111,19 +135,6 @@ def within[Y, S, R](place: Callable[[], AbstractContextManager[object]], steps: 
             running.close()
         raise
     return answer[0]
-
-
-def chained[A, B](steps: Generator[float, None, Outcome[A]], then: Callable[[A], Generator[float, None, Outcome[B]]], /, *, share: float) -> Generator[float, None, Outcome[B]]:
-    """Runs an operation that takes `share` of the time, then the one that goes on with its value.
-
-    Returns:
-        What the second returns, or the faults of the first.
-
-    Yields:
-        Share of both done.
-    """
-    first = yield from portion(steps, start=0.0, share=share)
-    return (yield from continued(first, lambda value: portion(then(value), start=share, share=1.0 - share)))
 
 
 def threaded[T](steps: Generator[float, None, T], /, *, stopped: Callable[[T], object] | None = None, interval: float = 1 / 60) -> Generator[float, None, T]:
@@ -169,11 +180,6 @@ def run_steps[T](steps: Generator[float, None, T], /) -> T:
     for _ in _answering(steps, answer):
         pass
     return answer[0]
-
-
-def _answering[Y, S, T](steps: Generator[Y, S, T], answer: list[T], /) -> Generator[Y, S]:
-    """Yields what an operation yields, and puts what it returns into a list, which stays empty where it is closed before its end."""
-    answer.append((yield from steps))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

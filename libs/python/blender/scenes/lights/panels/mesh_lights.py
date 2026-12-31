@@ -66,10 +66,6 @@ class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
     light: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key=attachment.key, persistence=Persistence.USED, single=False)
     material: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key=attachment.key, persistence=Persistence.USED)
 
-    def declarations(self, _addon: Addon) -> Outcome[Declarations]:
-        """Returns attachment, ownerships, add operator, its Add Light menu entry, and panel."""
-        return bpy_type(bpy.types.Menu, VIEW3D_MT_light_add.__name__).map(lambda menu: (self.attachment, self.light, self.material, Append(target=menu, items=(Button(mesh_light_add),)), self.panel))
-
     @property
     def panel(self) -> Panel:
         """Settings of the active mesh light, hidden while another object is active."""
@@ -79,6 +75,10 @@ class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
             items=(Form(MeshLights.attachment, retention=self.retention),),
             default_closed=True,
         )
+
+    def declarations(self, _addon: Addon) -> Outcome[Declarations]:
+        """Returns attachment, ownerships, add operator, its Add Light menu entry, and panel."""
+        return bpy_type(bpy.types.Menu, VIEW3D_MT_light_add.__name__).map(lambda menu: (self.attachment, self.light, self.material, Append(target=menu, items=(Button(mesh_light_add),)), self.panel))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

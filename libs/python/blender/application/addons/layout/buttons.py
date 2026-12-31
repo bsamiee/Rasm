@@ -114,12 +114,6 @@ class Button:
         return layout.operator(name, emboss=self.emboss, depress=self.depress, search_weight=self.search_weight, **label, **shown)
 
 
-@Operator.of(icon="CANCEL", options=frozenset({"INTERNAL"}))
-def stop_jobs(call: Call) -> None:
-    """Stops the operators that run and wait. What they have finished stays."""
-    JOBS[call.addon].close()
-
-
 @dataclass(frozen=True, slots=True)
 class JobProgress:
     """Share done of the operator that runs in steps, with the button of `stop_jobs`, and nothing while none runs."""
@@ -143,6 +137,12 @@ class JobProgress:
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@Operator.of(icon="CANCEL", options=frozenset({"INTERNAL"}))
+def stop_jobs(call: Call) -> None:
+    """Stops the operators that run and wait. What they have finished stays."""
+    JOBS[call.addon].close()
 
 
 @contextmanager

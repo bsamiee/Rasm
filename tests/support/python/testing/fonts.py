@@ -31,6 +31,77 @@ type _Drawing = tuple[int, tuple[_Contour, ...]]
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def draw_ttf(
+    glyphs: Mapping[str, _Drawing],
+    /,
+    *,
+    cmap: Mapping[int, str] | None = None,
+    variations: Mapping[tuple[int, int], str | None] = MappingProxyType({}),
+    features: str = "",
+    family: str = "Probe",
+    style: str = "Regular",
+    revision: float = 1.0,
+    units_per_em: int = 1000,
+    ascent: int | None = None,
+    descent: int | None = None,
+) -> bytes:
+    """Draws a TrueType font from advances, rectangles or polygons, and OpenType feature code.
+
+    Glyph IDs follow drawing order after `.notdef`. An omitted `cmap` derives character mappings from unsuffixed Adobe Glyph List names. Variations name the glyph of a letter and the variation selector after it, or None where the letter keeps its own.
+
+    Drawn `.isol`, `.init`, `.medi`, and `.fina` glyphs substitute their drawn base under the declared language systems before custom features.
+    Default ascent and descent are 80% and -30% of the em.
+
+    Returns:
+        Compiled TrueType bytes.
+    """
+    return _drawn(tuple(glyphs.items()), None if cmap is None else tuple(sorted(cmap.items())), tuple(sorted(variations.items())), features, family, style, revision, units_per_em, ascent, descent)
+
+
+def probe_font(letter_count: int = len(_LETTERS), /, *, required: Iterable[int] = ()) -> tuple[bytes, tuple[int, ...]]:
+    """Returns a Perso-Arabic font with joining forms, marks and a lam-alef ligature, and its letters in glyph order.
+
+    Required letters come first in repertoire order and can exceed `letter_count`. The full repertoire is drawn by default.
+
+    Raises:
+        ValueError: A required letter is outside the repertoire.
+    """
+    wanted = frozenset(required)
+    if unknown := wanted.difference(_LETTERS):
+        raise ValueError(f"The repertoire holds no {', '.join(f'U+{code:04X}' for code in sorted(unknown))}")
+    chosen = tuple(sorted(_LETTERS, key=lambda code: code not in wanted)[: max(letter_count, len(wanted))])
+    forms: dict[str, _Drawing] = {
+        f"uni{code:04X}{suffix}": (advance, ((left_bearing, 0, advance - right_bearing, top), *dot))
+        for index, code in enumerate(chosen)
+        for width, top in ((360 + (index % 5) * 60, 680 if code == 0x0627 else 240 + (index % 4) * 90),)
+        for suffix, advance, left_bearing, right_bearing in (
+            ("", width, 20, 20),
+            (".fina", width, 20, 0),
+            *(() if code in _RIGHT_JOINING else ((".init", width - 40, 0, 20), (".medi", width - 60, 0, 0))),
+        )
+        for dot in (((advance // 2 - 35, -210, advance // 2 + 35, -140),) if index % 2 else (),)
+    }
+    marks: dict[str, _Drawing] = {
+        "uni064E": (0, ((-45, 0, 45, 45),)),
+        "uni064F": (0, ((-45, 0, 45, 55),)),
+        "uni0650": (0, ((-55, -50, 55, 0),)),
+        "uni0651": (0, ((-50, 0, 50, 60),)),
+        "uni0653": (0, ((-150, 0, 150, 45),)),
+    }
+    ligatures: dict[str, _Drawing] = {"uni0644_uni0627": (680, ((40, 0, 640, 120), (90, 0, 180, 700), (490, 0, 580, 700)))} if 0x0644 in chosen and 0x0627 in chosen else {}
+    glyphs: dict[str, _Drawing] = {"space": (300, ()), "x": (500, ((50, 0, 450, 512),)), "H": (600, ((50, 0, 550, 734),)), "uni0640": (250, ((0, 0, 250, 80),)), **forms, **marks, **ligatures}
+    ligature = (
+        f"table GDEF {{ GlyphClassDef , [{' '.join(ligatures)}], [{' '.join(marks)}], ; }} GDEF;\n"
+        "feature rlig {\n"
+        "  lookupflag IgnoreMarks;\n"
+        "  sub [uni0644.init uni0644.medi] uni0627.fina by uni0644_uni0627;\n"
+        "  subtable;\n"
+        "  sub uni0644 uni0627 by uni0644_uni0627;\n"
+        "} rlig;"
+    )
+    return draw_ttf(glyphs, features=f"languagesystem arab dflt;\n{ligature if ligatures else ''}", family="BenchProbe"), chosen
+
+
 @lru_cache
 def _drawn(
     glyphs: tuple[tuple[str, _Drawing], ...],
@@ -105,77 +176,6 @@ def _layout(builder: FontBuilder, names: Collection[str], features: str, /) -> N
         feature.statements = [SingleSubstStatement([GlyphClass(originals)], [GlyphClass(replacements)], [], [], forceChain=False)]
         document.statements.insert(offset, feature)
     addOpenTypeFeatures(builder.font, document)
-
-
-def draw_ttf(
-    glyphs: Mapping[str, _Drawing],
-    /,
-    *,
-    cmap: Mapping[int, str] | None = None,
-    variations: Mapping[tuple[int, int], str | None] = MappingProxyType({}),
-    features: str = "",
-    family: str = "Probe",
-    style: str = "Regular",
-    revision: float = 1.0,
-    units_per_em: int = 1000,
-    ascent: int | None = None,
-    descent: int | None = None,
-) -> bytes:
-    """Draws a TrueType font from advances, rectangles or polygons, and OpenType feature code.
-
-    Glyph IDs follow drawing order after `.notdef`. An omitted `cmap` derives character mappings from unsuffixed Adobe Glyph List names. Variations name the glyph of a letter and the variation selector after it, or None where the letter keeps its own.
-
-    Drawn `.isol`, `.init`, `.medi`, and `.fina` glyphs substitute their drawn base under the declared language systems before custom features.
-    Default ascent and descent are 80% and -30% of the em.
-
-    Returns:
-        Compiled TrueType bytes.
-    """
-    return _drawn(tuple(glyphs.items()), None if cmap is None else tuple(sorted(cmap.items())), tuple(sorted(variations.items())), features, family, style, revision, units_per_em, ascent, descent)
-
-
-def probe_font(letter_count: int = len(_LETTERS), /, *, required: Iterable[int] = ()) -> tuple[bytes, tuple[int, ...]]:
-    """Returns a Perso-Arabic font with joining forms, marks and a lam-alef ligature, and its letters in glyph order.
-
-    Required letters come first in repertoire order and can exceed `letter_count`. The full repertoire is drawn by default.
-
-    Raises:
-        ValueError: A required letter is outside the repertoire.
-    """
-    wanted = frozenset(required)
-    if unknown := wanted.difference(_LETTERS):
-        raise ValueError(f"The repertoire holds no {', '.join(f'U+{code:04X}' for code in sorted(unknown))}")
-    chosen = tuple(sorted(_LETTERS, key=lambda code: code not in wanted)[: max(letter_count, len(wanted))])
-    forms: dict[str, _Drawing] = {
-        f"uni{code:04X}{suffix}": (advance, ((left_bearing, 0, advance - right_bearing, top), *dot))
-        for index, code in enumerate(chosen)
-        for width, top in ((360 + (index % 5) * 60, 680 if code == 0x0627 else 240 + (index % 4) * 90),)
-        for suffix, advance, left_bearing, right_bearing in (
-            ("", width, 20, 20),
-            (".fina", width, 20, 0),
-            *(() if code in _RIGHT_JOINING else ((".init", width - 40, 0, 20), (".medi", width - 60, 0, 0))),
-        )
-        for dot in (((advance // 2 - 35, -210, advance // 2 + 35, -140),) if index % 2 else (),)
-    }
-    marks: dict[str, _Drawing] = {
-        "uni064E": (0, ((-45, 0, 45, 45),)),
-        "uni064F": (0, ((-45, 0, 45, 55),)),
-        "uni0650": (0, ((-55, -50, 55, 0),)),
-        "uni0651": (0, ((-50, 0, 50, 60),)),
-        "uni0653": (0, ((-150, 0, 150, 45),)),
-    }
-    ligatures: dict[str, _Drawing] = {"uni0644_uni0627": (680, ((40, 0, 640, 120), (90, 0, 180, 700), (490, 0, 580, 700)))} if 0x0644 in chosen and 0x0627 in chosen else {}
-    glyphs: dict[str, _Drawing] = {"space": (300, ()), "x": (500, ((50, 0, 450, 512),)), "H": (600, ((50, 0, 550, 734),)), "uni0640": (250, ((0, 0, 250, 80),)), **forms, **marks, **ligatures}
-    ligature = (
-        f"table GDEF {{ GlyphClassDef , [{' '.join(ligatures)}], [{' '.join(marks)}], ; }} GDEF;\n"
-        "feature rlig {\n"
-        "  lookupflag IgnoreMarks;\n"
-        "  sub [uni0644.init uni0644.medi] uni0627.fina by uni0644_uni0627;\n"
-        "  subtable;\n"
-        "  sub uni0644 uni0627 by uni0644_uni0627;\n"
-        "} rlig;"
-    )
-    return draw_ttf(glyphs, features=f"languagesystem arab dflt;\n{ligature if ligatures else ''}", family="BenchProbe"), chosen
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

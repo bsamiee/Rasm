@@ -136,37 +136,6 @@ def open_batch(delivery: FrameDelivery, batch: Batch, /, *, temporal: Blend | No
     return combined(settle_edits().bind(lambda _: scene_of(job.scene)).bind(kept), _pass_source(batch, stored, temporal)).map(opened)
 
 
-def _wanted(scene: bpy.types.Scene, call: RenderCall, /, *, own: bool) -> Outcome[RenderCall]:
-    """Leaves out the frames whose picture the scene keeps, and the scene's own picture where nodes write the delivery."""
-    settings = scene.render
-    if not own and not settings.is_movie_format:
-        return Ok(copy.replace(call, write=False))
-    if settings.is_movie_format or settings.use_overwrite or not settings.save_output:
-        return Ok(call)
-
-    def missing(frame: int) -> Outcome[bool]:
-        return native_files(scene, animation=True, frame=frame).map(lambda files: not all(Path(file.path).is_file() for file in files))
-
-    frames = tuple(call.frames or ())
-    return accumulated(map(missing, frames)).map(lambda absent: copy.replace(call, frames=tuple(compress(frames, absent))))
-
-
-# --- [PASSES]
-
-
-def _pass_source(batch: Batch, stored: StoredPasses, temporal: Blend | None, /) -> Outcome[PassSource | None]:
-    """Returns where a job's frames read their passes, `None` for a job that renders them."""
-    producer = batch.producer
-    if producer is None:
-        return Ok(stored.read if batch.job.stores_frames else None)
-    if temporal is None:
-        return Error(Fault.of(Reason.ABSENT, producer.file, member="temporal reconstruction"))
-    return Ok(reconstructed(stored.read, temporal, scene=producer.scene, frames=producer.frames, camera=producer.camera))
-
-
-# --- [WRITING]
-
-
 def write_aside(scope: ExitStack, scene: bpy.types.Scene, folder: str, /) -> Outcome[None]:
     """Sends everything a scene writes to a folder of this name beside where each file belongs, until the scope unwinds.
 
@@ -205,6 +174,31 @@ def bring_in(paths: Iterable[str], folder: str, /) -> Outcome[tuple[Path, ...]]:
         return placed.bind(lambda files: accumulated(map(remove_folder, leftovers)).map(lambda _: files))
 
     return accumulated(map(finished, asides)).map(lambda groups: tuple(file for group in groups for file in group))
+
+
+def _pass_source(batch: Batch, stored: StoredPasses, temporal: Blend | None, /) -> Outcome[PassSource | None]:
+    """Returns where a job's frames read their passes, `None` for a job that renders them."""
+    producer = batch.producer
+    if producer is None:
+        return Ok(stored.read if batch.job.stores_frames else None)
+    if temporal is None:
+        return Error(Fault.of(Reason.ABSENT, producer.file, member="temporal reconstruction"))
+    return Ok(reconstructed(stored.read, temporal, scene=producer.scene, frames=producer.frames, camera=producer.camera))
+
+
+def _wanted(scene: bpy.types.Scene, call: RenderCall, /, *, own: bool) -> Outcome[RenderCall]:
+    """Leaves out the frames whose picture the scene keeps, and the scene's own picture where nodes write the delivery."""
+    settings = scene.render
+    if not own and not settings.is_movie_format:
+        return Ok(copy.replace(call, write=False))
+    if settings.is_movie_format or settings.use_overwrite or not settings.save_output:
+        return Ok(call)
+
+    def missing(frame: int) -> Outcome[bool]:
+        return native_files(scene, animation=True, frame=frame).map(lambda files: not all(Path(file.path).is_file() for file in files))
+
+    frames = tuple(call.frames or ())
+    return accumulated(map(missing, frames)).map(lambda absent: copy.replace(call, frames=tuple(compress(frames, absent))))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

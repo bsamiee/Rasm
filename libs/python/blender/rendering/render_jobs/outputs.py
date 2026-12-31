@@ -25,6 +25,8 @@ _VERSION: Final = re.compile(r"(?i)(?<![^\W\d_])(?:version|v)[._]?(\d+)")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [ENUMERATIONS]
+
 
 class TextKey(StrEnum):
     """Text field of output name, valued by its template token."""
@@ -55,6 +57,9 @@ class Output(StrEnum):
     DATA = auto()
     MATTE = auto()
     PREVIEW = auto()
+
+
+# --- [STRUCTURES]
 
 
 class TextField(Case, frozen=True, kw_only=True):
@@ -151,6 +156,18 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return {part: pattern(part) for part in self.fields}
 
+    @functools.cached_property
+    def _grammar(self) -> re.Pattern[str]:
+        patterns = self._patterns.copy()
+
+        def named(part: Part) -> str:
+            if isinstance(part, str):
+                return re.escape(part)
+            pattern = patterns.pop(part, None)
+            return f"(?P={part.key})" if pattern is None else f"(?P<{part.key}>{pattern.pattern})"
+
+        return re.compile("".join(map(named, self.parts)))
+
     def compose(self, fields: Fields, written: Callable[[Field], Option[str]] = lambda _: NOTHING) -> Outcome[str]:
         """Composes name, accumulating field refusals."""
 
@@ -170,18 +187,6 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return option.of_optional(text).filter(lambda value: pattern.fullmatch(value) is not None).to_result_with(lambda: Fault.of(Reason.OUTSIDE, f"{{{key}}}", raw, member=pattern.pattern))
 
         return accumulated(map(spelled, self.parts)).map("".join)
-
-    @functools.cached_property
-    def _grammar(self) -> re.Pattern[str]:
-        patterns = self._patterns.copy()
-
-        def named(part: Part) -> str:
-            if isinstance(part, str):
-                return re.escape(part)
-            pattern = patterns.pop(part, None)
-            return f"(?P={part.key})" if pattern is None else f"(?P<{part.key}>{pattern.pattern})"
-
-        return re.compile("".join(map(named, self.parts)))
 
     def parse(self, text: str) -> Outcome[Fields]:
         """Parses relative extensionless name, requiring repeated fields to agree."""

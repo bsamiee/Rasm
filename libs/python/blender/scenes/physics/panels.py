@@ -54,25 +54,44 @@ from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SOLVERS: Final[Resource[LRUCache[IdReference[bpy.types.Object], FluidSolver]]] = Resource(made=lambda _addon: nullcontext(LRUCache(2)), renewed=lambda _held: LRUCache(2))
-"""The boxes this Mac solved last, which hold up to a gigabyte of the GPU each, until another file opens."""
-
 _AROUND: Final = 1.5
 _LOOKS: Final = {SourceKind.FIRE: SmokeLook.SOOT, SourceKind.INK: SmokeLook.INK}
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class SmokeAround(bpy.types.PropertyGroup):
-    """What the selected objects give, in a new box around them."""
-
-    kind: Annotated[str, bpy.props.EnumProperty(name="Gives", description="What the selected objects give", items=enum_items(SourceKind), default=SourceKind.SMOKE)]
-
-
 class SmokeAndFire(msgspec.Struct, frozen=True, kw_only=True):
     """Settings, commands and panel of solved smoke and fire. The panel stands in the Physics tab and at each further place in `at`."""
 
     at: tuple[EditorRegion, ...] = ()
+
+    @property
+    def panel(self) -> Panel:
+        """Commands over the part the active object takes and its settings."""
+        commands = Layout.row(Button(smoke_add, text="Add..."), Button(smoke_solve, text="Solve"), Button(smoke_remove, text="", icon="TRASH"), align=True)
+        box = Panel(
+            key="smoke_box",
+            title="Box",
+            header=(Form(DOMAIN).panel_header,),
+            items=(
+                *properties(DOMAIN, "cells", "refinement", "medium", "closed", "wind"),
+                _group("motion", "drag", "buoyancy", "swirl", "fading", "cooling"),
+                _group("look", "look", "density", "fuel", "brightness", closed=False),
+                _group("frames", "lead", "substeps", "objects", "use_velocity", "folder"),
+            ),
+        )
+        pages: dict[str, tuple[Panel, ...]] = {
+            FluidRole.SOURCE: (Panel(key="smoke_source", title="Source", items=(Form(SOURCE),)),),
+            FluidRole.BODY: (Panel(key="smoke_body", title="In the Way", items=(Form(BODY),)),),
+            FluidRole.DOMAIN: (box,),
+        }
+        return Panel(
+            key="smoke_and_fire",
+            data=DataPath(bpy.types.ViewLayer, ACTIVE_OBJECT.descriptor.path),
+            items=(commands, Label(_status), Property(DataPath(PART, "role"), pages=pages)),
+            absent=(commands,),
+            default_closed=True,
+        )
 
     def declarations(self, addon: Addon) -> Outcome[Declarations]:
         """Returns what objects keep, the volumes made and their folders, the commands with their Add menu entry, and the panel at its places."""
@@ -107,80 +126,14 @@ class SmokeAndFire(msgspec.Struct, frozen=True, kw_only=True):
             )
         )
 
-    @property
-    def panel(self) -> Panel:
-        """Commands over the part the active object takes and its settings."""
-        commands = Layout.row(Button(smoke_add, text="Add..."), Button(smoke_solve, text="Solve"), Button(smoke_remove, text="", icon="TRASH"), align=True)
-        box = Panel(
-            key="smoke_box",
-            title="Box",
-            header=(Form(DOMAIN).panel_header,),
-            items=(
-                *properties(DOMAIN, "cells", "refinement", "medium", "closed", "wind"),
-                _group("motion", "drag", "buoyancy", "swirl", "fading", "cooling"),
-                _group("look", "look", "density", "fuel", "brightness", closed=False),
-                _group("frames", "lead", "substeps", "objects", "use_velocity", "folder"),
-            ),
-        )
-        pages: dict[str, tuple[Panel, ...]] = {
-            FluidRole.SOURCE: (Panel(key="smoke_source", title="Source", items=(Form(SOURCE),)),),
-            FluidRole.BODY: (Panel(key="smoke_body", title="In the Way", items=(Form(BODY),)),),
-            FluidRole.DOMAIN: (box,),
-        }
-        return Panel(
-            key="smoke_and_fire",
-            data=DataPath(bpy.types.ViewLayer, ACTIVE_OBJECT.descriptor.path),
-            items=(commands, Label(_status), Property(DataPath(PART, "role"), pages=pages)),
-            absent=(commands,),
-            default_closed=True,
-        )
+
+class SmokeAround(bpy.types.PropertyGroup):
+    """What the selected objects give, in a new box around them."""
+
+    kind: Annotated[str, bpy.props.EnumProperty(name="Gives", description="What the selected objects give", items=enum_items(SourceKind), default=SourceKind.SMOKE)]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [LOOKUPS]
-
-
-def _group(key: str, /, *names: str, closed: bool = True) -> Panel:
-    return Panel(key=f"smoke_{key}", title=key.title(), items=properties(DOMAIN, *names), default_closed=closed)
-
-
-def _role(addon: Addon, item: bpy.types.Object, /) -> FluidRole:
-    return PART.read(addon, item).map(lambda part: FluidRole(part.role)).default_value(FluidRole.NONE)
-
-
-def _near(addon: Addon, context: bpy.types.Context, /) -> Option[bpy.types.Object]:
-    """Finds the active object where it is a box, or the box whose smoke it is."""
-    held = context_member(context, bpy.types.ViewLayer).bind(active_object).to_option().to_list()
-    return option.of_optional(next((item for active in held for item in (active, active.parent) if item is not None and _role(addon, item) is FluidRole.DOMAIN), None))
-
-
-def _box(addon: Addon, context: bpy.types.Context, /) -> Outcome[bpy.types.Object]:
-    """Finds the box a command works on: the one that is active, or the only one the view layer holds."""
-
-    def only(layer: bpy.types.ViewLayer) -> Outcome[bpy.types.Object]:
-        boxes = tuple(item for item in layer.objects if _role(addon, item) is FluidRole.DOMAIN)
-        return Ok(boxes[0]) if len(boxes) == 1 else Error(Fault.of(Reason.UNMET, layer, member="a box of smoke as the active object"))
-
-    return _near(addon, context).map(Ok).default_with(lambda: context_member(context, bpy.types.ViewLayer).bind(only))
-
-
-def _status(addon: Addon, context: bpy.types.Context) -> Iterable[str]:
-    """States how fine the box is, and which frames are solved."""
-
-    def lines(box: bpy.types.Object, settings: FluidDomain) -> tuple[str, ...]:
-        size = numpy.asarray(box.dimensions) * length_scale(context.scene)
-        cell = float(size.max()) / settings.cells
-        if cell <= 0.0:
-            return (f"{box.name} has no volume",)
-        across, down, up = numpy.maximum(numpy.rint(size / cell), 1.0).astype(int).tolist()
-        smoke = across * down * up * settings.refinement**3 / 1e6
-        fine = f"{across} by {down} by {up} cells of {100.0 * cell:.3g} cm, {smoke:,.1f} million of smoke"
-        shown = VOLUMES.find(addon.manifest.id, source=box).map(FOLDERS[addon].status)
-        return (fine, shown.default_value("Not solved yet"))
-
-    return _near(addon, context).bind(lambda box: DOMAIN.read(addon, box).map(partial(lines, box)).to_option()).default_value(())
-
 
 # --- [COMMANDS]
 
@@ -290,6 +243,58 @@ def smoke_remove(call: Call) -> Outcome[OperatorResult]:
 
     return _box(call.addon, call.context).bind(removed)
 
+
+# --- [LOOKUPS]
+
+
+def _box(addon: Addon, context: bpy.types.Context, /) -> Outcome[bpy.types.Object]:
+    """Finds the box a command works on: the one that is active, or the only one the view layer holds."""
+
+    def only(layer: bpy.types.ViewLayer) -> Outcome[bpy.types.Object]:
+        boxes = tuple(item for item in layer.objects if _role(addon, item) is FluidRole.DOMAIN)
+        return Ok(boxes[0]) if len(boxes) == 1 else Error(Fault.of(Reason.UNMET, layer, member="a box of smoke as the active object"))
+
+    return _near(addon, context).map(Ok).default_with(lambda: context_member(context, bpy.types.ViewLayer).bind(only))
+
+
+def _near(addon: Addon, context: bpy.types.Context, /) -> Option[bpy.types.Object]:
+    """Finds the active object where it is a box, or the box whose smoke it is."""
+    held = context_member(context, bpy.types.ViewLayer).bind(active_object).to_option().to_list()
+    return option.of_optional(next((item for active in held for item in (active, active.parent) if item is not None and _role(addon, item) is FluidRole.DOMAIN), None))
+
+
+def _role(addon: Addon, item: bpy.types.Object, /) -> FluidRole:
+    return PART.read(addon, item).map(lambda part: FluidRole(part.role)).default_value(FluidRole.NONE)
+
+
+# --- [LAYOUT]
+
+
+def _group(key: str, /, *names: str, closed: bool = True) -> Panel:
+    return Panel(key=f"smoke_{key}", title=key.title(), items=properties(DOMAIN, *names), default_closed=closed)
+
+
+def _status(addon: Addon, context: bpy.types.Context) -> Iterable[str]:
+    """States how fine the box is, and which frames are solved."""
+
+    def lines(box: bpy.types.Object, settings: FluidDomain) -> tuple[str, ...]:
+        size = numpy.asarray(box.dimensions) * length_scale(context.scene)
+        cell = float(size.max()) / settings.cells
+        if cell <= 0.0:
+            return (f"{box.name} has no volume",)
+        across, down, up = numpy.maximum(numpy.rint(size / cell), 1.0).astype(int).tolist()
+        smoke = across * down * up * settings.refinement**3 / 1e6
+        fine = f"{across} by {down} by {up} cells of {100.0 * cell:.3g} cm, {smoke:,.1f} million of smoke"
+        shown = VOLUMES.find(addon.manifest.id, source=box).map(FOLDERS[addon].status)
+        return (fine, shown.default_value("Not solved yet"))
+
+    return _near(addon, context).bind(lambda box: DOMAIN.read(addon, box).map(partial(lines, box)).to_option()).default_value(())
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+SOLVERS: Final[Resource[LRUCache[IdReference[bpy.types.Object], FluidSolver]]] = Resource(made=lambda _addon: nullcontext(LRUCache(2)), renewed=lambda _held: LRUCache(2))
+"""The boxes this Mac solved last, which hold up to a gigabyte of the GPU each, until another file opens."""
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

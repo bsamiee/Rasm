@@ -322,7 +322,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             blf.position(font, x + over * cosine - above * sine, y + over * sine + above * cosine, 0.0)
             blf.draw(font, line)
 
-    # --- [PIXELS]
+    # --- [READBACK]
 
     def pixels(self, rect: Rect, *, depth: bool = False, slot: int = 0, channels: int = 4, data: gpu.types.Buffer | None = None) -> Outcome[NDArray[numpy.float32]]:
         """Copies what is drawn under a rectangle, or its depth, with the top row first."""

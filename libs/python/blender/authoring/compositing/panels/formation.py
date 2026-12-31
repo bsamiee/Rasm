@@ -62,8 +62,6 @@ class FormationLooks(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the look of each scene."""
         return (self.picked,)
 
-    # --- [CHOICES]
-
     @staticmethod
     def _settings(addon: Addon, scene: bpy.types.Scene, /) -> bpy.types.ColorManagedViewSettings:
         return next((node.view_settings for _, node in displays(addon, scene)), scene.view_settings)

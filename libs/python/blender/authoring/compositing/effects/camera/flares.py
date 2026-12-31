@@ -37,7 +37,7 @@ from rasm.render.view_layers.passes import PassFlags, PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [SOURCE]
+# --- [SOURCES]
 
 
 class SourceKind(DescribedEnum):
@@ -75,32 +75,7 @@ class LightSource(msgspec.Struct, frozen=True, kw_only=True):
                 return camera_type(*(("PERSP",) if kind is SourceKind.SUN else ("PERSP", "ORTHO"))).check(bpy.context, scene)
 
 
-# --- [RAYS]
-
-
-class LightRays(CompositorRecord, frozen=True, kw_only=True):
-    """Rays fanning out from a light through the gaps between nearer surfaces, as sunlight does through trees."""
-
-    length: Annotated[Input[NonNegative], msgspec.Meta(description="Reach of the rays over greater frame side", extra={"usual": (0.2, 0.8)})] = 0.5
-    color: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear color and strength of the rays")] = (1.0, 1.0, 1.0, 1.0)
-    jitter: Annotated[Input[Unit], NodeInput(node=bpy.types.CompositorNodeGlare, input="Jitter")] = 0.0
-    source: LightSource = LightSource()
-    highlights: Highlights = Highlights()
-
-    @override
-    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Adds the highlights that nothing hides, smeared away from the light."""
-        frame, source = inputs.space, inputs.color
-        position, ahead, occluded = self.source.located(inputs)
-        light = vector_math("SCALE", self.highlights.isolated(source), 1.0 - occluded)
-        size = frame.pixels(self.length) / vector_math("LENGTH", dimensions(source))
-        rays = glare(light, "Sun Beams", inputs={"Sun Position": frame.sampled(position), "Size": size, "Jitter": self.jitter})
-        return Ok(add_light(source, rays, color=self.color, strength=ahead))
-
-    requested = PassRequest(passes=frozenset({PassFlags.depth.path}))
-
-
-# --- [FLARE]
+# --- [COMPONENTS]
 
 
 class Hotspot(msgspec.Struct, frozen=True, kw_only=True):
@@ -208,6 +183,31 @@ class GhostRow(msgspec.Struct, frozen=True, kw_only=True):
         return repeat_zone(self.count, combine_xyz(), reflected, key="ghosts")
 
 
+# --- [EFFECTS]
+
+
+class LightRays(CompositorRecord, frozen=True, kw_only=True):
+    """Rays fanning out from a light through the gaps between nearer surfaces, as sunlight does through trees."""
+
+    length: Annotated[Input[NonNegative], msgspec.Meta(description="Reach of the rays over greater frame side", extra={"usual": (0.2, 0.8)})] = 0.5
+    color: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear color and strength of the rays")] = (1.0, 1.0, 1.0, 1.0)
+    jitter: Annotated[Input[Unit], NodeInput(node=bpy.types.CompositorNodeGlare, input="Jitter")] = 0.0
+    source: LightSource = LightSource()
+    highlights: Highlights = Highlights()
+
+    requested = PassRequest(passes=frozenset({PassFlags.depth.path}))
+
+    @override
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Adds the highlights that nothing hides, smeared away from the light."""
+        frame, source = inputs.space, inputs.color
+        position, ahead, occluded = self.source.located(inputs)
+        light = vector_math("SCALE", self.highlights.isolated(source), 1.0 - occluded)
+        size = frame.pixels(self.length) / vector_math("LENGTH", dimensions(source))
+        rays = glare(light, "Sun Beams", inputs={"Sun Position": frame.sampled(position), "Size": size, "Jitter": self.jitter})
+        return Ok(add_light(source, rays, color=self.color, strength=ahead))
+
+
 class LensFlare(CompositorRecord, frozen=True, kw_only=True):
     """Flare of one light in a lens, drawn from its parts: the light, streaks, an anamorphic line, a ring and ghosts."""
 
@@ -218,6 +218,8 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
     anamorphic_streak: AnamorphicStreak = AnamorphicStreak()
     halo: Halo = Halo()
     ghosts: GhostRow = GhostRow()
+
+    requested = PassRequest(passes=frozenset({PassFlags.depth.path}))
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
@@ -256,8 +258,6 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
         parts = starmap(lit, drawn)
         ghosts = self.ghosts.light.emitter(inputs.context.config).map(lambda emit: switch(self.ghosts.use, (0.0, 0.0, 0.0), self.ghosts.lit(axis, frame.about(), emit)))
         return accumulated((*parts, ghosts)).map(lambda lights: add_light(inputs.color, sum(lights[1:], lights[0]), strength=visible))
-
-    requested = PassRequest(passes=frozenset({PassFlags.depth.path}))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

@@ -19,9 +19,11 @@ from rasm.nodes.interfaces.controls import item_key
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [TYPES] ----------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 ARRIVING: Final = "arriving"
+
+# --- [TYPES] ----------------------------------------------------------------------------
 
 type Seconds = Annotated[Input[float], bpy.types.NodeSocketFloatTimeAbsolute, msgspec.Meta(ge=0.0)]
 
@@ -69,7 +71,7 @@ class Solute(msgspec.Struct, frozen=True, kw_only=True):
     dissolution_rate: Annotated[Amount, msgspec.Meta(description="Share of the crystals that wetted water takes back in a second", extra={"unit": "1/s"})] = 0.02
 
 
-# --- [ATTRIBUTES]
+# --- [STATE]
 
 
 class Stored(msgspec.Struct, frozen=True, kw_only=True):
@@ -134,9 +136,6 @@ class Budget(Stored, frozen=True, kw_only=True):
     released_water: Expr
     released_salt: Expr
     evaporated_water: Expr
-
-
-# --- [FACES]
 
 
 class March(msgspec.Struct, frozen=True, kw_only=True):

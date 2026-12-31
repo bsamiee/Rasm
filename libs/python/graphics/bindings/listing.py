@@ -132,10 +132,6 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
     supplied: bool = False
     when: Mapping[str, str] | None = None
 
-    def outside(self, value: float, /) -> bool:
-        """Whether a number breaks the limits."""
-        return (self.least is not None and value < self.least) or (self.most is not None and value > self.most)
-
     @property
     def start(self) -> float:
         """Number it starts from where nothing states one, 0 or, where it refuses that, the nearest to 0 in its usual range."""
@@ -143,6 +139,10 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
             return 0.0
         nearest, ends = (max, (self.least, self.usual_least)) if (self.least or 0.0) > 0.0 else (min, (self.most, self.usual_most))
         return nearest(end for end in ends if end is not None)
+
+    def outside(self, value: float, /) -> bool:
+        """Whether a number breaks the limits."""
+        return (self.least is not None and value < self.least) or (self.most is not None and value > self.most)
 
 
 class Preset(msgspec.Struct, frozen=True, kw_only=True, dict=True):

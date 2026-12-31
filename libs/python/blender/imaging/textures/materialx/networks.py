@@ -127,40 +127,6 @@ class Network(msgspec.Struct, frozen=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-
-def _text(value: float | str | tuple[float, ...], /) -> str:
-    match value:
-        case bool():
-            return str(value).lower()
-        case float():
-            return numpy.format_float_positional(numpy.float32(value), trim="0")
-        case int() | str():
-            return str(value)
-        case _:
-            return ", ".join(_text(lane) for lane in value)
-
-
-def _accepts(definition: NodeDef, inputs: Mapping[str, str | int], /) -> bool:
-    ports = {port.getName(): port.getType() for port in definition.getActiveInputs()}
-    shapes = ((ports.get(name, ""), shape) for name, shape in inputs.items())
-    return all(kind == shape or (kind in {FILENAME_TYPE_STRING, STRING_TYPE_STRING} if shape == 0 else component_count(kind) == shape) for kind, shape in shapes)
-
-
-def _shape(value: Operand, /) -> str | int:
-    """Type of a connected operand, or the number of components of a value, none for text."""
-    match value:
-        case Stated(value=held):
-            return _shape(held)
-        case Node() | Input():
-            return value.getType()
-        case str():
-            return 0
-        case tuple():
-            return len(value)
-        case _:
-            return 1
-
-
 # --- [EVALUATION]
 
 
@@ -264,6 +230,42 @@ def graph_values[T](
         return connection(port, value) if connection is not None else value
 
     return resolve
+
+
+# --- [OPERANDS]
+
+
+def _text(value: float | str | tuple[float, ...], /) -> str:
+    match value:
+        case bool():
+            return str(value).lower()
+        case float():
+            return numpy.format_float_positional(numpy.float32(value), trim="0")
+        case int() | str():
+            return str(value)
+        case _:
+            return ", ".join(_text(lane) for lane in value)
+
+
+def _accepts(definition: NodeDef, inputs: Mapping[str, str | int], /) -> bool:
+    ports = {port.getName(): port.getType() for port in definition.getActiveInputs()}
+    shapes = ((ports.get(name, ""), shape) for name, shape in inputs.items())
+    return all(kind == shape or (kind in {FILENAME_TYPE_STRING, STRING_TYPE_STRING} if shape == 0 else component_count(kind) == shape) for kind, shape in shapes)
+
+
+def _shape(value: Operand, /) -> str | int:
+    """Type of a connected operand, or the number of components of a value, none for text."""
+    match value:
+        case Stated(value=held):
+            return _shape(held)
+        case Node() | Input():
+            return value.getType()
+        case str():
+            return 0
+        case tuple():
+            return len(value)
+        case _:
+            return 1
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

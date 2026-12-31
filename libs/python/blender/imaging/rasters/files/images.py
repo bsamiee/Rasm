@@ -38,7 +38,9 @@ INTEROP_TO_CICP: Final = MappingProxyType({
     "lin_rec2020_display": (9, 8, 0, 1),
     "lin_p3d65_display": (12, 8, 0, 1),
 })
+
 LIGHT: Final = frozenset({OpenImageIO.HALF, OpenImageIO.FLOAT, OpenImageIO.DOUBLE})
+
 PIXEL_TYPES: Final = MappingProxyType({
     numpy.uint8: OpenImageIO.UINT8,
     numpy.uint16: OpenImageIO.UINT16,
@@ -46,6 +48,7 @@ PIXEL_TYPES: Final = MappingProxyType({
     numpy.float16: OpenImageIO.HALF,
     numpy.float32: OpenImageIO.FLOAT,
 })
+
 _LOSSLESS: Final = Storage(compression=Deflate())
 _MARKER: Final = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
 
@@ -179,17 +182,17 @@ class DisplayPart[Pixels: NDArray[numpy.uint8] | None = NDArray[numpy.uint8]](ms
         """Upright columns and rows."""
         return (self.frame.height, self.frame.width) if self.turned else (self.frame.width, self.frame.height)
 
-    def focal_length(self, *, equivalent: bool = False) -> float | None:
-        """Focal length in meters, optionally for a 36 by 24 mm frame with the same view."""
-        length = self.spec.get_float_attribute("Exif:FocalLengthIn35mmFilm" if equivalent else "Exif:FocalLength")
-        return length / 1000.0 if 0.0 < length < math.inf else None
-
     @property
     def relative_focal_length(self) -> float | None:
         """Focal length in units of the longer image side, for an uncropped frame."""
         spec, length = self.spec, self.focal_length(equivalent=True)
         whole = spec.x == spec.y == spec.full_x == spec.full_y == 0 and spec.width == spec.full_width and spec.height == spec.full_height
         return length / 0.036 if whole and length is not None else None
+
+    def focal_length(self, *, equivalent: bool = False) -> float | None:
+        """Focal length in meters, optionally for a 36 by 24 mm frame with the same view."""
+        length = self.spec.get_float_attribute("Exif:FocalLengthIn35mmFilm" if equivalent else "Exif:FocalLength")
+        return length / 1000.0 if 0.0 < length < math.inf else None
 
 
 class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -207,13 +210,13 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return float(width * self.header.get_float_attribute("PixelAspectRatio", 1.0) / height)
 
     @property
-    def _positioned(self) -> bool:
-        return self.pixels.shape[:2] == (self.header.height, self.header.width) and self.header.full_width > 0 and self.header.full_height > 0
-
-    @property
     def alpha_channel(self) -> int | None:
         """Native alpha index, inferred from array layout for images without a source schema."""
         return self.header.alpha_channel if self.header.nchannels == self.pixels.shape[-1] else None
+
+    @property
+    def _positioned(self) -> bool:
+        return self.pixels.shape[:2] == (self.header.height, self.header.width) and self.header.full_width > 0 and self.header.full_height > 0
 
     def is_data(self, config: PyOpenColorIO.Config, /) -> bool:
         """Whether this image holds values exempt from color conversion and alpha association."""
@@ -244,10 +247,6 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         self._channels(spec)
         resized = checked(OpenImageIO.ImageBufAlgo.fit(source, exact=exact, roi=OpenImageIO.ROI(0, size[0], 0, size[1])))
         return resized.bind(lambda image: pixels(image).map(lambda values: msgspec.structs.replace(self, pixels=values, header=image.spec())))
-
-    def _channels(self, spec: OpenImageIO.ImageSpec, /) -> None:
-        if self.header.nchannels == spec.nchannels:
-            spec.channelnames, spec.alpha_channel, spec.z_channel = self.header.channelnames, self.header.alpha_channel, self.header.z_channel
 
     def written(
         self, path: pathlib.Path, storage: Storage, fields: Mapping[str, str], config: PyOpenColorIO.Config, *, color_config: OpenImageIO.ColorConfig | None = None, straight: bool = False
@@ -291,6 +290,10 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         image.set_origin(self.header.x, self.header.y, self.header.z)
         canvas.chend = self.pixels.shape[-1]
         return checked(OpenImageIO.ImageBufAlgo.cut(image, roi=canvas)).bind(pixels)
+
+    def _channels(self, spec: OpenImageIO.ImageSpec, /) -> None:
+        if self.header.nchannels == spec.nchannels:
+            spec.channelnames, spec.alpha_channel, spec.z_channel = self.header.channelnames, self.header.alpha_channel, self.header.z_channel
 
 
 class BandFile(msgspec.Struct, frozen=True, eq=False):
@@ -415,20 +418,6 @@ def read_file(
     return opened(path, decoded, straight=straight or (requested is not None and requested.map(PyOpenColorIO.ColorSpace.isData).default_value(value=False)))
 
 
-def _projected(spec: OpenImageIO.ImageSpec, channels: tuple[int, ...], /) -> OpenImageIO.ImageSpec:
-    selected = OpenImageIO.ImageSpec(spec)
-    formats = tuple(spec.channelformat(index) for index in channels)
-    positions = {index: lane for lane, index in reversed(tuple(enumerate(channels)))}
-    selected.nchannels = len(channels)
-    selected.channelnames = tuple(spec.channelnames[index] for index in channels)
-    selected.alpha_channel, selected.z_channel = positions.get(spec.alpha_channel, -1), positions.get(spec.z_channel, -1)
-    if formats and OpenImageIO.TypeDesc.all_types_equal(list(formats)):
-        selected.set_format(formats[0])
-    else:
-        selected.channelformats = formats
-    return selected
-
-
 def read_channels(
     path: pathlib.Path,
     image: OpenImageIO.ImageInput,
@@ -544,6 +533,52 @@ def read_codes(path: pathlib.Path) -> Outcome[Option[NDArray[numpy.uint8 | numpy
     return opened(path, decoded, straight=True)
 
 
+def opened[T](path: pathlib.Path, use: Callable[[OpenImageIO.ImageInput], Outcome[T]], *, straight: bool = False) -> Outcome[T]:
+    """Uses and closes a native image reader, `straight` leaving color as the file stores it.
+
+    A file can hold more than memory does, as reads here go by bands. OpenImageIO refuses one by default.
+
+    Returns:
+        What `use` answers, or `UNREADABLE` fault.
+    """
+    with contextlib.ExitStack() as scope:
+        return reader(scope, path, straight=straight).bind(use)
+
+
+def reader(scope: contextlib.ExitStack, path: pathlib.Path, /, *, straight: bool = False) -> Outcome[OpenImageIO.ImageInput]:
+    """Opens a native reader through the end of a read or a transfer between files."""
+    hints = OpenImageIO.ImageSpec()
+    hints.attribute("oiio:UnassociatedAlpha", int(straight))
+    image = option.of_optional(OpenImageIO.ImageInput.open(str(path), hints))
+    return image.to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, OpenImageIO.geterror())).map(lambda held: scope.enter_context(contextlib.closing(held)))
+
+
+def unbroken(path: pathlib.Path, image: OpenImageIO.ImageInput, /) -> Outcome[OpenImageIO.ImageInput]:
+    """Hands an open picture on once its file is whole. OpenImageIO shows a JPEG cut short in a copy with gray for the rows that are gone, and says nothing. A whole one holds the marker 0xD9 after its picture.
+
+    Returns:
+        The reader, or `UNREADABLE` fault.
+    """
+    if image.format_name() != "jpeg":
+        return Ok(image)
+    with path.open("rb") as stream, mmap(stream.fileno(), 0, access=ACCESS_READ) as content:
+        return Ok(image) if 0xD9 in _markers(content) else Error(Fault.of(Reason.UNREADABLE, path, "It ends before its picture does, so copy it again"))
+
+
+def _projected(spec: OpenImageIO.ImageSpec, channels: tuple[int, ...], /) -> OpenImageIO.ImageSpec:
+    selected = OpenImageIO.ImageSpec(spec)
+    formats = tuple(spec.channelformat(index) for index in channels)
+    positions = {index: lane for lane, index in reversed(tuple(enumerate(channels)))}
+    selected.nchannels = len(channels)
+    selected.channelnames = tuple(spec.channelnames[index] for index in channels)
+    selected.alpha_channel, selected.z_channel = positions.get(spec.alpha_channel, -1), positions.get(spec.z_channel, -1)
+    if formats and OpenImageIO.TypeDesc.all_types_equal(list(formats)):
+        selected.set_format(formats[0])
+    else:
+        selected.channelformats = formats
+    return selected
+
+
 def _light(spec: OpenImageIO.ImageSpec, channels: tuple[int, ...]) -> Callable[[NDArray[numpy.float32]], NDArray[numpy.float32]] | None:
     """Returns the change from stored straight color to light in Rec.709 primaries, absent for plain sRGB codes."""
     cicp, corners = spec.getattribute("CICP"), spec.getattribute("chromaticities")
@@ -591,38 +626,6 @@ def _profiled(profile: bytes, color: NDArray[numpy.float32]) -> NDArray[numpy.fl
     return light
 
 
-def opened[T](path: pathlib.Path, use: Callable[[OpenImageIO.ImageInput], Outcome[T]], *, straight: bool = False) -> Outcome[T]:
-    """Uses and closes a native image reader, `straight` leaving color as the file stores it.
-
-    A file can hold more than memory does, as reads here go by bands. OpenImageIO refuses one by default.
-
-    Returns:
-        What `use` answers, or `UNREADABLE` fault.
-    """
-    with contextlib.ExitStack() as scope:
-        return reader(scope, path, straight=straight).bind(use)
-
-
-def reader(scope: contextlib.ExitStack, path: pathlib.Path, /, *, straight: bool = False) -> Outcome[OpenImageIO.ImageInput]:
-    """Opens a native reader through the end of a read or a transfer between files."""
-    hints = OpenImageIO.ImageSpec()
-    hints.attribute("oiio:UnassociatedAlpha", int(straight))
-    image = option.of_optional(OpenImageIO.ImageInput.open(str(path), hints))
-    return image.to_result_with(lambda: Fault.of(Reason.UNREADABLE, path, OpenImageIO.geterror())).map(lambda held: scope.enter_context(contextlib.closing(held)))
-
-
-def unbroken(path: pathlib.Path, image: OpenImageIO.ImageInput, /) -> Outcome[OpenImageIO.ImageInput]:
-    """Hands an open picture on once its file is whole. OpenImageIO shows a JPEG cut short in a copy with gray for the rows that are gone, and says nothing. A whole one holds the marker 0xD9 after its picture.
-
-    Returns:
-        The reader, or `UNREADABLE` fault.
-    """
-    if image.format_name() != "jpeg":
-        return Ok(image)
-    with path.open("rb") as stream, mmap(stream.fileno(), 0, access=ACCESS_READ) as content:
-        return Ok(image) if 0xD9 in _markers(content) else Error(Fault.of(Reason.UNREADABLE, path, "It ends before its picture does, so copy it again"))
-
-
 def _markers(content: mmap, /) -> Iterator[int]:
     """Reads the markers of a JPEG in turn, each past the segment of the one before, which holds any thumbnail with an end of its own."""
     place = 2
@@ -632,10 +635,6 @@ def _markers(content: mmap, /) -> Iterator[int]:
 
 
 # --- [WRITING]
-
-
-def _answered(path: pathlib.Path, output: OpenImageIO.ImageOutput, /, *, done: bool) -> Outcome[None]:
-    return Ok(None) if done else Error(Fault.of(Reason.UNWRITABLE, path, output.geterror()))
 
 
 def encode_subimages(path: pathlib.Path, stage: pathlib.Path, output: OpenImageIO.ImageOutput, parts: tuple[Subimage, ...], /) -> Outcome[pathlib.Path]:
@@ -666,12 +665,6 @@ def encode_subimages(path: pathlib.Path, stage: pathlib.Path, output: OpenImageI
     return combined(encoded, closed).map(lambda *_: path)
 
 
-def _headed(spec: OpenImageIO.ImageSpec, attributes: Tags, /) -> OpenImageIO.ImageSpec:
-    header = OpenImageIO.ImageSpec(spec)
-    seq.iter(lambda row: header.attribute(row[0], row[1], row[2]))(attributes)
-    return header
-
-
 def emitted(path: pathlib.Path, parts: tuple[Subimage, ...], output: OpenImageIO.ImageOutput | None = None, /) -> Outcome[pathlib.Path]:
     """Publishes encoded parts whole or not at all, through `output` or else the writer the path's suffix names."""
     writer = option.of_optional(OpenImageIO.ImageOutput.create(str(path)) if output is None else output).to_result_with(lambda: Fault.of(Reason.UNWRITABLE, path, OpenImageIO.geterror()))
@@ -695,6 +688,16 @@ def write_codes(path: pathlib.Path, codes: NDArray[numpy.uint8 | numpy.uint16], 
         return writer.stored(Depth(part.spec.format.basetype.value)).bind(lambda _: emitted(path, (part,), output))
 
     return Format.output(path).bind(lambda held: encode(*held))
+
+
+def _answered(path: pathlib.Path, output: OpenImageIO.ImageOutput, /, *, done: bool) -> Outcome[None]:
+    return Ok(None) if done else Error(Fault.of(Reason.UNWRITABLE, path, output.geterror()))
+
+
+def _headed(spec: OpenImageIO.ImageSpec, attributes: Tags, /) -> OpenImageIO.ImageSpec:
+    header = OpenImageIO.ImageSpec(spec)
+    seq.iter(lambda row: header.attribute(row[0], row[1], row[2]))(attributes)
+    return header
 
 
 # --- [COLOR_TAGS]

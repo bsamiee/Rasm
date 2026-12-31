@@ -35,7 +35,7 @@ def child_program(tmp_path: Path) -> Callable[[str], str]:
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [STATUS]
+# --- [RUNS]
 
 
 @pytest.mark.parametrize(
@@ -99,9 +99,6 @@ def test_refused_extension_states_what_blender_printed(tmp_path: Path, child_pro
         run_pytest(archive=tmp_path / "scatter.zip", blender_bin=child_program("print('ERROR scatter: platform is not supported')"), artifacts=tmp_path / "evidence")
 
 
-# --- [PROCESSES]
-
-
 @pytest.mark.parametrize("ending,status", [pytest.param("sys.exit(23)", 23, id="blender-ends"), pytest.param("sleep(30)", 1, id="session-times-out")])
 def test_no_process_of_a_session_outlives_it(tmp_path: Path, child_program: Callable[[str], str], ending: str, status: int) -> None:
     """A worker left holding a lock would hold it for the next session, and a session that is ended keeps its evidence as one that ends does."""
@@ -127,7 +124,7 @@ os.read(ready, 1)
     assert (evidence / "main" / "scene.crash.txt").read_text(encoding="utf-8") == "stuck in worker"
 
 
-# --- [CASES]
+# --- [SUITES]
 
 
 @pytest.mark.timeout(300)
@@ -236,9 +233,6 @@ def test_runs_after_them(scene):
     assert session.exit_code == 1
     assert not session.faults
     assert len(tuple(evidence.glob("workers/*/cases/test_fails0/failed.blend"))) == 1
-
-
-# --- [DISPLAY]
 
 
 def test_cases_that_take_a_window_run_beside_those_that_take_none(tmp_path: Path, pytestconfig: pytest.Config) -> None:

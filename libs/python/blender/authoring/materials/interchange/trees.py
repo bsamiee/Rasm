@@ -25,7 +25,6 @@ from rasm.records.iterables import reachable
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-OUTPUT_VALUE: Final = "outputs[0].default_value"
 SOCKET_KINDS: Final[Mapping[type[bpy.types.NodeSocket], str]] = MappingProxyType({
     bpy.types.NodeSocketInt: "float",
     bpy.types.NodeSocketBool: "float",
@@ -35,18 +34,19 @@ SOCKET_KINDS: Final[Mapping[type[bpy.types.NodeSocket], str]] = MappingProxyType
     bpy.types.NodeSocketShader: "surfaceshader",
 })
 """MaterialX type of each socket."""
+
 SOCKET_TYPES: Final[Mapping[str, type[bpy.types.NodeSocket]]] = MappingProxyType({kind: shape for shape, kind in SOCKET_KINDS.items()})
 """Socket that reads each MaterialX type back, the last of several with one type."""
-UNITS: Final = "units"
-"""Name under which `changes` answers that a scene counts in other units."""
-NODE_RECORD: Final = "blender_node"
-_STATE: Final = "blender_state"
+
+OUTPUT_VALUE: Final = "outputs[0].default_value"
+
 CARRIERS: Final[Mapping[type[bpy.types.NodeSocket], type[bpy.types.Node]]] = MappingProxyType({
     bpy.types.NodeSocketFloat: bpy.types.ShaderNodeValue,
     bpy.types.NodeSocketColor: bpy.types.ShaderNodeRGB,
     bpy.types.NodeSocketVector: bpy.types.ShaderNodeCombineXYZ,
 })
 """Node that holds a value of each kind."""
+
 _SUPPLIED: Final[Mapping[str, Expr]] = MappingProxyType({
     **{name.upper(): Expr.of(bpy.types.ShaderNodeNewGeometry, socket=name, socket_type=bpy.types.NodeSocketVector) for name in ("Normal", "Position", "Tangent")},
     "GENERATED": Expr.of(bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector),
@@ -54,9 +54,16 @@ _SUPPLIED: Final[Mapping[str, Expr]] = MappingProxyType({
 })
 """What a group gives the nodes inside for an input nobody linked, by the default input it states."""
 
+NODE_RECORD: Final = "blender_node"
+_STATE: Final = "blender_state"
+
+UNITS: Final = "units"
+"""Name under which `changes` answers that a scene counts in other units."""
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Plain = bool | int | float | str | tuple[float, ...] | None
+type Term = Record | Link | Plain
 
 
 class LiveNode(Struct, frozen=True):
@@ -125,8 +132,6 @@ class Record(Struct, frozen=True, tag="node", omit_defaults=True):
     content: Mapping[str, object] | None = None
     ports: Mapping[str, str] = msgspec.field(default_factory=dict)
 
-
-type Term = Record | Link | Plain
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

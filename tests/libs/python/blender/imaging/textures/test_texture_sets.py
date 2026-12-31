@@ -71,6 +71,8 @@ def _shaded(folder: Path, listing: Listing, name: str, values: Sequence[Sequence
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [CONVENTIONS]
+
 
 @pytest.mark.parametrize(
     "maps",
@@ -133,7 +135,7 @@ def test_a_sheen_and_a_clear_coat_reach_the_surface_through_their_own_files(list
     numpy.testing.assert_allclose((maps["coat_color"][0, 0, 3], maps["coat_roughness"][0, 0, 0], maps["geometry_opacity"][0, 0, 0]), (0.7, 0.1, 0.25), atol=1e-3)
 
 
-@pytest.mark.parametrize("bands,own,opacity", [(1, False, 0.25), (3, True, 0.75)])
+@pytest.mark.parametrize("bands, own, opacity", [(1, False, 0.25), (3, True, 0.75)])
 def test_a_color_is_clear_where_no_other_file_says_how_clear(listing: Listing, tmp_path: Path, bands: int, opacity: float, *, own: bool) -> None:
     """Take the alpha of a picture, a gray one too, for the opacity, unless a file of its own holds that."""
     planes = {"leaf_color": numpy.dstack((numpy.full((4, 4, bands), 0.5), numpy.full((4, 4), 0.25)))} | ({"leaf_opacity": numpy.full((4, 4, 1), 0.75)} if own else {})
@@ -141,8 +143,11 @@ def test_a_color_is_clear_where_no_other_file_says_how_clear(listing: Listing, t
     numpy.testing.assert_allclose(maps["geometry_opacity"], [[[opacity]]], atol=1e-4)
 
 
+# --- [DECLARATIONS]
+
+
 @pytest.mark.parametrize(
-    ("layout", "opacity"),
+    "layout, opacity",
     [
         ('{"suffix": "color", "channels": ["color.0", "color.1", "color.2", "wear"], "color": true}', 1.0),
         ('{"suffix": "color", "channels": ["color.0", "color.1", "color.2"], "color": true}', 1.0),
@@ -193,7 +198,7 @@ def test_each_component_comes_from_its_own_best_channel(listing: Listing, tmp_pa
 
 
 @pytest.mark.parametrize(
-    ("best", "code", "other"),
+    "best, code, other",
     [
         (TextureFile(suffix="b", channels=("-base_metalness",), depth="UINT16"), 0.75, TextureFile(suffix="a", channels=("base_metalness",))),
         (TextureFile(suffix="b", channels=("-base_metalness",)), 0.75, TextureFile(suffix="a", channels=("base_metalness",), color=True)),
@@ -214,6 +219,9 @@ def test_a_file_of_an_unknown_depth_is_refused(listing: Listing, tmp_path: Path)
     path = _declared(tmp_path, TextureFile(suffix="metal", channels=("base_metalness",), depth="uint12"), (0.5,))
     (fault,) = refused(TextureSet.read((path,), listing=listing), Reason.INVALID, subject=str(path))
     assert (fault.member, fault.cause) == ("depth", "uint12")
+
+
+# --- [CUTS]
 
 
 def test_a_cut_read_again_holds_what_its_set_states(listing: Listing, tmp_path: Path) -> None:
@@ -252,16 +260,13 @@ def test_pieces_of_files_that_share_a_name_stay_apart(listing: Listing, tmp_path
     assert tuple(part.files)[1].name == "leaf_roughness.1.png"
 
 
+# --- [DOCUMENTS]
+
+
 @pytest.mark.parametrize("reopened", [False, True], ids=["from memory", "from a file"])
 @pytest.mark.parametrize(
-    ("sky", "covered", "stated", "lost"),
-    [
-        ((0.5, 0.5), (1.0, 1.0), 0.5, False),
-        ((0.0, 0.0), (1.0, 1.0), 0.0, False),
-        ((0.5, 0.0), (1.0, 0.0), 0.5, False),
-        ((1.0, 1.0), (1.0, 1.0), None, False),
-        ((0.5, 0.25), (1.0, 1.0), None, True),
-    ],
+    "sky, covered, stated, lost",
+    [((0.5, 0.5), (1.0, 1.0), 0.5, False), ((0.0, 0.0), (1.0, 1.0), 0.0, False), ((0.5, 0.0), (1.0, 0.0), 0.5, False), ((1.0, 1.0), (1.0, 1.0), None, False), ((0.5, 0.25), (1.0, 1.0), None, True)],
     ids=["half", "none", "half beside a hole", "all", "two shares"],
 )
 def test_a_document_states_what_is_even_and_no_file_holds(
@@ -286,7 +291,7 @@ def test_a_surface_is_formed_with_its_share_of_the_sky_for_any_profile(listing: 
 
 
 @pytest.mark.parametrize(
-    ("channels", "down", "lost"),
+    "channels, down, lost",
     [
         (("geometry_normal.0", "geometry_normal.1", "geometry_normal.2"), (0.5, 0.25), False),
         (("geometry_normal.0", "geometry_normal.1"), (0.5, 0.25), False),

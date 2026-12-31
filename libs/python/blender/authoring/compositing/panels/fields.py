@@ -124,9 +124,6 @@ class Field(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return converted_value(self.annotation, subject, rounded).bind(lambda decoded: present(type(record), ".".join(self.names), Lens(self.lens).modify(object, record, lambda _: decoded)))
 
 
-# --- [EDITING]
-
-
 class Choice(bpy.types.PropertyGroup):
     """Effect a command adds to a scene, layer or strip."""
 

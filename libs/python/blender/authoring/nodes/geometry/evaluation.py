@@ -38,7 +38,6 @@ from rasm.records.transactions import commit, remove_on_exit
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
 # --- [VALUES] ---------------------------------------------------------------------------
 
 COLUMN_SOCKETS: Final = {(shape, numpy.dtype(dtype).kind): socket for socket, (_, _, shape, dtype) in STORED_ATTRIBUTES.items()}
@@ -101,20 +100,6 @@ def evaluate_fields(
         )
 
 
-def _column(source: ArrayLike, declared: type[bpy.types.NodeSocket] | None, /) -> tuple[type[bpy.types.NodeSocket], Samples]:
-    values = numpy.asarray(source)
-    trailing = values.shape[1:]
-    width = prod(trailing)
-    flattened = (width,) if width != 1 else ()
-    family = "i" if values.dtype.kind == "u" else values.dtype.kind
-    choices = ((shape, kind) for shape in (trailing, flattened) for kind in (family, "f"))
-    socket = base_socket(declared) if declared is not None else COLUMN_SOCKETS[next(filter(COLUMN_SOCKETS.__contains__, choices), (flattened, "f"))]
-    _, _, dimensions, dtype = STORED_ATTRIBUTES[socket]
-    length = 1 if values.ndim == 0 or values.shape == dimensions else values.shape[0]
-    plane = values.astype(dtype, copy=False).reshape(length, *dimensions)
-    return socket, plane.swapaxes(-1, -2) if len(dimensions) == 2 else plane
-
-
 def attach_modifier(
     group: NodeGroup | bpy.types.GeometryNodeTree,
     owner: bpy.types.Object,
@@ -157,6 +142,20 @@ def run_node_tool(
             )
         )
     )
+
+
+def _column(source: ArrayLike, declared: type[bpy.types.NodeSocket] | None, /) -> tuple[type[bpy.types.NodeSocket], Samples]:
+    values = numpy.asarray(source)
+    trailing = values.shape[1:]
+    width = prod(trailing)
+    flattened = (width,) if width != 1 else ()
+    family = "i" if values.dtype.kind == "u" else values.dtype.kind
+    choices = ((shape, kind) for shape in (trailing, flattened) for kind in (family, "f"))
+    socket = base_socket(declared) if declared is not None else COLUMN_SOCKETS[next(filter(COLUMN_SOCKETS.__contains__, choices), (flattened, "f"))]
+    _, _, dimensions, dtype = STORED_ATTRIBUTES[socket]
+    length = 1 if values.ndim == 0 or values.shape == dimensions else values.shape[0]
+    plane = values.astype(dtype, copy=False).reshape(length, *dimensions)
+    return socket, plane.swapaxes(-1, -2) if len(dimensions) == 2 else plane
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

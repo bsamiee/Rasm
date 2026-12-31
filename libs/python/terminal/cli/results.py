@@ -29,6 +29,7 @@ from rasm.records.faults import Fault, Faults, Reason
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _JSON: Final = msgspec.json.Encoder(enc_hook=str)
+
 _STATUSES: Final[Mapping[StrEnum, int]] = MappingProxyType({
     Reason.UNMET: 1,
     **dict.fromkeys((Reason.OUTSIDE, Reason.INVALID, Reason.ABSENT), sysexits.EX_DATAERR),
@@ -53,6 +54,7 @@ class Output:
 
     form: Format | None = None
     reported: Callable[[Fault], None] = lambda _: None
+
     faults: int = field(default=0, init=False)
     first: Fault | None = field(default=None, init=False)
     refusal: OSError | None = field(default=None, init=False)

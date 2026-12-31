@@ -29,6 +29,10 @@ from rasm.records.transactions import commit
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_HEADER: Final = "VERSION 1"
+_SIMPLE_NAME: Final = Descriptor.of(bpy.types.AssetMetaData, "catalog_simple_name", bpy.types.StringProperty).prop
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -140,54 +144,7 @@ class AssetMetadata(msgspec.Struct, frozen=True, kw_only=True):
             data[namespace] = self.key
 
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_HEADER: Final = "VERSION 1"
-_SIMPLE_NAME: Final = Descriptor.of(bpy.types.AssetMetaData, "catalog_simple_name", bpy.types.StringProperty).prop
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [CATALOGS]
-
-
-def _record(path: Path, /) -> RecordFile[str]:
-    return RecordFile(path=path, decoder=lambda raw: raw.decode(errors="surrogateescape"), encoder=lambda text: text.encode(errors="surrogateescape"))
-
-
-def _simple_name(path: str, /) -> str:
-    """Names a catalog as Blender does, by the end of its path where the whole is too long."""
-    encoded, limit = path.replace("/", "-").encode(), _SIMPLE_NAME.length_max
-    return encoded.decode() if len(encoded) < limit else f"...{encoded[4 - limit :].decode(errors='ignore')}"
-
-
-def _parsed(text: str, path: Path, /) -> Outcome[tuple[Catalog, ...]]:
-    """Reads a definition file as Blender does, which passes over a line that states no catalog."""
-    match tuple(line for raw in text.splitlines() if (line := raw.strip()) and not line.startswith("#")):
-        case (header, *_) if header != _HEADER:
-            return Error(Fault.of(Reason.UNREADABLE, path, f"it opens with {header!r}, not {_HEADER}"))
-        case lines:
-            return Ok(tuple(catalog for line in lines[1:] for catalog in _catalog(line).to_option().to_list() if catalog.path))
-
-
-@catch(exception=ValueError)
-def _catalog(line: str, /) -> Catalog:
-    uuid, place, *rest = line.split(":", 2)
-    path = "/".join(filter(None, map(str.strip, re.split(r"[/\\]", place))))
-    return Catalog(uuid=UUID(uuid.strip()), path=path, simple_name=rest[0].strip() if rest else _simple_name(path))
-
-
-def _appended(text: str, held: tuple[Catalog, ...], paths: list[str], namespace: str, /) -> str:
-    taken = {catalog.uuid for catalog in held}
-
-    def row(path: str) -> str:
-        seed = uuid5(NAMESPACE_URL, f"{namespace}/{path}")
-        uuid = next(candidate for candidate in chain((seed,), (uuid5(seed, str(index)) for index in count())) if candidate not in taken)
-        return f"{uuid}:{path}:{_simple_name(path)}"
-
-    newline = "\r\n" if "\r\n" in text else "\n"
-    opening = () if any(line.strip() == _HEADER for line in text.splitlines()) else ("# Blender Asset Catalog Definition File", "", _HEADER, "")
-    return newline.join((*((text.removesuffix(newline),) if text else ()), *opening, *map(row, paths), ""))
-
 
 # --- [FILES]
 
@@ -256,6 +213,48 @@ def _written(stage: Path, target: Path, blocks: set[bpy.types.ID], /, *, compres
             return placed
         bpy.data.libraries.write(str(beside), blocks, path_remap="RELATIVE_ALL", fake_user=True, compress=compress)
         return Ok(beside.replace(stage))
+
+
+# --- [CATALOGS]
+
+
+def _record(path: Path, /) -> RecordFile[str]:
+    return RecordFile(path=path, decoder=lambda raw: raw.decode(errors="surrogateescape"), encoder=lambda text: text.encode(errors="surrogateescape"))
+
+
+def _parsed(text: str, path: Path, /) -> Outcome[tuple[Catalog, ...]]:
+    """Reads a definition file as Blender does, which passes over a line that states no catalog."""
+    match tuple(line for raw in text.splitlines() if (line := raw.strip()) and not line.startswith("#")):
+        case (header, *_) if header != _HEADER:
+            return Error(Fault.of(Reason.UNREADABLE, path, f"it opens with {header!r}, not {_HEADER}"))
+        case lines:
+            return Ok(tuple(catalog for line in lines[1:] for catalog in _catalog(line).to_option().to_list() if catalog.path))
+
+
+@catch(exception=ValueError)
+def _catalog(line: str, /) -> Catalog:
+    uuid, place, *rest = line.split(":", 2)
+    path = "/".join(filter(None, map(str.strip, re.split(r"[/\\]", place))))
+    return Catalog(uuid=UUID(uuid.strip()), path=path, simple_name=rest[0].strip() if rest else _simple_name(path))
+
+
+def _appended(text: str, held: tuple[Catalog, ...], paths: list[str], namespace: str, /) -> str:
+    taken = {catalog.uuid for catalog in held}
+
+    def row(path: str) -> str:
+        seed = uuid5(NAMESPACE_URL, f"{namespace}/{path}")
+        uuid = next(candidate for candidate in chain((seed,), (uuid5(seed, str(index)) for index in count())) if candidate not in taken)
+        return f"{uuid}:{path}:{_simple_name(path)}"
+
+    newline = "\r\n" if "\r\n" in text else "\n"
+    opening = () if any(line.strip() == _HEADER for line in text.splitlines()) else ("# Blender Asset Catalog Definition File", "", _HEADER, "")
+    return newline.join((*((text.removesuffix(newline),) if text else ()), *opening, *map(row, paths), ""))
+
+
+def _simple_name(path: str, /) -> str:
+    """Names a catalog as Blender does, by the end of its path where the whole is too long."""
+    encoded, limit = path.replace("/", "-").encode(), _SIMPLE_NAME.length_max
+    return encoded.decode() if len(encoded) < limit else f"...{encoded[4 - limit :].decode(errors='ignore')}"
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

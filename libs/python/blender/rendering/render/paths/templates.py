@@ -131,6 +131,11 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
         """Version the files get."""
         return self.fields.numbers[NumberKey.VERSION]
 
+    @property
+    def resolved(self) -> "OutputPath":
+        """The path with its folder and file name written out, so a copy of the file saved elsewhere writes to the same place."""
+        return msgspec.structs.replace(self.under(self.base), spelled=self.spelled - {TextKey.FILE})
+
     def versioned(self, version: int) -> "OutputPath":
         """Returns the path under another version."""
         return msgspec.structs.replace(self, fields=msgspec.structs.replace(self.fields, numbers={**self.fields.numbers, NumberKey.VERSION: version}))
@@ -142,11 +147,6 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
     def beside(self, folder: Path) -> "OutputPath":
         """Returns the path as a file saved in a folder names it, so a machine that mounts both elsewhere finds it from the file."""
         return msgspec.structs.replace(self, root=_escaped(relative_text(str(self.base), folder)))
-
-    @property
-    def resolved(self) -> "OutputPath":
-        """The path with its folder and file name written out, so a copy of the file saved elsewhere writes to the same place."""
-        return msgspec.structs.replace(self.under(self.base), spelled=self.spelled - {TextKey.FILE})
 
     def next_version(self, scene: bpy.types.Scene, *, selections: tuple[Fields, ...] | None = None) -> int:
         """Returns the version after the last one on disk, whatever its day. `selections` are the cameras and layers it has to be free for."""
@@ -243,6 +243,33 @@ def relative_text(path: str, folder: Path, /) -> str:
     return f"{named}/" if path.endswith(("/", os.sep)) and not named.endswith("/") else named
 
 
+def path_version(addon: Addon, scene: bpy.types.Scene, /) -> int | None:
+    """Returns the version in the path a scene renders to, `None` where its template has none or the add-on composes no paths."""
+    return ScenePaths.path(addon, scene).to_option().filter(lambda held: NumberKey.VERSION in held.name.keys).map(lambda held: held.version).to_optional()
+
+
+@Operator.of(icon="ADD")
+def output_take(call: Call) -> Outcome[OperatorResult]:
+    """Set scene take past matching written files."""
+
+    def taken(scene: bpy.types.Scene, path: OutputPath, settings: Outputs) -> Outcome[OperatorResult]:
+        version = path.next_version(scene)
+        return write(settings, {"version": version}).map(lambda _: Finished(reports=(("INFO", f"Version {version}"),)))
+
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: combined(ScenePaths.path(call.addon, scene), ScenePaths.attachment.read(call.addon, scene)).bind(partial(taken, scene)))
+
+
+@Operator.of(icon="FILE_FOLDER", options=frozenset())
+def output_folder(call: Call) -> Outcome[OperatorResult]:
+    """Open deepest existing output folder."""
+    return (
+        context_member(call.context, bpy.types.Scene)
+        .bind(lambda scene: frame_file(scene.render, scene.frame_current))
+        .bind(lambda file: call_operator(bpy.ops.wm.path_open, {"filepath": str(nearest_folder(file.parent))}))
+        .map(lambda _: Finished())
+    )
+
+
 def _scene_texts(scene: bpy.types.Scene, /) -> dict[TextKey, str]:
     return {TextKey.SCENE: scene.name, **({} if scene.camera is None else {TextKey.CAMERA: scene.camera.name})}
 
@@ -276,9 +303,6 @@ def _root(folder: Path | str | None, variable: str | None, source: Path | None, 
     return held.bind(lambda text: placed(_escaped(text), text))
 
 
-# --- [SETTINGS]
-
-
 def _refreshed(addon: Addon, file: Path | None = None) -> Outcome[None]:
     """Recomposes the path of each scene that has settings, except scenes no file keeps."""
 
@@ -286,31 +310,6 @@ def _refreshed(addon: Addon, file: Path | None = None) -> Outcome[None]:
         return ScenePaths.path(addon, scene, file=file).bind(lambda path: path.picture(scene)).bind(lambda text: write(scene.render, {"filepath": text}))
 
     return ScenePaths.attachment.bound(addon).bind(lambda held: accumulated(recomposed(scene) for scene in bpy.data.scenes if held.stored(scene) and not scene.is_runtime_data).map(lambda _: None))
-
-
-# --- [COMMANDS]
-
-
-@Operator.of(icon="ADD")
-def output_take(call: Call) -> Outcome[OperatorResult]:
-    """Set scene take past matching written files."""
-
-    def taken(scene: bpy.types.Scene, path: OutputPath, settings: Outputs) -> Outcome[OperatorResult]:
-        version = path.next_version(scene)
-        return write(settings, {"version": version}).map(lambda _: Finished(reports=(("INFO", f"Version {version}"),)))
-
-    return context_member(call.context, bpy.types.Scene).bind(lambda scene: combined(ScenePaths.path(call.addon, scene), ScenePaths.attachment.read(call.addon, scene)).bind(partial(taken, scene)))
-
-
-@Operator.of(icon="FILE_FOLDER", options=frozenset())
-def output_folder(call: Call) -> Outcome[OperatorResult]:
-    """Open deepest existing output folder."""
-    return (
-        context_member(call.context, bpy.types.Scene)
-        .bind(lambda scene: frame_file(scene.render, scene.frame_current))
-        .bind(lambda file: call_operator(bpy.ops.wm.path_open, {"filepath": str(nearest_folder(file.parent))}))
-        .map(lambda _: Finished())
-    )
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -323,7 +322,6 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
     """
 
     key: ClassVar[Identifier] = "output_paths"
-
     attachment: ClassVar[Attachment[Outputs]] = Attachment(
         key="outputs", form=Outputs, owner=bpy.types.Scene, update=reconciling(bpy.types.Scene, lambda _scene, addon: _refreshed(addon).map(lambda _: NOTHING))
     )
@@ -357,11 +355,6 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
                     for owner, key in ((bpy.types.ViewLayer, "name"), (bpy.types.Scene, "view_layers"), (bpy.types.PreferencesFilePaths, "render_output_directory"))
                 ),
             )
-
-
-def path_version(addon: Addon, scene: bpy.types.Scene, /) -> int | None:
-    """Returns the version in the path a scene renders to, `None` where its template has none or the add-on composes no paths."""
-    return ScenePaths.path(addon, scene).to_option().filter(lambda held: NumberKey.VERSION in held.name.keys).map(lambda held: held.version).to_optional()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

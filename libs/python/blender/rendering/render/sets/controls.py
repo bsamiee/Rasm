@@ -41,7 +41,7 @@ from rasm.render.sets.setups import Capture, setup_presets
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [TYPES] ----------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _command(step: Callable[[Members, Call], Outcome[OperatorResult]], icon: "rna_enums.IconItems", invoke: Popup | None = None) -> "cached_property[Operator]":
@@ -51,6 +51,9 @@ def _command(step: Callable[[Members, Call], Outcome[OperatorResult]], icon: "rn
         return Operator.of(icon=icon, invoke=invoke)(with_service(held.bound, step))
 
     return cached_property(made)
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -65,6 +68,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
     shared: ClassVar[Attachment[Sets]] = Attachment(key="render_set", form=Sets, owner=bpy.types.WindowManager, text=True)
     scenes: ClassVar[Attachment[SceneMembership]] = Attachment(key="render_set", form=SceneMembership, owner=bpy.types.Scene)
     layers: ClassVar[Attachment[Membership]] = Attachment(key="render_set", form=Membership, owner=bpy.types.ViewLayer)
+
     capture: Capture[C]
     categories: tuple[Category, ...] = CATEGORIES
 
@@ -125,6 +129,16 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
     # --- [SECTIONS]
 
+    @property
+    def panel(self) -> Panel:
+        """Render set panel: setup presets in its header, then rows over the members the drawing identity binds, the set registering what they read."""
+        return Panel(
+            key=self.key,
+            items=(Layout(build=lambda addon: self.controls[addon].map(lambda built: built[2].items), prerequisites=(self,)),),
+            header=(Layout(build=lambda addon: self.controls[addon].map(lambda built: built[2].header), prerequisites=(self,)),),
+            default_closed=True,
+        )
+
     def _controls(self, members: Members) -> tuple[Members, Menu, Panel]:
         """Builds the panel rows and the menu with the same preset lists and commands."""
         setups = setup_presets(members, self.capture)
@@ -164,16 +178,6 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
             ),
         )
         return members, menu, Panel(key=self.key, items=rows, header=(Button(header, text="", icon="PRESET"),))
-
-    @property
-    def panel(self) -> Panel:
-        """Render set panel: setup presets in its header, then rows over the members the drawing identity binds, the set registering what they read."""
-        return Panel(
-            key=self.key,
-            items=(Layout(build=lambda addon: self.controls[addon].map(lambda built: built[2].items), prerequisites=(self,)),),
-            header=(Layout(build=lambda addon: self.controls[addon].map(lambda built: built[2].header), prerequisites=(self,)),),
-            default_closed=True,
-        )
 
     # --- [REGISTRATION]
 

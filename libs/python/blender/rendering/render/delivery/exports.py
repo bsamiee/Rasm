@@ -45,7 +45,6 @@ from rasm.render.capture.results import RENDERS
 IDLE: Final = ~JobRunning(kind="RENDER")
 
 DEPTHS: Final = enum_items((depth.name, depth.name, "") for depth in Depth)
-
 WRITERS: Final = MappingProxyType({row.name: row for row in Format.writable()})
 COMPRESSIONS: Final = MappingProxyType({(form.name if isinstance(form, Codec) else type(form).__name__): form for writer in WRITERS.values() for form in writer.compressions})
 

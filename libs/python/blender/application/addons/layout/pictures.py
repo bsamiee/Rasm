@@ -61,6 +61,18 @@ class Picture[S](msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return Resource(made=made, prerequisites=(PREVIEWS,))
 
+    def declarations(self, addon: Addon, /) -> Declarations:
+        """Acquires the previews and what paints the picture again."""
+
+        def stale() -> Outcome[None]:
+            return PREVIEWS[addon].dropped(self.key, notify=partial(self.redraw, addon)).bind(lambda _: self.redraw(addon))
+
+        return (self._regions, *triggered(addon, self.triggers, stale))
+
+    def drawn(self, _addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
+        """Returns the draw of the last painted picture."""
+        return Ok(self._shown)
+
     def redraw(self, addon: Addon, /) -> Outcome[None]:
         """Redraws the regions showing the picture."""
         shown, _ = self._regions[addon]
@@ -77,18 +89,6 @@ class Picture[S](msgspec.Struct, frozen=True, kw_only=True, dict=True):
         width, height = (max(1, round(side * canvas.metrics.unit)) for side in (self.width, self.height))
         surface = Offscreen(width=width, height=height)
         return self.read(addon, bpy.context).bind(lambda found: found.map(lambda state: surface.drawn(canvas, partial(self.draw, state)).map(Some)).default_value(Ok(NOTHING)))
-
-    def declarations(self, addon: Addon, /) -> Declarations:
-        """Acquires the previews and what paints the picture again."""
-
-        def stale() -> Outcome[None]:
-            return PREVIEWS[addon].dropped(self.key, notify=partial(self.redraw, addon)).bind(lambda _: self.redraw(addon))
-
-        return (self._regions, *triggered(addon, self.triggers, stale))
-
-    def drawn(self, _addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
-        """Returns the draw of the last painted picture."""
-        return Ok(self._shown)
 
     def _shown(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
         metrics, previews = Metrics.read(context), PREVIEWS[addon]

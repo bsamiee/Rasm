@@ -28,13 +28,6 @@ _DAY: Final = datetime.timedelta(days=1)
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Polar(Enum):
-    """Day sun crosses no horizon."""
-
-    DAY = auto()
-    NIGHT = auto()
-
-
 class Site(msgspec.Struct, frozen=True, kw_only=True):
     """Observer longitude and latitude in radians, altitude in meters, and terrestrial time minus UT1. `north` is the way north lies in the scene, clockwise from +Y."""
 
@@ -121,6 +114,13 @@ class Daylight(msgspec.Struct, frozen=True, kw_only=True):
 
     sunrise: datetime.datetime
     sunset: datetime.datetime
+
+
+class Polar(Enum):
+    """Day sun crosses no horizon."""
+
+    DAY = auto()
+    NIGHT = auto()
 
 
 class SolarDay(msgspec.Struct, frozen=True, kw_only=True):

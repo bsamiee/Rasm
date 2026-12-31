@@ -22,6 +22,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 # --- [VALUES] ---------------------------------------------------------------------------
 
 LOCK_WAIT: Final = timedelta(seconds=30)
+
 _THREAD_LOCKS: Final = WeakValueDictionary[str, threading.Lock]()
 _THREAD_LOCKS_GUARD: Final = threading.Lock()
 

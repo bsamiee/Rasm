@@ -89,6 +89,13 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
     shake: CameraShake = CameraShake()
     motion_blur: MotionBlur = MotionBlur()
 
+    @property
+    def still(self) -> Expr:
+        """Whether nothing moves the picture by more than its placement, so a trail would only soften it."""
+        view, blur = self.perspective, self.motion_blur
+        amounts = (*(math("ABSOLUTE", amount) for amount in (view.heading, view.elevation, blur.turn, blur.zoom)), vector_math("LENGTH", blur.travel))
+        return reduce(mul, (*(math("COMPARE", amount, 0.0, 0.0) for amount in amounts), *(switch(use, 1.0, 0.0) for use in (self.corner_pin.use, self.shake.use))))
+
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Samples the picture through its pose, or trails it from the pose at the opening of the shutter to the one at its closing.
@@ -149,13 +156,6 @@ class Transform(CompositorRecord, frozen=True, kw_only=True):
             position=vector_math("SCALE", blur.travel, offset), rotation=math("MULTIPLY", blur.turn, offset), scale=math("POWER", 2.0, math("MULTIPLY", blur.zoom, offset)), pivot=placed.pivot
         )
         return moved.matrix(frame) @ (shaken.matrix(frame) @ placed.matrix(frame))
-
-    @property
-    def still(self) -> Expr:
-        """Whether nothing moves the picture by more than its placement, so a trail would only soften it."""
-        view, blur = self.perspective, self.motion_blur
-        amounts = (*(math("ABSOLUTE", amount) for amount in (view.heading, view.elevation, blur.turn, blur.zoom)), vector_math("LENGTH", blur.travel))
-        return reduce(mul, (*(math("COMPARE", amount, 0.0, 0.0) for amount in amounts), *(switch(use, 1.0, 0.0) for use in (self.corner_pin.use, self.shake.use))))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

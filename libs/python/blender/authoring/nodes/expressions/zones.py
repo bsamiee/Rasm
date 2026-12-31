@@ -20,7 +20,6 @@ from rasm.records.fields import Identifier
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
 # --- [VALUES] ---------------------------------------------------------------------------
 
 DOMAINS: Final = frozenset(item.identifier for item in Descriptor.of(bpy.types.SimulationStateItem, "attribute_domain", bpy.types.EnumProperty).prop.enum_items_static)
@@ -84,6 +83,11 @@ class Closure[I: InputRecord, O: InputRecord](msgspec.Struct, frozen=True, kw_on
 # --- [RECORDS]
 
 
+def mapped[S: InputRecord](held: S, apply: Callable[[Input], Expr], /) -> S:
+    """The same record with every term replaced."""
+    return filled(held, {item.address: apply(term) for item, term in ports(held)})
+
+
 def attribute_domain(entry: object, /) -> TypeIs["rna_enums.AttributeDomainItems"]:
     """Whether metadata names a domain attributes live on."""
     return isinstance(entry, str) and entry in DOMAINS
@@ -145,52 +149,12 @@ def filled[S](held: S, terms: Mapping[Identifier, Expr], /, *path: str) -> S:
             return held
 
 
-def mapped[S: InputRecord](held: S, apply: Callable[[Input], Expr], /) -> S:
-    """The same record with every term replaced."""
-    return filled(held, {item.address: apply(term) for item, term in ports(held)})
-
-
 def declared(*records: Ports[InputRecord]) -> SocketItems:
     """Declares the items of each collection in record order."""
     return SocketItems(sections=tuple((record.section, tuple(item for item, _ in record.terms)) for record in records))
 
 
 # --- [REGIONS]
-
-
-def region_input(kind: type[bpy.types.Node], key: Identifier | None, /, *inputs: tuple[str, Input]) -> Expr:
-    """Enters a region under its saved input key."""
-    return Expr(kind=kind, inputs=inputs, key=None if key is None else f"{key}_in", region=object())
-
-
-def region_output(kind: type[bpy.types.Node], entry: Expr, key: Identifier | None, content: SocketItems, members: Mapping[str, Value], /, *inputs: tuple[str, Input]) -> Expr:
-    """Leaves the region an entry opened under the saved output key."""
-    return Expr(kind=kind, inputs=inputs, members=members, content=content, key=None if key is None else f"{key}_out", paired=entry)
-
-
-def carried_zone[S: InputRecord](
-    pair: tuple[type[bpy.types.Node], type[bpy.types.Node]],
-    section: ItemCollection,
-    state: S,
-    step: tuple[str, type[bpy.types.NodeSocket]],
-    body: Callable[[Expr, S], S],
-    key: Identifier | None,
-    /,
-    *,
-    initial: tuple[tuple[str, Input], ...] = (),
-    final: tuple[tuple[str, Input], ...] = (),
-    members: Mapping[str, Value] = MappingProxyType({}),
-) -> S:
-    """Carries a record from a paired entry through a body to its exit, a single value free to come back as a field."""
-
-    def structure(item: SocketItem, /) -> StructureType:
-        return "AUTO" if item.structure_type == "SINGLE" else item.structure_type
-
-    entering, leaving = pair
-    given = Ports(section, state)
-    entry = region_input(entering, key, *initial, *given.inputs)
-    result = Ports(section, body(entry.at(*step), given.read(entry, structure)))
-    return given.read(region_output(leaving, entry, key, declared(given), members, *final, *result.inputs), structure)
 
 
 def repeat_zone[S: InputRecord](iterations: Input, state: S, body: Callable[[Expr, S], S], /, *, inspection_index: int = 0, key: Identifier | None = None) -> S:
@@ -236,6 +200,41 @@ def foreach_zone[S: InputRecord, M: InputRecord, G: InputRecord](
     output = region_output(bpy.types.GeometryNodeForeachGeometryElementOutput, entry, key, declared(inputs, values, joined), members, *values.inputs, *joined.inputs)
     generated_fields = joined.read(output, lambda item: "AUTO" if item.kind is bpy.types.NodeSocketGeometry else "FIELD")
     return output.at("Geometry", bpy.types.NodeSocketGeometry), values.read(output, lambda _: "FIELD"), generated_fields
+
+
+def region_input(kind: type[bpy.types.Node], key: Identifier | None, /, *inputs: tuple[str, Input]) -> Expr:
+    """Enters a region under its saved input key."""
+    return Expr(kind=kind, inputs=inputs, key=None if key is None else f"{key}_in", region=object())
+
+
+def region_output(kind: type[bpy.types.Node], entry: Expr, key: Identifier | None, content: SocketItems, members: Mapping[str, Value], /, *inputs: tuple[str, Input]) -> Expr:
+    """Leaves the region an entry opened under the saved output key."""
+    return Expr(kind=kind, inputs=inputs, members=members, content=content, key=None if key is None else f"{key}_out", paired=entry)
+
+
+def carried_zone[S: InputRecord](
+    pair: tuple[type[bpy.types.Node], type[bpy.types.Node]],
+    section: ItemCollection,
+    state: S,
+    step: tuple[str, type[bpy.types.NodeSocket]],
+    body: Callable[[Expr, S], S],
+    key: Identifier | None,
+    /,
+    *,
+    initial: tuple[tuple[str, Input], ...] = (),
+    final: tuple[tuple[str, Input], ...] = (),
+    members: Mapping[str, Value] = MappingProxyType({}),
+) -> S:
+    """Carries a record from a paired entry through a body to its exit, a single value free to come back as a field."""
+
+    def structure(item: SocketItem, /) -> StructureType:
+        return "AUTO" if item.structure_type == "SINGLE" else item.structure_type
+
+    entering, leaving = pair
+    given = Ports(section, state)
+    entry = region_input(entering, key, *initial, *given.inputs)
+    result = Ports(section, body(entry.at(*step), given.read(entry, structure)))
+    return given.read(region_output(leaving, entry, key, declared(given), members, *final, *result.inputs), structure)
 
 
 # --- [BUNDLES]

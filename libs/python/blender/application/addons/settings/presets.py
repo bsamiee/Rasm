@@ -149,25 +149,6 @@ def file_label(stem: str, /) -> str:
     return bpy.path.display_name(stem, has_ext=False, title_case=False)
 
 
-def _stem_of(name: str, /) -> str:
-    """Normalizes a preset filename with Blender's naming rules."""
-    return str(AddPresetBase.as_filename(name))
-
-
-def _named_stem(name: str, /) -> Outcome[str]:
-    """Returns the file stem of a name validated as a preset name."""
-    return catch(msgspec.convert, exception=msgspec.ValidationError)(name, PresetName).map(_stem_of).map_error(partial(Fault.of, Reason.INVALID, name))
-
-
-def _written(target: Path, value: msgspec.Struct, *, overwrite: bool = True) -> Outcome[Path]:
-    """Writes a preset with the items of each mapping in the order the record holds them, as that can be the order effects run in."""
-    return RecordFile[msgspec.Struct](path=target, decoder=msgspec.json.Decoder(), encoder=msgspec.json.encode).write(value, overwrite=overwrite)
-
-
-def _lists[T: msgspec.Struct](listed: Listed[msgspec.Struct], preset: Preset[T], /) -> TypeIs[Listed[T]]:
-    return listed[0] == preset.slot[1]
-
-
 def skipped_paths(struct: BpyStruct, incoming: tuple[Snapshot, ...] = ()) -> frozenset[str]:
     """Returns preset exclusions in live groups and collection rows declared by a preset."""
 
@@ -188,6 +169,25 @@ def skipped_paths(struct: BpyStruct, incoming: tuple[Snapshot, ...] = ()) -> fro
     live = frozenset(paths(struct, ""))
     passed = {prefix for snapshot in incoming for path in snapshot.values for prefix in prefixes(path)}
     return live.union(path for path in passed - live for member in Descriptor.resolve(type(struct), path, bpy.types.Property).to_option().to_list() if member.prop.is_skip_preset)
+
+
+def _stem_of(name: str, /) -> str:
+    """Normalizes a preset filename with Blender's naming rules."""
+    return str(AddPresetBase.as_filename(name))
+
+
+def _named_stem(name: str, /) -> Outcome[str]:
+    """Returns the file stem of a name validated as a preset name."""
+    return catch(msgspec.convert, exception=msgspec.ValidationError)(name, PresetName).map(_stem_of).map_error(partial(Fault.of, Reason.INVALID, name))
+
+
+def _written(target: Path, value: msgspec.Struct, *, overwrite: bool = True) -> Outcome[Path]:
+    """Writes a preset with the items of each mapping in the order the record holds them, as that can be the order effects run in."""
+    return RecordFile[msgspec.Struct](path=target, decoder=msgspec.json.Decoder(), encoder=msgspec.json.encode).write(value, overwrite=overwrite)
+
+
+def _lists[T: msgspec.Struct](listed: Listed[msgspec.Struct], preset: Preset[T], /) -> TypeIs[Listed[T]]:
+    return listed[0] == preset.slot[1]
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

@@ -29,10 +29,11 @@ from rasm.rasters.camera.panoramas import (
 )
 from rasm.rasters.frames import Quad
 
-# --- [VALUES] ---------------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 _CUBE = EquiangularCubemapFace()
 _CROP = Equirectangular(longitude=(3 * math.pi / 4, 5 * math.pi / 4), latitude=(0.0, math.pi / 4))
+
 _PROJECTIONS: tuple[Panoramas, ...] = (
     Rectilinear(aspect=16.0 / 9.0, field_of_view=math.radians(90.0), shift=(0.08, -0.05)),
     Equirectangular(),

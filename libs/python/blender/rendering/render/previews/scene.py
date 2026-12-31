@@ -158,43 +158,6 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
 
             return self.scene.acquire(addon.manifest.id, lambda: bpy_call("Preview", bpy.data.scenes.new, "Preview")).bind(prepared)
 
-    def _read(self, addon: Addon, scene: bpy.types.Scene, staging: Staging, /) -> Outcome[Readback]:
-        """Renders the scene once, its picture and the value and coverage of its surface each to a file, and reads them."""
-        image, colorspace, value = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor), bpy.data.colorspace.working_space, addon.identifier(self.value)
-        domain = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", staging.size),), socket="Image", socket_type=bpy.types.NodeSocketColor, key="domain")
-        fitted = set_alpha(mix(1.0, domain, image, socket_type=bpy.types.NodeSocketColor), image["Alpha"])
-        try:
-            with TemporaryDirectory(dir=bpy.app.tempdir) as directory, ExitStack() as release:
-                aovs = scene.view_layers[0].aovs
-
-                def measured(aov: bpy.types.AOV) -> dict[str, Expr]:
-                    aov.name, aov.type = value, "VALUE"
-                    return {key: Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene)}, socket=socket) for key, socket in (("value", value), ("coverage", "Alpha"))}
-
-                def attached(passes: dict[str, Expr]) -> Outcome[bpy.types.SceneCompositorEffect]:
-                    terms = {"image": fitted, **passes}
-                    sink = Expr(
-                        kind=bpy.types.CompositorNodeOutputFile,
-                        inputs=tuple(terms.items()),
-                        members=OutputFormat.lossless(colorspace).file_output(Path(directory)),
-                        content=FileItems(items={key: FileItem(name=key, socket_type=DATA_TYPES[term.socket_type]) for key, term in terms.items()}),
-                    )
-                    group = NodeGroup.of("preview_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree)
-                    tree = group.bind(lambda graph: msgspec.structs.replace(graph, saved=Persistence.RUNTIME, single=False).install(addon.manifest.id))
-                    return remove_on_exit(release, bpy.data.node_groups.remove, tree).bind(partial(add_effect, scene, scope=release))
-
-                def read(item: str, *channels: str) -> Outcome[NDArray[numpy.float32]]:
-                    return Multilayer.read(Path(directory, f"{item}.exr")).bind(lambda file: file.picked(("",), channels))
-
-                def readback(_: object) -> Outcome[Readback]:
-                    samples = combined(read("value", "R"), read("coverage", "R")).map(_covered) if staging.value else Ok(None)
-                    return combined(read("image", "R", "G", "B", "A"), samples).map(lambda plane, values: Readback(plane=plane, colorspace=colorspace, values=values))
-
-                added = remove_on_exit(release, aovs.remove, bpy_call(scene, aovs.add)).map(measured) if staging.value else Ok(dict[str, Expr]())
-                return added.bind(attached).bind(lambda _: run_render_steps(self.render.steps(scene, namespace=addon.manifest.id))).bind(readback)
-        except OSError as cause:
-            return Error(Fault.of(Reason.FAILED, scene, cause))
-
     @staticmethod
     def engine(scene: bpy.types.Scene) -> Outcome[Snapshot]:
         """Captures the copied engine settings with preview samples replacing final samples."""
@@ -238,6 +201,43 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         return combined(space_processor(config, working, host), space_processor(config, host, working)).bind(
             lambda forward, reverse: through(pixels if forward.isNoOp() else applied(forward, pixels)).map(lambda plane: plane if reverse.isNoOp() else applied(reverse, plane))
         )
+
+    def _read(self, addon: Addon, scene: bpy.types.Scene, staging: Staging, /) -> Outcome[Readback]:
+        """Renders the scene once, its picture and the value and coverage of its surface each to a file, and reads them."""
+        image, colorspace, value = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor), bpy.data.colorspace.working_space, addon.identifier(self.value)
+        domain = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", staging.size),), socket="Image", socket_type=bpy.types.NodeSocketColor, key="domain")
+        fitted = set_alpha(mix(1.0, domain, image, socket_type=bpy.types.NodeSocketColor), image["Alpha"])
+        try:
+            with TemporaryDirectory(dir=bpy.app.tempdir) as directory, ExitStack() as release:
+                aovs = scene.view_layers[0].aovs
+
+                def measured(aov: bpy.types.AOV) -> dict[str, Expr]:
+                    aov.name, aov.type = value, "VALUE"
+                    return {key: Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene)}, socket=socket) for key, socket in (("value", value), ("coverage", "Alpha"))}
+
+                def attached(passes: dict[str, Expr]) -> Outcome[bpy.types.SceneCompositorEffect]:
+                    terms = {"image": fitted, **passes}
+                    sink = Expr(
+                        kind=bpy.types.CompositorNodeOutputFile,
+                        inputs=tuple(terms.items()),
+                        members=OutputFormat.lossless(colorspace).file_output(Path(directory)),
+                        content=FileItems(items={key: FileItem(name=key, socket_type=DATA_TYPES[term.socket_type]) for key, term in terms.items()}),
+                    )
+                    group = NodeGroup.of("preview_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: image.keeping(sink)}, bpy.types.CompositorNodeTree)
+                    tree = group.bind(lambda graph: msgspec.structs.replace(graph, saved=Persistence.RUNTIME, single=False).install(addon.manifest.id))
+                    return remove_on_exit(release, bpy.data.node_groups.remove, tree).bind(partial(add_effect, scene, scope=release))
+
+                def read(item: str, *channels: str) -> Outcome[NDArray[numpy.float32]]:
+                    return Multilayer.read(Path(directory, f"{item}.exr")).bind(lambda file: file.picked(("",), channels))
+
+                def readback(_: object) -> Outcome[Readback]:
+                    samples = combined(read("value", "R"), read("coverage", "R")).map(_covered) if staging.value else Ok(None)
+                    return combined(read("image", "R", "G", "B", "A"), samples).map(lambda plane, values: Readback(plane=plane, colorspace=colorspace, values=values))
+
+                added = remove_on_exit(release, aovs.remove, bpy_call(scene, aovs.add)).map(measured) if staging.value else Ok(dict[str, Expr]())
+                return added.bind(attached).bind(lambda _: run_render_steps(self.render.steps(scene, namespace=addon.manifest.id))).bind(readback)
+        except OSError as cause:
+            return Error(Fault.of(Reason.FAILED, scene, cause))
 
     # --- [REGISTRATION]
 

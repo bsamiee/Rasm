@@ -59,7 +59,6 @@ class SettingSetups(msgspec.Struct, frozen=True):
     """Setups of the settings alone, which leave out every setting a person locked."""
 
     key: ClassVar[Identifier] = KEY
-
     preset: ClassVar[Preset[CategorySettings]] = Preset(key=key, decoder=msgspec.json.Decoder(CategorySettings))
 
     @staticmethod

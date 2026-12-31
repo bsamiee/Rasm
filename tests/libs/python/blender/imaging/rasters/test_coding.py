@@ -16,11 +16,13 @@ from rasm.rasters.files.buffers import applied, checked, Coding, Depth, fitted, 
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+_INTEGER_DEPTHS = pytest.mark.parametrize("depth, integer", [(Depth.UINT8, numpy.uint8), (Depth.UINT16, numpy.uint16)])
+
 # --- [TESTS] ----------------------------------------------------------------------------
 
 # --- [CODING]
-
-_INTEGER_DEPTHS = pytest.mark.parametrize("depth, integer", [(Depth.UINT8, numpy.uint8), (Depth.UINT16, numpy.uint16)])
 
 
 @_INTEGER_DEPTHS
@@ -76,6 +78,17 @@ def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int
     numpy.testing.assert_array_equal(depth.coded(plane, Coding.DIFFUSED), expected, strict=True)
 
 
+def test_diffusion_clamps_after_adding_incoming_error() -> None:
+    """A sample that stays saturated absorbs the incoming error."""
+    before = [16.75 / 255, 10.49 / 255, 16.75 / 255]
+    outside = [2.0, -0.01, numpy.finfo(numpy.float32).max]
+    after = [16.53 / 255, 10.45 / 255, 16.53 / 255]
+    plane = numpy.array([[before, outside, after]], dtype=numpy.float32)
+    with numpy.errstate(over="raise"):
+        coded = Depth.UINT8.coded(plane, Coding.DIFFUSED)
+    numpy.testing.assert_array_equal(coded, [[[17, 10, 17], [255, 0, 255], [17, 10, 17]]])
+
+
 @pytest.mark.parametrize("shape", [(0, 0, 3), (0, 5, 4), (5, 0, 4)])
 @pytest.mark.parametrize("coding", list(Coding))
 def test_empty_planes_code_to_matching_empty_integer_arrays(shape: tuple[int, int, int], coding: Coding) -> None:
@@ -97,17 +110,6 @@ def test_non_contiguous_strided_slice_matches_contiguous_copy(coding: Coding) ->
     numpy.testing.assert_array_equal(actual, Depth.UINT8.coded(snapshot, coding))
     assert actual.flags.c_contiguous
     numpy.testing.assert_array_equal(strided, snapshot)
-
-
-def test_diffusion_clamps_after_adding_incoming_error() -> None:
-    """A sample that stays saturated absorbs the incoming error."""
-    before = [16.75 / 255, 10.49 / 255, 16.75 / 255]
-    outside = [2.0, -0.01, numpy.finfo(numpy.float32).max]
-    after = [16.53 / 255, 10.45 / 255, 16.53 / 255]
-    plane = numpy.array([[before, outside, after]], dtype=numpy.float32)
-    with numpy.errstate(over="raise"):
-        coded = Depth.UINT8.coded(plane, Coding.DIFFUSED)
-    numpy.testing.assert_array_equal(coded, [[[17, 10, 17], [255, 0, 255], [17, 10, 17]]])
 
 
 @pytest.mark.parametrize("coding", list(Coding))

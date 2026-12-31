@@ -141,7 +141,7 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [CREATION]
+# --- [OBJECTS]
 
 
 def create_object(

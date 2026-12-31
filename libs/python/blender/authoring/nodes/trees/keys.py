@@ -53,8 +53,10 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     namespace: str
     given: DeclaredTree | None = None
     """What an edit under way has declared so far, in place of what the tree holds."""
+
     placed: Mapping[Identifier, bpy.types.Node] | None = None
     """Nodes of such an edit by key, in place of those the tree has tagged."""
+
     contents: Mapping[Identifier, NodeContent] = MappingProxyType({})
     excluded: Mapping[bpy.types.NodeTree, frozenset[str]] = MappingProxyType({})
     """Sockets of a group that go once the edit commits, by identifier."""
@@ -81,14 +83,6 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         first = dict(reversed(marked))
         return {key: first[key] for key, _ in marked}
 
-    def node(self, key: Identifier, /) -> Outcome[bpy.types.Node]:
-        """Owned node at key, `absent` fault naming key when no node holds it."""
-        return present(self.tree.nodes, key, self.nodes.get(key))
-
-    def socket(self, key: Identifier, address: str | int, /, *, output: bool) -> Outcome[bpy.types.NodeSocket]:
-        """Live socket of the node at key, addressed by item key, item name, identifier, or enabled position."""
-        return self.node(key).bind(lambda live: present(live, address, self._index((key, output)).get(address)))
-
     @cached_property
     def aliases(self) -> Callable[[Identifier], SocketMap]:
         """Identifiers of the sockets of a node by the addresses its group, its items or the zone it opens declare."""
@@ -111,6 +105,14 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     return group_tree(node).map(shared).default_with(SocketMap)
 
         return addressed
+
+    def node(self, key: Identifier, /) -> Outcome[bpy.types.Node]:
+        """Owned node at key, `absent` fault naming key when no node holds it."""
+        return present(self.tree.nodes, key, self.nodes.get(key))
+
+    def socket(self, key: Identifier, address: str | int, /, *, output: bool) -> Outcome[bpy.types.NodeSocket]:
+        """Live socket of the node at key, addressed by item key, item name, identifier, or enabled position."""
+        return self.node(key).bind(lambda live: present(live, address, self._index((key, output)).get(address)))
 
     @cached_property
     def _index(self) -> Callable[[tuple[Identifier, bool]], Mapping[str | int, bpy.types.NodeSocket]]:
@@ -300,13 +302,13 @@ class KeyedTree(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _value_path(user: GroupUser | bpy.types.Node, /) -> str:
-    return "default_value" if isinstance(user, bpy.types.Node) else "value"
-
-
 def runtime_properties(owner: GroupUser, path: str, /) -> Outcome[BpyStruct]:
     """Reads the generated properties of a node group user at a data path beneath them."""
     return present(owner, path, struct_at(owner, f"properties.{path}", bpy.types.bpy_struct))
+
+
+def _value_path(user: GroupUser | bpy.types.Node, /) -> str:
+    return "default_value" if isinstance(user, bpy.types.Node) else "value"
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

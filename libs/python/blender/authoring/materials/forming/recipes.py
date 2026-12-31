@@ -47,7 +47,7 @@ def _named(*kinds: type[Process]) -> Mapping[str, tuple[Process, ...]]:
     return {item_key(kind): (kind(),) for kind in kinds}
 
 
-# --- [VALUES] ---------------------------------------------------------------------------
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
 _CLOUDS: Final = Coverage(share=0.33, size=0.7, stretch=1.8, border=2.0)
 _SAWN: Final = Machined(angle=pi / 2.0, feed=0.004, ridge=0.00015, fullness=1.0, unevenness=0.7, runout=0.0, shake=0.12, faded=0.3)

@@ -28,6 +28,7 @@ class Extent(msgspec.Struct, frozen=True, kw_only=True):
     """Lowest covered luminance and percentile frame white."""
 
     percentile: ClassVar[float] = 99.995
+
     low: float
     white: float
 
@@ -36,6 +37,7 @@ class Samples(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Straight RGB, float64 working luminance, and pixel coverage."""
 
     floor: ClassVar[float] = 1e-5
+
     color: NDArray[numpy.float32]
     luminance: NDArray[numpy.float64]
     covered: NDArray[numpy.bool]
@@ -59,6 +61,11 @@ class Samples(ArrayRecord, frozen=True, kw_only=True, eq=False):
         map_row_bands(weigh, plane.shape[0], math.prod(plane.shape[1:]))
         return cls(color=color, luminance=luminance, covered=covered, basis=matrix.copy())
 
+    @property
+    def finite(self) -> NDArray[numpy.bool]:
+        """Covered pixels with finite luminance."""
+        return numpy.asarray(self.covered & numpy.isfinite(self.luminance), dtype=numpy.bool)
+
     @classmethod
     def added[C: numpy.intp | numpy.float64](cls, plane: NDArray[numpy.float32], matrix: NDArray[numpy.float64], count: Callable[[Self], NDArray[C]], /) -> NDArray[C]:
         """Adds up what `count` finds in bands of rows, so a frame of any size is counted beside one band of it."""
@@ -73,11 +80,6 @@ class Samples(ArrayRecord, frozen=True, kw_only=True, eq=False):
     def exposures(cls, luminance: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Returns the stops from scene gray to luminance values, clamped to `floor`."""
         return numpy.asarray(numpy.log2(numpy.maximum(luminance, cls.floor) / GRAY), dtype=numpy.float64)
-
-    @property
-    def finite(self) -> NDArray[numpy.bool]:
-        """Covered pixels with finite luminance."""
-        return numpy.asarray(self.covered & numpy.isfinite(self.luminance), dtype=numpy.bool)
 
     def chroma(self, held: NDArray[numpy.bool]) -> NDArray[numpy.float64]:
         """Returns full-range Cb and Cr rows of the `held` pixels under the working luminance weights, exactly zero for a neutral."""

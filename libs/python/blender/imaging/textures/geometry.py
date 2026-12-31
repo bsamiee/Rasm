@@ -24,7 +24,7 @@ EVERY: Final = numpy.iinfo(numpy.uint32).max
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [CHOICES]
+# --- [DESCRIPTIONS]
 
 
 class Space(StrEnum):
@@ -109,6 +109,9 @@ class MeshBody(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     frame: NDArray[numpy.float64] | None = None
 
 
+# --- [READINGS]
+
+
 class Water(msgspec.Struct, frozen=True, eq=False):
     """Water at each place, for rain of unit depth on open ground.
 
@@ -138,13 +141,7 @@ class LineReadings(msgspec.Struct, frozen=True, eq=False):
     numbers: NDArray[numpy.uint32]
 
 
-# --- [HELD]
-
-
-class _MeshLibrary(NativeLibrary[None], frozen=True, kw_only=True, eq=False, dict=True):
-    """The native mesh geometry library of this package."""
-
-    shipped: ClassVar[Path] = SHIPPED.with_name("rasm-meshes")
+# --- [RESOURCES]
 
 
 class MeshLines(msgspec.Struct, frozen=True, eq=False):
@@ -163,8 +160,6 @@ class MeshPlaces(msgspec.Struct, frozen=True, eq=False):
     library: NativeLibrary[None]
     shape: tuple[int, ...]
     stated: Mapping[str, object]
-
-    # --- [FRAMES]
 
     def sites(self, *, progress: Progress | None = None) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.uint32]]]:
         """Reads the `mesh_site` under each and its chart from 1, 0 where none lies and for the sites of a scene.
@@ -200,8 +195,6 @@ class MeshPlaces(msgspec.Struct, frozen=True, eq=False):
         """Names the part under each, the same while other parts change."""
         parts = numpy.empty(self.shape, numpy.uint32)
         return self._read(parts, progress, parts=parts)
-
-    # --- [MEASURES]
 
     def curvature(self, radii: Sequence[float], /, *, error: float = 0.02, progress: Progress | None = None) -> Outcome[NDArray[numpy.float32]]:
         """Measures the largest and smallest curvature in 1/m within each radius, one plane for each, positive on crests. It holds for every placement."""
@@ -251,8 +244,6 @@ class MeshPlaces(msgspec.Struct, frozen=True, eq=False):
         made = LineReadings(distances, heights, numpy.empty((*self.shape, 4), numpy.float32), numpy.empty(self.shape, numpy.uint32))
         return self._measured("mesh_lines_measure", made, progress, lines.native, reach=reach, up=up, **msgspec.structs.asdict(made))
 
-    # --- [RESULTS]
-
     def _read[T](self, made: T, progress: Progress | None, /, **stated: object) -> Outcome[T]:
         nothing = dict.fromkeys(("sites", "charts", "positions", "normals", "tangents", "facings", "parts"))
         return self._measured("mesh_sites_read", made, progress, **{"space": Space.SCENE, "up": (0.0, 0.0, 1.0), **nothing, **stated})
@@ -301,8 +292,6 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False):
         read = self._measured("mesh_atlas_continue", progress, window=rectangle, continuations=rows, mutual=mutual, capacity=len(rows))
         return read.map(lambda size: (rows[:size].copy(), mutual[:size].copy()))
 
-    # --- [CHANGES]
-
     def openness_changes(self, before: "MeshScene", after: "MeshScene", asked: Openness, /, *, body: int = 0, progress: Progress | None = None) -> Outcome[NDArray[numpy.void]]:
         """Lists the `mesh_window` rows to measure again in `after`, as bodies that differ between the scenes can change nothing beyond the error elsewhere."""
         return self._changes("mesh_openness_changes_find", progress, before=before.native, after=after.native, body=body, openness=msgspec.structs.asdict(asked))
@@ -310,8 +299,6 @@ class MeshAtlas(msgspec.Struct, frozen=True, eq=False):
     def water_changes(self, before: "MeshDrainage", after: "MeshDrainage", /, *, body: int = 0, progress: Progress | None = None) -> Outcome[NDArray[numpy.void]]:
         """Lists the `mesh_window` rows in which the water on a body differs between two drainages."""
         return self._changes("mesh_drainage_changes_find", progress, before=before.native, after=after.native, body=body)
-
-    # --- [RESULTS]
 
     def _changes(self, function: str, progress: Progress | None, /, **given: object) -> Outcome[NDArray[numpy.void]]:
         window_dtype = self.library.records.structured("mesh_window")
@@ -428,8 +415,6 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False):
         made = library.create("mesh_scene_create", "scene", placements=rows, count=len(rows), **(progress or Progress()).members, refused=refused)
         return _refused(made.map(lambda handle: cls(library, handle)), "placement", refused.value, len(placements))
 
-    # --- [SITES]
-
     def found(
         self, points: NDArray[numpy.float32], /, *, body: int = EVERY, besides: int = EVERY, reach: float = math.inf, progress: Progress | None = None
     ) -> Outcome[tuple[NDArray[numpy.void], NDArray[numpy.float32]]]:
@@ -448,8 +433,6 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False):
         places = _packed(sites, self.library.records.structured("mesh_site"))
         return MeshPlaces(self.library, sites.shape, {"scene": self.native, "sites": places, "count": places.size})
 
-    # --- [WATER]
-
     def drainage(self, rain: Rain, /, *, before: MeshDrainage | None = None, progress: Progress | None = None) -> Outcome[MeshDrainage]:
         """Follows rain down every body, along valleys and from one to the next, until it falls off, soaks in or stands.
 
@@ -458,8 +441,6 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False):
         """
         stated = {"rain": msgspec.structs.asdict(rain), "before": None if before is None else before.native, **(progress or Progress()).members}
         return self.library.create("mesh_drainage_create", "rain", self.native, **stated).map(lambda handle: MeshDrainage(self.library, handle))
-
-    # --- [LINES]
 
     def edges(self, kind: EdgeKind, /, *, body: int = 0, crease: float = 0.35, gap: float = 0.001, progress: Progress | None = None) -> Outcome[MeshLines]:
         """Finds the edges of one kind on a body, `crease` the least turn between faces and `gap` the greatest distance between bodies that touch."""
@@ -471,6 +452,12 @@ class MeshScene(msgspec.Struct, frozen=True, eq=False):
         points = ((_packed(stroke.points, numpy.float32).reshape(-1, 5), stroke.closed) for stroke in strokes)
         rows = tuple({"points": held, "count": len(held), "closed": int(closed)} for held, closed in points)
         return self.library.create("mesh_lines_create", "strokes", lines=rows, count=len(rows)).map(lambda handle: MeshLines(self.library, handle))
+
+
+class _MeshLibrary(NativeLibrary[None], frozen=True, kw_only=True, eq=False, dict=True):
+    """The native mesh geometry library of this package."""
+
+    shipped: ClassVar[Path] = SHIPPED.with_name("rasm-meshes")
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

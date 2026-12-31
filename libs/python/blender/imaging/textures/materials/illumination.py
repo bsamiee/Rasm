@@ -73,3 +73,8 @@ class Illumination(msgspec.Struct, frozen=True):
             "base_color": reflected(maps.returned),
             **({"subsurface_color": reflected(surface.terms["subsurface_color"])} if "subsurface_color" in surface.terms else {}),
         }
+
+
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ["Illumination", "Lamp"]

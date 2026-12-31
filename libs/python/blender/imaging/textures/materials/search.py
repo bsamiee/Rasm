@@ -39,7 +39,7 @@ _SHORTER: Final = 256
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [PICTURES]
+# --- [COMPARISONS]
 
 
 class Appearance(msgspec.Struct, frozen=True):
@@ -102,9 +102,6 @@ class Appearance(msgspec.Struct, frozen=True):
         held = numpy.asarray(self.colors, numpy.float64).reshape(-1, 4)
         light = numpy.maximum(oklab_to_xyz(held[:, :3]) @ BT709_XYZ_TO_RGB.T, 0.0)
         return {(red, green, blue): share for (red, green, blue), share in zip(light.tolist(), held[:, 3].tolist(), strict=True)}
-
-
-# --- [DIFFERENCES]
 
 
 class TextureDifference(msgspec.Struct, frozen=True, kw_only=True):
@@ -201,7 +198,7 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [MATERIALS]
+# --- [ENTRIES]
 
 
 class Look[P: Path | Plane = Path | Plane](msgspec.Struct, frozen=True, eq=False):
@@ -266,7 +263,12 @@ class SearchEntry(msgspec.Struct, frozen=True, eq=False):
     place: str = ""
 
 
-# --- [ANSWERS]
+class _Looks(msgspec.Struct, frozen=True):
+    stages: Mapping[str, Mapping[str, Look[Path]]]
+    chains: Mapping[str, Look[Path]]
+
+
+# --- [MATCHING]
 
 
 class AnswerKind(StrEnum):
@@ -351,9 +353,6 @@ class Match(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 return Design.read(self.library, text, folder=folder).map(lambda made: msgspec.structs.replace(made, planes=planes))
             case text, _:
                 return Design.read(self.library, text)
-
-
-# --- [SEARCH]
 
 
 class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
@@ -448,14 +447,6 @@ class MaterialSearch(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=T
             )
 
         return tuple(map(match, found.matches[: found.count]))
-
-
-# --- [LOOKS]
-
-
-class _Looks(msgspec.Struct, frozen=True):
-    stages: Mapping[str, Mapping[str, Look[Path]]]
-    chains: Mapping[str, Look[Path]]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

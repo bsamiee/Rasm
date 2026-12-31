@@ -48,26 +48,8 @@ from rasm.records.transactions import commit, remove_on_exit
 
 NAMESPACE: Final = "surface_processes"
 """Name files keep every group under, whichever extension placed it, so a material is the same to all of them."""
+
 _SPACING: Final = "relief_spacing"
-
-
-def _shaded(tree: bpy.types.NodeTree, /) -> bpy.types.NodeSocket | None:
-    """Surface input of the node that shades it: the one the material output shows, else any in the tree."""
-    output = tree.get_output_node("ALL") if isinstance(tree, bpy.types.ShaderNodeTree) else None
-    shown = () if output is None else reachable((output,), predecessors(tree).__getitem__)
-    shading = (node for node in (*shown, *tree.nodes) if any(isinstance(socket, bpy.types.NodeSocketShader) for socket in node.outputs))
-    return next((socket for node in shading for socket in node.inputs if isinstance(socket, bpy.types.NodeSocketBundle) and socket.enabled), None)
-
-
-def _passed(inlet: bpy.types.NodeSocket, /) -> bool:
-    """Whether the node of an input hands its surface on, shades it or takes it apart, in place of only reading it."""
-    node = inlet.node
-    handed = () if node is None else (isinstance(outlet, bpy.types.NodeSocketBundle | bpy.types.NodeSocketShader) for outlet in node.outputs)
-    return isinstance(node, bpy.types.NodeSeparateBundle) or any(handed)
-
-
-SURFACE_CHAIN: Final = Chain(carries=lambda socket: isinstance(socket, bpy.types.NodeSocketBundle), end=_shaded, follows=_passed)
-"""Nodes the surface of a material passes through: processes, a group an artist made, a stock bundle node. One that only reads a surface, as Surface Properties, keeps reading where it did."""
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -263,6 +245,27 @@ def place_processes(
         return commit(placed, rollback, scope)
 
 
+def control_socket(node: bpy.types.Node, control: Identifier, /, *, output: bool = False) -> Outcome[bpy.types.NodeSocket]:
+    """Input or output of a node by the name of its field, a control inside a record by both names (`joint_recess`), or that of any other node by identifier or label."""
+    keys = group_tree(node).map(lambda tree: KeyedTree.of(tree, NAMESPACE).sockets.side(output=output))
+    return socket_at(node.outputs if output else node.inputs, control, keys.default_value({}))
+
+
+def _shaded(tree: bpy.types.NodeTree, /) -> bpy.types.NodeSocket | None:
+    """Surface input of the node that shades it: the one the material output shows, else any in the tree."""
+    output = tree.get_output_node("ALL") if isinstance(tree, bpy.types.ShaderNodeTree) else None
+    shown = () if output is None else reachable((output,), predecessors(tree).__getitem__)
+    shading = (node for node in (*shown, *tree.nodes) if any(isinstance(socket, bpy.types.NodeSocketShader) for socket in node.outputs))
+    return next((socket for node in shading for socket in node.inputs if isinstance(socket, bpy.types.NodeSocketBundle) and socket.enabled), None)
+
+
+def _passed(inlet: bpy.types.NodeSocket, /) -> bool:
+    """Whether the node of an input hands its surface on, shades it or takes it apart, in place of only reading it."""
+    node = inlet.node
+    handed = () if node is None else (isinstance(outlet, bpy.types.NodeSocketBundle | bpy.types.NodeSocketShader) for outlet in node.outputs)
+    return isinstance(node, bpy.types.NodeSeparateBundle) or any(handed)
+
+
 def _read(tree: bpy.types.NodeTree, source: bpy.types.Node | None, node: bpy.types.Node, inlet: bpy.types.NodeSocket | None = None, /) -> Outcome[object]:
     """Hands a node the surface another gives, where there is one."""
     outlet, entry = None if source is None else SURFACE_CHAIN.socket(source, output=True), inlet or SURFACE_CHAIN.socket(node)
@@ -294,12 +297,6 @@ def _in_scene[V: Value | bpy.types.ID](group: NodeGroup, given: Mapping[Identifi
     sockets = tuple(group.interface.socket_items("INPUT"))
     lengths = {socket.key: entered(given.get(socket.key, socket.default_value)) for socket in sockets if socket.refined in LENGTHS}
     return {**given, **lengths, **{socket.key: meters_per_unit for socket in sockets if socket.key.endswith("meters_per_unit") and given.get(socket.key, 1.0) == 1.0}}
-
-
-def control_socket(node: bpy.types.Node, control: Identifier, /, *, output: bool = False) -> Outcome[bpy.types.NodeSocket]:
-    """Input or output of a node by the name of its field, a control inside a record by both names (`joint_recess`), or that of any other node by identifier or label."""
-    keys = group_tree(node).map(lambda tree: KeyedTree.of(tree, NAMESPACE).sockets.side(output=output))
-    return socket_at(node.outputs if output else node.inputs, control, keys.default_value({}))
 
 
 # --- [VERSIONS]
@@ -362,25 +359,6 @@ def _renewed(rollback: ExitStack, node: bpy.types.Node, meters_per_unit: float, 
 # --- [OBJECTS]
 
 
-@node_group(bpy.types.ShaderNodeTree, members={"description": "Value an object holds of its own, or the shared one", "color_tag": "INPUT", "default_group_node_width": 180})
-def object_value(*, number: Input[float] = 0.0, vector: Place = (0.0, 0.0, 0.0), color: Color = (1.0, 1.0, 1.0, 1.0), attribute: Annotated[str, Fixed] = "value") -> dict[str, Input]:
-    """Reads a custom property of the object, or an attribute of the instance, by one name.
-
-    An object without it takes the value stated or linked here, so one material serves many objects and
-    each holds only what makes it differ.
-
-    Returns:
-        The value as a number, a vector or a color, whichever the control it is linked to takes.
-    """
-    own = shader_attribute(attribute, source="INSTANCER")
-    held = own.at("Alpha", bpy.types.NodeSocketFloat) > 0.0
-    return {
-        "number": mix(held, number, own),
-        "vector": mix(held, vector, own.at("Vector", bpy.types.NodeSocketVector), socket_type=bpy.types.NodeSocketVector),
-        "color": mix(held, color, own.at("Color", bpy.types.NodeSocketColor), socket_type=bpy.types.NodeSocketColor),
-    }
-
-
 def vary_by_object(control: bpy.types.NodeSocket, /, values: Mapping[bpy.types.Object, Value], *, name: str | None = None, scope: ExitStack | None = None) -> Outcome[bpy.types.Node]:
     """Lets objects that share a material each hold a value of one control as a custom property.
 
@@ -424,6 +402,25 @@ def vary_by_object(control: bpy.types.NodeSocket, /, values: Mapping[bpy.types.O
         shared = Descriptor.resolve(control, "default_value", bpy.types.Property).map(lambda descriptor: descriptor.read(control))
         reader = held.map(Ok[bpy.types.Node]).default_with(lambda: combined(_definition(object_value(attribute=attribute)), shared).bind(fed))
         return commit(reader.bind(lambda found: completed(_held(rollback, item, attribute, value, shown) for item, value in values.items()).map(lambda _: found)), rollback, scope)
+
+
+@node_group(bpy.types.ShaderNodeTree, members={"description": "Value an object holds of its own, or the shared one", "color_tag": "INPUT", "default_group_node_width": 180})
+def object_value(*, number: Input[float] = 0.0, vector: Place = (0.0, 0.0, 0.0), color: Color = (1.0, 1.0, 1.0, 1.0), attribute: Annotated[str, Fixed] = "value") -> dict[str, Input]:
+    """Reads a custom property of the object, or an attribute of the instance, by one name.
+
+    An object without it takes the value stated or linked here, so one material serves many objects and
+    each holds only what makes it differ.
+
+    Returns:
+        The value as a number, a vector or a color, whichever the control it is linked to takes.
+    """
+    own = shader_attribute(attribute, source="INSTANCER")
+    held = own.at("Alpha", bpy.types.NodeSocketFloat) > 0.0
+    return {
+        "number": mix(held, number, own),
+        "vector": mix(held, vector, own.at("Vector", bpy.types.NodeSocketVector), socket_type=bpy.types.NodeSocketVector),
+        "color": mix(held, color, own.at("Color", bpy.types.NodeSocketColor), socket_type=bpy.types.NodeSocketColor),
+    }
 
 
 def _held(rollback: ExitStack, item: bpy.types.Object, name: str, value: Value, shown: bpy.types.NodeTreeInterfaceSocket | None, /) -> Outcome[None]:
@@ -538,6 +535,11 @@ def _written[**P](
         attached = installed.bind(lambda tree: attach_modifier(tree, receiver, NAMESPACE, _in_scene(group.group, {key: reading.attribute, **inputs}, meters_per_unit), scope=rollback))
         return commit(attached.bind(lambda modifier: ahead(modifier).map(lambda _: (modifier, tuple(faults)))), rollback, scope)
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+SURFACE_CHAIN: Final = Chain(carries=lambda socket: isinstance(socket, bpy.types.NodeSocketBundle), end=_shaded, follows=_passed)
+"""Nodes the surface of a material passes through: processes, a group an artist made, a stock bundle node. One that only reads a surface, as Surface Properties, keeps reading where it did."""
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

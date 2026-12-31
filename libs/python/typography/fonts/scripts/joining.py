@@ -31,6 +31,17 @@ class JoiningType(StrEnum):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def cursive(code: int, /) -> bool:
+    """Whether a character's joining behavior is listed or its script joins, as the small letters of Quranic text do not join and go unlisted. The mathematical letters, font variants to Unicode, are signs of a formula."""
+    return code in _table() or (script(chr(code)) in _cursive() and not unicodedata.decomposition(chr(code)).startswith("<font>"))
+
+
+def joining_group(code: int, /) -> str | None:
+    """Returns the Unicode `Joining_Group` of a letter (`BEH`), whose members share one body, `None` for a character in no group."""
+    _, group = _table().get(code, (None, None))
+    return None if group == "No_Joining_Group" else group
+
+
 @cache
 def _table() -> frozendict[int, tuple[str, str]]:
     lines = resources.files(__name__.rpartition(".")[0]).joinpath("ArabicShaping.txt").read_text(encoding="utf-8").splitlines()
@@ -41,17 +52,6 @@ def _table() -> frozendict[int, tuple[str, str]]:
 @cache
 def _cursive() -> frozenset[str]:
     return frozenset(script(chr(code)) for code, (joining, _) in _table().items() if joining == JoiningType.DUAL) - {"Zyyy", "Zinh"}
-
-
-def cursive(code: int, /) -> bool:
-    """Whether a character's joining behavior is listed or its script joins, as the small letters of Quranic text do not join and go unlisted. The mathematical letters, font variants to Unicode, are signs of a formula."""
-    return code in _table() or (script(chr(code)) in _cursive() and not unicodedata.decomposition(chr(code)).startswith("<font>"))
-
-
-def joining_group(code: int, /) -> str | None:
-    """Returns the Unicode `Joining_Group` of a letter (`BEH`), whose members share one body, `None` for a character in no group."""
-    _, group = _table().get(code, (None, None))
-    return None if group == "No_Joining_Group" else group
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

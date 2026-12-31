@@ -204,6 +204,9 @@ class MaterialTrials:
         return held[2]
 
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
 def material_trials(addon: Addon, /) -> Declarations:
     """Register a gizmo for each picture and draw the material under the pointer on its recipients."""
     picture = GizmoShape(key="material_picture", primitive="TRIS", vertices=((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0), (1.0, 1.0), (0.0, 1.0)))
@@ -221,45 +224,12 @@ def material_trials(addon: Addon, /) -> Declarations:
     )
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [TRIAL]
 
 
 def _standing(item: bpy.types.Object, /) -> tuple[IdReference[bpy.types.Object], int]:
     """An object with the slot a press gives a material to."""
     return IdReference.of(item), item.active_material_index or 0
-
-
-def _page(addon: Addon, context: bpy.types.Context, /) -> tuple[Match, ...] | None:
-    """Page offered to an object that can wear a material. Whoever models, paints or poses has the view for that alone."""
-    item, space = context.active_object, context.space_data
-    wears = item is not None and item.mode == "OBJECT" and hasattr(item.data, "materials") and isinstance(space, bpy.types.SpaceView3D) and space.show_gizmo
-    query = QUERY.read(addon, context).default_value(None) if wears else None
-    return GALLERY[addon].page(query.page) if query is not None and query.show and query.use_trials else None
-
-
-def _row_cells(addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[tuple[tuple[Rect, Match], ...]]]:
-    """Places the pictures side by side along the lower edge of a view, clear of the regions that lie over it and of the settings of the last command, smaller in a narrow one and fewer where they would get too small to tell apart."""
-    area, region, page = context.area, context.region, _page(addon, context)
-    if area is None or region is None or page is None or not page:
-        return Ok(NOTHING)
-    canvas = Canvas.of(area, region)
-    unit, whole = float(canvas.metrics.unit), canvas.extent
-    left = max((whole.x, *(float(held.x + held.width - region.x) for held in area.regions if held.type == "HUD" and min(held.width, held.height) > 1)))
-    extent = Rect(left, whole.y, max(0.0, whole.right - left), whole.height)
-    least, usual, gap = 2.0 * unit, 4.0 * unit, unit / 8.0
-    shown = min(len(page), int((extent.width - unit) / (least + gap)))
-    side = min(usual, (extent.width - unit) / max(1, shown) - gap)
-    first = extent.x + (extent.width - shown * (side + gap) + gap) / 2.0
-    cells = tuple((Rect(first + place * (side + gap), extent.y + unit / 2.0, side, side), page[place]) for place in range(shown))
-    return Ok(Some(cells) if cells else NOTHING)
-
-
-def _placed(place: int, cells: tuple[tuple[Rect, Match], ...], /) -> Outcome[Option[Matrix]]:
-    """Where the picture at a place stands, none past those a view has room for."""
-    if place >= len(cells):
-        return Ok(NOTHING)
-    rect, _ = cells[place]
-    return Ok(Some(Matrix.Translation((rect.x, rect.y, 0.0)) @ Matrix.Diagonal((rect.width, rect.height, 1.0, 1.0))))
 
 
 def _faces(item: bpy.types.Object, mesh: bpy.types.Mesh, unit: float, /) -> TexturedTriangles:
@@ -296,6 +266,42 @@ def _draw_trial(state: tuple[_Laid, tuple[tuple[Matrix, TexturedTriangles], ...]
     laid, items = state
     for matrix, faces in items:
         canvas.draw_textured_triangles(faces, laid.picture, matrix=matrix, span=laid.span)
+
+
+# --- [ROW]
+
+
+def _page(addon: Addon, context: bpy.types.Context, /) -> tuple[Match, ...] | None:
+    """Page offered to an object that can wear a material. Whoever models, paints or poses has the view for that alone."""
+    item, space = context.active_object, context.space_data
+    wears = item is not None and item.mode == "OBJECT" and hasattr(item.data, "materials") and isinstance(space, bpy.types.SpaceView3D) and space.show_gizmo
+    query = QUERY.read(addon, context).default_value(None) if wears else None
+    return GALLERY[addon].page(query.page) if query is not None and query.show and query.use_trials else None
+
+
+def _row_cells(addon: Addon, context: bpy.types.Context, /) -> Outcome[Option[tuple[tuple[Rect, Match], ...]]]:
+    """Places the pictures side by side along the lower edge of a view, clear of the regions that lie over it and of the settings of the last command, smaller in a narrow one and fewer where they would get too small to tell apart."""
+    area, region, page = context.area, context.region, _page(addon, context)
+    if area is None or region is None or page is None or not page:
+        return Ok(NOTHING)
+    canvas = Canvas.of(area, region)
+    unit, whole = float(canvas.metrics.unit), canvas.extent
+    left = max((whole.x, *(float(held.x + held.width - region.x) for held in area.regions if held.type == "HUD" and min(held.width, held.height) > 1)))
+    extent = Rect(left, whole.y, max(0.0, whole.right - left), whole.height)
+    least, usual, gap = 2.0 * unit, 4.0 * unit, unit / 8.0
+    shown = min(len(page), int((extent.width - unit) / (least + gap)))
+    side = min(usual, (extent.width - unit) / max(1, shown) - gap)
+    first = extent.x + (extent.width - shown * (side + gap) + gap) / 2.0
+    cells = tuple((Rect(first + place * (side + gap), extent.y + unit / 2.0, side, side), page[place]) for place in range(shown))
+    return Ok(Some(cells) if cells else NOTHING)
+
+
+def _placed(place: int, cells: tuple[tuple[Rect, Match], ...], /) -> Outcome[Option[Matrix]]:
+    """Where the picture at a place stands, none past those a view has room for."""
+    if place >= len(cells):
+        return Ok(NOTHING)
+    rect, _ = cells[place]
+    return Ok(Some(Matrix.Translation((rect.x, rect.y, 0.0)) @ Matrix.Diagonal((rect.width, rect.height, 1.0, 1.0))))
 
 
 def _veiled(ui: bpy.types.ThemeUserInterface, /) -> tuple[tuple[float, float, float, float], tuple[float, float, float, float]]:

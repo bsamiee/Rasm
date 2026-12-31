@@ -79,21 +79,25 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
     alef_height: Em | None = 0.70
     line_height: tuple[Em, Em] = (1.70, 2.04)
     counter_width: Em | None = None
+
     dot_gap: Em = 1 / 24
     dot_sizes: tuple[Positive, Positive] = (0.6, 1.5)
     dot_limits: tuple[Positive, Positive] = (0.25, 3.5)
     dot_elongation: Positive = 1.5
     dot_spread: Positive = 3.0
+
     tail_length: Positive | None = None
     tail_step: Em = 0.004
     tail_margin: Em = 0.02
     tail_slope: Positive = 0.35
     tail_least: Positive = 0.5
+
     spurs_cut: bool = True
     merge_distance: Em = 0.004
     smooth_angle: float = 25.0
     sliver: Em = 0.004
     snap: Em | None = None
+
     mark_weight: Positive | None = None
     mark_weights: tuple[Positive, Positive] = (0.48, 0.82)
     least_mark_weight: Positive | None = 0.05
@@ -109,6 +113,7 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
     sukun_counter: Positive | None = None
     letter_mark_width: Em = 0.42
     letter_mark_height: Positive = 0.45
+
     clearance: Em = 0.03
     joined_dot_gap: Em = 0.015
     word_space_ratio: Positive = 3.4
@@ -116,13 +121,17 @@ class Proportions(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fiel
     kern_tolerance: Em = 0.03
     kern_rows: Count = 32
     kashida_length: Em = 0.25
+
     join_density: tuple[Positive, Positive] = (0.87, 1.58)
     join_sizes: tuple[Count, ...] = (12, 16, 24, 96)
+
     proportional_digits: bool = False
     digit_bearing: Em | None = None
     zero_width: Positive | None = None
     digit_overlap: Positive = 0.9
+
     word_ligature_size: tuple[Positive, Positive] = (1.5, 1.6)
+
     mark_line: Em = 0.04
     mark_step: Positive = 0.005
     mark_distance: Em = 0.125

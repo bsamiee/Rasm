@@ -32,19 +32,16 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [ALIASES]
+
 type Location = tuple[str, rna_enums.SpaceTypeItems, rna_enums.RegionTypeItems]
+type Row = tuple[str, _EventSpec, dict[str, list[tuple[str, OperatorValue]]]]
+type Bindings = tuple[tuple[Chord, Command], ...]
 type _HierarchyNode = tuple[str, rna_enums.SpaceTypeItems, rna_enums.RegionTypeItems, list[_HierarchyNode]]
 type _ModifierState = Literal[-1, 0, 1]
+type _Keyconfig = list[tuple[str, dict[str, object], dict[str, list[Row]]]]
 
-
-@runtime_checkable
-class _Parameters(Protocol):
-    """Members of the default keymap's `Params` read lazily for mouse roles and unset pie values."""
-
-    select_mouse: "rna_enums.EventTypeItems"
-    select_mouse_value: "rna_enums.EventValueItems"
-    action_mouse: "rna_enums.EventTypeItems"
-    tool_mouse: "rna_enums.EventTypeItems"
+# --- [CONTRACTS]
 
 
 class _Modifiers(TypedDict, total=False):
@@ -62,6 +59,13 @@ class _Modifiers(TypedDict, total=False):
     head: bool
 
 
+class Chord(_Modifiers, total=False):
+    """Key or mouse button with its modifiers, as `KeyMapItems.new` takes them."""
+
+    type: Required["rna_enums.EventTypeItems | MouseButton"]
+    value: "rna_enums.EventValueItems"
+
+
 class _EventSpec(_Modifiers):
     """Binding event in the host keyconfig-data form, its type and value resolved."""
 
@@ -69,8 +73,17 @@ class _EventSpec(_Modifiers):
     value: "rna_enums.EventValueItems"
 
 
-type Row = tuple[str, _EventSpec, dict[str, list[tuple[str, OperatorValue]]]]
-type _Keyconfig = list[tuple[str, dict[str, object], dict[str, list[Row]]]]
+@runtime_checkable
+class _Parameters(Protocol):
+    """Members of the default keymap's `Params` read lazily for mouse roles and unset pie values."""
+
+    select_mouse: "rna_enums.EventTypeItems"
+    select_mouse_value: "rna_enums.EventValueItems"
+    action_mouse: "rna_enums.EventTypeItems"
+    tool_mouse: "rna_enums.EventTypeItems"
+
+
+# --- [MODELS]
 
 
 class MouseButton(Enum):
@@ -96,16 +109,6 @@ class MouseButton(Enum):
                 return event["type"], event["value"]
 
 
-class Chord(_Modifiers, total=False):
-    """Key or mouse button with its modifiers, as `KeyMapItems.new` takes them."""
-
-    type: Required["rna_enums.EventTypeItems | MouseButton"]
-    value: "rna_enums.EventValueItems"
-
-
-type Bindings = tuple[tuple[Chord, Command], ...]
-
-
 @dataclass(frozen=True, slots=True, eq=False)
 class Keymap:
     """Shortcuts in one of Blender's keymaps, each calling an operator or opening a popup.
@@ -116,8 +119,6 @@ class Keymap:
     name: str | Location
     bindings: Bindings
     _items: dict[Addon, tuple[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem], ...]] = field(default_factory=dict, init=False, repr=False)
-
-    # --- [REGISTRATION]
 
     @property
     def prerequisites(self) -> Declarations:
@@ -143,8 +144,6 @@ class Keymap:
         locations = nesting(self.name) if isinstance(self.name, str) else Ok((self.name,))
         return combined(locations, resolved(addon, self.bindings)).map(lambda nest, rows: (Interface(partial(held, nest, rows)),))
 
-    # --- [USER_ITEMS]
-
     def counterparts(self, context: bpy.types.Context, /) -> tuple[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem], ...]:
         """Updates native keyconfigs and returns the user keymap and item matching each owned item via native `find_match`."""
 
@@ -159,8 +158,6 @@ class Keymap:
 
         return context_member(context, bpy.types.WindowManager).to_option().map(updated).default_value(())
 
-    # --- [DRAWING]
-
     def editors(self, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, _addon: Addon) -> None:
         """Draws the user's shortcuts with Blender's fields for changing them, as an item of a layout."""
         for user in _configuration(context, lambda configs: configs.user).to_list():
@@ -171,10 +168,6 @@ class Keymap:
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _configuration(context: bpy.types.Context, select: Callable[[bpy.types.KeyConfigurations], bpy.types.KeyConfig | None], /) -> Option[bpy.types.KeyConfig]:
-    return context_member(context, bpy.types.WindowManager).to_option().bind(lambda manager: option.of_optional(select(manager.keyconfigs)))
 
 
 @contextmanager
@@ -204,14 +197,6 @@ def tool_keymap(name: str, space: "rna_enums.SpaceTypeItems", rows: tuple[Row, .
                     return Ok(None)
 
         yield context_member(bpy.context, bpy.types.WindowManager).to_option().map(lambda manager: bpy_call(name, installed, manager.keyconfigs).bind(identity)).default_value(Ok(None))
-
-
-def _added(keymap: bpy.types.KeyMap, row: Row, /, owned: ExitStack | None = None) -> Outcome[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]]:
-    operator, event, properties = row
-    item = keymap.keymap_items.new(operator, **event)
-    if owned is not None:
-        owned.callback(keymap.keymap_items.remove, item)
-    return ResolvedCall(operator, tuple(properties["properties"])).written(item.properties).map(lambda _: (keymap, item))
 
 
 def nesting(name: str, /) -> Outcome[tuple[Location, ...]]:
@@ -262,6 +247,18 @@ def resolved(addon: Addon, bindings: Bindings, /) -> Outcome[tuple[Row, ...]]:
             return _parameters_for(manager, inputs).map(rows)
         case _:
             return Error(Fault.of(Reason.ABSENT, "bpy.context", member="window_manager"))
+
+
+def _configuration(context: bpy.types.Context, select: Callable[[bpy.types.KeyConfigurations], bpy.types.KeyConfig | None], /) -> Option[bpy.types.KeyConfig]:
+    return context_member(context, bpy.types.WindowManager).to_option().bind(lambda manager: option.of_optional(select(manager.keyconfigs)))
+
+
+def _added(keymap: bpy.types.KeyMap, row: Row, /, owned: ExitStack | None = None) -> Outcome[tuple[bpy.types.KeyMap, bpy.types.KeyMapItem]]:
+    operator, event, properties = row
+    item = keymap.keymap_items.new(operator, **event)
+    if owned is not None:
+        owned.callback(keymap.keymap_items.remove, item)
+    return ResolvedCall(operator, tuple(properties["properties"])).written(item.properties).map(lambda _: (keymap, item))
 
 
 def _parameters_for(manager: bpy.types.WindowManager, inputs: bpy.types.PreferencesInput, /) -> Outcome[_Parameters]:

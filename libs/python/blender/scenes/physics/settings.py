@@ -94,6 +94,13 @@ class BoxSide(DescribedEnum):
 
 # --- [FORMS]
 
+
+class FluidPart(bpy.types.PropertyGroup):
+    """Whether an object takes part in smoke and fire, and as what."""
+
+    role: Annotated[str, bpy.props.EnumProperty(name="Role", description="Part the object takes in smoke and fire", items=enum_items(FluidRole), default=FluidRole.NONE)]
+
+
 _SHAPE: Final = bpy.props.EnumProperty(name="Shape", description="How much of its bounds the object fills", items=enum_items(FluidShape), default=FluidShape.MESH)
 _GROWTH: Final = bpy.props.FloatProperty(
     name="Thickness", description="Distance the shape reaches past the surface, which gives a plane or another open mesh a body", subtype="DISTANCE", min=0.0, soft_max=0.2, default=0.0
@@ -188,12 +195,6 @@ class FluidDomain(bpy.types.PropertyGroup):
     ]
     use_velocity: Annotated[bool, bpy.props.BoolProperty(name="Motion Blur", description="Store the velocity as well, which Cycles blurs moving smoke by", default=False)]
     folder: Annotated[str, bpy.props.StringProperty(name="Folder", description="Folder of the solved frames, one for each box", subtype="DIR_PATH")]
-
-
-class FluidPart(bpy.types.PropertyGroup):
-    """Whether an object takes part in smoke and fire, and as what."""
-
-    role: Annotated[str, bpy.props.EnumProperty(name="Role", description="Part the object takes in smoke and fire", items=enum_items(FluidRole), default=FluidRole.NONE)]
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

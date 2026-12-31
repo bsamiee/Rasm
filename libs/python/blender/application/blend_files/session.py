@@ -81,9 +81,6 @@ def save_blend(path: Path | None = None, /, **options: OperatorValue) -> Outcome
     return saved.map(lambda _: target if options.get("copy") is True else Path(bpy.data.filepath))
 
 
-# --- [REPORTS]
-
-
 def loaded(load: Callable[[], Outcome[object]], blocks: Callable[[], Iterable[bpy.types.ID]], /) -> Outcome[object]:
     """Runs a load, done once `blocks` lists a new data-block. Blender raises for a library among the ones it read that it could not, with everything else in place."""
     before = frozenset(block.session_uid for block in blocks())

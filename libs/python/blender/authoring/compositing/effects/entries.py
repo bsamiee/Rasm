@@ -116,6 +116,10 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
     def refresh(self, evaluated: bpy.types.Scene | None = None, /) -> Outcome[bool]:
         """Writes the hidden inputs the scene decides, from an evaluated copy of it when one is given, answering whether one changed."""
 
+    def at(self, scene: bpy.types.Scene, /) -> Self:
+        """Returns the same group in an evaluated copy of its scene, one of a strip or inside another group as it is."""
+        return msgspec.structs.replace(self, scene=scene, owner=scene.compositor_effects[self.owner.name] if isinstance(self.owner, bpy.types.SceneCompositorEffect) else self.owner)
+
     @abstractmethod
     def _shown(self, structure: T, /) -> Outcome[Collection[Identifier]]:
         """Keys of the inputs a structure has."""
@@ -135,15 +139,7 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
     def _applied(self, wanted: T, scope: ExitStack, /) -> Outcome[bool]:
         """Writes the settings that live outside the group inputs."""
 
-    def at(self, scene: bpy.types.Scene, /) -> Self:
-        """Returns the same group in an evaluated copy of its scene, one of a strip or inside another group as it is."""
-        return msgspec.structs.replace(self, scene=scene, owner=scene.compositor_effects[self.owner.name] if isinstance(self.owner, bpy.types.SceneCompositorEffect) else self.owner)
-
     # --- [VALUES]
-
-    def keyed(self, key: Identifier, /) -> Identifier:
-        """Returns the key an input has in the group."""
-        return item_key(self.key, key) if self.key else key
 
     @property
     def keys(self) -> Outcome[KeyedTree]:
@@ -154,6 +150,10 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
     def group(self) -> Outcome[bpy.types.NodeTree]:
         """Node group in use."""
         return self.keys.map(lambda keys: keys.tree)
+
+    def keyed(self, key: Identifier, /) -> Identifier:
+        """Returns the key an input has in the group."""
+        return item_key(self.key, key) if self.key else key
 
     def structure(self) -> Outcome[T]:
         """Reads what shapes the group, every control at its default."""
@@ -340,6 +340,10 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
 
     # --- [SCENE]
 
+    def frame(self) -> Outcome[Mapping[Identifier, Value]]:
+        """Values of the hidden camera frame inputs."""
+        return CameraFrame.of(self.scene, self.namespace).map(lambda frame: frame.values)
+
     def check(self) -> Outcome[None]:
         """Checks what the effect needs of its scene."""
         return Ok(None) if self.effect.check is None else typed(PlacedEffect, self.owner, self).bind(self.effect.check)
@@ -362,10 +366,6 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
         inputs = combined(derived, source.frame())
         entered = self.check().bind(lambda _: inputs.bind(lambda parts, frame: self.enter({key: value for part in (*parts, frame) for key, value in part.items()})))
         return entered if evaluated is not None else entered.bind(lambda changed: keyed().map(lambda wrote: changed or wrote))
-
-    def frame(self) -> Outcome[Mapping[Identifier, Value]]:
-        """Values of the hidden camera frame inputs."""
-        return CameraFrame.of(self.scene, self.namespace).map(lambda frame: frame.values)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

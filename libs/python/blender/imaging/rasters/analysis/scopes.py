@@ -59,16 +59,6 @@ class Histogram(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
         return basis(config, working).map(lambda matrix: built(Samples.added(plane, matrix, counted)))
 
-    @staticmethod
-    def stops(low: float = -8.0, high: float = 6.0, bins: int = 112) -> NDArray[numpy.float64]:
-        """Returns edges at even exposure stops from scene gray."""
-        return GRAY * numpy.logspace(low, high, bins + 1, base=2.0)
-
-    @staticmethod
-    def linear(headroom: int = 4, resolution: int = 256) -> NDArray[numpy.float64]:
-        """Returns edges even in light up to one, then even in each of `headroom` stops above it."""
-        return numpy.concatenate((numpy.arange(resolution) / resolution, numpy.exp2(numpy.arange(resolution * headroom + 1) / resolution)))
-
     @property
     def percent(self) -> tuple[float, float]:
         """Shares of the covered pixels with a channel past the low and the high level, in percent."""
@@ -79,6 +69,16 @@ class Histogram(ArrayRecord, frozen=True, kw_only=True, eq=False):
         """Marks the values the bins from `first` through `last` count."""
         bins: NDArray[numpy.intp] = numpy.searchsorted(self.edges[1:-1], values, side="right")
         return numpy.asarray((bins >= first) & (bins <= last) & ~numpy.isnan(values), dtype=numpy.bool)
+
+    @staticmethod
+    def stops(low: float = -8.0, high: float = 6.0, bins: int = 112) -> NDArray[numpy.float64]:
+        """Returns edges at even exposure stops from scene gray."""
+        return GRAY * numpy.logspace(low, high, bins + 1, base=2.0)
+
+    @staticmethod
+    def linear(headroom: int = 4, resolution: int = 256) -> NDArray[numpy.float64]:
+        """Returns edges even in light up to one, then even in each of `headroom` stops above it."""
+        return numpy.concatenate((numpy.arange(resolution) / resolution, numpy.exp2(numpy.arange(resolution * headroom + 1) / resolution)))
 
     @staticmethod
     def waveform(
@@ -194,6 +194,7 @@ class Bands(ArrayRecord, frozen=True, kw_only=True, eq=False):
     """Constant view colors and their scene-linear boundaries in ramp order, the ramp spanning a caller's exposure stop range."""
 
     resolution: ClassVar[int] = 256
+
     colors: NDArray[numpy.float32]
     edges: NDArray[numpy.float64]
 

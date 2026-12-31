@@ -272,17 +272,6 @@ class Splats(ArrayRecord, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _updated(state: _Moments | None, sample: NDArray[numpy.float64]) -> _Moments:
-    if state is None:
-        origin = numpy.array(sample, dtype=numpy.float64, copy=True)
-        zero = numpy.zeros_like(origin)
-        return 1, origin, zero, zero
-    count, origin, mean, squared = state
-    delta = numpy.asarray(sample, dtype=numpy.float64) - origin - mean
-    change = delta / (count + 1)
-    return count + 1, origin, mean + change, squared + (delta * (count / (count + 1))) * delta
-
-
 def placement[V: Arithmetic](
     cell: tuple[CanAdd[float, V], CanAdd[float, V]],
     draws: Sequence[V],
@@ -319,6 +308,17 @@ def footprints(field: Callable[[NDArray[numpy.float64]], Outcome[NDArray[numpy.f
         ).map(partial(numpy.stack, dtype=numpy.float64))
 
     return (replicated(precision.points(2, replicate) * step) for replicate in range(precision.replicates))
+
+
+def _updated(state: _Moments | None, sample: NDArray[numpy.float64]) -> _Moments:
+    if state is None:
+        origin = numpy.array(sample, dtype=numpy.float64, copy=True)
+        zero = numpy.zeros_like(origin)
+        return 1, origin, zero, zero
+    count, origin, mean, squared = state
+    delta = numpy.asarray(sample, dtype=numpy.float64) - origin - mean
+    change = delta / (count + 1)
+    return count + 1, origin, mean + change, squared + (delta * (count / (count + 1))) * delta
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

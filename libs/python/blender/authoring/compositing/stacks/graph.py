@@ -33,6 +33,10 @@ from rasm.render.formats import OutputFormat
 from rasm.render.view_layers.passes import PassFlags
 from rasm.render_jobs.outputs import Output
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+SHARED: Final = frozenset((COLOR_INPUT.key, *(socket.key for socket in FRAME_SOCKETS)))
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Grouped = tuple[Entry, CompositorEffect, NodeGroup]
@@ -47,10 +51,6 @@ class LayerUnit(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     composite: Expr | None
     parts: tuple[tuple[str, Expr], ...]
 
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-SHARED: Final = frozenset((COLOR_INPUT.key, *(socket.key for socket in FRAME_SOCKETS)))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -95,6 +95,11 @@ def layer_panel(layer: StackLayer, groups: tuple[Grouped, ...], /) -> InterfaceP
     effects = InterfacePanel(key=layer.effects_key, name="Effects", toggle=True, panels=tuple(itertools.starmap(effect_panel, groups)))
     shown = (InterfacePanel.of(key, record, name=bpy.path.display_name(key.removeprefix(f"{layer.key}_"))) for key, record in layer.settings.items())
     return InterfacePanel(key=layer.key, name=layer.name, toggle=True, panels=(*((effects,) if groups else ()), *shown))
+
+
+def stack_file(uid: int, frame: int | None = None, /) -> str:
+    """Returns the name of the layered file a stack writes, for one frame or for any."""
+    return f"{OWNERSHIP.key}_{uid}_{'####' if frame is None else str(frame).zfill(4)}"
 
 
 def _composed(
@@ -174,7 +179,6 @@ def _composed(
         return unit(layer, held, units[-1].content if units else canvas, base).map(lambda made: ((*units, made), base if made.composite is None else made.composite))
 
     def assembled(units: tuple[LayerUnit, ...], composite: Expr) -> Outcome[NodeGroup]:
-
         roots = tuple((held.content, *(() if held.composite is None else (held.composite,)), *(term for _, term in held.parts)) for held in units)
 
         def group(*extra: Expr) -> Outcome[NodeGroup]:
@@ -212,11 +216,6 @@ def _composed(
     first = group_input(COLOR_INPUT) if not stack.layers or isinstance(stack.layers[0].source, Adjustment) else canvas
     start: Outcome[tuple[tuple[LayerUnit, ...], Expr]] = Ok(((), first))
     return reduce(lambda done, row: done.bind(partial(stacked, row=row)), zip(stack.layers, groups, strict=True), start).bind(lambda found: assembled(*found))
-
-
-def stack_file(uid: int, frame: int | None = None, /) -> str:
-    """Returns the name of the layered file a stack writes, for one frame or for any."""
-    return f"{OWNERSHIP.key}_{uid}_{'####' if frame is None else str(frame).zfill(4)}"
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

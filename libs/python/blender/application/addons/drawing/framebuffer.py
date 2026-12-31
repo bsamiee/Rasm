@@ -19,12 +19,7 @@ from rasm.records.faults import Fault, Outcome, Reason
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type BlendMode = Literal["NONE", "ALPHA", "ALPHA_PREMULT", "ADDITIVE", "ADDITIVE_PREMULT", "MULTIPLY", "SUBTRACT", "INVERT"]
-
-_BLENDS: Final[Mapping[str, BlendMode]] = MappingProxyType({mode: mode for mode in get_args(BlendMode.__value__)})
-
 type DepthTest = Literal["NONE", "ALWAYS", "LESS", "LESS_EQUAL", "EQUAL", "GREATER", "GREATER_EQUAL"]
-
-_DEPTH_TESTS: Final[Mapping[str, DepthTest]] = MappingProxyType({mode: mode for mode in get_args(DepthTest.__value__)})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -58,11 +53,7 @@ def pixel_projection(target: gpu.types.GPUOffScreen, *, clip: bool = True) -> Ge
         yield framebuffer
 
 
-@contextmanager
-def blended(mode: BlendMode) -> Generator[None]:
-    """Sets how drawings mix with what is under them."""
-    with _restored(_BLENDS[gpu.state.blend_get()], gpu.state.blend_set, mode):
-        yield
+_DEPTH_TESTS: Final[Mapping[str, DepthTest]] = MappingProxyType({mode: mode for mode in get_args(DepthTest.__value__)})
 
 
 @contextmanager
@@ -73,14 +64,14 @@ def depth_tested(mode: DepthTest = "LESS_EQUAL", *, write: bool | None = None) -
         yield
 
 
+_BLENDS: Final[Mapping[str, BlendMode]] = MappingProxyType({mode: mode for mode in get_args(BlendMode.__value__)})
+
+
 @contextmanager
-def _restored[T](prior: T, write: Callable[[T], None], value: T) -> Generator[None]:
-    if prior != value:
-        write(value)
-    try:
+def blended(mode: BlendMode) -> Generator[None]:
+    """Sets how drawings mix with what is under them."""
+    with _restored(_BLENDS[gpu.state.blend_get()], gpu.state.blend_set, mode):
         yield
-    finally:
-        write(prior)
 
 
 @contextmanager
@@ -108,6 +99,16 @@ def mapped(rect: Rect, x: tuple[float, float] = (0.0, 1.0), y: tuple[float, floa
         gpu.matrix.translate((rect.x - x[0] * across, rect.y - y[0] * up))
         gpu.matrix.scale((across, up))
         yield
+
+
+@contextmanager
+def _restored[T](prior: T, write: Callable[[T], None], value: T) -> Generator[None]:
+    if prior != value:
+        write(value)
+    try:
+        yield
+    finally:
+        write(prior)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

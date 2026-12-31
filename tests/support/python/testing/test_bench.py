@@ -20,12 +20,22 @@ _PLUGINS = ("--disable-plugin-autoload", "-p", "pytest_benchmark.plugin", "-p", 
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [PASSES]
+# --- [MEASUREMENTS]
 
 
 def test_digest_is_blake2b_of_64_bits() -> None:
     """`b2sum --length 64` prints the same for an empty file."""
     assert digest_bytes(b"") == "e4a6a0577479b2b4"
+
+
+def test_footprint_budget_takes_growth_up_to_its_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A block may hold 100 bytes more and no byte beyond."""
+    held = iter((1_000, 1_100, 1_000, 1_101))
+    monkeypatch.setattr(bench, "memory_footprint", lambda: next(held))
+    with memory_footprint_budget(100):
+        pass
+    with pytest.raises(pytest.fail.Exception, match="101 bytes more"), memory_footprint_budget(100):
+        pass
 
 
 @_POSIX
@@ -53,19 +63,6 @@ def test_heap_pass_sees_a_buffer_freed_at_once_and_refuses_a_trace_of_its_caller
         assert tracemalloc.is_tracing()
     finally:
         tracemalloc.stop()
-
-
-def test_footprint_budget_takes_growth_up_to_its_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A block may hold 100 bytes more and no byte beyond."""
-    held = iter((1_000, 1_100, 1_000, 1_101))
-    monkeypatch.setattr(bench, "memory_footprint", lambda: next(held))
-    with memory_footprint_budget(100):
-        pass
-    with pytest.raises(pytest.fail.Exception, match="101 bytes more"), memory_footprint_budget(100):
-        pass
-
-
-# --- [CHILD]
 
 
 @_POSIX
@@ -104,7 +101,7 @@ def test_child_pass_that_is_interrupted_ends_the_program(tmp_path: Path, monkeyp
         assert end.read() == b""
 
 
-# --- [SESSION]
+# --- [SESSIONS]
 
 
 @pytest.mark.parametrize("mode, outcomes", [((), {"passed": 1, "failed": 1, "skipped": 1, "errors": 1}), (("--benchmark-skip",), {"skipped": 4})], ids=["measured", "skipped"])

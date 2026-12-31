@@ -206,18 +206,6 @@ void main() {
     return _quad_program(info, stage, vertex, fragment)
 
 
-def _clip_planes(info: gpu.types.GPUShaderCreateInfo, stage: gpu.types.GPUStageInterfaceInfo, /) -> tuple[str, str, str]:
-    """Takes the six planes of a 3D View as `clipping`: the type that needs, what measures the `origin` of a vertex by them, and what drops a pixel behind one."""
-    stage.smooth("VEC3", "firstPlanes")
-    stage.smooth("VEC3", "lastPlanes")
-    info.uniform_buf(0, "ClipPlanes", "clipping")
-    return (
-        "struct ClipPlanes { vec4 planes[6]; };",
-        "\n".join(f"{side}[{axis}] = dot(clipping.planes[{first + axis}], vec4(origin, 1.0));" for side, first in (("firstPlanes", 0), ("lastPlanes", 3)) for axis in range(3)),
-        "if (min(min(min(firstPlanes.x, firstPlanes.y), firstPlanes.z), min(min(lastPlanes.x, lastPlanes.y), lastPlanes.z)) < 0.0) { discard; }",
-    )
-
-
 @cache
 def geometry_program(primitive: Primitive, /, *, clipped: bool) -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
     """Builds the program drawing one point, line or triangle per instance from storage records, cut at six planes of a 3D View when `clipped`."""
@@ -293,6 +281,18 @@ void main() {{
     return gpu.shader.create_from_info(info)
 
 
+def _clip_planes(info: gpu.types.GPUShaderCreateInfo, stage: gpu.types.GPUStageInterfaceInfo, /) -> tuple[str, str, str]:
+    """Takes the six planes of a 3D View as `clipping`: the type that needs, what measures the `origin` of a vertex by them, and what drops a pixel behind one."""
+    stage.smooth("VEC3", "firstPlanes")
+    stage.smooth("VEC3", "lastPlanes")
+    info.uniform_buf(0, "ClipPlanes", "clipping")
+    return (
+        "struct ClipPlanes { vec4 planes[6]; };",
+        "\n".join(f"{side}[{axis}] = dot(clipping.planes[{first + axis}], vec4(origin, 1.0));" for side, first in (("firstPlanes", 0), ("lastPlanes", 3)) for axis in range(3)),
+        "if (min(min(min(firstPlanes.x, firstPlanes.y), firstPlanes.z), min(min(lastPlanes.x, lastPlanes.y), lastPlanes.z)) < 0.0) { discard; }",
+    )
+
+
 # --- [LIFETIMES]
 
 
@@ -303,12 +303,6 @@ def release_shaders() -> None:
         gpu.shader.unbind()
     for made in held:
         made.cache_clear()
-
-
-@cache
-def _uploads() -> tuple[WeakKeyDictionary[Geometry, tuple[gpu.types.GPUStorageBuf, int]], WeakKeyDictionary[TexturedTriangles, gpu.types.GPUBatch]]:
-    """GPU copies live only as long as their source geometry and the GPU context."""
-    return WeakKeyDictionary(), WeakKeyDictionary()
 
 
 def textured_batch(faces: TexturedTriangles, /) -> gpu.types.GPUBatch:
@@ -345,6 +339,12 @@ def on_gpu(geometry: Geometry, /) -> tuple[gpu.types.GPUStorageBuf, int] | None:
     records = numpy.zeros((order.size, 8), dtype=numpy.float32)
     records[:, : points.shape[1]], records[:, 4:] = points[order], numpy.broadcast_to(geometry.colors, (len(points), 4))[order]
     return copies.setdefault(geometry, (gpu.types.GPUStorageBuf(floats(records)), count))
+
+
+@cache
+def _uploads() -> tuple[WeakKeyDictionary[Geometry, tuple[gpu.types.GPUStorageBuf, int]], WeakKeyDictionary[TexturedTriangles, gpu.types.GPUBatch]]:
+    """GPU copies live only as long as their source geometry and the GPU context."""
+    return WeakKeyDictionary(), WeakKeyDictionary()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

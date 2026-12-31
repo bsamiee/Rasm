@@ -38,12 +38,14 @@ from rasm.records.transactions import commit
 # --- [VALUES] ---------------------------------------------------------------------------
 
 SPLINE_POINT: Final = Descriptor.of(bpy.types.SplinePoint, "co", bpy.types.FloatProperty).prop
+
 SOLAR_MEMBERS: Final[Mapping[type[bpy.types.Node], tuple[str, ...]]] = MappingProxyType({
     bpy.types.ShaderNodeTexSky: (*SOLAR_ANGLES, "sun_direction"),
     bpy.types.ShaderNodeTexEnvironment: ("texture_mapping.rotation[2]",),
     bpy.types.ShaderNodeCombineXYZ: tuple(f"inputs[{axis}].default_value" for axis in range(3)),
 })
 """What a sun keys on a node, by its class."""
+
 CAMERA_ALONE: Final[Mapping[str, Value]] = MappingProxyType(dict[str, Value](dict.fromkeys((*(lobe.value for lobe in Lobe), "visible_shadow"), False)))
 
 SUN: Final[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="sun", persistence=Persistence.USED)

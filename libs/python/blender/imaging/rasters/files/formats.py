@@ -35,6 +35,8 @@ _HTJ2K: Final = _EXR if tuple(map(int, next(re.finditer(r"OpenEXR (\d+)\.(\d+)",
 
 type Subsampling = Literal["4:4:4", "4:2:2", "4:2:0", "4:1:1"]
 
+# --- [COMPRESSION]
+
 
 class Codec(FieldEnum):
     """OpenImageIO compression name, writers and whether encoding discards data."""
@@ -66,6 +68,7 @@ class Deflate(Case, frozen=True, kw_only=True):
 
     writers = frozenset({"openexr", "png", "tiff"})
     lossy = False
+
     level: Annotated[int, msgspec.Meta(ge=1, le=9)] = 6
 
     @property
@@ -78,6 +81,7 @@ class Dwa(Case, frozen=True, kw_only=True):
     """Lossy DCT compression of OpenEXR color channels."""
 
     lossy = True
+
     level: Annotated[int, msgspec.Meta(ge=0, le=450)] = 45
     scanlines: Literal[32, 256] = 32
 
@@ -103,6 +107,7 @@ class Quality(Case, frozen=True, kw_only=True):
 
     writers = frozenset({"jpeg", "webp"})
     lossy = True
+
     level: Annotated[int, msgspec.Meta(ge=0, le=100)] = 90
 
     @property
@@ -112,6 +117,8 @@ class Quality(Case, frozen=True, kw_only=True):
 
 
 type Compression = Codec | Deflate | Dwa | Quality
+
+# --- [DESCRIPTORS]
 
 
 class Storage(msgspec.Struct, frozen=True, kw_only=True):

@@ -51,6 +51,8 @@ _PICTURE: Final = shows_image_type("IMAGE", "UV_TEST")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type Photograph = Callable[[Call[MarkChoice]], tuple[Outcome[Path], Callable[[], Outcome[MarkedPhotograph]]]]
+
 
 class PhotographColor(bpy.types.PropertyGroup):
     """Color of a photograph."""
@@ -148,9 +150,6 @@ class MarkChoice(bpy.types.PropertyGroup):
     use_whole: Annotated[bool, bpy.props.BoolProperty(name="Whole Photograph", description="Take the whole photograph again, with every color", options={"HIDDEN", "SKIP_SAVE"})]
 
 
-type Photograph = Callable[[Call[MarkChoice]], tuple[Outcome[Path], Callable[[], Outcome[MarkedPhotograph]]]]
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [COMMANDS]
@@ -218,6 +217,26 @@ def read_photograph_colors(source: Photograph, call: Call[MarkChoice], /) -> Gen
     return (yield from continued(asked, lambda row: threaded(measuring(*row)))).bind(listed)
 
 
+def draw_marks(layout: bpy.types.UILayout, context: bpy.types.Context, addon: Addon, held: MarkedPhotograph, mark: OperatorCall, colors: OperatorCall, /) -> None:
+    """Draws the buttons that mark a photograph and read its colors, the line of known length, and each color to leave out or count."""
+    row = layout.row(align=True)
+    Button(mark, text="Mark the Surface").draw(row, context, addon)
+    if held.region.corners != SurfacePart().corners or held.use_line or len(held.colors):
+        Button(msgspec.structs.replace(mark, values={**mark.values, "use_whole": True}), text="", icon="X").draw(row, context, addon)
+    if held.relative_focal_length:
+        layout.prop(held, "cropped")
+    layout.prop(held, "use_line")
+    if held.use_line:
+        layout.prop(held, "length")
+    Button(colors, text="Read Its Colors" if len(held.colors) else "Leave Out Colors").draw(layout, context, addon)
+    grid = layout.grid_flow(row_major=True, columns=2, even_columns=True)
+    for color in held.colors:
+        cell = grid.row(align=True)
+        cell.use_property_split = False
+        cell.prop(color, "color", text="")
+        cell.prop(color, "counts", text=f"{color.share:.0%}", translate=False)
+
+
 # --- [HANDLES]
 
 
@@ -263,29 +282,6 @@ def _draw_line(state: tuple[MarkedPhotograph, Rect], canvas: Canvas, /) -> None:
         units = scene.unit_settings
         text = bpy.utils.units.to_string(units.system, "LENGTH", held.length * units.scale_length, split_unit=units.use_separate)
         canvas.text(text, frame.at((left + right) / 2.0, (bottom + top) / 2.0), color=ink, anchor=(0.5, -0.5))
-
-
-# --- [PANEL]
-
-
-def draw_marks(layout: bpy.types.UILayout, context: bpy.types.Context, addon: Addon, held: MarkedPhotograph, mark: OperatorCall, colors: OperatorCall, /) -> None:
-    """Draws the buttons that mark a photograph and read its colors, the line of known length, and each color to leave out or count."""
-    row = layout.row(align=True)
-    Button(mark, text="Mark the Surface").draw(row, context, addon)
-    if held.region.corners != SurfacePart().corners or held.use_line or len(held.colors):
-        Button(msgspec.structs.replace(mark, values={**mark.values, "use_whole": True}), text="", icon="X").draw(row, context, addon)
-    if held.relative_focal_length:
-        layout.prop(held, "cropped")
-    layout.prop(held, "use_line")
-    if held.use_line:
-        layout.prop(held, "length")
-    Button(colors, text="Read Its Colors" if len(held.colors) else "Leave Out Colors").draw(layout, context, addon)
-    grid = layout.grid_flow(row_major=True, columns=2, even_columns=True)
-    for color in held.colors:
-        cell = grid.row(align=True)
-        cell.use_property_split = False
-        cell.prop(color, "color", text="")
-        cell.prop(color, "counts", text=f"{color.share:.0%}", translate=False)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

@@ -39,7 +39,9 @@ ar, geom, gf, sdf, shade, usd, mtlx = map(import_module, ("pxr.Ar", "pxr.UsdGeom
 _CONTEXT: Final = "mtlx"
 _RECORD: Final = "blender"
 _LOSSES: Final = "blenderLosses"
+
 _TARGETS: Final[Mapping[str, Literal["CYCLES", "EEVEE"]]] = {"CYCLES": "CYCLES", "BLENDER_EEVEE": "EEVEE"}
+
 _TYPES: Final = {
     "float": sdf.ValueTypeNames.Float,
     "integer": sdf.ValueTypeNames.Int,
@@ -53,6 +55,7 @@ _TYPES: Final = {
     "vector4": sdf.ValueTypeNames.Float4,
 }
 """USD type of each MaterialX one, a token standing for any that shades."""
+
 _TEXTURES: Final[ContextVar[Callable[[str], tuple[str, bool]]]] = ContextVar("materialx_texture_import")
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -135,12 +138,6 @@ def export_hook(scene: bpy.types.Scene, settings: Mapping[str, object], report: 
     return _hook("materialx_export", "MaterialX Export", staticmethod(on_material_export), staticmethod(on_export))
 
 
-def _hook(
-    name: str, label: str, /, *methods: "staticmethod[[HookContext], bool] | staticmethod[[HookContext, object], bool] | staticmethod[[HookContext, bpy.types.Material, object], bool]"
-) -> type[bpy.types.USDHook]:
-    return type(name, (bpy.types.USDHook,), {"bl_idname": name, "bl_label": label, **{method.__name__: method for method in methods}})
-
-
 def author_document(prim: object, document: Document, /) -> None:
     """Authors the nodes of a document under a material prim, a definition of its own as a node graph."""
     stage, material, folder = usd.Prim.GetStage(prim), shade.Material(prim), usd.Prim.GetPath(prim).AppendChild("MaterialX")
@@ -205,6 +202,12 @@ def author_document(prim: object, document: Document, /) -> None:
             wired(port, authored(name), thickness)
         else:
             port.Set(thickness.getValue())
+
+
+def _hook(
+    name: str, label: str, /, *methods: "staticmethod[[HookContext], bool] | staticmethod[[HookContext, object], bool] | staticmethod[[HookContext, bpy.types.Material, object], bool]"
+) -> type[bpy.types.USDHook]:
+    return type(name, (bpy.types.USDHook,), {"bl_idname": name, "bl_label": label, **{method.__name__: method for method in methods}})
 
 
 # --- [IMPORT]

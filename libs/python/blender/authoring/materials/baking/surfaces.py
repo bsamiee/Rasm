@@ -46,14 +46,6 @@ _TEXTURES: Final = "textures"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-
-class PlacedDesign(msgspec.Struct, frozen=True, eq=False):
-    """A design and how it lies on the object that wears it."""
-
-    design: Design
-    options: RasterOptions = msgspec.field(default_factory=RasterOptions)
-
-
 type Formed = PlacedDesign | Raster | MaterialMaps
 """What a slot holds on one tile: a placed design, a surface read in windows, or maps of its texels."""
 
@@ -62,6 +54,13 @@ type Surface = Callable[[SurfaceDomain], Outcome[Formed]]
 
 type FormedSlots = tuple[tuple[frozenset[int], Formed], ...]
 """What the slots of one tile hold, those of one surface together."""
+
+
+class PlacedDesign(msgspec.Struct, frozen=True, eq=False):
+    """A design and how it lies on the object that wears it."""
+
+    design: Design
+    options: RasterOptions = msgspec.field(default_factory=RasterOptions)
 
 
 class BakeSettings(msgspec.Struct, frozen=True, kw_only=True):
@@ -445,6 +444,9 @@ def _held(maps: MaterialMaps, domain: SurfaceDomain, pitch: float, /) -> Outcome
 def _carried(maps: MaterialMaps, /) -> Plane:
     """Height in meters of the outermost surface left to the mesh, smoothed to what edges two texels long can follow."""
     return gaussian_filter(maps.outermost, (1.0, 1.0, 0.0), mode="wrap" if maps.uv_map is None else "nearest")
+
+
+# --- [IMAGES]
 
 
 def _session_image(title: str, plane: ImagePlane, settings: ImageSettings, /) -> bpy.types.Image:

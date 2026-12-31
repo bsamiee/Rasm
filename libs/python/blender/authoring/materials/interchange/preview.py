@@ -41,12 +41,14 @@ sdf, sdr, shade, usd = map(import_module, ("pxr.Sdf", "pxr.Sdr", "pxr.UsdShade",
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _PREVIEW: Final = "UsdPreviewSurface"
+
 _ENCODINGS: Final[Mapping[str, str]] = MappingProxyType({
     "": "auto",
     **dict.fromkeys(("srgb_rec709_scene", "srgb_rec709_display", "sRGB"), "sRGB"),
     **dict.fromkeys((REC709_SCENE, PyOpenColorIO.ROLE_DATA), "raw"),
 })
 """What `UsdUVTexture` calls the color spaces it decodes."""
+
 _LOBES: Final[Mapping[str, str]] = MappingProxyType({
     "transmission_weight": "the light that passes through it",
     "subsurface_weight": "the light that scatters below its surface",
@@ -58,6 +60,7 @@ _LOBES: Final[Mapping[str, str]] = MappingProxyType({
     "base_diffuse_roughness": "the roughness of its body",
 })
 """Inputs of OpenPBR that Preview Surface has no counterpart for."""
+
 _WRAPS: Final[Mapping[str, Literal["grid-wrap", "grid-mirror", "nearest", "grid-constant"]]] = MappingProxyType({
     "periodic": "grid-wrap",
     "mirror": "grid-mirror",
@@ -65,8 +68,10 @@ _WRAPS: Final[Mapping[str, Literal["grid-wrap", "grid-mirror", "nearest", "grid-
     "constant": "grid-constant",
 })
 """What SciPy calls the address modes of MaterialX."""
+
 _ROWS: Final = 256
 """Rows of an image rendered at once, so a large one takes no more memory than it holds itself."""
+
 _CORNERS: Final = numpy.array(((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (0.37, 0.71)))
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -106,153 +111,6 @@ class Pictures(Struct, frozen=True, eq=False):
             return numpy.zeros(4), numpy.ones(4)
         held = numpy.stack([image.border, *(bound(self.pixels(path, _space(image)), axis=(0, 1)) for path in files for bound in (numpy.min, numpy.max))])
         return held.min(axis=0), held.max(axis=0) + 1e-3
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [APPEARANCE]
-
-
-def _between(first: Samples | float, second: Samples | float, share: Samples, /) -> Samples:
-    return first + (second - first) * share
-
-
-def _fresnel(index: Samples, /) -> Samples:
-    return ((index - 1.0) / (index + 1.0)) ** 2
-
-
-def _reflecting(values: dict[str, Samples], facing: Samples, /) -> dict[str, Samples]:
-    """Moves a metallic workflow to diffuse and specular colors over a dielectric reflectance."""
-    color, metal = values["diffuseColor"], values["metallic"]
-    kept = {name: value for name, value in values.items() if name != "metallic"}
-    return kept | {"diffuseColor": color * (1.0 - metal), "specularColor": _between(facing, color, metal), "useSpecularWorkflow": numpy.ones(1)}
-
-
-def _losses(node: Node | None, /) -> tuple[tuple[TextureReason, str], ...]:
-    """Names what Preview Surface leaves out of a surface or shows only nearly, refusing a surface it has no counterpart for."""
-    category = "" if node is None else node.getCategory()
-    if node is None or category not in {OPENPBR, "mix"}:
-        raise MaterialXError("Preview Surface has no counterpart", category)
-    if category == "mix":
-        return (*_losses(node.getConnectedNode("bg")), *_losses(node.getConnectedNode("fg")), (TextureReason.APPROXIMATED, "the mix of two surfaces"))
-    near = {"coat_weight": "the base under its coat", "emission_luminance": "how bright its light is"}
-    rows = ((reason, texts.get(port.getName())) for reason, texts in ((TextureReason.OMITTED, _LOBES), (TextureReason.APPROXIMATED, near)) for port in node.getInputs())
-    return tuple((reason, text) for reason, text in rows if text is not None)
-
-
-def _surface(node: Node, read: Read, /) -> dict[str, Samples]:
-    """Shows the body, the highlight and the coat of OpenPBR, a tinted highlight and one under a coat by their color, and two mixed surfaces by the area each one covers."""
-    if node.getCategory() == "mix":
-        sides = (_surface(side, read) for side in map(node.getConnectedNode, ("fg", "bg")) if side is not None)
-        over, under = (held if "specularColor" in held else _reflecting(held, _fresnel(held["ior"])) for held in sides)
-        share, opacity = read(node, "mix"), over["opacity"]
-        whole = _between(under["opacity"], opacity, share)
-        part = opacity * share / numpy.maximum(whole, 1e-9)
-        names = dict.fromkeys(name for name in (*over, *under) if name not in {"opacity", "useSpecularWorkflow"})
-        blended = {name: _between(under.get(name, _usual(name)), over.get(name, _usual(name)), part) for name in names}
-        return blended | {"opacity": whole, "useSpecularWorkflow": numpy.ones(1)}
-    value, stated = partial(read, node), {port.getName() for port in node.getInputs()}
-    color, inner, outer, cover = value("base_color") * value("base_weight"), value("specular_ior"), value("coat_ior"), value("coat_weight")
-    kept, coated = 1.0 - (1.0 - _fresnel(outer)) / outer**2, "coat_weight" in stated
-    spread = numpy.minimum(value("specular_roughness") ** 4 + 2.0 * value("coat_roughness") ** 4, 1.0) ** 0.25
-    shown = {
-        "diffuseColor": color * _between(1.0, value("coat_color"), cover) * _between(1.0, (1.0 - kept) / (1.0 - color * kept), cover * value("coat_darkening")),
-        "metallic": value("base_metalness"),
-        "roughness": _between(value("specular_roughness"), spread, cover),
-        "ior": outer if coated else inner,
-        "opacity": value("geometry_opacity"),
-        **({"clearcoat": cover, "clearcoatRoughness": value("coat_roughness")} if coated else {}),
-        **({"normal": value("geometry_normal")} if "geometry_normal" in stated else {}),
-        **({"emissiveColor": value("emission_color") * value("emission_luminance")} if "emission_luminance" in stated else {}),
-    }
-    if not coated and stated.isdisjoint(("specular_color", "specular_weight")):
-        return shown
-    ratio = _between(inner, numpy.maximum(inner / outer, outer / inner), cover)
-    return _reflecting(shown, numpy.clip(value("specular_weight") * _fresnel(ratio), 0.0, 1.0) * value("specular_color"))
-
-
-@cache
-def _type(shader: str, name: str, /) -> object:
-    """Finds the USD type of an input or output of one of USD's own shaders."""
-    held = sdr.Registry().GetShaderNodeByIdentifier(shader)
-    return (held.GetShaderInput(name) or held.GetShaderOutput(name)).GetTypeAsSdfType().GetSdfType()
-
-
-@cache
-def _usual(name: str, /) -> Samples:
-    """Finds the value an input of Preview Surface has where none is stated."""
-    return numpy.atleast_1d(numpy.asarray(sdr.Registry().GetShaderNodeByIdentifier(_PREVIEW).GetShaderInput(name).GetDefaultValue(), dtype=numpy.float64))
-
-
-def _encoding(name: str, /) -> str:
-    """Names the color space an input is read in, numbers as data."""
-    return REC709_SCENE if _type(_PREVIEW, name) == sdf.ValueTypeNames.Color3f else PyOpenColorIO.ROLE_DATA
-
-
-# --- [FILES]
-
-
-def _channels(size: int, alpha: int, /, *, color: bool) -> tuple[int, int, int, int]:
-    """Locates red, green, blue and alpha in a file padded with a plane of zeros and one of ones."""
-    red, green, blue, *_ = (*(index for index in range(size) if not color or index != alpha), -2, -2, -2)
-    return red, green, blue, alpha if color and alpha >= 0 else 3 if size >= 4 else -1
-
-
-def _space(image: SampledImage, /) -> str:
-    return PyOpenColorIO.ROLE_DATA if image.space is None else interchange_space(image.space)
-
-
-def pictures_of(layer: object, config: PyOpenColorIO.Config, /) -> Pictures:
-    """Reads the images whose asset paths a layer anchors."""
-
-    @cache
-    def tiles(asset: str, /) -> Mapping[str, str]:
-        tiled = shade.UdimUtils.IsUdimIdentifier(asset)
-        found = {tile: path for path, tile in shade.UdimUtils.ResolveUdimTilePaths(asset, layer)} if tiled else {"": sdf.ComputeAssetPathRelativeToLayer(layer, asset)}
-        return {tile: path for tile, path in sorted(found.items()) if Path(path).is_file()}
-
-    @cache
-    def header(path: str, /) -> OpenImageIO.ImageSpec:
-        return graph_value(path, opened(Path(path), lambda source: Ok(source.spec().copy()), straight=True))
-
-    @cache
-    def pixels(path: str, space: str, /) -> NDArray[numpy.float32]:
-        image = graph_value(path, read_file(Path(path), config, colorspace=space or None, straight=True, subimage=None))
-        planes, data, held = graph_value(path, image.display_pixels()), space == PyOpenColorIO.ROLE_DATA, header(path)
-        order = _channels(held.nchannels, held.alpha_channel, color=not data)
-        values = numpy.concatenate((planes, numpy.zeros_like(planes[..., :1]), numpy.ones_like(planes[..., :1])), axis=-1)[..., order]
-        return values if data else applied(graph_value(path, space_processor(config, image.colorspace, REC709_SCENE)), values, straight=True, alpha_channel=3)
-
-    return Pictures(tiles, header, pixels)
-
-
-def _native(sample: Sample, image: SampledImage, pictures: Pictures, /) -> Sample | None:
-    """Selects the channels `UsdUVTexture` delivers for a sample, none where the file has to be rendered."""
-    bordered = "constant" in image.wrap and any(image.border[channel] for channel in sample.channels)
-    headers = {(spec.nchannels, spec.alpha_channel) for spec in map(pictures.header, pictures.tiles(image.file).values())}
-    if image.filter != "linear" or sample.space not in _ENCODINGS or bordered or len(headers) != 1:
-        return None
-    ((size, alpha),) = headers
-    held = _channels(size, alpha, color=image.space is not None)
-    delivered = (0, 0, 0, 1 if size == 2 else -1) if size < 3 else (0, 1, 2, 3 if size >= 4 else -1)
-    sources = tuple(held[channel] for channel in sample.channels)
-    slots = (0, 1, 2) if len(sources) == 3 else tuple(slot for slot, source in enumerate(delivered) if source == sources[0])[:1]
-    if not slots or any(gain and delivered[slot] != source for gain, slot, source in zip(sample.scale, slots, sources, strict=True)):
-        return None
-    borders = dict(zip(reversed(held), reversed(image.border), strict=True)) | {delivered[slot]: image.border[channel] for channel, slot in zip(sample.channels, slots, strict=True)}
-    border = tuple(borders.get(source, float(slot == 3)) for slot, source in enumerate(delivered))
-    return replace(sample, border=border, channels=slots)
-
-
-def _resampled(values: NDArray[numpy.float32], uv: Samples, image: SampledImage, /) -> Samples:
-    """Samples a pixel plane at UV coordinates under the image's wrap, border and filter."""
-    height, width = values.shape[:2]
-    places, order = numpy.stack(((1.0 - uv[..., 1]) * height - 0.5, uv[..., 0] * width - 0.5)), int(image.filter != "closest")
-    lanes = (map_coordinates(values[..., lane], places, order=order, mode=_WRAPS[image.wrap[0]], cval=border, prefilter=False) for lane, border in enumerate(image.border))
-    return numpy.stack(tuple(lanes), axis=-1)
-
-
-# --- [REDUCTION]
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -395,6 +253,150 @@ class Reduction:
             for name, width in widths.items()
             if whole[name]
         }
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [APPEARANCE]
+
+
+def _between(first: Samples | float, second: Samples | float, share: Samples, /) -> Samples:
+    return first + (second - first) * share
+
+
+def _fresnel(index: Samples, /) -> Samples:
+    return ((index - 1.0) / (index + 1.0)) ** 2
+
+
+def _reflecting(values: dict[str, Samples], facing: Samples, /) -> dict[str, Samples]:
+    """Moves a metallic workflow to diffuse and specular colors over a dielectric reflectance."""
+    color, metal = values["diffuseColor"], values["metallic"]
+    kept = {name: value for name, value in values.items() if name != "metallic"}
+    return kept | {"diffuseColor": color * (1.0 - metal), "specularColor": _between(facing, color, metal), "useSpecularWorkflow": numpy.ones(1)}
+
+
+def _losses(node: Node | None, /) -> tuple[tuple[TextureReason, str], ...]:
+    """Names what Preview Surface leaves out of a surface or shows only nearly, refusing a surface it has no counterpart for."""
+    category = "" if node is None else node.getCategory()
+    if node is None or category not in {OPENPBR, "mix"}:
+        raise MaterialXError("Preview Surface has no counterpart", category)
+    if category == "mix":
+        return (*_losses(node.getConnectedNode("bg")), *_losses(node.getConnectedNode("fg")), (TextureReason.APPROXIMATED, "the mix of two surfaces"))
+    near = {"coat_weight": "the base under its coat", "emission_luminance": "how bright its light is"}
+    rows = ((reason, texts.get(port.getName())) for reason, texts in ((TextureReason.OMITTED, _LOBES), (TextureReason.APPROXIMATED, near)) for port in node.getInputs())
+    return tuple((reason, text) for reason, text in rows if text is not None)
+
+
+def _surface(node: Node, read: Read, /) -> dict[str, Samples]:
+    """Shows the body, the highlight and the coat of OpenPBR, a tinted highlight and one under a coat by their color, and two mixed surfaces by the area each one covers."""
+    if node.getCategory() == "mix":
+        sides = (_surface(side, read) for side in map(node.getConnectedNode, ("fg", "bg")) if side is not None)
+        over, under = (held if "specularColor" in held else _reflecting(held, _fresnel(held["ior"])) for held in sides)
+        share, opacity = read(node, "mix"), over["opacity"]
+        whole = _between(under["opacity"], opacity, share)
+        part = opacity * share / numpy.maximum(whole, 1e-9)
+        names = dict.fromkeys(name for name in (*over, *under) if name not in {"opacity", "useSpecularWorkflow"})
+        blended = {name: _between(under.get(name, _usual(name)), over.get(name, _usual(name)), part) for name in names}
+        return blended | {"opacity": whole, "useSpecularWorkflow": numpy.ones(1)}
+    value, stated = partial(read, node), {port.getName() for port in node.getInputs()}
+    color, inner, outer, cover = value("base_color") * value("base_weight"), value("specular_ior"), value("coat_ior"), value("coat_weight")
+    kept, coated = 1.0 - (1.0 - _fresnel(outer)) / outer**2, "coat_weight" in stated
+    spread = numpy.minimum(value("specular_roughness") ** 4 + 2.0 * value("coat_roughness") ** 4, 1.0) ** 0.25
+    shown = {
+        "diffuseColor": color * _between(1.0, value("coat_color"), cover) * _between(1.0, (1.0 - kept) / (1.0 - color * kept), cover * value("coat_darkening")),
+        "metallic": value("base_metalness"),
+        "roughness": _between(value("specular_roughness"), spread, cover),
+        "ior": outer if coated else inner,
+        "opacity": value("geometry_opacity"),
+        **({"clearcoat": cover, "clearcoatRoughness": value("coat_roughness")} if coated else {}),
+        **({"normal": value("geometry_normal")} if "geometry_normal" in stated else {}),
+        **({"emissiveColor": value("emission_color") * value("emission_luminance")} if "emission_luminance" in stated else {}),
+    }
+    if not coated and stated.isdisjoint(("specular_color", "specular_weight")):
+        return shown
+    ratio = _between(inner, numpy.maximum(inner / outer, outer / inner), cover)
+    return _reflecting(shown, numpy.clip(value("specular_weight") * _fresnel(ratio), 0.0, 1.0) * value("specular_color"))
+
+
+@cache
+def _type(shader: str, name: str, /) -> object:
+    """Finds the USD type of an input or output of one of USD's own shaders."""
+    held = sdr.Registry().GetShaderNodeByIdentifier(shader)
+    return (held.GetShaderInput(name) or held.GetShaderOutput(name)).GetTypeAsSdfType().GetSdfType()
+
+
+@cache
+def _usual(name: str, /) -> Samples:
+    """Finds the value an input of Preview Surface has where none is stated."""
+    return numpy.atleast_1d(numpy.asarray(sdr.Registry().GetShaderNodeByIdentifier(_PREVIEW).GetShaderInput(name).GetDefaultValue(), dtype=numpy.float64))
+
+
+def _encoding(name: str, /) -> str:
+    """Names the color space an input is read in, numbers as data."""
+    return REC709_SCENE if _type(_PREVIEW, name) == sdf.ValueTypeNames.Color3f else PyOpenColorIO.ROLE_DATA
+
+
+# --- [FILES]
+
+
+def pictures_of(layer: object, config: PyOpenColorIO.Config, /) -> Pictures:
+    """Reads the images whose asset paths a layer anchors."""
+
+    @cache
+    def tiles(asset: str, /) -> Mapping[str, str]:
+        tiled = shade.UdimUtils.IsUdimIdentifier(asset)
+        found = {tile: path for path, tile in shade.UdimUtils.ResolveUdimTilePaths(asset, layer)} if tiled else {"": sdf.ComputeAssetPathRelativeToLayer(layer, asset)}
+        return {tile: path for tile, path in sorted(found.items()) if Path(path).is_file()}
+
+    @cache
+    def header(path: str, /) -> OpenImageIO.ImageSpec:
+        return graph_value(path, opened(Path(path), lambda source: Ok(source.spec().copy()), straight=True))
+
+    @cache
+    def pixels(path: str, space: str, /) -> NDArray[numpy.float32]:
+        image = graph_value(path, read_file(Path(path), config, colorspace=space or None, straight=True, subimage=None))
+        planes, data, held = graph_value(path, image.display_pixels()), space == PyOpenColorIO.ROLE_DATA, header(path)
+        order = _channels(held.nchannels, held.alpha_channel, color=not data)
+        values = numpy.concatenate((planes, numpy.zeros_like(planes[..., :1]), numpy.ones_like(planes[..., :1])), axis=-1)[..., order]
+        return values if data else applied(graph_value(path, space_processor(config, image.colorspace, REC709_SCENE)), values, straight=True, alpha_channel=3)
+
+    return Pictures(tiles, header, pixels)
+
+
+def _channels(size: int, alpha: int, /, *, color: bool) -> tuple[int, int, int, int]:
+    """Locates red, green, blue and alpha in a file padded with a plane of zeros and one of ones."""
+    red, green, blue, *_ = (*(index for index in range(size) if not color or index != alpha), -2, -2, -2)
+    return red, green, blue, alpha if color and alpha >= 0 else 3 if size >= 4 else -1
+
+
+def _space(image: SampledImage, /) -> str:
+    return PyOpenColorIO.ROLE_DATA if image.space is None else interchange_space(image.space)
+
+
+def _native(sample: Sample, image: SampledImage, pictures: Pictures, /) -> Sample | None:
+    """Selects the channels `UsdUVTexture` delivers for a sample, none where the file has to be rendered."""
+    bordered = "constant" in image.wrap and any(image.border[channel] for channel in sample.channels)
+    headers = {(spec.nchannels, spec.alpha_channel) for spec in map(pictures.header, pictures.tiles(image.file).values())}
+    if image.filter != "linear" or sample.space not in _ENCODINGS or bordered or len(headers) != 1:
+        return None
+    ((size, alpha),) = headers
+    held = _channels(size, alpha, color=image.space is not None)
+    delivered = (0, 0, 0, 1 if size == 2 else -1) if size < 3 else (0, 1, 2, 3 if size >= 4 else -1)
+    sources = tuple(held[channel] for channel in sample.channels)
+    slots = (0, 1, 2) if len(sources) == 3 else tuple(slot for slot, source in enumerate(delivered) if source == sources[0])[:1]
+    if not slots or any(gain and delivered[slot] != source for gain, slot, source in zip(sample.scale, slots, sources, strict=True)):
+        return None
+    borders = dict(zip(reversed(held), reversed(image.border), strict=True)) | {delivered[slot]: image.border[channel] for channel, slot in zip(sample.channels, slots, strict=True)}
+    border = tuple(borders.get(source, float(slot == 3)) for slot, source in enumerate(delivered))
+    return replace(sample, border=border, channels=slots)
+
+
+def _resampled(values: NDArray[numpy.float32], uv: Samples, image: SampledImage, /) -> Samples:
+    """Samples a pixel plane at UV coordinates under the image's wrap, border and filter."""
+    height, width = values.shape[:2]
+    places, order = numpy.stack(((1.0 - uv[..., 1]) * height - 0.5, uv[..., 0] * width - 0.5)), int(image.filter != "closest")
+    lanes = (map_coordinates(values[..., lane], places, order=order, mode=_WRAPS[image.wrap[0]], cval=border, prefilter=False) for lane, border in enumerate(image.border))
+    return numpy.stack(tuple(lanes), axis=-1)
 
 
 def _wrapped(modes: tuple[str, str], /) -> tuple[str, str]:

@@ -34,6 +34,10 @@ from rasm.render.view_layers.selection import layer_of, rendered_layers, rendere
 from rasm.render_jobs.outputs import NumberKey
 from rasm.render_jobs.queues.jobs import Frames, JobCamera
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+DEFAULTS: Final = temporal.TemporalDenoise()
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Blend = Callable[[bpy.types.Scene, TemporalFrame, TemporalFrame | None, TemporalFrame | None], Outcome[NDArray[numpy.float32]]]
@@ -100,9 +104,6 @@ class FollowUp(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def declarations(self, _addon: Addon) -> Declarations:
         """Acquires the scene settings."""
         return (self.settings,)
-
-
-DEFAULTS: Final = temporal.TemporalDenoise()
 
 
 class TemporalDenoise(FollowUpSettings):
@@ -228,7 +229,6 @@ def reconstructed(passes: PassSource, blend: Blend, /, *, scene: str, frames: Fr
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 temporal_denoise: Final = FollowUp(key="temporal_denoise", form=TemporalDenoise)
-
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

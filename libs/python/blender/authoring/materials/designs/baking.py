@@ -75,8 +75,6 @@ class SetChoices(bpy.types.PropertyGroup):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [OBJECTS]
-
 
 def receiving_maps(layout: bpy.types.UILayout, context: bpy.types.Context, holder: MaterialDesign | ReceivingMap, /) -> None:
     """Offers the UV maps of the evaluated mesh, those a modifier makes included."""
@@ -84,14 +82,6 @@ def receiving_maps(layout: bpy.types.UILayout, context: bpy.types.Context, holde
     data = item.evaluated_get(context.evaluated_depsgraph_get()).data if item is not None else None
     if isinstance(data, bpy.types.Mesh):
         layout.prop_search(holder, "uv_map", data, "uv_layers")
-
-
-def _shown(shown: ShownMaps, losses: tuple[Fault, ...] = (), /) -> OperatorResult:
-    """Tells the artist which materials other objects keep as they were, and what the maps leave out."""
-    return Finished(reports=tuple(("INFO", copied_material(pair)) for pair in shown.apart.items()), skipped=losses)
-
-
-# --- [BAKES]
 
 
 @Operator.of(BakeChoices, condition=ACTIVE_OBJECT, icon="RENDER_STILL")
@@ -136,9 +126,6 @@ def bake_materials(call: Call[BakeChoices]) -> Generator[float, None, Outcome[Op
     moved = MaterialDesign.of(call.context).bind(advanced) if form.advance else Ok(None)
     items = Ok(wearers(call.context)) if stale else active_item(call.context).map(lambda item: (item,))
     return (yield from continued(moved.bind(lambda _: items), shown))
-
-
-# --- [FILES]
 
 
 def _set_controls(layout: bpy.types.UILayout, _context: bpy.types.Context, form: SetChoices, _addon: Addon, /) -> None:
@@ -215,6 +202,11 @@ def import_material_atlas(call: Call[ReceivingMap]) -> Generator[float, None, Ou
         return (yield from install_maps(bpy.context, maps, item, name=name, into=name, uv_map=uv_map, namespace=NAMESPACE)).map(_shown)
 
     return (yield from continued(combined(active_item(call.context), files).outcome, installed))
+
+
+def _shown(shown: ShownMaps, losses: tuple[Fault, ...] = (), /) -> OperatorResult:
+    """Tells the artist which materials other objects keep as they were, and what the maps leave out."""
+    return Finished(reports=tuple(("INFO", copied_material(pair)) for pair in shown.apart.items()), skipped=losses)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

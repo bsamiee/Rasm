@@ -150,10 +150,6 @@ class CameraProjection(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _rows(matrix: Matrix, /) -> tuple[tuple[float, ...], ...]:
-    return tuple(row.to_tuple() for row in matrix[:])
-
-
 def viewport_camera(scene: bpy.types.Scene, space: bpy.types.SpaceView3D, /) -> Option[bpy.types.Object]:
     """Returns the local camera or scene camera used by the 3D View."""
     return option.of_optional(space.camera if space.use_local_camera else scene.camera).filter(lambda item: isinstance(item.data, bpy.types.Camera))
@@ -169,6 +165,10 @@ def camera_frame(scene: bpy.types.Scene, region: bpy.types.Region, view: bpy.typ
             return shown.filter(lambda rect: min(rect.width, rect.height) > 0.0)
         case _:
             return NOTHING
+
+
+def _rows(matrix: Matrix, /) -> tuple[tuple[float, ...], ...]:
+    return tuple(row.to_tuple() for row in matrix[:])
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

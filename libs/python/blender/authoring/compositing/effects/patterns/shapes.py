@@ -220,7 +220,6 @@ class Course(msgspec.Struct, frozen=True, kw_only=True):
 
     center: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Point the gradient starts from in frame fractions")] = (0.5, 0.5)
     rotation: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn", extra={"unit": "rad"})] = 0.0
-
     streak: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Direction and extra reach along the gradient, in multiples of its radius")] = (0.0, 0.0)
 
     def local(self, frame: FrameSpace) -> Expr:
@@ -528,8 +527,6 @@ class Gradient(CompositorRecord, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [LIGHTNING]
 
 
 def drawn(family: Input[float], pattern: Input[float], seed: Input[float]) -> Expr:

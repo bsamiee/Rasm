@@ -20,9 +20,9 @@ from rasm.records.structs import ArrayRecord
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_SHARPNESS: Final = 2.0 ** numpy.arange(-3.0, 6.5, 0.5)
 _GLARE: Final = 16.0
 _LUMINANCE: Final = BT709_RGB_TO_XYZ[1]
+_SHARPNESS: Final = 2.0 ** numpy.arange(-3.0, 6.5, 0.5)
 _TRACE: Final = 0.02
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -148,6 +148,13 @@ class ReferenceLighting(msgspec.Struct, frozen=True, kw_only=True, forbid_unknow
         return formed().map_error(partial(Fault.of, Reason.OUTSIDE, self, member="light float32 holds"))
 
 
+class _Fit(ArrayRecord, frozen=True, kw_only=True, eq=False):
+    glows: tuple[tuple[int, int, int], ...]
+    shares: NDArray[numpy.float64]
+    left: NDArray[numpy.float64]
+    error: float
+
+
 # --- [DISTRIBUTIONS]
 
 
@@ -228,16 +235,6 @@ def drawn_words(seed: int, count: int, /) -> NDArray[numpy.uint32]:
         return numpy.asarray(second ^ second >> 15, dtype=numpy.uint32)
 
     return mixed(mixed(numpy.asarray([seed], dtype=numpy.uint32)) + numpy.arange(count, dtype=numpy.uint32))
-
-
-# --- [PHOTOGRAPHS]
-
-
-class _Fit(ArrayRecord, frozen=True, kw_only=True, eq=False):
-    glows: tuple[tuple[int, int, int], ...]
-    shares: NDArray[numpy.float64]
-    left: NDArray[numpy.float64]
-    error: float
 
 
 def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
@@ -332,8 +329,8 @@ def _shared(shared: NDArray[numpy.float64], held: NDArray[numpy.float64], /) -> 
 
 _RIM: Final = next(iter(named_looks("shading_light_rim", lambda look: msgspec.convert(look, Rim)).values()))
 
-GELS: Final = named_looks("shading_light_gel", lambda look: msgspec.convert(look, Gel))
 DISTRIBUTIONS: Final = named_looks("shading_light_rig_distribution", lambda look: msgspec.convert(look, ReferenceDistribution))
+GELS: Final = named_looks("shading_light_gel", lambda look: msgspec.convert(look, Gel))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

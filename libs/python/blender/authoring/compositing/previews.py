@@ -73,9 +73,6 @@ class TileEdit(msgspec.Struct, frozen=True, kw_only=True):
     values: Mapping[Identifier, Value | EditorSettings]
 
 
-# --- [PICTURES]
-
-
 class EffectPreview(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """A rendered preview's identity, associated display pixels in top-first rows, and matched framing."""
 
@@ -122,9 +119,6 @@ class Proxy(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         file = msgspec.structs.replace(file, pixels=numpy.ascontiguousarray(file.pixels[top : top + high, left : left + wide]), header=header)
         cut = Rectangle(left=bounds.left + left * across, right=bounds.left + (left + wide) * across, top=bounds.top - top * down, bottom=bounds.top - (top + high) * down)
         return msgspec.structs.replace(self, file=file, data=Raster(bounds=cut, shape=(high, wide)))
-
-
-# --- [REQUESTS]
 
 
 class TilePlan(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -179,9 +173,6 @@ class TileState:
             return Ok(None)
         key = proxy.key, config.getCacheID(config.getCurrentContext()), ask.side, ask.scale, ask.crop
         return option.of_optional(self.fitted.get(key)).map(Ok).default_with(lambda: proxy.prepared(config, ask).map(partial(self.fitted.setdefault, key)))
-
-
-# --- [TILES]
 
 
 class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False):
@@ -392,14 +383,6 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
         held = option.of_optional(self.states[addon].proxies.get(IdReference.of(scene)))
         return held.filter(lambda proxy: number is None or proxy.number == number).map(lambda proxy: proxy.key)
 
-    def _asked(self, addon: Addon, place: TilePlace, ask: TileAsk, /) -> Option[Outcome[EffectPreview | PreviewKey]]:
-        """Asks for a tile, and returns what it was made into, Nothing while it is being made."""
-        asked = self.states[addon].asked
-        if place not in asked or asked[place][0] != ask:
-            asked[place] = ask, object()
-            self.pictures.refresh(addon)
-        return self.pictures.asked(addon, place).filter(lambda request: request.ask == ask).bind(partial(self.pictures.result, addon))
-
     def sample(
         self, addon: Addon, scene: bpy.types.Scene, slot: Hashable, record: Tiled, /, *, side: int, scale: EffectScale = EffectScale.BROAD, crop: Rectangle | None = None
     ) -> Option[EffectPreview]:
@@ -444,6 +427,14 @@ class EffectTiles(msgspec.Struct, frozen=True, kw_only=True, dict=True, eq=False
                     pass
 
         return Ok(shown)
+
+    def _asked(self, addon: Addon, place: TilePlace, ask: TileAsk, /) -> Option[Outcome[EffectPreview | PreviewKey]]:
+        """Asks for a tile, and returns what it was made into, Nothing while it is being made."""
+        asked = self.states[addon].asked
+        if place not in asked or asked[place][0] != ask:
+            asked[place] = ask, object()
+            self.pictures.refresh(addon)
+        return self.pictures.asked(addon, place).filter(lambda request: request.ask == ask).bind(partial(self.pictures.result, addon))
 
     # --- [REGISTRATION]
 

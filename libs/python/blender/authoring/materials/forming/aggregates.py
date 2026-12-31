@@ -158,11 +158,6 @@ class Patches(Process, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def hidden(share: Input[float], /) -> Expr:
-    """Thickness of a layer, over the one that hides two thirds, at which it hides a share."""
-    return math("LOGARITHM", 1.0 - share * 0.999, e) * -1.0
-
-
 @node_group(
     bpy.types.GeometryNodeTree, members={"is_modifier": True, "description": "Keeps how far each point of a mesh is from drawn curves, for a Fractures process to open them", "color_tag": "ATTRIBUTE"}
 )
@@ -217,6 +212,11 @@ def trace_distances(
         return held * nearest.at("Is Valid", bpy.types.NodeSocketBool)
 
     return Expr.of(bpy.types.GeometryNodeStoreNamedAttribute, fine, None, attribute, combine_xyz(*map(distance, wires)))
+
+
+def hidden(share: Input[float], /) -> Expr:
+    """Thickness of a layer, over the one that hides two thirds, at which it hides a share."""
+    return math("LOGARITHM", 1.0 - share * 0.999, e) * -1.0
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

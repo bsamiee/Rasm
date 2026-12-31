@@ -130,21 +130,6 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
 
     retention: Callable[[Addon], Outcome[Retention]] | None = None
 
-    @contextmanager
-    def declarations(self, addon: Addon) -> Generator[Declarations]:
-        """Register the rig controls and refresh lights when a reference image changes."""
-        with addon.scheduler.deferred(refresh_rig) as deferred:
-
-            def referenced(_: bpy.types.Scene, updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
-                touched = frozenset(block.original for update in updates if (block := update.id) is not None)
-
-                def placed(attached: Attached[RigSetup]) -> None:
-                    seq.iter(lambda rig: deferred(IdReference.of(rig), addon))(rig for rig, _ in RIG_EMPTY.blocks(addon.manifest.id) if attached.struct(rig).reference in touched)
-
-                return RIG_SETTINGS.bound(addon).map(placed)
-
-            yield (RIG_SETTINGS, *RIG_OWNERSHIPS, REFERENCE_IMAGE, Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.Image,), referenced)), self.panel, self.references)
-
     @property
     def panel(self) -> Panel:
         """Buttons that choose, place and take away the rig of the active object, over how it stands."""
@@ -176,14 +161,25 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
         )
         return Panel(key="rig_reference", title="Light by Reference", items=items, default_closed=True)
 
+    @contextmanager
+    def declarations(self, addon: Addon) -> Generator[Declarations]:
+        """Register the rig controls and refresh lights when a reference image changes."""
+        with addon.scheduler.deferred(refresh_rig) as deferred:
+
+            def referenced(_: bpy.types.Scene, updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
+                touched = frozenset(block.original for update in updates if (block := update.id) is not None)
+
+                def placed(attached: Attached[RigSetup]) -> None:
+                    seq.iter(lambda rig: deferred(IdReference.of(rig), addon))(rig for rig, _ in RIG_EMPTY.blocks(addon.manifest.id) if attached.struct(rig).reference in touched)
+
+                return RIG_SETTINGS.bound(addon).map(placed)
+
+            yield (RIG_SETTINGS, *RIG_OWNERSHIPS, REFERENCE_IMAGE, Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.Image,), referenced)), self.panel, self.references)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [LOOKUPS]
-
-
-def _target(empty: bpy.types.Object, tag: OwnershipTag, /) -> Outcome[bpy.types.Object]:
-    return typed(bpy.types.Object, f"{empty!r}.target", tag.source)
 
 
 def active_rig(addon: Addon, context: bpy.types.Context) -> Outcome[bpy.types.Object]:
@@ -196,7 +192,29 @@ def active_rig(addon: Addon, context: bpy.types.Context) -> Outcome[bpy.types.Ob
     )
 
 
+def _target(empty: bpy.types.Object, tag: OwnershipTag, /) -> Outcome[bpy.types.Object]:
+    return typed(bpy.types.Object, f"{empty!r}.target", tag.source)
+
+
 # --- [PLACEMENT]
+
+
+def refresh_rig(rig: IdReference[bpy.types.Object], addon: Addon) -> Outcome[Option[str]]:
+    """Rebuild an existing rig in a view layer that contains its target."""
+    context = bpy.context
+
+    def placed(empty: bpy.types.Object, target: bpy.types.Object, /) -> Outcome[Option[str]]:
+        required = {empty, target}
+        scene, layer = context.scene, context.view_layer
+        current = (scene, layer) if scene is not None and layer is not None and layer.id_data == scene and required.issubset(layer.objects) else None
+        selected = current or next(((owner, view) for owner in empty.users_scene for view in owner.view_layers if required.issubset(view.objects)), None)
+        if selected is None:
+            return Error(Fault.of(Reason.ABSENT, empty, member="view layer containing rig and target"))
+        owner, view = selected
+        with context.temp_override(scene=owner, view_layer=view):
+            return _place(target, empty, context, addon, RigState.read(addon, empty)).map(lambda _: NOTHING)
+
+    return rig.resolve().bind(lambda empty: RIG_EMPTY.tag(addon.manifest.id, empty).map(lambda tag: _target(empty, tag).bind(partial(placed, empty))).default_value(Ok(NOTHING)))
 
 
 def _place(target: bpy.types.Object, existing: bpy.types.Object | None, context: bpy.types.Context, addon: Addon, settings: Outcome[RigState], /) -> Outcome[StandingRig]:
@@ -223,24 +241,6 @@ def _place(target: bpy.types.Object, existing: bpy.types.Object | None, context:
 
     with ExitStack() as rollback:
         return commit(combined(context_member(context, bpy.types.Scene), context_member(context, bpy.types.ViewLayer), RIG_SETTINGS.bound(addon), settings).bind(place), rollback)
-
-
-def refresh_rig(rig: IdReference[bpy.types.Object], addon: Addon) -> Outcome[Option[str]]:
-    """Rebuild an existing rig in a view layer that contains its target."""
-    context = bpy.context
-
-    def placed(empty: bpy.types.Object, target: bpy.types.Object, /) -> Outcome[Option[str]]:
-        required = {empty, target}
-        scene, layer = context.scene, context.view_layer
-        current = (scene, layer) if scene is not None and layer is not None and layer.id_data == scene and required.issubset(layer.objects) else None
-        selected = current or next(((owner, view) for owner in empty.users_scene for view in owner.view_layers if required.issubset(view.objects)), None)
-        if selected is None:
-            return Error(Fault.of(Reason.ABSENT, empty, member="view layer containing rig and target"))
-        owner, view = selected
-        with context.temp_override(scene=owner, view_layer=view):
-            return _place(target, empty, context, addon, RigState.read(addon, empty)).map(lambda _: NOTHING)
-
-    return rig.resolve().bind(lambda empty: RIG_EMPTY.tag(addon.manifest.id, empty).map(lambda tag: _target(empty, tag).bind(partial(placed, empty))).default_value(Ok(NOTHING)))
 
 
 # --- [UPDATES]
@@ -372,7 +372,6 @@ REFERENCE_SETUPS: Final = PresetList(
     current=lambda addon, context: active_rig(addon, context).bind(partial(RigState.read, addon)).map(lambda state: state.reference),
     apply=lambda addon, context, lighting: write_reference(addon, context, lambda _setup, _state: Ok(lighting)),
 )
-
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

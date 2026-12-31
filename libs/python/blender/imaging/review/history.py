@@ -59,7 +59,6 @@ class RenderHistory:
     """
 
     images: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="stored_render", persistence=Persistence.USED)
-
     addon: Addon
     stored: StoredRenders
     changed: RedrawSignal = field(default_factory=RedrawSignal, init=False)
@@ -168,6 +167,11 @@ class RenderHistory:
             content=render.key,
         )
 
+    def _named(self, scene: int, /) -> str:
+        return f"{self._session}-{scene}"
+
+    # --- [EDITORS]
+
     def follow(self) -> Outcome[None]:
         """Shows each editor of renders the latest one of the scene in its window. An editor is empty over a scene without one, and follows on from there."""
 
@@ -195,10 +199,7 @@ class RenderHistory:
 
         return accumulated(refilled(at, key) for ref, key in self._editors.items() for at in ref.resolve().to_list()).map(lambda _: NOTHING)
 
-    def _named(self, scene: int, /) -> str:
-        return f"{self._session}-{scene}"
-
-    # --- [STORING]
+    # --- [STORAGE]
 
     def store(self, settings: Snapshot, moment: datetime.datetime, completed: CompletedRender, /) -> Outcome[None]:
         """Stores a finished render with the settings of its scene, unless the preferences turn the history off."""
@@ -273,18 +274,18 @@ class RenderHistory:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def scene_referred(config: PyOpenColorIO.Config, space: str, /) -> bool:
+    """Whether colors of a space are light of the scene, which a view still shows, and not the colors of a display or data."""
+    found = option.of_optional(config.getColorSpace(space)).filter(lambda held: not held.isData())
+    return found.filter(lambda held: held.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE).is_some()
+
+
 def _filled_slot(scene: bpy.types.Scene, /) -> Option[bpy.types.RenderSlot]:
     return active_slot(scene).filter(lambda slot: slot.has_result)
 
 
 def _image_spaces() -> Iterator[tuple[EditorArea, bpy.types.SpaceImageEditor]]:
     return ((at, space) for at in image_editors().areas() if isinstance(space := at.area.spaces.active, bpy.types.SpaceImageEditor))
-
-
-def scene_referred(config: PyOpenColorIO.Config, space: str, /) -> bool:
-    """Whether colors of a space are light of the scene, which a view still shows, and not the colors of a display or data."""
-    found = option.of_optional(config.getColorSpace(space)).filter(lambda held: not held.isData())
-    return found.filter(lambda held: held.getReferenceSpaceType() == PyOpenColorIO.REFERENCE_SPACE_SCENE).is_some()
 
 
 def _write_picture(render: CompletedRender, path: Path, /) -> Outcome[Path]:

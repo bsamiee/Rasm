@@ -15,7 +15,7 @@ from hatchling.builders.config import BuilderConfig
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 from packaging.tags import mac_platforms
 
-# --- [TYPES] ----------------------------------------------------------------------------
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class NativeBuildHook(BuildHookInterface[BuilderConfig]):
@@ -33,6 +33,10 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
     """
 
     _scratch: TemporaryDirectory[str] | None = None
+
+    @property
+    def _folder(self) -> Path:
+        return Path(self.config.get("folder", "."))
 
     @override
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
@@ -75,16 +79,6 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
         if native and version == "standard":
             build_data.update(pure_python=False, tag=f"py3-none-{self._system(system, machine, map(Path, placed))}")
 
-    @override
-    def finalize(self, version: str, build_data: dict[str, object], artifact_path: str) -> None:
-        """Release the generated listing once Hatch has included it in the distribution."""
-        if self._scratch is not None:
-            self._scratch.cleanup()
-
-    @property
-    def _folder(self) -> Path:
-        return Path(self.config.get("folder", "."))
-
     def _placed(self, name: str, /) -> str:
         """Finds where the distribution being built holds a file, a wheel under the import path of the package."""
         return Path(self.build_config.get_distribution_path(f"./{(self._folder / name).as_posix()}")).as_posix()
@@ -123,6 +117,12 @@ class NativeBuildHook(BuildHookInterface[BuilderConfig]):
         environment = {**inherited, "LISTING_EXPORTS": " ".join(self.config.get("exports", ()))}
         subprocess.run((include / "data/parameters/listing/listing.sh", listing, include, *self.config["headers"]), check=True, env=environment)
         return {str(listing): self._placed(name)}
+
+    @override
+    def finalize(self, version: str, build_data: dict[str, object], artifact_path: str) -> None:
+        """Release the generated listing once Hatch has included it in the distribution."""
+        if self._scratch is not None:
+            self._scratch.cleanup()
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

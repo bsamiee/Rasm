@@ -31,16 +31,16 @@ class ConfigCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Command restoring the configuration the first installation replaced."""
         return self._command(self.config.restore, "remove_config", "Restore the color configuration the first installation replaced, read on restart", "Restored")
 
+    def declarations(self, _addon: Addon) -> Declarations:
+        """Returns both commands."""
+        return (self.installing, self.removing)
+
     @staticmethod
     def _command(change: Callable[[str], Outcome[Path]], key: str, description: str, action: str) -> Operator:
         def run(call: Call) -> Outcome[Finished]:
             return change(call.addon.manifest.id).map(lambda path: Finished(reports=(("INFO", f"{action} {path}, restart Blender to read it"),)))
 
         return Operator(key=key, description=description, run=run, options=frozenset())
-
-    def declarations(self, _addon: Addon) -> Declarations:
-        """Returns both commands."""
-        return (self.installing, self.removing)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

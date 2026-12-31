@@ -32,6 +32,7 @@ from rasm.render_jobs.errors import JobReason
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _GRACE: Final = 0.25
+
 _UNNAMED: Final = re.compile(r"[^A-Z0-9_]|^(?=[0-9]|$)")
 
 _DONE: Final = ".done"
@@ -43,13 +44,6 @@ done; exit "$(cat .status)\""""
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [LAUNCH]
-
-
-def _trace_variables() -> dict[str, str]:
-    """Returns the current trace context as the environment variables a child program reads it from."""
-    carrier: dict[str, str] = {}
-    propagate.inject(carrier)
-    return {_UNNAMED.sub("_", key.upper()): value for key, value in carrier.items()}
 
 
 def shell_line(program: tuple[str, ...], environment: Mapping[str, str], /) -> str:
@@ -103,32 +97,14 @@ def spawn(
     return catch(started, exception=OSError)().map_error(partial(Fault.of, Reason.FAILED, shlex.join(argv)))
 
 
+def _trace_variables() -> dict[str, str]:
+    """Returns the current trace context as the environment variables a child program reads it from."""
+    carrier: dict[str, str] = {}
+    propagate.inject(carrier)
+    return {_UNNAMED.sub("_", key.upper()): value for key, value in carrier.items()}
+
+
 # --- [OUTPUT]
-
-
-def _output_lines(stream: IO[bytes], finished: threading.Event, /) -> Iterator[bytes]:
-    """Reads live lines and drains ready bytes after the owning child exits, even when another process inherits the pipe."""
-    descriptor = stream.fileno()
-    os.set_blocking(descriptor, False)
-    pending = b""
-    deadline = math.inf
-    while monotonic() < deadline:
-        try:
-            chunk = os.read(descriptor, DEFAULT_BUFFER_SIZE)
-        except BlockingIOError:
-            if deadline < math.inf:
-                break
-            if finished.wait(0.05):
-                deadline = monotonic() + _GRACE
-            continue
-        if not chunk:
-            break
-        *lines, pending = (pending + chunk).split(b"\n")
-        yield from lines
-        if finished.is_set():
-            deadline = min(deadline, monotonic() + _GRACE)
-    if pending:
-        yield pending
 
 
 def _text_lines(lines: Iterable[bytes], /) -> Iterator[str]:
@@ -183,6 +159,31 @@ def attended[T](
     if stopped is not None and stopped.is_set() and (code != 0 or answer.is_error()):
         return Error(Fault.of(JobReason.CANCELLED, shlex.join(argv)))
     return answer if code is None or code == 0 else Error(Fault.of(Reason.FAILED, shlex.join(argv), subprocess.CalledProcessError(code, argv, "\n".join(tail))))
+
+
+def _output_lines(stream: IO[bytes], finished: threading.Event, /) -> Iterator[bytes]:
+    """Reads live lines and drains ready bytes after the owning child exits, even when another process inherits the pipe."""
+    descriptor = stream.fileno()
+    os.set_blocking(descriptor, False)
+    pending = b""
+    deadline = math.inf
+    while monotonic() < deadline:
+        try:
+            chunk = os.read(descriptor, DEFAULT_BUFFER_SIZE)
+        except BlockingIOError:
+            if deadline < math.inf:
+                break
+            if finished.wait(0.05):
+                deadline = monotonic() + _GRACE
+            continue
+        if not chunk:
+            break
+        *lines, pending = (pending + chunk).split(b"\n")
+        yield from lines
+        if finished.is_set():
+            deadline = min(deadline, monotonic() + _GRACE)
+    if pending:
+        yield pending
 
 
 def last_words(faults: Faults, /) -> str:

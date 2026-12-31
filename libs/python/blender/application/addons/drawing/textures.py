@@ -88,15 +88,15 @@ def repeating_texture(plane: NDArray[numpy.float32], /) -> Outcome[gpu.types.GPU
     return ensure_gpu().bind(lambda _: bpy_call(gpu.types.GPUTexture, transfer))
 
 
+def ensure_gpu() -> Outcome[None]:
+    """Starts the GPU context a background run lacks. A windowed session has one."""
+    return catch(gpu.init, exception=SystemError)().map_error(partial(Fault.of, BlenderReason.REFUSED, "gpu.init")) if bpy.app.background else Ok(None)
+
+
 def _softened(held: NDArray[numpy.float32], step: int, /) -> NDArray[numpy.float32]:
     """Averages each texel with those a step below, to the left and both, round the edges."""
     beside = held + numpy.roll(held, step, axis=1)
     return (beside + numpy.roll(beside, step, axis=0)) / 4.0
-
-
-def ensure_gpu() -> Outcome[None]:
-    """Starts the GPU context a background run lacks. A windowed session has one."""
-    return catch(gpu.init, exception=SystemError)().map_error(partial(Fault.of, BlenderReason.REFUSED, "gpu.init")) if bpy.app.background else Ok(None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

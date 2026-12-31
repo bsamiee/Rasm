@@ -48,6 +48,8 @@ class InterfaceEdit(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [ITEMS]
+
 
 def edited_interface(keys: KeyedTree, desired: Interface, rollback: ExitStack, watch_users: Callable[[], None], /) -> Outcome[InterfaceEdit]:
     """Keeps, adds and states the declared items beside a user's own, before any node socket is addressed, and orders them where the declaration orders them another way. A key that is the identifier of a live item takes that item over."""
@@ -137,6 +139,9 @@ def _entered(tree: bpy.types.NodeTree, item: DeclaredItem, control: EditorSettin
         )
 
 
+# --- [MEMBERS]
+
+
 def _drawn(control: EditorSettings, live: InterfaceItem, rollback: ExitStack, /) -> Outcome[bool]:
     """Draws a curve or ramp in a socket and writes its description again, as Blender copies what a new user starts from when a socket changes, and points drawn in one are no such change."""
     native = live.type_recast()
@@ -170,6 +175,9 @@ def _written(live: InterfaceItem, members: Mapping[str, Value], /) -> Outcome[bo
     return accumulated(
         bpy_call(live, setattr, live, path, value).map(lambda _: True) if path == "socket_type" else write(live.type_recast(), {path: value}).map(bool) for path, value in members.items()
     ).map(any)
+
+
+# --- [ORDER]
 
 
 def _moved(interface: bpy.types.NodeTreeInterface, item: bpy.types.NodeTreeInterfaceItem, parent: bpy.types.NodeTreeInterfacePanel, position: int, rollback: ExitStack, /) -> bool:

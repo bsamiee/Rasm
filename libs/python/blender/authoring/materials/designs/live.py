@@ -92,12 +92,6 @@ class LiveDesigns:
             self._ask(_REST if not asked else _WAIT if reshaped else 0.0)
         return Ok(None)
 
-    def _sheltered(self) -> bool:
-        """Whether any design of the file follows its surroundings."""
-        if self._follows is None:
-            self._follows = any(design.use_surroundings for material in bpy.data.materials if (design := MaterialDesign.held(material)) is not None)
-        return self._follows
-
     def visibility(self) -> Outcome[None]:
         """Hears a change of what a render shows, which the dependency graph reports like a change of selection."""
         if not self._deaf:
@@ -106,11 +100,6 @@ class LiveDesigns:
                 self._rests = time.monotonic() + _REST
                 self._ask(_REST)
         return Ok(None)
-
-    def _forget(self, moved: frozenset[bpy.types.ID], /, *, around: bool) -> None:
-        """Has objects read again at their next bake that moved or changed their shape, and those that follow their surroundings where anything `around` them may have changed, come or gone."""
-        gone = {block.session_uid for block in moved}
-        self._bakes = {uid: (bake, read if read.isdisjoint(gone) and not (around and bake.settings.surroundings is not None) else frozenset()) for uid, (bake, read) in self._bakes.items()}
 
     def read(self, item: bpy.types.Object, slots: Callable[[bpy.types.Material], bool] | None = None, /, *, preview: bool = False) -> Outcome[ObjectBake]:
         """Read the chosen materials over the latest bake. Only a live preview can rely on every geometry change having been heard."""
@@ -127,12 +116,6 @@ class LiveDesigns:
         self._bakes.pop(uid, None)
         self._bakes[uid] = bake, frozenset(block.session_uid for block in (item, item.data) if block is not None)
         self._trim()
-
-    def _trim(self) -> None:
-        active = bpy.context.active_object
-        total = accumulate(held.unwrapped.kept_texels for held, _ in reversed(self._bakes.values()))
-        small = {key for key, count in zip(reversed(self._bakes), total, strict=True) if count <= KEPT_TEXELS}
-        self._bakes = {key: row for key, row in self._bakes.items() if key in small and ((active is not None and key == active.session_uid) or row[0].settings.surroundings is not None)}
 
     def form(self, items: Iterable[bpy.types.Object], /) -> None:
         """Has objects show their designs whether or not they show a bake yet, the active one first and those that wait for a press of Bake left out."""
@@ -151,6 +134,23 @@ class LiveDesigns:
             self._rests = time.monotonic() + _REST
         self._ask(_WAIT)
         return fit_designs()
+
+    def _sheltered(self) -> bool:
+        """Whether any design of the file follows its surroundings."""
+        if self._follows is None:
+            self._follows = any(design.use_surroundings for material in bpy.data.materials if (design := MaterialDesign.held(material)) is not None)
+        return self._follows
+
+    def _forget(self, moved: frozenset[bpy.types.ID], /, *, around: bool) -> None:
+        """Has objects read again at their next bake that moved or changed their shape, and those that follow their surroundings where anything `around` them may have changed, come or gone."""
+        gone = {block.session_uid for block in moved}
+        self._bakes = {uid: (bake, read if read.isdisjoint(gone) and not (around and bake.settings.surroundings is not None) else frozenset()) for uid, (bake, read) in self._bakes.items()}
+
+    def _trim(self) -> None:
+        active = bpy.context.active_object
+        total = accumulate(held.unwrapped.kept_texels for held, _ in reversed(self._bakes.values()))
+        small = {key for key, count in zip(reversed(self._bakes), total, strict=True) if count <= KEPT_TEXELS}
+        self._bakes = {key: row for key, row in self._bakes.items() if key in small and ((active is not None and key == active.session_uid) or row[0].settings.surroundings is not None)}
 
     def _ask(self, quiet: float, /) -> None:
         window = bpy.context.window
@@ -287,6 +287,11 @@ class LiveDesigns:
             case Error(faults):
                 self.message = faults[0].message
 
+    def _occupied(self) -> bool:
+        """Whether a job runs, the scene plays or the mesh is being edited."""
+        item = bpy.context.active_object
+        return JOBS[self.addon].running is not None or self.addon.scheduler.playing or (item is not None and item.mode == "EDIT" and isinstance(item.data, bpy.types.Mesh))
+
     # --- [SHOWN]
 
     def note(self, item: bpy.types.Object, shown: ShownMaps, identity: str, /, *, in_place: bool) -> None:
@@ -302,11 +307,6 @@ class LiveDesigns:
         held = {(design.formed, design.in_place) for design in worn_designs(item)}
         formed, in_place = next(iter(held), ("", False))
         return formed if len(held) == 1 and (not in_place or self._written.get(item.session_uid, formed) == formed) else ""
-
-    def _occupied(self) -> bool:
-        """Whether a job runs, the scene plays or the mesh is being edited."""
-        item = bpy.context.active_object
-        return JOBS[self.addon].running is not None or self.addon.scheduler.playing or (item is not None and item.mode == "EDIT" and isinstance(item.data, bpy.types.Mesh))
 
     # --- [LIFECYCLE]
 
@@ -368,15 +368,6 @@ def worn_designs(item: bpy.types.Object, /) -> tuple[MaterialDesign, ...]:
     return tuple(design for material in dict.fromkeys((*(slot.material for slot in item.material_slots), *added)) if (design := MaterialDesign.held(material)) is not None)
 
 
-def _moves_shelter(moved: frozenset[bpy.types.ID], /) -> bool:
-    """Whether something that can hide the sky moved, changed shape or, as a collection tells, came or went."""
-    return any(
-        isinstance(block, bpy.types.Collection | bpy.types.Scene | bpy.types.Mesh | bpy.types.Curve | bpy.types.MetaBall)
-        or (isinstance(block, bpy.types.Object) and (block.is_instancer or isinstance(block.data, bpy.types.Curve | bpy.types.Mesh | bpy.types.MetaBall)))
-        for block in moved
-    )
-
-
 def draft_of(identity: str, /) -> str:
     """Tells a bake at a quarter of the size from the whole one, blank for one nothing tells apart."""
     return identity and f"{identity} draft"
@@ -392,6 +383,15 @@ def copied_material(pair: tuple[bpy.types.Material, bpy.types.Material], /) -> s
     """Tells that other objects keep a material as it was."""
     prior, held = pair
     return f"{prior.name} is worn elsewhere too, so this object now has its own copy, {held.name}"
+
+
+def _moves_shelter(moved: frozenset[bpy.types.ID], /) -> bool:
+    """Whether something that can hide the sky moved, changed shape or, as a collection tells, came or went."""
+    return any(
+        isinstance(block, bpy.types.Collection | bpy.types.Scene | bpy.types.Mesh | bpy.types.Curve | bpy.types.MetaBall)
+        or (isinstance(block, bpy.types.Object) and (block.is_instancer or isinstance(block.data, bpy.types.Curve | bpy.types.Mesh | bpy.types.MetaBall)))
+        for block in moved
+    )
 
 
 def _live_designs(item: bpy.types.Object, /) -> tuple[MaterialDesign, ...]:

@@ -55,12 +55,12 @@ class SharedEffects(msgspec.Struct, frozen=True, kw_only=True):
         """Registers the stacks and looks a scene holds."""
         return (self.editor,)
 
+    # --- [READS]
+
     def stored(self, addon: Addon) -> RecordProperty[tuple[Look[SceneLook], tuple[str, int]]]:
         """Names where a scene keeps the finish it last took, in the working space of that time."""
         look = GenericAlias(Look, (GenericAlias(SceneLook, (self.editor.commands.catalog.form,)),))
         return RecordProperty.of(addon.manifest.id, self.key, msgspec.msgpack.Decoder(GenericAlias(tuple, (look, tuple[str, int]))))
-
-    # --- [READS]
 
     def taken(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[Held]]:
         """Reads the finish a scene last took, its colors in the working space the file has now, as those of the scene are."""

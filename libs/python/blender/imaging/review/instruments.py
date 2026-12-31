@@ -43,9 +43,6 @@ class Hatch(msgspec.Struct, frozen=True, kw_only=True):
         return switch(self.use, image, mix(area * striped * self.opacity, image, self.color))
 
 
-# --- [EXPOSURE]
-
-
 class Zebra(Hatch, frozen=True, kw_only=True):
     """Stripes over parts brighter than a level, as on a camera's screen."""
 
@@ -73,9 +70,6 @@ class ExposureContours(CompositorRecord, frozen=True, kw_only=True):
         return luminance(inputs.context.config, source).map(contoured)
 
 
-# --- [MATTE]
-
-
 class MatteView(CompositorRecord, frozen=True, kw_only=True):
     """What a mask selects, outlined, with everything else dimmed and hatched."""
 
@@ -99,9 +93,6 @@ class MatteView(CompositorRecord, frozen=True, kw_only=True):
             return set_alpha(mix(line, mix(outside, source, covered), self.outline_color), 1.0)
 
         return self.mask.coverage(source, inputs.frame.aspect, inputs.frame.scale, inputs.context.config).map(shown)
-
-
-# --- [DIFFERENCE]
 
 
 class AutoGain(msgspec.Struct, frozen=True, kw_only=True):

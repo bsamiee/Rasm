@@ -182,8 +182,6 @@ class Oscillation(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [CLOCKS]
-
 
 def rate(scene: bpy.types.Scene) -> float:
     """Returns the scene's frames per second, `fps` over `fps_base`."""
@@ -195,9 +193,6 @@ def frame_number() -> Expr:
     return Expr(kind=bpy.types.CompositorNodeSceneTime, socket="Frame")
 
 
-# --- [NOISE]
-
-
 def random_values(seed: Input[float], noise: Input[float], pattern: Input[float] = 0, instance: Input[float] = 0) -> Expr:
     """Builds three uniform values from 0 to 1 of one noise, the same for the same seed, pattern and instance."""
     return WhiteNoise(noise_dimensions="4D").node(combine_xyz(seed, noise, pattern), instance, socket="Color")
@@ -206,9 +201,6 @@ def random_values(seed: Input[float], noise: Input[float], pattern: Input[float]
 def random_offset(seed: Input[float], noise: Input[float], pattern: Input[float] = 0, instance: Input[float] = 0) -> Expr:
     """Builds the place where a noise starts, up to 256 units along each axis, so that two noises share no shape."""
     return vector_math("SCALE", random_values(seed, noise, pattern, instance), 256.0)
-
-
-# --- [SHUTTERS]
 
 
 def trailed(image: Expr, source: Input[float], opened: Expr, stepped: Expr) -> Expr:

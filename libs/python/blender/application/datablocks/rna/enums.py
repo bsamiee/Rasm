@@ -28,16 +28,16 @@ class DescribedEnum(enum.StrEnum):
 
     description: str
 
-    @staticmethod
-    @override
-    def _generate_next_value_(name: str, start: int, count: int, last_values: list[str]) -> str:
-        return name
-
     def __new__(cls, value: str, description: str = "", /) -> Self:
         """Keys the member by its value alone."""
         member = str.__new__(cls, value)
         member._value_, member.description = value, description
         return member
+
+    @staticmethod
+    @override
+    def _generate_next_value_(name: str, start: int, count: int, last_values: list[str]) -> str:
+        return name
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -69,6 +69,20 @@ def enum_items(source: TypeAliasType | Iterable[bpy.types.EnumPropertyItem | enu
             raise ValueError(shared)
 
 
+def items_or_none[R: EnumItem | EnumItem[int]](rows: tuple[R, ...], /) -> tuple[R | EnumItem, *tuple[R | EnumItem, ...]]:
+    """Returns a dynamic enum's rows, falling back to the host's `NONE` item at value 0 when empty."""
+    match rows:
+        case (first, *rest):
+            return (first, *rest)
+        case _:
+            return (("NONE", "None", "", "NONE", 0),)
+
+
+def enum_flag[F: enum.Flag](kind: type[F], names: Iterable[str]) -> F:
+    """Returns the flag an `ENUM_FLAG` property's identifier set holds, iterating members in declaration order."""
+    return reduce(kind.__or__, (kind[name] for name in names), kind(0))
+
+
 def numbered(row: bpy.types.EnumPropertyItem | enum.Enum | tuple[str, str, str | None] | EnumItem | EnumItem[int], /) -> tuple[EnumItem | EnumItem[int], bool]:
     """Returns a row with its number, and whether that number is the hash of its identifier."""
 
@@ -90,20 +104,6 @@ def numbered(row: bpy.types.EnumPropertyItem | enum.Enum | tuple[str, str, str |
             return hashed(identifier, name, description or "")
         case _:
             return row, False
-
-
-def items_or_none[R: EnumItem | EnumItem[int]](rows: tuple[R, ...], /) -> tuple[R | EnumItem, *tuple[R | EnumItem, ...]]:
-    """Returns a dynamic enum's rows, falling back to the host's `NONE` item at value 0 when empty."""
-    match rows:
-        case (first, *rest):
-            return (first, *rest)
-        case _:
-            return (("NONE", "None", "", "NONE", 0),)
-
-
-def enum_flag[F: enum.Flag](kind: type[F], names: Iterable[str]) -> F:
-    """Returns the flag an `ENUM_FLAG` property's identifier set holds, iterating members in declaration order."""
-    return reduce(kind.__or__, (kind[name] for name in names), kind(0))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

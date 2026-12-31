@@ -107,22 +107,6 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
 
         return PresetList(preset=preset, current=current, apply=spread, matches=matching)
 
-    # --- [PRESENTATIONS]
-
-    def menu(self, *items: Content) -> Menu:
-        """Returns the searchable menu of the presets, further items after them."""
-        title = label(self.preset.key)
-        return Menu(key=f"{self.preset.key}_presets", title=f"{title} Presets", description=f"Apply, add, or import {title.lower()} presets", items=(self, *items), search=True)
-
-    def gallery(self, tile: Callable[[Addon, bpy.types.Context, T], Option[int]], /) -> "PresetGallery[T]":
-        """Returns the presets as preview icons, each under the icon `tile` returns."""
-        return PresetGallery(self, tile)
-
-    def _matched(self, addon: Addon, context: bpy.types.Context, values: tuple[T, ...], /) -> Outcome[tuple[bool, ...]]:
-        return self.current(addon, context).map(lambda held: tuple(held == value for value in values)) if self.matches is None else self.matches(addon, context, values)
-
-    # --- [COMMANDS]
-
     @cached_property
     def applying(self) -> Operator[PresetForm]:
         """Apply command shared by the list and gallery."""
@@ -171,6 +155,29 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
             prerequisites=(self.preset, apply, step, save, replace, rename, delete, load, export),
         )
 
+    # --- [REGISTRATION]
+
+    def declarations(self, _addon: Addon, /) -> Declarations:
+        """Acquires the presets and their operators."""
+        return self.layout.prerequisites
+
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
+        """Realizes the buttons under the presets."""
+        return self.layout.drawn(addon)
+
+    # --- [PRESENTATIONS]
+
+    def menu(self, *items: Content) -> Menu:
+        """Returns the searchable menu of the presets, further items after them."""
+        title = label(self.preset.key)
+        return Menu(key=f"{self.preset.key}_presets", title=f"{title} Presets", description=f"Apply, add, or import {title.lower()} presets", items=(self, *items), search=True)
+
+    def gallery(self, tile: Callable[[Addon, bpy.types.Context, T], Option[int]], /) -> "PresetGallery[T]":
+        """Returns the presets as preview icons, each under the icon `tile` returns."""
+        return PresetGallery(self, tile)
+
+    # --- [COMMANDS]
+
     def _apply(self, call: Call[PresetForm]) -> Outcome[OperatorResult]:
         """Apply the preset."""
         return self.preset.loaded(call.addon, call.properties.preset).bind(partial(self.apply, call.addon, call.context))
@@ -197,9 +204,6 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
             case _:
                 return self.current(addon, call.context).bind(partial(self.preset.saved, addon, name)).map(partial(_noted, "Added {}"))
 
-    def _replaced(self, call: Call[NamedPresetForm] | Call[PresetForm], stem: str) -> Outcome[Path]:
-        return self.current(call.addon, call.context).bind(partial(self.preset.saved, call.addon, stem, replace=True))
-
     def _replace(self, call: Call[PresetForm]) -> Outcome[OperatorResult]:
         """Replace the preset with the current values."""
         return self._replaced(call, call.properties.preset).map(lambda _: Finished())
@@ -224,15 +228,11 @@ class PresetList[T: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, d
         """Write the preset to a file."""
         return accumulated(self.preset.exported(call.addon, call.properties.preset, path) for path in call.paths).map(Finished.wrote)
 
-    # --- [REGISTRATION]
+    def _matched(self, addon: Addon, context: bpy.types.Context, values: tuple[T, ...], /) -> Outcome[tuple[bool, ...]]:
+        return self.current(addon, context).map(lambda held: tuple(held == value for value in values)) if self.matches is None else self.matches(addon, context, values)
 
-    def declarations(self, _addon: Addon, /) -> Declarations:
-        """Acquires the presets and their operators."""
-        return self.layout.prerequisites
-
-    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
-        """Realizes the buttons under the presets."""
-        return self.layout.drawn(addon)
+    def _replaced(self, call: Call[NamedPresetForm] | Call[PresetForm], stem: str) -> Outcome[Path]:
+        return self.current(call.addon, call.context).bind(partial(self.preset.saved, call.addon, stem, replace=True))
 
 
 @dataclass(frozen=True, eq=False)
@@ -248,6 +248,14 @@ class PresetGallery[T: msgspec.Struct]:
         definition = bpy.props.EnumProperty(name=label(key), description="Preset to apply", items=())
         form: type[PickedPreset] = type(f"Pick_{key}", (PickedPreset,), {"__doc__": f"{label(key)} preset the gallery shows", "__annotations__": {"preset": definition}})
         return Attachment(key=f"{key}_pick", form=form, owner=bpy.types.WindowManager, callbacks=self._picking)
+
+    def declarations(self, _addon: Addon, /) -> Declarations:
+        """Acquires the presets and the pick."""
+        return (self.presets.preset, self._picked)
+
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
+        """Resolves the pick once."""
+        return Property(DataPath(self._picked, "preset"), draw=icon_view).drawn(addon)
 
     @contextmanager
     def _picking(self, addon: Addon) -> Generator[Mapping[str, PropertyCallbacks[PickedPreset]]]:
@@ -271,18 +279,8 @@ class PresetGallery[T: msgspec.Struct]:
         with addon.scheduler.deferred(applied) as deferred:
             yield {"preset": shown_choice(rows, lambda owner: owner.picked, picked, first=True)}
 
-    def declarations(self, _addon: Addon, /) -> Declarations:
-        """Acquires the presets and the pick."""
-        return (self.presets.preset, self._picked)
-
-    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
-        """Resolves the pick once."""
-        return Property(DataPath(self._picked, "preset"), draw=icon_view).drawn(addon)
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [COMMANDS]
 
 
 def settings_command[F: bpy.types.PropertyGroup](

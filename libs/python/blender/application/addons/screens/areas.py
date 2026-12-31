@@ -41,6 +41,7 @@ class AreaRef(msgspec.Struct, frozen=True, kw_only=True, weakref=True):
     address: int
     space_address: int
     region_address: int | None = None
+
     _live: ClassVar[WeakValueDictionary[tuple[int, int, int, int | None], "AreaRef"]] = WeakValueDictionary()
 
     @classmethod
@@ -169,7 +170,7 @@ class EditorArea(msgspec.Struct, frozen=True, kw_only=True):
             case _:
                 return NOTHING
 
-    # --- [PIXELS]
+    # --- [READBACK]
 
     def screenshot(self, rect: Rect | None = None, /, *, use_alpha: bool = False) -> Outcome[NDArray[numpy.uint8]]:
         """Returns what the window shows of the region, or of the area without one, as RGBA with the top row first."""

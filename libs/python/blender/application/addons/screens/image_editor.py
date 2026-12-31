@@ -20,9 +20,10 @@ from rasm.records.faults import combined, Fault, Outcome, present, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_MASK: Final = Shader(fragment="void main() { fragColor = vec4(to_framebuffer(ink.rgb), 1.0) * (ink.a * texture(image, uv).r); }", uniforms={"ink": "VEC4"}, textures=("image",))
 _IMAGE_SURFACE: Final = Equals(descriptor=Descriptor.of(bpy.types.Area, "ui_type", bpy.types.EnumProperty), accepted=("IMAGE_EDITOR", "RENDER_VIEWER"))
 _RENDER_VIEWER: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceImageEditor, "is_render_viewer", bpy.types.BoolProperty), accepted=(True,))
+
+_MASK: Final = Shader(fragment="void main() { fragColor = vec4(to_framebuffer(ink.rgb), 1.0) * (ink.a * texture(image, uv).r); }", uniforms={"ink": "VEC4"}, textures=("image",))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -95,9 +96,6 @@ def image_aspect(context: bpy.types.Context) -> Outcome[float]:
         .filter_with(lambda frame: frame.height > 0.0, lambda frame: Fault.of(Reason.ABSENT, frame, member="displayed image frame"))
         .map(lambda frame: frame.width / frame.height)
     )
-
-
-# --- [MASKS]
 
 
 def draw_masks(masks: tuple[tuple[gpu.types.GPUTexture, Color], ...], canvas: Canvas, /) -> None:

@@ -80,6 +80,14 @@ class DesignTree(StagedTree):
     ]
     notes: Annotated[str, bpy.props.StringProperty(description="What the design states beside its stages, fields and chains, as its source and its variants", options={"HIDDEN"}, default="{}")]
 
+    @classmethod
+    def new(cls, name: str, scope: ExitStack | None = None, /, *, design: Design | None = None) -> Outcome["DesignTree"]:
+        """Create a tree, discarding it if initial placement fails or the given scope unwinds."""
+        absent = Fault.of(Reason.ABSENT, "Blender", f"No enabled extension offers {cls.bl_label} trees", member=TREE)
+        made = bpy_call(name, lambda: bpy.data.node_groups.new(name, TREE))  # ty: ignore[invalid-argument-type]
+        tree = made.bind(partial(typed, DesignTree, name)).map_error(lambda _: absent)
+        return build_id(tree, lambda held: Ok(held) if design is None else held.place(design).map(lambda _: held), scope)
+
     @override
     def update(self) -> None:
         """Has a design whose nodes or links changed count as edited."""
@@ -91,14 +99,6 @@ class DesignTree(StagedTree):
         """Settles the design, and offers its named fields under their names on every node that lays it."""
         self.settle()
         seq.iter(GroupNode.arrange)(node for tree in design_trees() if not tree.is_linked for node in tree.nodes if isinstance(node, GroupNode) and node.node_tree == self)
-
-    @classmethod
-    def new(cls, name: str, scope: ExitStack | None = None, /, *, design: Design | None = None) -> Outcome["DesignTree"]:
-        """Create a tree, discarding it if initial placement fails or the given scope unwinds."""
-        absent = Fault.of(Reason.ABSENT, "Blender", f"No enabled extension offers {cls.bl_label} trees", member=TREE)
-        made = bpy_call(name, lambda: bpy.data.node_groups.new(name, TREE))  # ty: ignore[invalid-argument-type]
-        tree = made.bind(partial(typed, DesignTree, name)).map_error(lambda _: absent)
-        return build_id(tree, lambda held: Ok(held) if design is None else held.place(design).map(lambda _: held), scope)
 
     # --- [READING]
 
@@ -175,6 +175,11 @@ class DesignTree(StagedTree):
     def sources(self) -> frozenset[bpy.types.ID]:
         """Trees, images and drawn curves the design is made of, those of the designs it lays included."""
         return frozenset(reachable((self,), lambda block: tuple(row.item for row in block.reads if row.item is not None) if isinstance(block, DesignTree) else ()))
+
+    @property
+    def folder(self) -> Path:
+        """Folder the images of its text are relative to."""
+        return Path(bpy.path.abspath("//", library=self.library))
 
     def design(self, library: MaterialLibrary, receiver: Receiver | None = None, /) -> Outcome[Design]:
         """Reads the shown surface as a design, shared designs as the chains it lays.
@@ -358,15 +363,6 @@ class DesignTree(StagedTree):
         made.node_tree = tree
         return self._inserted(made, after)
 
-    def _inserted[N: StageNode | GroupNode](self, made: N, after: StageNode | GroupNode | None, /) -> N:
-        """Puts a step into the surface, the fields it follows beside it."""
-        if _CHAIN.end(self) is None:
-            self.nodes.new(OutputNode.bl_idname)
-        x, y = made.location_absolute
-        unwrap(_CHAIN.insert(made, after=after))
-        _shift(self.wiring.followed((made,)), made.location_absolute.x - x, made.location_absolute.y - y)
-        return made
-
     def remove(self, node: StageNode | GroupNode, /) -> Outcome[None]:
         """Removes a step and joins what stood on either side of it, or removes a field. The fields its preset brought go with it where nobody changed, named or used them since."""
         if isinstance(node, StageNode):
@@ -420,10 +416,14 @@ class DesignTree(StagedTree):
         output = next((held for held in self.nodes if isinstance(held, OutputNode)), None) or self.nodes.new(OutputNode.bl_idname)
         self.links.new(node.outputs["out"], output.inputs["relief"])
 
-    @property
-    def folder(self) -> Path:
-        """Folder the images of its text are relative to."""
-        return Path(bpy.path.abspath("//", library=self.library))
+    def _inserted[N: StageNode | GroupNode](self, made: N, after: StageNode | GroupNode | None, /) -> N:
+        """Puts a step into the surface, the fields it follows beside it."""
+        if _CHAIN.end(self) is None:
+            self.nodes.new(OutputNode.bl_idname)
+        x, y = made.location_absolute
+        unwrap(_CHAIN.insert(made, after=after))
+        _shift(self.wiring.followed((made,)), made.location_absolute.x - x, made.location_absolute.y - y)
+        return made
 
 
 class _Pointers:

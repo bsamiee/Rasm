@@ -30,6 +30,13 @@ from pybind11_stubgen.writer import Writer
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+_NULLABLE_RETURN = re.compile(
+    r"""
+    _?(?:find|get)(?!(?:Self|Root|Document|ZeroImage)$)
+    | (?:addInputFromNodeDef|addInterfaceName|bakeMaterialToDoc|connectsToWorldSpaceNode|createValueFromStrings|generateBitangents|generateTangents|loadImage)$
+    """,
+    re.VERBOSE,
+)
 _SIGNATURE_TOKENS = re.compile(
     r"""
     (?P<quote>['"])(?:\\.?|(?!(?P=quote)).)*+(?:(?P=quote)|\Z)
@@ -40,13 +47,6 @@ _SIGNATURE_TOKENS = re.compile(
     re.DOTALL | re.VERBOSE,
 )
 _ANGLE_BRACKETS = re.compile(r"[<>]")
-_NULLABLE_RETURN = re.compile(
-    r"""
-    _?(?:find|get)(?!(?:Self|Root|Document|ZeroImage)$)
-    | (?:addInputFromNodeDef|addInterfaceName|bakeMaterialToDoc|connectsToWorldSpaceNode|createValueFromStrings|generateBitangents|generateTangents|loadImage)$
-    """,
-    re.VERBOSE,
-)
 _PATH_PARAMETER = re.compile(r"(?<!self)(: (?:[\w.]+\[)?File(?:Search)?Path)(?=[],) ])")
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -131,6 +131,8 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [SIGNATURES]
 
 
 def scrub_opaque_defaults(enum: re.Pattern[str], args: str, /) -> str:

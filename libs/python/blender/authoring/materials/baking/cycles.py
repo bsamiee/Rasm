@@ -192,6 +192,32 @@ def bake_maps(
         return commit(Ok(finished), images)
 
 
+def _target_image(context: bpy.types.Context, scope: ExitStack, name: str, item: Bake, tiles: tuple[int, ...], /) -> Outcome[bpy.types.Image]:
+    """Returns the image a pass names, or makes one with the tiles asked for."""
+    if isinstance(item.image, bpy.types.Image):
+        return Ok(item.image)
+    width, height = item.image
+
+    def tiled(image: bpy.types.Image, /) -> Outcome[bpy.types.Image]:
+        first = image.tiles[0]
+        with context.temp_override(edit_image=image):
+            added = completed(
+                call_operator(bpy.ops.image.tile_add, {"number": number, "width": width, "height": height, "float": True, "alpha": False}) for number in sorted(set(tiles) - {first.number})
+            )
+        if isinstance(added, Error):
+            return added
+        if first.number not in tiles:
+            image.tiles.remove(first)
+        image.tiles.active_index = 0
+        return Ok(image)
+
+    return build_id(Ok(bpy.data.images.new(name, width, height, float_buffer=True, is_data=item.is_data, tiled=bool(tiles))), tiled if tiles else Ok, scope)
+
+
+def _by_material(source: object, /) -> TypeIs[Mapping[bpy.types.Material, Signal]]:
+    return isinstance(source, Mapping)
+
+
 # --- [SCENE]
 
 
@@ -275,32 +301,6 @@ def prepare_cycles(
     for cycles in struct_at(scene, "cycles", bpy.types.PropertyGroup).to_list() if samples is not None else ():
         unwrap(write(cycles, exact, scope=scope))
     scope.enter_context(context.temp_override(screen=None, view_layer=layer, active_object=receiver, object=receiver, selected_objects=[receiver, *selected]))
-
-
-def _target_image(context: bpy.types.Context, scope: ExitStack, name: str, item: Bake, tiles: tuple[int, ...], /) -> Outcome[bpy.types.Image]:
-    """Returns the image a pass names, or makes one with the tiles asked for."""
-    if isinstance(item.image, bpy.types.Image):
-        return Ok(item.image)
-    width, height = item.image
-
-    def tiled(image: bpy.types.Image, /) -> Outcome[bpy.types.Image]:
-        first = image.tiles[0]
-        with context.temp_override(edit_image=image):
-            added = completed(
-                call_operator(bpy.ops.image.tile_add, {"number": number, "width": width, "height": height, "float": True, "alpha": False}) for number in sorted(set(tiles) - {first.number})
-            )
-        if isinstance(added, Error):
-            return added
-        if first.number not in tiles:
-            image.tiles.remove(first)
-        image.tiles.active_index = 0
-        return Ok(image)
-
-    return build_id(Ok(bpy.data.images.new(name, width, height, float_buffer=True, is_data=item.is_data, tiled=bool(tiles))), tiled if tiles else Ok, scope)
-
-
-def _by_material(source: object, /) -> TypeIs[Mapping[bpy.types.Material, Signal]]:
-    return isinstance(source, Mapping)
 
 
 def render_image(image: bpy.types.Image, targets: Iterable[bpy.types.ShaderNodeTexImage], properties: Mapping[str, OperatorValue | set[str] | None], /) -> Outcome[bpy.types.Image]:

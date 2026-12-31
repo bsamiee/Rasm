@@ -22,6 +22,29 @@ from rasm.records.transactions import commit
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [SELECTION]
+
+
+def render_views(render: bpy.types.RenderSettings) -> tuple[bpy.types.SceneRenderView, ...]:
+    """Returns enabled native views in render order, stereo views alone in stereo mode, empty when multiview is off."""
+    return tuple(view for view in (render.views if render.views_format == "MULTIVIEW" else render.stereo_views) if view.use) if render.use_multiview else ()
+
+
+def render_cameras(scene: bpy.types.Scene) -> Outcome[tuple[bpy.types.Camera, ...]]:
+    """Returns scene and frame-ordered marker camera data, including active view cameras once each."""
+    bases = tuple(dict.fromkeys(item for item in (scene.camera, *(marker.camera for marker in sorted(scene.timeline_markers, key=lambda marker: marker.frame))) if item is not None))
+
+    cameras = (item.data for item in bases if isinstance(item.data, bpy.types.Camera))
+    views = view_cameras(scene, bases)
+    return accumulated(typed(bpy.types.Camera, (view.name, item.name), item.data) for (base, view), item in views.items() if item != base).map(
+        lambda matched: tuple(dict.fromkeys((*cameras, *matched)))
+    )
+
+
+def camera_type(*accepted: str) -> Equals:
+    """Returns condition on scene camera type."""
+    return Equals(descriptor=Descriptor(root=bpy.types.Scene, owner="camera.data", prop=bpy.types.Camera.bl_rna.properties["type"]), accepted=accepted)
+
 
 def camera_cuts(scene: bpy.types.Scene, /) -> tuple[tuple[int, bpy.types.Object], ...]:
     """Returns continuous camera starts in the scene's integer render frame range after time remapping."""
@@ -36,11 +59,6 @@ def camera_cuts(scene: bpy.types.Scene, /) -> tuple[tuple[int, bpy.types.Object]
     starts = (next(run) for _, run in groupby(sorted(markers.items()), key=lambda marker: marker[1]))
     cuts = {frames[offset]: camera for index, (time, camera) in enumerate(starts) for offset in (bisect_left(frames, time, key=evaluated) if index else 0,) if offset < len(frames)}
     return tuple(cuts.items())
-
-
-def render_views(render: bpy.types.RenderSettings) -> tuple[bpy.types.SceneRenderView, ...]:
-    """Returns enabled native views in render order, stereo views alone in stereo mode, empty when multiview is off."""
-    return tuple(view for view in (render.views if render.views_format == "MULTIVIEW" else render.stereo_views) if view.use) if render.use_multiview else ()
 
 
 def view_cameras(scene: bpy.types.Scene, cameras: tuple[bpy.types.Object, ...]) -> dict[tuple[bpy.types.Object, bpy.types.SceneRenderView], bpy.types.Object]:
@@ -67,20 +85,7 @@ def view_cameras(scene: bpy.types.Scene, cameras: tuple[bpy.types.Object, ...]) 
     return selected | {eye: matches[name] for eye, name in requests.items() if name in matches}
 
 
-def render_cameras(scene: bpy.types.Scene) -> Outcome[tuple[bpy.types.Camera, ...]]:
-    """Returns scene and frame-ordered marker camera data, including active view cameras once each."""
-    bases = tuple(dict.fromkeys(item for item in (scene.camera, *(marker.camera for marker in sorted(scene.timeline_markers, key=lambda marker: marker.frame))) if item is not None))
-
-    cameras = (item.data for item in bases if isinstance(item.data, bpy.types.Camera))
-    views = view_cameras(scene, bases)
-    return accumulated(typed(bpy.types.Camera, (view.name, item.name), item.data) for (base, view), item in views.items() if item != base).map(
-        lambda matched: tuple(dict.fromkeys((*cameras, *matched)))
-    )
-
-
-def camera_type(*accepted: str) -> Equals:
-    """Returns condition on scene camera type."""
-    return Equals(descriptor=Descriptor(root=bpy.types.Scene, owner="camera.data", prop=bpy.types.Camera.bl_rna.properties["type"]), accepted=accepted)
+# --- [FRAMING]
 
 
 def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgraph: bpy.types.Depsgraph) -> Outcome[None]:
@@ -96,11 +101,6 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
         .filter_with(lambda points: len(points) > 1 and bool(numpy.isfinite(points).all()), lambda points: Fault.of(Reason.OUTSIDE, f"{item!r} framing", points, member="two or more finite points"))
     )
     return combined(typed(bpy.types.Camera, f"{item!r}.data", item.data), points).bind(fitted)
-
-
-def axial_depths(view: Matrix, points: NDArray[numpy.float32], /) -> NDArray[numpy.float64]:
-    axis = numpy.asarray(view[2], dtype=numpy.float64)
-    return numpy.asarray(-axis[3] - points @ axis[:3], dtype=numpy.float64)
 
 
 def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bpy.types.Depsgraph, points: NDArray[numpy.float32], location: Vector, scale: float, /) -> Outcome[None]:
@@ -153,6 +153,11 @@ def fit_pose(matrix: Matrix, points: NDArray[numpy.float32], location: Vector, n
         outward = numpy.nextafter(translated.astype(numpy.float32), numpy.copysign(numpy.float32(numpy.inf), axis).astype(numpy.float32))
         pose.translation = Vector(numpy.where(axis == 0.0, translated, outward).tolist())
     return pose
+
+
+def axial_depths(view: Matrix, points: NDArray[numpy.float32], /) -> NDArray[numpy.float64]:
+    axis = numpy.asarray(view[2], dtype=numpy.float64)
+    return numpy.asarray(-axis[3] - points @ axis[:3], dtype=numpy.float64)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

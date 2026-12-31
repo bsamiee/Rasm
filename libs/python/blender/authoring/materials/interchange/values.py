@@ -77,8 +77,10 @@ from rasm.textures.materialx.networks import component_count, Feed, graph_value,
 
 SLOPE_GAIN: Final = 16.0
 """Height per texture repeat that `heighttonormal` divides out."""
+
 CLOSURES: Final = frozenset((BSDF_TYPE_STRING, EDF_TYPE_STRING, VDF_TYPE_STRING, SURFACE_SHADER_TYPE_STRING, VOLUME_SHADER_TYPE_STRING, DISPLACEMENT_SHADER_TYPE_STRING))
 """MaterialX types that hold shading in place of a value."""
+
 SPACES: Final[Mapping[str, str]] = MappingProxyType({
     "srgb_rec709_scene": "srgb_texture",
     REC709_SCENE: "lin_rec709",
@@ -89,18 +91,26 @@ SPACES: Final[Mapping[str, str]] = MappingProxyType({
     "lin_p3d65_scene": "lin_displayp3",
 })
 """What MaterialX calls the color spaces it converts itself, by interchange identifier. Any other goes by that identifier."""
+
 _IDENTIFIERS: Final[Mapping[str, str]] = MappingProxyType({
     **{held: name for name, held in SPACES.items()},
     **dict.fromkeys(("none", "auto"), ""),
     **dict.fromkeys(("raw", "data"), PyOpenColorIO.ROLE_DATA),
 })
+
 _HOLDING: Final = (bpy.types.ShaderNodeTexImage, bpy.types.ShaderNodeTexEnvironment, bpy.types.ShaderNodeTexIES, bpy.types.ShaderNodeScript)
 """Nodes that show a file or a data-block, which their settings alone do not bring back."""
+
 _FLAT: Final = (bpy.types.ShaderNodeUVMap, bpy.types.ShaderNodeAttribute, bpy.types.ShaderNodeMapping)
 """Nodes behind coordinates of two lanes, whose third is 0 already."""
+
 _GENERATED: Final = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector)
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class InexpressibleError(MaterialXError):
+    """Value no MaterialX node states, naming the node and why."""
 
 
 class Receiver(Struct, frozen=True, kw_only=True):
@@ -169,18 +179,138 @@ class Frame(Exchange):
     baked: Callable[[bpy.types.NodeSocket, str], str | None] = lambda _source, _kind: None
 
 
-class InexpressibleError(MaterialXError):
-    """Value no MaterialX node states, naming the node and why."""
+class PortValue(Struct, frozen=True):
+    """A value read from a document.
+
+    Attributes:
+        value: Expression or literal.
+        components: Scalar components where the expression alone loses one.
+        encoding: Color space of a file name.
+        unit: MaterialX unit of distance.
+        strength: Set for a height that waits for the normal map turning it into a bump.
+        labeled: Node that holds a number, vector or color under the label somebody gave it.
+    """
+
+    value: Input
+    components: tuple[Input[float], ...] = ()
+    encoding: str = ""
+    unit: str = ""
+    strength: Input = None
+    labeled: Expr | None = None
+
+    @property
+    def term(self) -> Input:
+        """Expression or literal, refusing a height outside a normal map."""
+        if self.strength is not None:
+            raise MaterialXError("heighttonormal", "Blender turns a height into a normal only at its normalmap")
+        return self.value
+
+    @property
+    def control(self) -> Input:
+        """The term for whatever takes it as it is, a labeled number as the node that holds it."""
+        return value_or(self.labeled, self.term)
+
+    @property
+    def numbers(self) -> NDArray[numpy.float64] | None:
+        """Lanes of a number, vector or color that nothing is linked to."""
+        return numpy.asarray(self.value, dtype=numpy.float64).ravel() if isinstance(self.value, int | float | tuple) else None
+
+    def channel(self, index: int, /) -> Input[float]:
+        """Reads one scalar component."""
+        match self.term, self.numbers:
+            case _ if index < len(self.components):
+                return self.components[index]
+            case Expr(socket_type=bpy.types.NodeSocketColor | bpy.types.NodeSocketVector) as term, _ if index < 3:
+                return term[(RGB if term.socket_type is bpy.types.NodeSocketColor else XYZ)[index]]
+            case Expr() as term, _ if index == 0:
+                return term
+            case _, numpy.ndarray() as numbers if index < numbers.size:
+                return float(numbers[index])
+            case _:
+                raise MaterialXError("missing MaterialX component", index)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True, eq=False)
+class Scene(Exchange):
+    """Blender scene and mesh a document is read into.
+
+    Attributes:
+        lengths: Meters in a length of OpenPBR without a unit, `None` where its own unit holds.
+        load: Declares the image at a path with its color space, one that may be missing where nothing is there.
+    """
+
+    lengths: float | None = None
+    load: Callable[[str, ImageSettings], FileImage]
+
+    def distance(self, value: PortValue, target: float, default: str = "", /) -> Input:
+        """Restates an authored length, `target` being the meters in one unit of the result."""
+        units = length_units()
+        plain = target if self.scene_meters is None else self.scene_meters
+        meters = units[value.unit] if value.unit else plain if not default else self.lengths if self.lengths is not None and default == "centimeter" else units[default]
+        return value.term if meters == target else product(value.term, meters / target)
+
+
+class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
+    """A node of a document with its inputs read.
+
+    Attributes:
+        scene: Blender scene it is read into.
+        place: Path of the node in its document.
+        category: MaterialX node category.
+        kind: MaterialX type of the output being read.
+        inputs: Value of each input.
+        kinds: MaterialX type of each input.
+        origin: Shader it was written from, as it was then, absent where that no longer stands without what is gone.
+        changed: Inputs that state something else since, as `changes` names them.
+    """
+
+    scene: Scene
+    place: str
+    category: str
+    kind: str
+    inputs: Mapping[str, PortValue]
+    kinds: Mapping[str, str]
+    origin: Expr | None = None
+    changed: frozenset[str] = frozenset()
+
+    @cached_property
+    def terms(self) -> Mapping[str, Input]:
+        """Expression or literal of each input."""
+        return {name: held.term for name, held in self.inputs.items()}
+
+    @cached_property
+    def controls(self) -> Mapping[str, Input]:
+        """The terms for whatever takes them as they are, a labeled number as the node that holds it."""
+        return {name: held.control for name, held in self.inputs.items()}
+
+    @property
+    def is_colored(self) -> bool:
+        """Whether the output is a color."""
+        return self.kind.startswith("color")
+
+    def width(self, name: str, /) -> int:
+        """Counts the lanes of an input, none for one the node lacks."""
+        return component_count(self.kinds.get(name, ""))
+
+    def matches(self, operation: Operation, /) -> bool:
+        """Matches Blender sockets to this node, allowing Vector Math two or three lanes."""
+        vector = operation.template.kind is bpy.types.ShaderNodeVectorMath
+        return (
+            (self.kind == operation.returns or (vector and operation.returns == "vector3" and component_count(self.kind) in {2, 3}))
+            and all(self.width(name) in {2, 3} if vector and shape == "vector3" else self.width(name) == component_count(shape) for name, shape in operation.ports)
+            and all(self.terms.get(name) == value for name, value in operation.fixed.items())
+        )
+
+    def named(self, /, *names: str, **ports: str) -> dict[str, Input]:
+        """Reads the terms a model states as they are, by the names it gives them."""
+        return {name: self.controls[name] for name in names} | {term: self.controls[port] for term, port in ports.items()}
+
+    def told(self, member: str, cause: str, reason: TextureReason = TextureReason.APPROXIMATED, /) -> None:
+        """Reports what Blender cannot hold of it."""
+        self.scene.told(self.place, member, cause, reason)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def texture_box(mesh: bpy.types.Mesh, /) -> tuple[tuple[float, ...], tuple[float, ...]]:
-    """Corner and size of the box that generated coordinates span on a mesh."""
-    size, center = (numpy.asarray(lanes, dtype=numpy.float64) for lanes in (mesh.texspace_size, mesh.texspace_location))
-    return float_values(center - size), float_values(2.0 * size)
-
 
 # --- [WRITING]
 
@@ -484,137 +614,6 @@ def _octaves(expr: Expr, /) -> int | None:
 # --- [READING]
 
 
-class PortValue(Struct, frozen=True):
-    """A value read from a document.
-
-    Attributes:
-        value: Expression or literal.
-        components: Scalar components where the expression alone loses one.
-        encoding: Color space of a file name.
-        unit: MaterialX unit of distance.
-        strength: Set for a height that waits for the normal map turning it into a bump.
-        labeled: Node that holds a number, vector or color under the label somebody gave it.
-    """
-
-    value: Input
-    components: tuple[Input[float], ...] = ()
-    encoding: str = ""
-    unit: str = ""
-    strength: Input = None
-    labeled: Expr | None = None
-
-    @property
-    def term(self) -> Input:
-        """Expression or literal, refusing a height outside a normal map."""
-        if self.strength is not None:
-            raise MaterialXError("heighttonormal", "Blender turns a height into a normal only at its normalmap")
-        return self.value
-
-    @property
-    def control(self) -> Input:
-        """The term for whatever takes it as it is, a labeled number as the node that holds it."""
-        return value_or(self.labeled, self.term)
-
-    @property
-    def numbers(self) -> NDArray[numpy.float64] | None:
-        """Lanes of a number, vector or color that nothing is linked to."""
-        return numpy.asarray(self.value, dtype=numpy.float64).ravel() if isinstance(self.value, int | float | tuple) else None
-
-    def channel(self, index: int, /) -> Input[float]:
-        """Reads one scalar component."""
-        match self.term, self.numbers:
-            case _ if index < len(self.components):
-                return self.components[index]
-            case Expr(socket_type=bpy.types.NodeSocketColor | bpy.types.NodeSocketVector) as term, _ if index < 3:
-                return term[(RGB if term.socket_type is bpy.types.NodeSocketColor else XYZ)[index]]
-            case Expr() as term, _ if index == 0:
-                return term
-            case _, numpy.ndarray() as numbers if index < numbers.size:
-                return float(numbers[index])
-            case _:
-                raise MaterialXError("missing MaterialX component", index)
-
-
-@dataclass(frozen=True, slots=True, kw_only=True, eq=False)
-class Scene(Exchange):
-    """Blender scene and mesh a document is read into.
-
-    Attributes:
-        lengths: Meters in a length of OpenPBR without a unit, `None` where its own unit holds.
-        load: Declares the image at a path with its color space, one that may be missing where nothing is there.
-    """
-
-    lengths: float | None = None
-    load: Callable[[str, ImageSettings], FileImage]
-
-    def distance(self, value: PortValue, target: float, default: str = "", /) -> Input:
-        """Restates an authored length, `target` being the meters in one unit of the result."""
-        units = length_units()
-        plain = target if self.scene_meters is None else self.scene_meters
-        meters = units[value.unit] if value.unit else plain if not default else self.lengths if self.lengths is not None and default == "centimeter" else units[default]
-        return value.term if meters == target else product(value.term, meters / target)
-
-
-class ReadNode(Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """A node of a document with its inputs read.
-
-    Attributes:
-        scene: Blender scene it is read into.
-        place: Path of the node in its document.
-        category: MaterialX node category.
-        kind: MaterialX type of the output being read.
-        inputs: Value of each input.
-        kinds: MaterialX type of each input.
-        origin: Shader it was written from, as it was then, absent where that no longer stands without what is gone.
-        changed: Inputs that state something else since, as `changes` names them.
-    """
-
-    scene: Scene
-    place: str
-    category: str
-    kind: str
-    inputs: Mapping[str, PortValue]
-    kinds: Mapping[str, str]
-    origin: Expr | None = None
-    changed: frozenset[str] = frozenset()
-
-    @cached_property
-    def terms(self) -> Mapping[str, Input]:
-        """Expression or literal of each input."""
-        return {name: held.term for name, held in self.inputs.items()}
-
-    @cached_property
-    def controls(self) -> Mapping[str, Input]:
-        """The terms for whatever takes them as they are, a labeled number as the node that holds it."""
-        return {name: held.control for name, held in self.inputs.items()}
-
-    @property
-    def is_colored(self) -> bool:
-        """Whether the output is a color."""
-        return self.kind.startswith("color")
-
-    def width(self, name: str, /) -> int:
-        """Counts the lanes of an input, none for one the node lacks."""
-        return component_count(self.kinds.get(name, ""))
-
-    def matches(self, operation: Operation, /) -> bool:
-        """Matches Blender sockets to this node, allowing Vector Math two or three lanes."""
-        vector = operation.template.kind is bpy.types.ShaderNodeVectorMath
-        return (
-            (self.kind == operation.returns or (vector and operation.returns == "vector3" and component_count(self.kind) in {2, 3}))
-            and all(self.width(name) in {2, 3} if vector and shape == "vector3" else self.width(name) == component_count(shape) for name, shape in operation.ports)
-            and all(self.terms.get(name) == value for name, value in operation.fixed.items())
-        )
-
-    def named(self, /, *names: str, **ports: str) -> dict[str, Input]:
-        """Reads the terms a model states as they are, by the names it gives them."""
-        return {name: self.controls[name] for name in names} | {term: self.controls[port] for term, port in ports.items()}
-
-    def told(self, member: str, cause: str, reason: TextureReason = TextureReason.APPROXIMATED, /) -> None:
-        """Reports what Blender cannot hold of it."""
-        self.scene.told(self.place, member, cause, reason)
-
-
 def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode], Input], /) -> Callable[[PortElement], PortValue]:
     """Returns a reader of the values in a document, a node kept from Blender as it was and any other that shades by `closure`."""
     search = search_path()
@@ -860,6 +859,12 @@ def position(node: ReadNode, /) -> PortValue | None:
     return PortValue(vector_math("SCALE", held, scene.meters_per_unit / scene.scene_meters))
 
 
+def texture_box(mesh: bpy.types.Mesh, /) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Corner and size of the box that generated coordinates span on a mesh."""
+    size, center = (numpy.asarray(lanes, dtype=numpy.float64) for lanes in (mesh.texspace_size, mesh.texspace_location))
+    return float_values(center - size), float_values(2.0 * size)
+
+
 # --- [NORMALS]
 
 
@@ -889,6 +894,11 @@ def normal_vector(node: ReadNode, /) -> PortValue:
     return PortValue(vector_math("NORMALIZE", reduce(partial(vector_math, "ADD"), turned)))
 
 
+def bitangent_of(chart: str, /) -> Expr:
+    """Reads the direction across the tangent of a UV map."""
+    return tangent_normal((0.5, 1.0, 0.5, 1.0), uv_map=chart)
+
+
 def _behind(terms: Iterable[Input], /) -> Iterable[Expr]:
     """Finds every node some values come from."""
     return reachable((term for term in terms if isinstance(term, Expr)), lambda held: (term for _, term in held.inputs if isinstance(term, Expr)))
@@ -897,11 +907,6 @@ def _behind(terms: Iterable[Input], /) -> Iterable[Expr]:
 def _uv_maps(terms: Iterable[Input], /) -> frozenset[str]:
     """Names the UV maps some values are laid on, the drawn one blank."""
     return frozenset(str(held.members["uv_map"]) for held in _behind(terms) if held.kind is bpy.types.ShaderNodeUVMap)
-
-
-def bitangent_of(chart: str, /) -> Expr:
-    """Reads the direction across the tangent of a UV map."""
-    return tangent_normal((0.5, 1.0, 0.5, 1.0), uv_map=chart)
 
 
 # --- [ARITHMETIC]

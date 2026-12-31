@@ -99,6 +99,12 @@ class Body(msgspec.Struct, frozen=True, kw_only=True):
     radius: Input[float]
     inside: Expr
 
+    @property
+    def dome(self) -> Expr:
+        """Rise of a rounded body from its outline, 0, to its middle, 1."""
+        rim = 1.0 - math("DIVIDE", self.inside, self.radius, clamp=True)
+        return math("SQRT", positive(1.0 - rim * rim))
+
     def draw(self, stream: float, /) -> Expr:
         """Three more uniform numbers of the body, apart for every stream."""
         return draws(combine_xyz(self.shade), stream)
@@ -106,12 +112,6 @@ class Body(msgspec.Struct, frozen=True, kw_only=True):
     def cover(self, width: Input[float], /) -> Expr:
         """Share of a sample of a width in meters the body takes."""
         return profile(self.inside, (width * -0.5, width * 0.5))
-
-    @property
-    def dome(self) -> Expr:
-        """Rise of a rounded body from its outline, 0, to its middle, 1."""
-        rim = 1.0 - math("DIVIDE", self.inside, self.radius, clamp=True)
-        return math("SQRT", positive(1.0 - rim * rim))
 
 
 class Population(msgspec.Struct, frozen=True, kw_only=True):
@@ -237,6 +237,9 @@ class Courses(msgspec.Struct, frozen=True, kw_only=True):
         return nearest - (coordinate < self.edge(nearest))
 
 
+# --- [CRACKS]
+
+
 class Crack(msgspec.Struct, frozen=True, kw_only=True):
     """Nearest crack of one generation: distance to its middle in meters, and whether it opened."""
 
@@ -253,6 +256,8 @@ class Fragment(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [CONTROLS]
 
 
 def inputs(record: msgspec.Struct, /) -> dict[Identifier, Input]:
@@ -274,11 +279,6 @@ def ruggedness(position: Expr, reach: Input[float], raggedness: Input[float] = 0
     """Departure of unit standard deviation from an even surface, each halving of the longest wavelength keeping a share of the last."""
     noise = Noise(normalize=False, detail=octaves, scale=1.0, roughness=raggedness).node(position / reach + _elsewhere(seed))
     return noise * math("SQRT", 1.0 - math("POWER", raggedness, 2.0)) * 3.6
-
-
-def _elsewhere(seed: Input[float], /) -> Expr:
-    """Shift that takes a seed to a part of a pattern no other seed reads."""
-    return vector_math("SCALE", (sqrt(2.0), sqrt(3.0), sqrt(5.0)), seed)
 
 
 def deviate(rank: Input[float], /) -> Expr:
@@ -307,18 +307,12 @@ def allotted[R: msgspec.Struct](rank: Expr, members: tuple[R, ...], /) -> tuple[
     return replace_controls(members[0], {key: read(row[key] for row in rows) for key in rows[0]}), read(map(float, range(len(members))))
 
 
+def _elsewhere(seed: Input[float], /) -> Expr:
+    """Shift that takes a seed to a part of a pattern no other seed reads."""
+    return vector_math("SCALE", (sqrt(2.0), sqrt(3.0), sqrt(5.0)), seed)
+
+
 # --- [BODIES]
-
-
-def _scales(size: Input[float], seed: Input[float], halvings: int, /) -> Iterator[tuple[Input[float], Input[float]]]:
-    """Successively finer sizes and their independent random streams."""
-    return ((size * 0.5**index, seed + 13.0 * index) for index in range(halvings + 1))
-
-
-def _cell(position: Expr, pitch: Input[float], shift: Expr, /, *, randomness: float = 1.0) -> tuple[Expr, Voronoi, Expr]:
-    """Nearest center, the field it belongs to and the sample in cell coordinates."""
-    sample, cells = position / pitch + shift, Voronoi(scale=1.0, randomness=randomness)
-    return cells.node(sample, socket="Position", socket_type=bpy.types.NodeSocketVector), cells, sample
 
 
 def packed(position: Expr, size: Input[float], volume: Input[float], /, *, film: Input[float], roundness: Input[float] = 0.5, halvings: int = 2, seed: Input[float] = 0.0) -> Iterator[Body]:
@@ -346,6 +340,17 @@ def stacked(bodies: Iterable[tuple[Expr, ...]], ground: tuple[float, ...], /) ->
 def draws(address: Expr, stream: Input[float], /) -> Expr:
     """Three uniform numbers of whatever an address names, apart for every stream."""
     return WhiteNoise(noise_dimensions="4D").node(address, stream, socket="Color", socket_type=bpy.types.NodeSocketColor)
+
+
+def _scales(size: Input[float], seed: Input[float], halvings: int, /) -> Iterator[tuple[Input[float], Input[float]]]:
+    """Successively finer sizes and their independent random streams."""
+    return ((size * 0.5**index, seed + 13.0 * index) for index in range(halvings + 1))
+
+
+def _cell(position: Expr, pitch: Input[float], shift: Expr, /, *, randomness: float = 1.0) -> tuple[Expr, Voronoi, Expr]:
+    """Nearest center, the field it belongs to and the sample in cell coordinates."""
+    sample, cells = position / pitch + shift, Voronoi(scale=1.0, randomness=randomness)
+    return cells.node(sample, socket="Position", socket_type=bpy.types.NodeSocketVector), cells, sample
 
 
 # --- [CRACKS]

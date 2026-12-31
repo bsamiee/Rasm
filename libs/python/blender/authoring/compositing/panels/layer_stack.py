@@ -99,27 +99,6 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [PRESETS]
 
-    def _finish(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[SceneLook]:
-        return context_member(context, bpy.types.Scene).bind(lambda scene: SceneLook.read(self.commands.on(addon, scene)))
-
-    def kept(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[SceneLook]:
-        """Reads the look of the context scene: its layers, the effects its last look brought, and those on the finished picture, which no layer can hold.
-
-        Returns:
-            The look, or a fault for a scene with none of these.
-        """
-        catalog = self.commands.catalog
-
-        def held(finish: SceneLook) -> SceneLook:
-            effects = {name: entry for name, entry in finish.effects.items() if name not in finish.last.aside and (name in finish.last.brought or catalog.reads_display(entry.kind))}
-            return msgspec.structs.replace(finish, effects=effects, last=LastLook())
-
-        looked = self._finish(addon, context).map(held)
-        return looked.filter_with(lambda look: look.stack is not None or bool(look.effects), lambda _: Fault.of(Reason.ABSENT, context.scene, member="a layer or an effect on the finished picture"))
-
-    def _preset[T: SceneLook | StackLayer | Entry](self, key: Identifier, content: type[T], stock: Mapping[str, Look[T]] = MappingProxyType({})) -> Preset[Look[T]]:
-        return Preset(key=key, decoder=Look.decoder(self.commands.catalog, content), stock=stock)
-
     @cached_property
     def preset(self) -> Preset[Look[SceneLook]]:
         """Looks a person saved, over the ones that come with the extension."""
@@ -178,11 +157,28 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             ),
         )
 
-    # --- [LOOKS]
+    def kept(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[SceneLook]:
+        """Reads the look of the context scene: its layers, the effects its last look brought, and those on the finished picture, which no layer can hold.
 
-    @cached_property
-    def _guard(self) -> ContextVar[bool]:
-        return ContextVar(f"{OWNERSHIP.key}_picking", default=False)
+        Returns:
+            The look, or a fault for a scene with none of these.
+        """
+        catalog = self.commands.catalog
+
+        def held(finish: SceneLook) -> SceneLook:
+            effects = {name: entry for name, entry in finish.effects.items() if name not in finish.last.aside and (name in finish.last.brought or catalog.reads_display(entry.kind))}
+            return msgspec.structs.replace(finish, effects=effects, last=LastLook())
+
+        looked = self._finish(addon, context).map(held)
+        return looked.filter_with(lambda look: look.stack is not None or bool(look.effects), lambda _: Fault.of(Reason.ABSENT, context.scene, member="a layer or an effect on the finished picture"))
+
+    def _finish(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[SceneLook]:
+        return context_member(context, bpy.types.Scene).bind(lambda scene: SceneLook.read(self.commands.on(addon, scene)))
+
+    def _preset[T: SceneLook | StackLayer | Entry](self, key: Identifier, content: type[T], stock: Mapping[str, Look[T]] = MappingProxyType({})) -> Preset[Look[T]]:
+        return Preset(key=key, decoder=Look.decoder(self.commands.catalog, content), stock=stock)
+
+    # --- [LOOKS]
 
     @cached_property
     def looking(self) -> Attachment[StackLook]:
@@ -195,16 +191,6 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def look(self) -> Layout:
         """Gallery of the looks, then the strength of the one picked."""
         return Layout(Property(DataPath(self.looking, "look"), draw=icon_view), Property(DataPath(self.looking, "strength"), slider=True))
-
-    def _offered(self, addon: Addon, owner: StackLook, _context: bpy.types.Context | None) -> tuple[EnumItem | EnumItem[int], ...]:
-        scene = owning_id(owner, bpy.types.Scene).to_optional()
-
-        def icon(stem: str, read: Outcome[Look[SceneLook]]) -> int:
-            tile = self.tile
-            return 0 if tile is None or scene is None else read.to_option().bind(lambda look: tile(addon, scene, stem, look)).default_value(0)
-
-        unpicked = (UNPICKED, "None", "Layers and effects as they stand, with no look over them", "X", 0)
-        return (unpicked, *((stem, name, description, icon(stem, read), number) for (stem, name, description, _, number), read, _ in self.preset.entries(addon)))
 
     def pick(self, addon: Addon, scene: bpy.types.Scene, key: str, strength: int, /) -> Outcome[bool]:
         """Shows which look a scene took, without applying it."""
@@ -220,6 +206,20 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Gives a scene a look at a strength in percent, and shows it as the one picked."""
         applied = self._applied(addon, scene, key, strength)
         return applied.bind(lambda changed: self.pick(addon, scene, key, strength).map(lambda picked: changed or picked))
+
+    @cached_property
+    def _guard(self) -> ContextVar[bool]:
+        return ContextVar(f"{OWNERSHIP.key}_picking", default=False)
+
+    def _offered(self, addon: Addon, owner: StackLook, _context: bpy.types.Context | None) -> tuple[EnumItem | EnumItem[int], ...]:
+        scene = owning_id(owner, bpy.types.Scene).to_optional()
+
+        def icon(stem: str, read: Outcome[Look[SceneLook]]) -> int:
+            tile = self.tile
+            return 0 if tile is None or scene is None else read.to_option().bind(lambda look: tile(addon, scene, stem, look)).default_value(0)
+
+        unpicked = (UNPICKED, "None", "Layers and effects as they stand, with no look over them", "X", 0)
+        return (unpicked, *((stem, name, description, icon(stem, read), number) for (stem, name, description, _, number), read, _ in self.preset.entries(addon)))
 
     def _applied(self, addon: Addon, scene: bpy.types.Scene, key: str, strength: int, /) -> Outcome[bool]:
         if key == UNPICKED:
@@ -266,13 +266,6 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self.commands.listed("layer_effect_add", adding.description, self.layers.accepted, lambda key: OperatorCall(adding, {"kind": key}), title="Add Effect"),
             Menu(key=f"{OWNERSHIP.key}_specials", description="Commands of the layer stacks", items=tuple(Button(commands[run]) for run in stacks)),
         )
-
-    def _edits(self, place: StackPlace, edits: tuple[Edit, ...], layout: bpy.types.UILayout, context: bpy.types.Context, addon: Addon, /, *, active: frozenset[Edit] = frozenset()) -> None:
-        for edit in edits:
-            values = {"layer": place.layer, "effect": place.effect or "", "mask": place.mask or "", "action": edit.name}
-            Button(OperatorCall(self.layers.operators[self.layers.edit_layer], values), text="", icon=edit.value, emboss=bool(place.effect or place.mask), depress=edit in active).draw(
-                layout, context, addon
-            )
 
     @cached_property
     def layer_list(self) -> UIList[bpy.types.NodeTreeInterfaceItem]:
@@ -328,11 +321,14 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             sort_reverse=True,
         )
 
-    # --- [SECTIONS]
+    def _edits(self, place: StackPlace, edits: tuple[Edit, ...], layout: bpy.types.UILayout, context: bpy.types.Context, addon: Addon, /, *, active: frozenset[Edit] = frozenset()) -> None:
+        for edit in edits:
+            values = {"layer": place.layer, "effect": place.effect or "", "mask": place.mask or "", "action": edit.name}
+            Button(OperatorCall(self.layers.operators[self.layers.edit_layer], values), text="", icon=edit.value, emboss=bool(place.effect or place.mask), depress=edit in active).draw(
+                layout, context, addon
+            )
 
-    def panel(self, header: tuple[Content, ...] = ()) -> Panel:
-        """Returns the editor as a panel, a button for the presets first in its header."""
-        return Panel(key=OWNERSHIP.key, items=(self,), header=(Button(self.presets, text="", icon="PRESET"), *header))
+    # --- [SECTIONS]
 
     @cached_property
     def presets(self) -> Panel:
@@ -351,6 +347,10 @@ class LayerStackEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         description = "Apply, add, or import look, layer, and effect presets"
         return Panel(key=f"{OWNERSHIP.key}_presets", description=description, items=(Layout(build=drawn, prerequisites=(self,)),), default_closed=True)
+
+    def panel(self, header: tuple[Content, ...] = ()) -> Panel:
+        """Returns the editor as a panel, a button for the presets first in its header."""
+        return Panel(key=OWNERSHIP.key, items=(self,), header=(Button(self.presets, text="", icon="PRESET"), *header))
 
     # --- [DRAWING]
 

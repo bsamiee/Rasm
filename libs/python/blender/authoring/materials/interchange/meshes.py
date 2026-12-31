@@ -92,22 +92,6 @@ class BoundMeshes(Receiver, frozen=True, kw_only=True):
 # --- [CHARTS]
 
 
-def _samples(primvar: object, /) -> Iterable[tuple[object, NDArray[numpy.float64]]]:
-    times = sample_times(geom.Primvar.GetTimeSamples(primvar), include_default=True)
-    return ((time, numpy.asarray(uv, numpy.float64)) for time in times if (uv := geom.Primvar.ComputeFlattened(primvar, time)) is not None)
-
-
-def sample_times(times: Iterable[float], /, *, include_default: bool = False) -> tuple[object, ...]:
-    """Lists authored samples in order, keeping a default for static attributes and primvars."""
-    authored = tuple(map(usd.TimeCode, sorted(set(times))))
-    return (usd.TimeCode.Default(), *authored) if include_default or not authored else authored
-
-
-def _only[T, D](found: Collection[T], default: D, /) -> T | D:
-    """Reads the sole member of a collection, falling back when it has none or several."""
-    return next(iter(found)) if len(found) == 1 else default
-
-
 def bound_meshes(stage: object, prim_map: Mapping[object, Iterable[bpy.types.ID]], /, *, renamed_uv: bool) -> Callable[[object], BoundMeshes]:
     """Associate each material with the UV charts of its bound meshes."""
     authored = cache(author_tangents)
@@ -190,6 +174,22 @@ def drawn_charts(prim: object, meshes: tuple[bpy.types.Mesh, ...], /, *, renamed
     primary = {"st"} if renamed else {charts[chart] for chart in active & charts.keys()} or names
     densities = {charts[chart]: density for mesh in meshes for chart, density in uv_densities(mesh).items() if chart in charts}
     return Receiver(charts={name: name for name in names} | charts, primary=_only(primary, ""), densities=densities, bounds=_only(set(map(texture_box, meshes)), None))
+
+
+def sample_times(times: Iterable[float], /, *, include_default: bool = False) -> tuple[object, ...]:
+    """Lists authored samples in order, keeping a default for static attributes and primvars."""
+    authored = tuple(map(usd.TimeCode, sorted(set(times))))
+    return (usd.TimeCode.Default(), *authored) if include_default or not authored else authored
+
+
+def _only[T, D](found: Collection[T], default: D, /) -> T | D:
+    """Reads the sole member of a collection, falling back when it has none or several."""
+    return next(iter(found)) if len(found) == 1 else default
+
+
+def _samples(primvar: object, /) -> Iterable[tuple[object, NDArray[numpy.float64]]]:
+    times = sample_times(geom.Primvar.GetTimeSamples(primvar), include_default=True)
+    return ((time, numpy.asarray(uv, numpy.float64)) for time in times if (uv := geom.Primvar.ComputeFlattened(primvar, time)) is not None)
 
 
 # --- [TANGENTS]

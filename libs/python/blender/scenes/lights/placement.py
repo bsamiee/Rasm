@@ -94,8 +94,6 @@ class StandingRig(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [RIGS]
-
 
 def place_rig(
     scene: bpy.types.Scene,
@@ -123,7 +121,6 @@ def place_rig(
     def measure() -> Outcome[tuple[Matrix, float]]:
         layer = next((held for held in scene.view_layers if target is None or held.objects.get(target.name) == target), scene.view_layers[0])
         members = (target, *descendants(target, layer)) if target is not None else tuple(item for item in layer.objects if item.visible_camera and item.visible_shadow and not item.hide_render)
-
         return evaluated_depsgraph(layer).bind(lambda graph: rig_frame(graph, members, target=target, upright=rig.outdoors, pose=pose))
 
     def place(at: Matrix, meters: float) -> Outcome[StandingRig]:
@@ -209,14 +206,6 @@ def remove_rig(scene: bpy.types.Scene, /, *, namespace: str, target: bpy.types.O
     return taken.bind(lambda count: purge_rigs(namespace).map(lambda purged: count + purged))
 
 
-def purge_rigs(namespace: str, /) -> Outcome[int]:
-    """Removes the lamp data, meshes, materials, worlds and link collections no rig uses any more, and returns their count."""
-    return accumulated(row.remove(namespace, unused=True) for row in (LIGHT_DATA, CARD_MESH, CARD_MATERIAL, RIG_WORLD, LINK_SETS[RECEIVERS])).map(sum)
-
-
-# --- [FRAMES]
-
-
 def rig_frame(
     depsgraph: bpy.types.Depsgraph,
     members: Iterable[bpy.types.Object],
@@ -291,7 +280,11 @@ def rig_frame(
     return combined(middle(), orientation().map(leveled)).bind(lambda center, turned: measured(Matrix.LocRotScale(center[:], turned, None).freeze()))
 
 
-# --- [SKIES]
+def match_rig(matched: Matched, reference: bpy.types.Image, /, *, working: WorkingSpace | str | None = None) -> Outcome[Rig]:
+    """Returns the lamps and sky a matched rig takes from a picture, with a fault where the picture holds no light to read."""
+    config = PyOpenColorIO.GetCurrentConfig()
+    reading = read_image(reference, config, working=working).bind(lambda file: Lighting().read(config, file.rgba(), working=file.colorspace))
+    return reading.bind(lambda held: present(reference, "light to match", held)).bind(matched.arrange)
 
 
 def place_sky(scene: bpy.types.Scene, surface: Expr | None, center: bpy.types.Object, namespace: str, /, *, scope: ExitStack | None = None) -> Outcome[None]:
@@ -322,14 +315,9 @@ def place_sky(scene: bpy.types.Scene, surface: Expr | None, center: bpy.types.Ob
     return RIG_WORLD.find(namespace, source=center).map(lambda world: show(covered(world)) if shown == world else uncover(world)).default_value(Ok(None))
 
 
-# --- [PICTURES]
-
-
-def match_rig(matched: Matched, reference: bpy.types.Image, /, *, working: WorkingSpace | str | None = None) -> Outcome[Rig]:
-    """Returns the lamps and sky a matched rig takes from a picture, with a fault where the picture holds no light to read."""
-    config = PyOpenColorIO.GetCurrentConfig()
-    reading = read_image(reference, config, working=working).bind(lambda file: Lighting().read(config, file.rgba(), working=file.colorspace))
-    return reading.bind(lambda held: present(reference, "light to match", held)).bind(matched.arrange)
+def purge_rigs(namespace: str, /) -> Outcome[int]:
+    """Removes the lamp data, meshes, materials, worlds and link collections no rig uses any more, and returns their count."""
+    return accumulated(row.remove(namespace, unused=True) for row in (LIGHT_DATA, CARD_MESH, CARD_MATERIAL, RIG_WORLD, LINK_SETS[RECEIVERS])).map(sum)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

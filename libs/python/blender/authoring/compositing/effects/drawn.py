@@ -64,8 +64,6 @@ _DISPLAY_DATA: Final = ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA, alpha_m
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [FRAMES]
-
 
 class Drawing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Operation that draws one frame, and what turns its first output into premultiplied color."""
@@ -209,6 +207,26 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         """Whether this effect carries state between frames."""
         return self.first_frame is not None
 
+    @property
+    def files(self) -> tuple[str, ...]:
+        """Files the effect reads besides the entering picture."""
+        return ()
+
+    @property
+    def content(self) -> Self:
+        """The record without what leaves every picture as it is, as where its files lie, whose content counts instead."""
+        return msgspec.structs.replace(self, folder="")
+
+    @property
+    def states_every(self) -> int:
+        """Frames from one whose state is stored beside its picture to the next, 0 where none is."""
+        return 0
+
+    @property
+    @override
+    def has_preparation(self) -> bool:
+        return self._runs(inf)
+
     @override
     def duplicated(self) -> Self:
         """Returns the record a copy beside this effect takes, whose frames go to a folder no effect of the file shows."""
@@ -232,26 +250,6 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         """Lies above 0 at each frame of the scene the effect draws, read in the graph and at the values of a frame."""
         return 1.0 if self.first_frame is None else frame - (self.first_frame - 1)
 
-    @property
-    def files(self) -> tuple[str, ...]:
-        """Files the effect reads besides the entering picture."""
-        return ()
-
-    @property
-    def content(self) -> Self:
-        """The record without what leaves every picture as it is, as where its files lie, whose content counts instead."""
-        return msgspec.structs.replace(self, folder="")
-
-    @property
-    def states_every(self) -> int:
-        """Frames from one whose state is stored beside its picture to the next, 0 where none is."""
-        return 0
-
-    @property
-    @override
-    def has_preparation(self) -> bool:
-        return self._runs(inf)
-
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Shows the frame just prepared, else the stored one, and the entering picture where none is stored."""
@@ -268,9 +266,6 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         return Ok(Expr(kind=bpy.types.CompositorNodeSwitchView, inputs=views, socket="Image", socket_type=bpy.types.NodeSocketColor) if views else shown(""))
 
     # --- [PREPARATION]
-
-    def _runs(self, frame: float, /) -> bool:
-        return stated(self.started(frame)) > 0.0
 
     @override
     def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
@@ -314,6 +309,9 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
             return combined(source, _Stored.find(path)).bind(partial(chosen, picture, past))
 
         return combined(pixels(stage.image), Ok(None) if starts else self._past(stage, path, before, library)).bind(sourced)
+
+    def _runs(self, frame: float, /) -> bool:
+        return stated(self.started(frame)) > 0.0
 
     def _answered(self, stage: Stage, picture: NDArray[numpy.float32], source: _Source, stream: Stream | None, values: NDArray[numpy.float32], /) -> Outcome[Option[Prepared]]:
         """Hands the drawn picture on, with what the next frame reads of this one."""
@@ -423,9 +421,6 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         return combined(reduced(picture, (0.0, 0.0, columns, rows), (min(columns, 32), min(rows, 18))), self._settings(stage, stage.scene.frame_current)).map(sourced)
 
 
-# --- [FILM]
-
-
 class FilmBurnLook(DescribedEnum):
     """How the film gives way."""
 
@@ -479,9 +474,6 @@ class FilmBurn(DrawnEffect, frozen=True, kw_only=True):
             return Drawing(operation=Operation(name="imaging_film_burn", record=record, size=(columns, rows), inputs={"picture": entering}, outputs=("transmitted",)), finished=shown)
 
         return queue.upload(from_display(picture)).map(burned)
-
-
-# --- [VIDEO]
 
 
 class Datamosh(DrawnEffect, frozen=True, kw_only=True):
@@ -563,9 +555,6 @@ class Datamosh(DrawnEffect, frozen=True, kw_only=True):
         return combined(entering, own, dragged).map(coded)
 
 
-# --- [PRINT]
-
-
 class HalftonePress(DescribedEnum):
     """Press and paper of a print."""
 
@@ -642,6 +631,11 @@ def backward_motion(size: tuple[int, int], seconds: float, first: Texture, secon
     return flow.result(flow.outputs[0]), {"across": (1.0, 0.0), "down": (0.0, 1.0), "span": -seconds, "confident": 1, "fit": fit}
 
 
+def own_folder[E: DrawnEffect](kind: type[E], /) -> Callable[[bpy.types.Scene], E]:
+    """Starts a new effect with a folder of its own beside the file, which takes frames once the file is saved."""
+    return lambda _scene: msgspec.structs.replace(kind(), folder=f"//{item_key(kind)}").duplicated()
+
+
 def _is_animated(stage: Stage, /) -> bool:
     """Whether an F-curve or driver moves a value of the effect, so that its numbers differ from frame to frame."""
     match stage.scene.original:
@@ -698,12 +692,6 @@ _states: Final = _read_once(partial(read_with, _state_sizes))
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-
-def own_folder[E: DrawnEffect](kind: type[E], /) -> Callable[[bpy.types.Scene], E]:
-    """Starts a new effect with a folder of its own beside the file, which takes frames once the file is saved."""
-    return lambda _scene: msgspec.structs.replace(kind(), folder=f"//{item_key(kind)}").duplicated()
-
-
 film_burn: Final = CompositorEffect(
     FilmBurn,
     category="Creative",
@@ -719,6 +707,7 @@ film_burn: Final = CompositorEffect(
     ),
     synonyms=("fire", "melt", "projector", "celluloid", "stuck frame", "emulsion"),
 )
+
 datamosh: Final = CompositorEffect(
     Datamosh,
     category="Creative",
@@ -732,6 +721,7 @@ datamosh: Final = CompositorEffect(
     rows=(_states_shown,),
     synonyms=("tear", "glitch", "pixel bleeding", "codec", "compression", "smear", "drag", "motion transfer", "p-frames"),
 )
+
 contour_halftone: Final = CompositorEffect(
     ContourHalftone,
     category="Creative",

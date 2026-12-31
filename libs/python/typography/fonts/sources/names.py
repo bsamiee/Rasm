@@ -53,6 +53,7 @@ class GlyphName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Glyph stem as nonempty code points or an unencoded name, with its positional form and variant suffixes, `LIMIT` the length the `post` table and AGL allow."""
 
     LIMIT: ClassVar[int] = 63
+
     stem: str | Annotated[tuple[int, ...], msgspec.Meta(min_length=1)]
     form: Form = Form.ISOL
     suffixes: tuple[str, ...] = ()
@@ -68,19 +69,10 @@ class GlyphName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             suffixes=tuple(suffix for suffix in suffixes if suffix not in Form),
         )
 
-    @override
-    def __str__(self) -> str:
-        """Returns the rendered name."""
-        return self.text
-
     @property
     def codes(self) -> tuple[int, ...]:
         """Unicode code points the stem names, empty for an unencoded glyph."""
         return () if isinstance(self.stem, str) else self.stem
-
-    def contextual(self, number: int, /) -> GlyphName:
-        """Returns this name with a numbered contextual alternate suffix."""
-        return copy.replace(self, suffixes=(*self.suffixes, f"calt{number}"))
 
     @cached_property
     def base(self) -> str:
@@ -97,6 +89,15 @@ class GlyphName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             else "_".join(agl.UV2AGL[code] if code < 0x0600 and code in agl.UV2AGL else f"uni{code:04X}" if code <= 0xFFFF else f"u{code:05X}" for code in self.stem)
         )
         return ".".join((stem, *((self.form.value,) if self.form is not Form.ISOL else ()), *self.suffixes))
+
+    @override
+    def __str__(self) -> str:
+        """Returns the rendered name."""
+        return self.text
+
+    def contextual(self, number: int, /) -> GlyphName:
+        """Returns this name with a numbered contextual alternate suffix."""
+        return copy.replace(self, suffixes=(*self.suffixes, f"calt{number}"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

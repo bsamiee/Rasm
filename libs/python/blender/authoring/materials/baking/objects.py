@@ -160,10 +160,6 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Shading of its nodes that no property describes, which the bake leaves out."""
         return node_losses(self.nodes.values())
 
-    def identity(self) -> Outcome[str]:
-        """Tells what the object shows once it is baked from what another bake shows, blank where a surface states nothing to tell it by, as shader nodes do."""
-        return accumulated(self._identity(tile, None) for tile in self.tiles).map(lambda held: "" if "" in held else content_hash(ObjectBake, *held).hex())
-
     # --- [RESULTS]
 
     def maps(self, *, tile: int | None = None, channels: Iterable[str] | None = None) -> Generator[float, None, Outcome[MaterialMaps]]:
@@ -263,6 +259,10 @@ class ObjectBake(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return (yield from continued(combined(listing, home).outcome, baked))
 
     # --- [TILES]
+
+    def identity(self) -> Outcome[str]:
+        """Tells what the object shows once it is baked from what another bake shows, blank where a surface states nothing to tell it by, as shader nodes do."""
+        return accumulated(self._identity(tile, None) for tile in self.tiles).map(lambda held: "" if "" in held else content_hash(ObjectBake, *held).hex())
 
     def _baked(self, tile: int, path: Path, channels: tuple[str, ...] | None, /) -> Generator[float, None, Outcome[Path]]:
         """Bakes one tile to its file, or leaves the file of the same bake."""

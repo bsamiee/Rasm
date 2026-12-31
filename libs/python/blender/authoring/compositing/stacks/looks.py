@@ -56,7 +56,6 @@ PICTURE: Final = "Picture"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-
 type Finish = SceneLook | LayerStack | StackLayer | Entry
 
 
@@ -104,6 +103,8 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
     def entries(self) -> tuple[Entry[R], ...]:
         """Every effect, those of the layer stack first."""
         return (*(entry for layer in self.layers for entry in layer.effects), *self.effects.values())
+
+    # --- [SCENES]
 
     @classmethod
     def read(cls, effects: SceneEffects, /) -> "Outcome[SceneLook]":
@@ -164,6 +165,8 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
         """
         return self.joining(effects).bind(lambda pair: pair[1].write(effects, previous=pair[0], scope=scope))
 
+    # --- [NAMING]
+
     def joining(self, effects: SceneEffects, /, *, reserved: Collection[Name] = ()) -> Outcome[tuple[LastLook, Self]]:
         """Returns what the last look did to a scene, and this look as the scene takes it next.
 
@@ -215,6 +218,8 @@ class SceneLook[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=T
             return (*names, next(found for found in numbers if found not in taken and found not in names and (found not in owners or isinstance(self.effects[name].record, owners[found]))))
 
         return reduce(seated, self.effects, ())
+
+    # --- [DERIVING]
 
     def mixed(self, share: float, /) -> Self:
         """Returns the look with every effect mixed at a share of its opacity."""
@@ -282,11 +287,6 @@ class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_
         with ExitStack() as rollback:
             return commit(self._read(lambda held: held.placed(scope=rollback)), rollback, scope)
 
-    def _read(self, brought: Callable[[PackedImage | PackedBlock], Outcome[bpy.types.ID | None]], /) -> Outcome[T]:
-        colored = converted(self.content, self.working_space, bpy.data.colorspace.working_space_interop_id, PyOpenColorIO.GetCurrentConfig())
-        names = keyed(((held.id_type, held.block), brought(held).map(lambda found, block=held: block.block if found is None else IdName.of(found))) for held in self.blocks)
-        return combined(colored, names).bind(lambda content, rows: typed(type(content), Look, renamed(content, rows)) if rows else Ok(content))
-
     def graded(self, image: ImageFile, catalog: EffectCatalog, /, *, namespace: str, frame: int = 1) -> Outcome[ImageFile]:
         """Puts the look on a finished picture, in a scene of its own that is gone afterwards.
 
@@ -319,8 +319,15 @@ class Look[T: Finish](msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_
 
         return self._read(lambda held: held.found(compare=False) if isinstance(held, PackedBlock) else held.found()).map(lambda own: shown(own) == shown(content))
 
+    def _read(self, brought: Callable[[PackedImage | PackedBlock], Outcome[bpy.types.ID | None]], /) -> Outcome[T]:
+        colored = converted(self.content, self.working_space, bpy.data.colorspace.working_space_interop_id, PyOpenColorIO.GetCurrentConfig())
+        names = keyed(((held.id_type, held.block), brought(held).map(lambda found, block=held: block.block if found is None else IdName.of(found))) for held in self.blocks)
+        return combined(colored, names).bind(lambda content, rows: typed(type(content), Look, renamed(content, rows)) if rows else Ok(content))
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [HISTORY]
 
 
 def last_look(effects: SceneEffects, /) -> Outcome[LastLook]:
@@ -383,6 +390,9 @@ def _last_look(effects: SceneEffects, /) -> RecordProperty[tuple[LastLook, dict[
     return RecordProperty.of(effects.namespace, "last_look", msgspec.msgpack.Decoder(tuple[LastLook, dict[Name, bytes]]))
 
 
+# --- [REFERENCES]
+
+
 def stack_of(content: Finish, /) -> LayerStack:
     """Returns the layers of a finish as a stack, an empty one for an effect."""
     match content:
@@ -426,6 +436,9 @@ def renamed(content: Finish, names: Mapping[tuple[str, IdName], IdName], /) -> F
             return stack_of(content).edited(shown).layers[0]
         case _:
             return content
+
+
+# --- [GRADING]
 
 
 def _pictorial(content: Finish, /) -> Outcome[SceneLook]:

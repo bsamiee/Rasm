@@ -29,8 +29,6 @@ from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [LIBRARIES]
-
 
 def test_asset_library_loads_selected_types_and_unmarked_dependencies(tmp_path: Path) -> None:
     """The mesh of a chair comes along though nothing marks it, and an ordinary material beside the marked one is neither listed nor brought."""
@@ -160,9 +158,6 @@ def test_asset_library_registration_owns_the_native_preferences_row(extension: E
     assert listed() == before
 
 
-# --- [PATHS]
-
-
 def test_relink_restores_relative_and_absolute_native_image_paths(blend_file: BlendFile) -> None:
     """A path relative to the file stays relative, an absolute one absolute, and one outside the folder is left alone."""
     blend_file.save()
@@ -177,9 +172,6 @@ def test_relink_restores_relative_and_absolute_native_image_paths(blend_file: Bl
 
     edits.undo()
     assert tuple(image.filepath for image in images) == originals
-
-
-# --- [PROJECTS]
 
 
 def test_project_variables_preserve_types_and_order_across_failed_edits_and_reopen(tmp_path: Path) -> None:

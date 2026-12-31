@@ -121,9 +121,7 @@ class ASCIIArt(CompositorRecord, frozen=True, kw_only=True):
 pixelate: Final = CompositorEffect(
     Pixelate, category="Creative", mix=Mix.RESULT, scale=EffectScale.FINE, synonyms=("mosaic", "pixelation", "blocks", "censor", "8-bit", "retro", "crystallize", "voronoi", "stained glass")
 )
-
 ascii_art: Final = CompositorEffect(ASCIIArt, category="Creative", mix=Mix.RESULT, scale=EffectScale.FINE, synonyms=("text art", "characters", "glyphs", "terminal", "matrix", "typewriter", "letters"))
-
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

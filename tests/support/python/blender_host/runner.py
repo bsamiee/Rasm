@@ -26,10 +26,11 @@ from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_REPOSITORY = "user_default"
-_INHERITED_LOCATIONS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"})
-VERDICT = "session-exit.json"
 LOG = "blender.log"
+VERDICT = "session-exit.json"
+
+_INHERITED_LOCATIONS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"})
+_REPOSITORY = "user_default"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -126,10 +127,6 @@ class _ErrorRecord(msgspec.Struct, frozen=True):
     """Line of a log file in OpenTelemetry's JSON that states an error."""
 
     severity_number: Annotated[int, msgspec.Meta(ge=SeverityNumber.ERROR.value)]
-
-
-_error_record = catch(msgspec.json.Decoder(_ErrorRecord).decode, exception=msgspec.DecodeError)
-_ending = catch(msgspec.json.Decoder(Session).decode, exception=msgspec.DecodeError)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -230,6 +227,9 @@ def run_pytest(
         return Session(exit_code=code, faults=faults, artifacts=evidence if code or artifacts is not None else None)
 
 
+_ending = catch(msgspec.json.Decoder(Session).decode, exception=msgspec.DecodeError)
+
+
 def _ended(status: int, ending: Path, /) -> Session:
     """Read how pytest ended where Blender itself ended well, which a file cut off as Blender ended leaves unsaid."""
     recorded = catch(ending.read_bytes, exception=FileNotFoundError)().bind(_ending).to_option()
@@ -280,27 +280,6 @@ def _install(blender: str, source: Path, root: Path, log: Path, /) -> str:
 # --- [PROCESS]
 
 
-def _start(scope: ExitStack, command: Sequence[str], environment: Mapping[str, str], log: Path | None, /, *, leads: bool = True) -> subprocess.Popen[bytes]:
-    """Start a program that writes to `log` or this process's output, and end it and what it started with `scope`."""
-    output = None if log is None else scope.enter_context(log.open("ab"))
-    process = scope.enter_context(subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=leads))
-    scope.callback(_end, process, leads=leads)
-    return process
-
-
-def ended_within(process: subprocess.Popen[bytes], seconds: float | None, /) -> int | None:
-    """Wait for a program to end, and return its status where it did in time."""
-    return catch(process.wait, exception=subprocess.TimeoutExpired)(seconds).to_option().to_optional()
-
-
-def _end(process: subprocess.Popen[bytes], /, *, leads: bool) -> None:
-    """End a program, and the processes it started where it leads them, which on Windows end with the job of a Blender."""
-    if sys.platform != "win32" and leads:
-        catch(os.killpg, exception=OSError)(process.pid, signal.SIGKILL)
-    else:
-        process.kill()
-
-
 def open_display(scope: ExitStack, /) -> Mapping[str, str]:
     """Return the variables of a display to open windows on, one Weston keeps in memory on a Linux machine that shows none.
 
@@ -325,6 +304,27 @@ def open_display(scope: ExitStack, /) -> Mapping[str, str]:
     return variables
 
 
+def ended_within(process: subprocess.Popen[bytes], seconds: float | None, /) -> int | None:
+    """Wait for a program to end, and return its status where it did in time."""
+    return catch(process.wait, exception=subprocess.TimeoutExpired)(seconds).to_option().to_optional()
+
+
+def _start(scope: ExitStack, command: Sequence[str], environment: Mapping[str, str], log: Path | None, /, *, leads: bool = True) -> subprocess.Popen[bytes]:
+    """Start a program that writes to `log` or this process's output, and end it and what it started with `scope`."""
+    output = None if log is None else scope.enter_context(log.open("ab"))
+    process = scope.enter_context(subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=leads))
+    scope.callback(_end, process, leads=leads)
+    return process
+
+
+def _end(process: subprocess.Popen[bytes], /, *, leads: bool) -> None:
+    """End a program, and the processes it started where it leads them, which on Windows end with the job of a Blender."""
+    if sys.platform != "win32" and leads:
+        catch(os.killpg, exception=OSError)(process.pid, signal.SIGKILL)
+    else:
+        process.kill()
+
+
 # --- [EVIDENCE]
 
 
@@ -339,6 +339,9 @@ def collect(profile: Path, folder: Path, /) -> tuple[str, tuple[str, ...]]:
 def extension_logs(extensions: Path, /) -> Mapping[Path, int]:
     """Return the size of each log file extensions write below their user folder."""
     return {log: log.stat().st_size for log in sorted((extensions / ".user").rglob("*.log"))}
+
+
+_error_record = catch(msgspec.json.Decoder(_ErrorRecord).decode, exception=msgspec.DecodeError)
 
 
 def logged_errors(logs: Mapping[Path, int], /, *, since: Mapping[Path, int] = MappingProxyType({})) -> Iterator[str]:

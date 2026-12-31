@@ -103,8 +103,6 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
         """Removes what is stored of a frame of every scene, tiles of another size included, once nothing reads it any more."""
         return accumulated(remove_file(path) for path in self.folder.glob(f"*/{frame}_*.exr")).map(lambda _: None)
 
-    # --- [TILES]
-
     def _regions(self, scene: bpy.types.Scene, index: int | None = None, /) -> tuple[_Region, ...]:
         framing = Framing.of(scene.render)
         (_, tall), window = framing.bounds
@@ -158,93 +156,7 @@ class StoredPasses(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-
-def _layer_names(scene: bpy.types.Scene, /) -> tuple[str, ...]:
-    return tuple(layer.name for layer in rendered_layers(scene))
-
-
-def _area(tiles: tuple[StoredTile, ...], /) -> tuple[int, int]:
-    shapes = tuple((tile, tile.window or tile.file.parts[0].roi) for tile in tiles)
-    return max(tile.x + shape.width for tile, shape in shapes), max(tile.y + shape.height for tile, shape in shapes)
-
-
-def _cycles(owner: bpy.types.Scene | bpy.types.ViewLayer, name: str, /) -> bool:
-    return struct_at(owner, "cycles").map(lambda settings: getattr(settings, name, False) is True).default_value(value=False)
-
-
-def _denoises(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /) -> bool:
-    return scene.render.engine == "CYCLES" and _cycles(scene, "use_denoising") and _cycles(layer, "use_denoising")
-
-
-def _joins(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /) -> bool:
-    return _denoises(scene, layer) and not _cycles(layer, "use_pass_shadow_catcher")
-
-
-def _keep_noisy(scope: ExitStack, scene: bpy.types.Scene, /) -> Outcome[None]:
-    noisy = {"cycles.use_denoising": False, "cycles.denoising_store_passes": True}
-    return accumulated(write(layer, noisy, scope=scope) for layer in rendered_layers(scene) if _joins(scene, layer)).map(lambda _: None)
-
-
-def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...], /) -> Outcome[ScenePasses]:
-    """Joins the tiles of each layer that Cycles would denoise and denoises them as one picture, which stays in the folder until a tile changes."""
-    layers, key = stored_layers(_layer_names(scene), tiles), content_hash(StoredPasses, *(tile.file.path.name for tile in tiles)).hex()
-    size, folder, views = _area(tiles), tiles[0].file.path.parent, tuple(view.name for view in render_views(scene.render)) or ("",)
-
-    def finished(layer: bpy.types.ViewLayer) -> Outcome[LayerPasses]:
-        held = layers[layer.name]
-        if not _joins(scene, layer):
-            return Ok(held)
-
-        def cleaned(view: str) -> Outcome[StoredTile]:
-            target = folder / f"{frame}_denoised_{content_hash(str, layer.name, view).hex()}-{key}.exr"
-
-            def denoised() -> Outcome[Path]:
-                with ExitStack() as scope:
-                    return capture_folder(scope, folder).bind(partial(_denoise, scene, layer, held, view, size)).bind(lambda path: _replaced(path, target))
-
-            return (Ok(target) if target.is_file() else denoised()).bind(Multilayer.read).map(lambda file: StoredTile(file=file, view=view))
-
-        def replaced(files: tuple[StoredTile, ...]) -> LayerPasses:
-            stores = _cycles(layer, "denoising_store_passes")
-            kept = held if stores else msgspec.structs.replace(held, passes=tuple(item for item in held.passes if not item.name.startswith("Denoising ")))
-            pictures = stored_layers((layer.name,), files)[layer.name]
-            return kept.with_color(partial(pictures.tiles, (COLOR_PASS.name,)), original=NOISY_PASS if stores else None)
-
-        return accumulated(map(cleaned, views)).map(replaced)
-
-    return keyed((layer.name, finished(layer)) for layer in rendered_layers(scene))
-
-
-def _replaced(path: Path, target: Path, /) -> Outcome[Path]:
-    stem = target.stem.rpartition("-")[0]
-
-    def moved() -> Path:
-        path.replace(target)
-        for old in target.parent.glob(f"{stem}-*.exr") if stem else ():
-            if old != target:
-                old.unlink(missing_ok=True)
-        return target
-
-    return catch(moved, exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, target))
-
-
-def _denoise(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, held: LayerPasses, view: str, size: tuple[int, int], folder: Path, /) -> Outcome[Path]:
-    """Writes one layer's noisy picture with its guides whole and has Cycles denoise the file."""
-    channels = {COLOR_PASS.name: COLOR_PASS.chanid, GUIDES[0]: "XYZ", GUIDES[1]: "RGB", MOTION_PASS.name: MOTION_PASS.chanid}
-    noisy, done = folder / "noisy.exr", folder / "denoised.exr"
-
-    def plane(item: Pass) -> Outcome[NDArray[numpy.float32]]:
-        name = item.layer.removeprefix(f"{layer.name}.")
-        return Ok(numpy.zeros((*size[::-1], len(item.channels)), numpy.float32)) if name == MOTION_PASS.name else held.whole({name}, size).map(lambda views: views[view].planes[0][1])
-
-    passes = tuple(Pass(layer=f"{layer.name}.{name}", channels=tuple(chanid), role=PassRole.DATA) for name, chanid in channels.items())
-    written = Multilayer.written(noisy, (passes,), Storage(depth=Depth.FLOAT), size, {name: value for name, value in held.metadata if name.startswith("cycles.")}, plane)
-
-    def cleaned(path: Path) -> Outcome[Path]:
-        override = bpy.context.temp_override(scene=scene, view_layer=layer)
-        return call_operator(bpy.ops.cycles.denoise_animation, {"input_filepath": str(path), "output_filepath": str(done)}, override=override).map(lambda _: done)
-
-    return written.bind(cleaned)
+# --- [CAPTURE]
 
 
 def capture_passes(
@@ -309,6 +221,97 @@ def capture_passes(
 
     chosen = Ok(rendered_layers(scene)) if layers is None else accumulated(layer_of(scene, name) for name in layers)
     return (yield from continued(combined(chosen, color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR)).outcome, lambda held: captured(*held)))
+
+
+def _layer_names(scene: bpy.types.Scene, /) -> tuple[str, ...]:
+    return tuple(layer.name for layer in rendered_layers(scene))
+
+
+def _replaced(path: Path, target: Path, /) -> Outcome[Path]:
+    stem = target.stem.rpartition("-")[0]
+
+    def moved() -> Path:
+        path.replace(target)
+        for old in target.parent.glob(f"{stem}-*.exr") if stem else ():
+            if old != target:
+                old.unlink(missing_ok=True)
+        return target
+
+    return catch(moved, exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, target))
+
+
+# --- [DENOISING]
+
+
+def _area(tiles: tuple[StoredTile, ...], /) -> tuple[int, int]:
+    shapes = tuple((tile, tile.window or tile.file.parts[0].roi) for tile in tiles)
+    return max(tile.x + shape.width for tile, shape in shapes), max(tile.y + shape.height for tile, shape in shapes)
+
+
+def _cycles(owner: bpy.types.Scene | bpy.types.ViewLayer, name: str, /) -> bool:
+    return struct_at(owner, "cycles").map(lambda settings: getattr(settings, name, False) is True).default_value(value=False)
+
+
+def _denoises(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /) -> bool:
+    return scene.render.engine == "CYCLES" and _cycles(scene, "use_denoising") and _cycles(layer, "use_denoising")
+
+
+def _joins(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, /) -> bool:
+    return _denoises(scene, layer) and not _cycles(layer, "use_pass_shadow_catcher")
+
+
+def _keep_noisy(scope: ExitStack, scene: bpy.types.Scene, /) -> Outcome[None]:
+    noisy = {"cycles.use_denoising": False, "cycles.denoising_store_passes": True}
+    return accumulated(write(layer, noisy, scope=scope) for layer in rendered_layers(scene) if _joins(scene, layer)).map(lambda _: None)
+
+
+def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...], /) -> Outcome[ScenePasses]:
+    """Joins the tiles of each layer that Cycles would denoise and denoises them as one picture, which stays in the folder until a tile changes."""
+    layers, key = stored_layers(_layer_names(scene), tiles), content_hash(StoredPasses, *(tile.file.path.name for tile in tiles)).hex()
+    size, folder, views = _area(tiles), tiles[0].file.path.parent, tuple(view.name for view in render_views(scene.render)) or ("",)
+
+    def finished(layer: bpy.types.ViewLayer) -> Outcome[LayerPasses]:
+        held = layers[layer.name]
+        if not _joins(scene, layer):
+            return Ok(held)
+
+        def cleaned(view: str) -> Outcome[StoredTile]:
+            target = folder / f"{frame}_denoised_{content_hash(str, layer.name, view).hex()}-{key}.exr"
+
+            def denoised() -> Outcome[Path]:
+                with ExitStack() as scope:
+                    return capture_folder(scope, folder).bind(partial(_denoise, scene, layer, held, view, size)).bind(lambda path: _replaced(path, target))
+
+            return (Ok(target) if target.is_file() else denoised()).bind(Multilayer.read).map(lambda file: StoredTile(file=file, view=view))
+
+        def replaced(files: tuple[StoredTile, ...]) -> LayerPasses:
+            stores = _cycles(layer, "denoising_store_passes")
+            kept = held if stores else msgspec.structs.replace(held, passes=tuple(item for item in held.passes if not item.name.startswith("Denoising ")))
+            pictures = stored_layers((layer.name,), files)[layer.name]
+            return kept.with_color(partial(pictures.tiles, (COLOR_PASS.name,)), original=NOISY_PASS if stores else None)
+
+        return accumulated(map(cleaned, views)).map(replaced)
+
+    return keyed((layer.name, finished(layer)) for layer in rendered_layers(scene))
+
+
+def _denoise(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, held: LayerPasses, view: str, size: tuple[int, int], folder: Path, /) -> Outcome[Path]:
+    """Writes one layer's noisy picture with its guides whole and has Cycles denoise the file."""
+    channels = {COLOR_PASS.name: COLOR_PASS.chanid, GUIDES[0]: "XYZ", GUIDES[1]: "RGB", MOTION_PASS.name: MOTION_PASS.chanid}
+    noisy, done = folder / "noisy.exr", folder / "denoised.exr"
+
+    def plane(item: Pass) -> Outcome[NDArray[numpy.float32]]:
+        name = item.layer.removeprefix(f"{layer.name}.")
+        return Ok(numpy.zeros((*size[::-1], len(item.channels)), numpy.float32)) if name == MOTION_PASS.name else held.whole({name}, size).map(lambda views: views[view].planes[0][1])
+
+    passes = tuple(Pass(layer=f"{layer.name}.{name}", channels=tuple(chanid), role=PassRole.DATA) for name, chanid in channels.items())
+    written = Multilayer.written(noisy, (passes,), Storage(depth=Depth.FLOAT), size, {name: value for name, value in held.metadata if name.startswith("cycles.")}, plane)
+
+    def cleaned(path: Path) -> Outcome[Path]:
+        override = bpy.context.temp_override(scene=scene, view_layer=layer)
+        return call_operator(bpy.ops.cycles.denoise_animation, {"input_filepath": str(path), "output_filepath": str(done)}, override=override).map(lambda _: done)
+
+    return written.bind(cleaned)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

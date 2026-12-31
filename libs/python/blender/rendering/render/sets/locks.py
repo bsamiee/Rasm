@@ -46,8 +46,9 @@ class Locks(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Per-scene RNA path locks with their toggle command and button."""
 
-    key: Identifier
     decoder: ClassVar[msgspec.msgpack.Decoder[Locks]] = msgspec.msgpack.Decoder(Locks)
+
+    key: Identifier
 
     @property
     def owner(self) -> Identifier:
@@ -89,8 +90,6 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Layout(partial(self.draw_toggle, key), prerequisites=(self.operator,))
 
 
-SETTING_LOCKS: Final = Locking(key="render_setup_locks")
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -104,6 +103,10 @@ def held_owner(holder: object) -> Option[tuple[bpy.types.Scene, str]]:
         case _:
             return NOTHING
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+SETTING_LOCKS: Final = Locking(key="render_setup_locks")
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

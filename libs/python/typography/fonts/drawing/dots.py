@@ -141,9 +141,6 @@ def shown(source: Source, line: Line, /) -> Callable[[tuple[int, int, bool]], tu
     return forms_beside
 
 
-# --- [DOTS]
-
-
 def _parts(line: Line, side: Side, nuqta: float, most: float, /) -> tuple[tuple[float, Outline, Outline], ...]:
     """Size limit, body and dots of each letter, counting a larger hamza or stroke only where it touches a joined neighbor."""
     outlines = grown([glyph.outline.region for glyph in line.glyphs], 1.0)

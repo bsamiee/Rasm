@@ -292,6 +292,8 @@ class Scopes(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [PLOTS]
+
 
 def stop_histogram(
     frame: Frame,
@@ -404,17 +406,6 @@ def _density(points: NDArray[numpy.float32 | numpy.float64], weights: NDArray[nu
 # --- [DRAWING]
 
 
-def _under_cursor(canvas: Canvas, /) -> Option[tuple[tuple[float, float], tuple[float, float]]]:
-    """Returns the region pixel under the cursor and its share of the picture, Nothing beside the picture."""
-
-    def shared(at: tuple[int, int]) -> tuple[tuple[float, float], tuple[float, float]]:
-        across, up = canvas.region.view2d.region_to_view(*at)
-        return at, (across, up)
-
-    inside = canvas.pointer.filter(lambda at: canvas.extent.contains(*at)).map(shared)
-    return inside.filter(lambda held: all(0.0 <= share < 1.0 for share in held[1]))
-
-
 def draw_values(state: tuple[Frame, bool], canvas: Canvas) -> None:
     """Draws the values of the pixel under the cursor beside it, clear of the loupe and inside the region."""
     frame, magnified = state
@@ -426,6 +417,17 @@ def draw_values(state: tuple[Frame, bool], canvas: Canvas) -> None:
         left = max(extent.x, min(x + (-width / 2 if magnified else unit), extent.right - width))
         top = y - clear if y - clear - height >= extent.y else y + clear + height
         canvas.boxes(*(Widget(rect=Rect(left, top - unit * index, width, unit), text=line, role=metrics.theme.user_interface.wcol_tooltip) for index, line in enumerate(lines, 1)))
+
+
+def _under_cursor(canvas: Canvas, /) -> Option[tuple[tuple[float, float], tuple[float, float]]]:
+    """Returns the region pixel under the cursor and its share of the picture, Nothing beside the picture."""
+
+    def shared(at: tuple[int, int]) -> tuple[tuple[float, float], tuple[float, float]]:
+        across, up = canvas.region.view2d.region_to_view(*at)
+        return at, (across, up)
+
+    inside = canvas.pointer.filter(lambda at: canvas.extent.contains(*at)).map(shared)
+    return inside.filter(lambda held: all(0.0 <= share < 1.0 for share in held[1]))
 
 
 # --- [COMMANDS]

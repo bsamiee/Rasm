@@ -30,7 +30,96 @@ LOBES: Final = ("specular", "coat", "haze")
 _HALF: Final = 2.0**-10
 _SOURCE: Final = "material:source"
 
-# --- [MAPS]
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Tiles(msgspec.Struct, frozen=True, eq=False):
+    """Files of one bake restated on one scale, every tile stating the same properties.
+
+    - `summary`: What they share
+    - `reaches`: Least and most of each property over all tiles
+    - `limits`: Value of each term that is the same everywhere, and 0 to 1 for one that varies somewhere
+    """
+
+    files: Mapping[int, MaterialFile]
+    summary: MaterialMaps
+    reaches: Mapping[str, Plane]
+    limits: Mapping[str, Plane]
+    white_luminance: float
+    illumination: Illumination
+    mesh_height: Callable[[MaterialFile], Outcome[Plane]] | None
+
+    @classmethod
+    def of(cls, files: Mapping[int, MaterialFile], white_luminance: float, illumination: Illumination, mesh_height: Callable[[MaterialFile], Outcome[Plane]] | None, /) -> Self:
+        """Joins the limits that the files state."""
+        summaries = tuple(file.summary for file in files.values())
+        channels = summaries[0].listing.channels
+        held = dict.fromkeys(name for summary in summaries for name in (*summary.values, *summary.limits))
+        names = (name for name in held if not channels[name].derived or all(name in summary.values or name in summary.limits for summary in summaries))
+        reaches = {name: widest(summary.reach(_present(summary, name)) for summary in summaries) for name in names}
+        joined = cls(files, shared_summary(files), reaches, {}, white_luminance, illumination, mesh_height)
+        return msgspec.structs.replace(joined, limits=joined.reached(reaches))
+
+    def identity(self, tile: int, pack: tuple[str, ...], /) -> str:
+        """Tells an image of a tile from any other: the bake, the lanes it holds, the terms they are among and what scales them."""
+        shape = tuple((name, plane.shape[-1]) for name, plane in self.limits.items())
+        scale = tuple(self.reaches[name].tolist() for name in ("transmission_color", "transmission_depth", "scattering", "thickness", "subsurface_radius_scale") if name in self.reaches)
+        return content_hash(
+            Tiles,
+            self.illumination.lamps,
+            self.files[tile].identity,
+            pack,
+            self.white_luminance,
+            shape,
+            scale,
+            self.mesh_height is not None,
+            arrays=(primaries(Color.from_rec709_linear_to_scene_linear),),
+        ).hex()
+
+    def restated(self, maps: MaterialMaps, /) -> dict[str, Plane]:
+        """Terms of some texels of one tile."""
+        held = msgspec.structs.replace(maps, values={name: maps[_present(maps, name)] for name in self.reaches}, limits=self.reaches)
+        return restated(held, self.white_luminance, self.illumination) | ({} if self.mesh_height is None else {"mesh_height": held.outermost})
+
+    def reached(self, reaches: Mapping[str, Plane], /) -> dict[str, Plane]:
+        """Finds which terms vary where the properties a tile states reach some limits, from three texels at their ends with neighboring lanes apart in one."""
+
+        def texels(least: Plane, most: Plane, /) -> Plane:
+            return least[None, None] if (least == most).all() else numpy.stack((least, most, numpy.where(numpy.arange(least.size) % 2, most, least)))[:, None]
+
+        planes = self.restated(MaterialMaps(self.summary.listing, {name: texels(*ends) for name, ends in reaches.items()}, (3, 1)))
+        ends = numpy.array(((0.0,), (1.0,)), numpy.float32)
+        return {name: plane[0].repeat(2, axis=0) if plane.shape[:2] == (1, 1) else ends.repeat(plane.shape[-1], axis=1) for name, plane in planes.items()}
+
+    def stored(self, tile: int, wanted: Mapping[tuple[str, ...], tuple[Path, str]], texels: int, /) -> Generator[float, None, Outcome[None]]:
+        """Writes some images of a tile in bands, one that holds a single value as one texel."""
+        file, whole = self.files[tile], self.files[tile].summary.extent
+        limits = self.reached({name: file.summary.reach(name) for name in self.reaches if name in file.summary.values or name in file.summary.limits})
+        level = {pack: beside(*(limits[name][None, :1] for name in pack)) for pack in wanted if all((limits[name][0] == limits[name][1]).all() for name in pack)}
+        coarse = self.mesh_height(file) if self.mesh_height is not None and any("mesh_height" in pack for pack in wanted.keys() - level.keys()) else Ok(None)
+
+        def padded(plane: Plane, /) -> Plane:
+            """Gives two lanes a third, as an image has one, three or four."""
+            return beside(plane, numpy.zeros((1, 1, 1), numpy.float32)) if plane.shape[-1] == 2 else plane
+
+        def opened(scope: ExitStack, pack: tuple[str, ...], path: Path, state: str, /) -> Outcome[tuple[tuple[str, ...], BandFile]]:
+            lanes = max(3, count) if (count := sum(limits[name].shape[-1] for name in pack)) > 1 else 1
+            made = BandFile.open(scope, path, (1, 1) if pack in level else whole, ("Y",) if lanes == 1 else tuple("RGBA"[:lanes]), {_SOURCE: state})
+            return made.bind(lambda output: (output.write(0, padded(level[pack])) if pack in level else Ok(None)).map(lambda _: (pack, output)))
+
+        def written(outputs: Mapping[tuple[str, ...], BandFile], window: Window, /) -> Generator[float, None, Outcome[Mapping[tuple[str, ...], BandFile]]]:
+            def laid(maps: MaterialMaps, height: Plane | None, /) -> Outcome[object]:
+                planes = self.restated(maps) | ({} if height is None else {"mesh_height": height[window.texels()]})
+                rows = ((output, beside(*(planes[name] for name in pack), shape=maps.extent)) for pack, output in outputs.items() if pack not in level)
+                return completed(output.write(window.top, padded(plane)) for output, plane in rows)
+
+            yield 1.0
+            return combined(file.maps(window=window), coarse).bind(laid).map(lambda _: outputs)
+
+        with ExitStack() as scope:
+            outputs = completed(opened(scope, pack, *place) for pack, place in wanted.items()).map(dict[tuple[str, ...], BandFile])
+            done = yield from in_bands(whole, outputs, written, texels=texels)
+            return done.bind(lambda held: completed(output.publish() for output in held.values())).map(lambda _: None)
 
 
 class _Spectrum(msgspec.Struct, frozen=True):
@@ -44,6 +133,11 @@ class _Spectrum(msgspec.Struct, frozen=True):
     def bands(self) -> Plane:
         wavelengths = self.shortest + self.interval * numpy.arange(len(self.values))
         return numpy.interp((0.65, 0.55, 0.45), wavelengths, self.values).astype(numpy.float32)[None, None, :]
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [MAPS]
 
 
 def measured(maps: MaterialMaps, terms: Mapping[str, Plane], /) -> dict[str, Plane]:
@@ -150,6 +244,20 @@ def crossed(maps: MaterialMaps, /) -> tuple[NDArray[numpy.bool], Plane, Plane]:
     return depth > 0.0, lost * (1.0 - maps["scattering"]), lost * maps["scattering"]
 
 
+def primaries(convert: Callable[[Color], Color], /) -> Plane:
+    """The three primaries after a conversion of `Color`, one to a row, so one product converts any number of colors."""
+    return numpy.array([convert(Color(axis))[:] for axis in numpy.eye(3).tolist()], numpy.float32)
+
+
+def packs_of(limits: Mapping[str, Plane], listing: Listing, /) -> dict[tuple[str, ...], str]:
+    """Lays the lanes that vary into images, three lanes with one more in the alpha and other lanes four to an image, with how each blends between texels. Whole numbers never do."""
+    varying = tuple(name for name, (least, most) in limits.items() if (least != most).any())
+    whole = tuple(name for name in varying if name in listing.channels and listing.channels[name].most == numpy.iinfo(numpy.uint16).max)
+    tinted = tuple(name for name in varying if limits[name].shape[-1] == 3)
+    others = (name for name in varying if name not in whole and name not in tinted)
+    return {**{(name, *islice(others, 1)): "Linear" for name in tinted}, **dict.fromkeys(batched(others, 4), "Linear"), **dict.fromkeys(batched(whole, 4), "Closest")}
+
+
 def _clouded(maps: MaterialMaps, terms: Mapping[str, Plane], /) -> dict[str, Plane]:
     """Takes the light that a clear body turns around inside from the share that passes through, where it differs over the surface.
 
@@ -169,110 +277,7 @@ def _clouded(maps: MaterialMaps, terms: Mapping[str, Plane], /) -> dict[str, Pla
     return {"transmission_weight": (terms["transmission_weight"] * numpy.exp(-turns)).astype(numpy.float32)}
 
 
-def primaries(convert: Callable[[Color], Color], /) -> Plane:
-    """The three primaries after a conversion of `Color`, one to a row, so one product converts any number of colors."""
-    return numpy.array([convert(Color(axis))[:] for axis in numpy.eye(3).tolist()], numpy.float32)
-
-
-def packs_of(limits: Mapping[str, Plane], listing: Listing, /) -> dict[tuple[str, ...], str]:
-    """Lays the lanes that vary into images, three lanes with one more in the alpha and other lanes four to an image, with how each blends between texels. Whole numbers never do."""
-    varying = tuple(name for name, (least, most) in limits.items() if (least != most).any())
-    whole = tuple(name for name in varying if name in listing.channels and listing.channels[name].most == numpy.iinfo(numpy.uint16).max)
-    tinted = tuple(name for name in varying if limits[name].shape[-1] == 3)
-    others = (name for name in varying if name not in whole and name not in tinted)
-    return {**{(name, *islice(others, 1)): "Linear" for name in tinted}, **dict.fromkeys(batched(others, 4), "Linear"), **dict.fromkeys(batched(whole, 4), "Closest")}
-
-
 # --- [TILES]
-
-
-class Tiles(msgspec.Struct, frozen=True, eq=False):
-    """Files of one bake restated on one scale, every tile stating the same properties.
-
-    - `summary`: What they share
-    - `reaches`: Least and most of each property over all tiles
-    - `limits`: Value of each term that is the same everywhere, and 0 to 1 for one that varies somewhere
-    """
-
-    files: Mapping[int, MaterialFile]
-    summary: MaterialMaps
-    reaches: Mapping[str, Plane]
-    limits: Mapping[str, Plane]
-    white_luminance: float
-    illumination: Illumination
-    mesh_height: Callable[[MaterialFile], Outcome[Plane]] | None
-
-    @classmethod
-    def of(cls, files: Mapping[int, MaterialFile], white_luminance: float, illumination: Illumination, mesh_height: Callable[[MaterialFile], Outcome[Plane]] | None, /) -> Self:
-        """Joins the limits that the files state."""
-        summaries = tuple(file.summary for file in files.values())
-        channels = summaries[0].listing.channels
-        held = dict.fromkeys(name for summary in summaries for name in (*summary.values, *summary.limits))
-        names = (name for name in held if not channels[name].derived or all(name in summary.values or name in summary.limits for summary in summaries))
-        reaches = {name: widest(summary.reach(_present(summary, name)) for summary in summaries) for name in names}
-        joined = cls(files, shared_summary(files), reaches, {}, white_luminance, illumination, mesh_height)
-        return msgspec.structs.replace(joined, limits=joined.reached(reaches))
-
-    def identity(self, tile: int, pack: tuple[str, ...], /) -> str:
-        """Tells an image of a tile from any other: the bake, the lanes it holds, the terms they are among and what scales them."""
-        shape = tuple((name, plane.shape[-1]) for name, plane in self.limits.items())
-        scale = tuple(self.reaches[name].tolist() for name in ("transmission_color", "transmission_depth", "scattering", "thickness", "subsurface_radius_scale") if name in self.reaches)
-        return content_hash(
-            Tiles,
-            self.illumination.lamps,
-            self.files[tile].identity,
-            pack,
-            self.white_luminance,
-            shape,
-            scale,
-            self.mesh_height is not None,
-            arrays=(primaries(Color.from_rec709_linear_to_scene_linear),),
-        ).hex()
-
-    def restated(self, maps: MaterialMaps, /) -> dict[str, Plane]:
-        """Terms of some texels of one tile."""
-        held = msgspec.structs.replace(maps, values={name: maps[_present(maps, name)] for name in self.reaches}, limits=self.reaches)
-        return restated(held, self.white_luminance, self.illumination) | ({} if self.mesh_height is None else {"mesh_height": held.outermost})
-
-    def reached(self, reaches: Mapping[str, Plane], /) -> dict[str, Plane]:
-        """Finds which terms vary where the properties a tile states reach some limits, from three texels at their ends with neighboring lanes apart in one."""
-
-        def texels(least: Plane, most: Plane, /) -> Plane:
-            return least[None, None] if (least == most).all() else numpy.stack((least, most, numpy.where(numpy.arange(least.size) % 2, most, least)))[:, None]
-
-        planes = self.restated(MaterialMaps(self.summary.listing, {name: texels(*ends) for name, ends in reaches.items()}, (3, 1)))
-        ends = numpy.array(((0.0,), (1.0,)), numpy.float32)
-        return {name: plane[0].repeat(2, axis=0) if plane.shape[:2] == (1, 1) else ends.repeat(plane.shape[-1], axis=1) for name, plane in planes.items()}
-
-    def stored(self, tile: int, wanted: Mapping[tuple[str, ...], tuple[Path, str]], texels: int, /) -> Generator[float, None, Outcome[None]]:
-        """Writes some images of a tile in bands, one that holds a single value as one texel."""
-        file, whole = self.files[tile], self.files[tile].summary.extent
-        limits = self.reached({name: file.summary.reach(name) for name in self.reaches if name in file.summary.values or name in file.summary.limits})
-        level = {pack: beside(*(limits[name][None, :1] for name in pack)) for pack in wanted if all((limits[name][0] == limits[name][1]).all() for name in pack)}
-        coarse = self.mesh_height(file) if self.mesh_height is not None and any("mesh_height" in pack for pack in wanted.keys() - level.keys()) else Ok(None)
-
-        def padded(plane: Plane, /) -> Plane:
-            """Gives two lanes a third, as an image has one, three or four."""
-            return beside(plane, numpy.zeros((1, 1, 1), numpy.float32)) if plane.shape[-1] == 2 else plane
-
-        def opened(scope: ExitStack, pack: tuple[str, ...], path: Path, state: str, /) -> Outcome[tuple[tuple[str, ...], BandFile]]:
-            lanes = max(3, count) if (count := sum(limits[name].shape[-1] for name in pack)) > 1 else 1
-            made = BandFile.open(scope, path, (1, 1) if pack in level else whole, ("Y",) if lanes == 1 else tuple("RGBA"[:lanes]), {_SOURCE: state})
-            return made.bind(lambda output: (output.write(0, padded(level[pack])) if pack in level else Ok(None)).map(lambda _: (pack, output)))
-
-        def written(outputs: Mapping[tuple[str, ...], BandFile], window: Window, /) -> Generator[float, None, Outcome[Mapping[tuple[str, ...], BandFile]]]:
-            def laid(maps: MaterialMaps, height: Plane | None, /) -> Outcome[object]:
-                planes = self.restated(maps) | ({} if height is None else {"mesh_height": height[window.texels()]})
-                rows = ((output, beside(*(planes[name] for name in pack), shape=maps.extent)) for pack, output in outputs.items() if pack not in level)
-                return completed(output.write(window.top, padded(plane)) for output, plane in rows)
-
-            yield 1.0
-            return combined(file.maps(window=window), coarse).bind(laid).map(lambda _: outputs)
-
-        with ExitStack() as scope:
-            outputs = completed(opened(scope, pack, *place) for pack, place in wanted.items()).map(dict[tuple[str, ...], BandFile])
-            done = yield from in_bands(whole, outputs, written, texels=texels)
-            return done.bind(lambda held: completed(output.publish() for output in held.values())).map(lambda _: None)
 
 
 def shared_summary(files: Mapping[int, MaterialFile], /) -> MaterialMaps:
@@ -281,11 +286,16 @@ def shared_summary(files: Mapping[int, MaterialFile], /) -> MaterialMaps:
     return held if len(files) == 1 else msgspec.structs.replace(held, uv_map=held.uv_map or "")
 
 
+def stated_image(path: Path, /) -> str:
+    """What an image file says it was made from, blank for one that is not there."""
+    return Multilayer.read(path).map(lambda file: str(file.metadata().get(_SOURCE, ""))).default_value("") if path.is_file() else ""
+
+
 def _present(maps: MaterialMaps, name: str, /) -> str:
     """Property that states one a tile leaves out, the height of the body for a coat it does not have."""
     return "height" if name == "coat_height" and maps.sampled(name) is None and name not in maps.limits else name
 
 
-def stated_image(path: Path, /) -> str:
-    """What an image file says it was made from, blank for one that is not there."""
-    return Multilayer.read(path).map(lambda file: str(file.metadata().get(_SOURCE, ""))).default_value("") if path.is_file() else ""
+# --- [EXPORTS] --------------------------------------------------------------------------
+
+__all__ = ()

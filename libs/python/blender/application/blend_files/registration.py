@@ -45,11 +45,6 @@ class ExtensionLibrary(msgspec.Struct, frozen=True, kw_only=True):
         return (_listed(self.library(addon)),)
 
 
-def _folders(context: bpy.types.Context | None, /) -> dict[str, tuple[str, Path]]:
-    """Finds the name and folder of each library on disk by its UUID, or by its name where it has none."""
-    return {str(library.uuid or library.name): (library.name, folder) for library in asset_libraries(context) if (folder := library.folder) is not None}
-
-
 def _offered(_owner: BpyStruct, context: bpy.types.Context | None, /) -> tuple[EnumItem, ...]:
     return enum_items((identifier, name, str(folder)) for identifier, (name, folder) in _folders(context).items())
 
@@ -69,6 +64,11 @@ class AssetDestination(bpy.types.PropertyGroup):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _folders(context: bpy.types.Context | None, /) -> dict[str, tuple[str, Path]]:
+    """Finds the name and folder of each library on disk by its UUID, or by its name where it has none."""
+    return {str(library.uuid or library.name): (library.name, folder) for library in asset_libraries(context) if (folder := library.folder) is not None}
 
 
 @contextmanager

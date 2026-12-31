@@ -22,10 +22,6 @@ if TYPE_CHECKING:
 class Condition(msgspec.Struct, frozen=True, kw_only=True):
     """Requirement holding over context and an optional item, composed by `&`, `|` and `~`, its message the phrase an unmet fault states."""
 
-    @abstractmethod
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        """Whether requirement holds over context, item supplying the owner first."""
-
     @property
     @abstractmethod
     def message(self) -> str:
@@ -35,6 +31,10 @@ class Condition(msgspec.Struct, frozen=True, kw_only=True):
     def opposed(self) -> str:
         """Phrase of the negated requirement."""
         return f"no {self.message}"
+
+    @abstractmethod
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
+        """Whether requirement holds over context, item supplying the owner first."""
 
     def check(self, context: bpy.types.Context, item: BpyStruct | None = None) -> Outcome[None]:
         """Returns unmet fault holding the requirement phrase."""
@@ -53,15 +53,14 @@ class Condition(msgspec.Struct, frozen=True, kw_only=True):
         return self.condition if isinstance(self, Not) else Not(condition=self)
 
 
+# --- [CHECKS]
+
+
 class Equals[P: bpy.types.Property = bpy.types.Property](Condition, frozen=True, kw_only=True):
     """Property equal to one of the accepted values, True when none is given."""
 
     descriptor: Descriptor[P]
     accepted: tuple[Value, ...] = (True,)
-
-    @override
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return self.descriptor.owner_of(context, item).map(self.descriptor.read).filter(lambda held: any(self.descriptor.equal(held, value) for value in self.accepted)).is_some()
 
     @property
     @override
@@ -78,35 +77,24 @@ class Equals[P: bpy.types.Property = bpy.types.Property](Condition, frozen=True,
         """Accepted values as display text."""
         return " or ".join(map(self.descriptor.shown, self.accepted))
 
+    @override
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
+        return self.descriptor.owner_of(context, item).map(self.descriptor.read).filter(lambda held: any(self.descriptor.equal(held, value) for value in self.accepted)).is_some()
+
 
 class Present(Condition, frozen=True, kw_only=True):
     """Pointer holding target."""
 
     descriptor: Descriptor[bpy.types.PointerProperty]
 
-    @override
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return self.descriptor.owner_of(context, item).bind(lambda owner: option.of_optional(getattr(owner, self.descriptor.identifier))).is_some()
-
     @property
     @override
     def message(self) -> str:
         return self.descriptor.prop.name
 
-
-class Not(Condition, frozen=True, kw_only=True):
-    """Negation of another requirement."""
-
-    condition: Condition
-
     @override
     def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return not self.condition.holds(context, item)
-
-    @property
-    @override
-    def message(self) -> str:
-        return self.condition.opposed
+        return self.descriptor.owner_of(context, item).bind(lambda owner: option.of_optional(getattr(owner, self.descriptor.identifier))).is_some()
 
 
 class Contains(Condition, frozen=True, kw_only=True):
@@ -117,6 +105,12 @@ class Contains(Condition, frozen=True, kw_only=True):
     most: int | None = None
     where: Condition | None = None
 
+    @property
+    @override
+    def message(self) -> str:
+        items = self.collection.prop.name if self.where is None else f"{self.collection.prop.name} ({self.where.message})"
+        return f"{self.least} or more {items}" if self.most is None else f"{self.least} to {self.most} {items}"
+
     @override
     def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
         def bounded(owner: RnaOwner, /) -> bool:
@@ -126,26 +120,20 @@ class Contains(Condition, frozen=True, kw_only=True):
 
         return self.collection.owner_of(context, item).map(bounded).default_value(value=False)
 
-    @property
-    @override
-    def message(self) -> str:
-        items = self.collection.prop.name if self.where is None else f"{self.collection.prop.name} ({self.where.message})"
-        return f"{self.least} or more {items}" if self.most is None else f"{self.least} to {self.most} {items}"
-
 
 class JobRunning(Condition, frozen=True, kw_only=True):
     """Job of a kind running, `~` holding while none runs."""
 
     kind: "WmJobTypeItems"
 
-    @override
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return bpy.app.is_job_running(self.kind)
-
     @property
     @override
     def message(self) -> str:
         return f"running {self.kind} job"
+
+    @override
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
+        return bpy.app.is_job_running(self.kind)
 
 
 class AddonEnabled(Condition, frozen=True, kw_only=True):
@@ -153,14 +141,32 @@ class AddonEnabled(Condition, frozen=True, kw_only=True):
 
     module: str
 
-    @override
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return context_member(context, bpy.types.Preferences).to_option().map(lambda preferences: self.module in preferences.addons).default_value(value=False)
-
     @property
     @override
     def message(self) -> str:
         return f"enabled {self.module} extension"
+
+    @override
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
+        return context_member(context, bpy.types.Preferences).to_option().map(lambda preferences: self.module in preferences.addons).default_value(value=False)
+
+
+# --- [COMBINATORS]
+
+
+class Not(Condition, frozen=True, kw_only=True):
+    """Negation of another requirement."""
+
+    condition: Condition
+
+    @property
+    @override
+    def message(self) -> str:
+        return self.condition.opposed
+
+    @override
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
+        return not self.condition.holds(context, item)
 
 
 class Joined(Condition, frozen=True, kw_only=True):
@@ -174,14 +180,14 @@ class Joined(Condition, frozen=True, kw_only=True):
         """Joins requirements, those of another join of the kind beside the rest."""
         return cls(conditions=tuple(chain.from_iterable(held.conditions if isinstance(held, Joined) and held.every is every else (held,) for held in conditions)), every=every)
 
-    @override
-    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
-        return (all if self.every else any)(member.holds(context, item) for member in self.conditions)
-
     @property
     @override
     def message(self) -> str:
         return (" and " if self.every else " or ").join(member.message for member in self.conditions)
+
+    @override
+    def holds(self, context: bpy.types.Context, item: BpyStruct | None = None) -> bool:
+        return (all if self.every else any)(member.holds(context, item) for member in self.conditions)
 
     @override
     def check(self, context: bpy.types.Context, item: BpyStruct | None = None) -> Outcome[None]:

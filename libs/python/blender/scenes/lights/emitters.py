@@ -148,6 +148,11 @@ def write_light(light: bpy.types.Light, placement: PlacedLight, namespace: str, 
     return (power if lamp == lamp.bare else power.bind(lambda _: msgspec.structs.replace(placement, light=lamp.bare).power)).bind(set_power)
 
 
+def eevee_omissions(light: Light, /) -> tuple[str, ...]:
+    """Names the parts of a lamp that EEVEE leaves out, as Cycles alone reads the nodes of a light and the spread of a panel."""
+    return (*_beam_shares(light), *(("grid",) if isinstance(light.emitter, Area) and light.emitter.spread < math.pi else ()))
+
+
 def _light_values(light: Light, width: float, /) -> tuple["rna_enums.LightTypeItems", dict[str, Value]]:
     temperature: dict[str, Value] = {"temperature": light.temperature} if light.temperature is not None else {}
     shared: dict[str, Value] = {"exposure": light.stops, "normalize": light.normalize, "color": light.color, "use_temperature": light.temperature is not None, **temperature}
@@ -171,11 +176,6 @@ def _beam_shares(light: Light, /) -> dict[str, Callable[[], Expr]]:
         **({"focus": lambda: _axis_cosine() ** emitter.focus} if isinstance(emitter, Area | Spot) and emitter.focus else {}),
         **({"IES file": lambda: Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac")} if profile is not None else {}),
     }
-
-
-def eevee_omissions(light: Light, /) -> tuple[str, ...]:
-    """Names the parts of a lamp that EEVEE leaves out, as Cycles alone reads the nodes of a light and the spread of a panel."""
-    return (*_beam_shares(light), *(("grid",) if isinstance(light.emitter, Area) and light.emitter.spread < math.pi else ()))
 
 
 def _axis_cosine() -> Expr:

@@ -47,12 +47,6 @@ class Corpus(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
     vowels: tuple[str, ...] = ()
     mark_stacks: tuple[str, ...] = ()
 
-    def __or__(self, other: Corpus, /) -> Corpus:
-        """Returns the texts of both corpora, each once, this corpus's first."""
-        one, two = map(msgspec.structs.asdict, (self, other))
-        prose = {language: tuple(dict.fromkeys((*self.prose.get(language, ()), *other.prose.get(language, ())))) for language in self.prose | other.prose}
-        return msgspec.convert({name: tuple(dict.fromkeys((*texts, *two[name]))) for name, texts in one.items()} | {"prose": prose}, Corpus)
-
     @cached_property
     def languages(self) -> tuple[str | None, ...]:
         """Languages every run is shaped under, `None` for the font's default system."""
@@ -85,6 +79,12 @@ class Corpus(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
                 for index, word in enumerate(words)
             )
         )
+
+    def __or__(self, other: Corpus, /) -> Corpus:
+        """Returns the texts of both corpora, each once, this corpus's first."""
+        one, two = map(msgspec.structs.asdict, (self, other))
+        prose = {language: tuple(dict.fromkeys((*self.prose.get(language, ()), *other.prose.get(language, ())))) for language in self.prose | other.prose}
+        return msgspec.convert({name: tuple(dict.fromkeys((*texts, *two[name]))) for name, texts in one.items()} | {"prose": prose}, Corpus)
 
     def runs(self, *texts: tuple[str, ...]) -> Iterator[tuple[str, str | None]]:
         """Returns each distinct text under each language and the default system, in first-seen order."""

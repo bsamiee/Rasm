@@ -109,11 +109,6 @@ class OperatorCall(msgspec.Struct, frozen=True):
     operator: OperatorType | OperatorFunction | PopupClass | PopupTarget
     values: Mapping[str, OperatorValue] = MappingProxyType({})
 
-    @property
-    def prerequisites(self) -> Declarations:
-        """The operator or popup, where the add-on declares it."""
-        return declared_by((self.operator.opened if isinstance(self.operator, PopupClass) else self.operator,))
-
     @staticmethod
     def of(target: Command, /) -> "OperatorCall":
         """Return a call as it is, and an operator or popup as a call without settings."""
@@ -123,6 +118,11 @@ class OperatorCall(msgspec.Struct, frozen=True):
     def context(cls, operator: OperatorFunction, path: str, /, **values: OperatorValue) -> Self:
         """Call one of Blender's `wm.context_*` operators over a data path from the context."""
         return cls(operator, MappingProxyType({"data_path": path, **values}))
+
+    @property
+    def prerequisites(self) -> Declarations:
+        """The operator or popup, where the add-on declares it."""
+        return declared_by((self.operator.opened if isinstance(self.operator, PopupClass) else self.operator,))
 
     def idname(self, addon: Addon, /) -> str:
         """Return the `category.name` of the operator."""

@@ -157,10 +157,6 @@ class Part(Described, frozen=True, kw_only=True, eq=False, dict=True):
     _records: "Callable[[str], Part]"
 
     @cached_property
-    def _controls(self) -> Mapping[str, Control]:
-        return {control.path: control for control in self.controls}
-
-    @cached_property
     def settings(self) -> tuple[Preset, ...]:
         """Its presets, each laid out by the entries and names of its lists."""
         return tuple(map(self.settled, self._presets))
@@ -169,6 +165,10 @@ class Part(Described, frozen=True, kw_only=True, eq=False, dict=True):
     def bases(self) -> Mapping[str, Preset]:
         """Settings by name."""
         return {preset.name: preset for preset in self.settings}
+
+    @cached_property
+    def _controls(self) -> Mapping[str, Control]:
+        return {control.path: control for control in self.controls}
 
     def standard(self, preset: Preset | None = None, /) -> Mapping[str, ControlValue | None]:
         """Returns every control by path as one of its presets gives it, those of the entries it lists included, or as it starts without one. One that follows a field there is `None`."""
@@ -390,12 +390,6 @@ class Listing(Shipped, frozen=True, kw_only=True, eq=False, dict=True):
         """Names files use of the properties, by those designs use."""
         return {channel.name: channel.exchange for channel in self.properties}
 
-    def channel(self, name: str, /) -> Outcome[Channel]:
-        """Finds a property by the name files use, a fault telling that name where a design's own was given."""
-        if name not in self.channels and (own := self.exchanges.get(name)) is not None:
-            return Error(Fault.of(Reason.ABSENT, "listing", f"Files name it {own}", member=name))
-        return named("listing", name, self.channels)
-
     @cached_property
     def subchannels(self) -> Mapping[str, tuple[str, "slice[int, int, None]"]]:
         """Properties stored as lanes of a wider property, by the offsets declared in the texel."""
@@ -407,10 +401,6 @@ class Listing(Shipped, frozen=True, kw_only=True, eq=False, dict=True):
             if not inner.derived and inner.lanes < outer.lanes
             if 0 <= (start := inner.property - outer.property) <= outer.lanes - inner.lanes
         }
-
-    def distinct(self, names: Collection[str], /) -> tuple[str, ...]:
-        """Lists the properties among some that are no lanes of a wider one there."""
-        return tuple(name for name in names if self.subchannels.get(name, ("",))[0] not in names)
 
     @cached_property
     def stored(self) -> Mapping[str, Channel]:
@@ -428,6 +418,16 @@ class Listing(Shipped, frozen=True, kw_only=True, eq=False, dict=True):
         named, rows = self.exchanges, ((weight.partition("."), counts == "always", names) for weight, groups in self.weights.items() for counts, names in groups.items())
         weighed = {named[name]: (named[layer], int(lane or 0), always) for (layer, _, lane), always, names in rows for name in names if name in named}
         return {name: weighed.get(name, (name, None, False)) for name in self.channels}
+
+    def channel(self, name: str, /) -> Outcome[Channel]:
+        """Finds a property by the name files use, a fault telling that name where a design's own was given."""
+        if name not in self.channels and (own := self.exchanges.get(name)) is not None:
+            return Error(Fault.of(Reason.ABSENT, "listing", f"Files name it {own}", member=name))
+        return named("listing", name, self.channels)
+
+    def distinct(self, names: Collection[str], /) -> tuple[str, ...]:
+        """Lists the properties among some that are no lanes of a wider one there."""
+        return tuple(name for name in names if self.subchannels.get(name, ("",))[0] not in names)
 
 
 # --- [DOCUMENTS]
@@ -451,6 +451,70 @@ class _Document(Shipped, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [PATHS]
+
+
+def path_steps(path: str, /) -> tuple[str | int, ...]:
+    """Splits a path into the names and positions it passes."""
+    return tuple(int(step[1:-1]) if step.startswith("[") else step for step in re.findall(r"[^.\[\]]+|\[\d+\]", path))
+
+
+def nested_record(rows: Iterable[tuple[tuple[str | int, ...], object]], /) -> dict[str, object]:
+    """Builds the record that holds each value at its path, a run of positions as a list."""
+
+    def built(held: Iterable[tuple[tuple[str | int, ...], object]], /) -> object:
+        within = {step: inner[0][1] if not inner[0][0] else built(inner) for step, inner in grouped((steps[0], (steps[1:], value)) for steps, value in held).items()}
+        return [within[position] for position in sorted(step for step in within if isinstance(step, int))] or within
+
+    return msgspec.convert(built(rows), dict[str, object])
+
+
+def stated(document: object, path: str, /) -> object:
+    """Reads what a document states at a path such as `formed[0].lots.red.share`, a name inside a list finding the entry that states it, `None` where it states nothing."""
+
+    def entered(held: object, step: str | int, /) -> object:
+        match held, step:
+            case Mapping(), str():
+                return held.get(step)
+            case list(), int() if step < len(held):
+                return held[step]
+            case list(), str():
+                return next((entry for entry in held if isinstance(entry, Mapping) and entry.get("name") == step), None)
+            case _:
+                return None
+
+    return reduce(entered, path_steps(path), document)
+
+
+def joined(path: str, name: str, /) -> str:
+    """Returns the path of a member inside the record at another, either of them empty for the record itself."""
+    return ".".join(filter(None, (path, name)))
+
+
+# --- [PACKAGE]
+
+
+@cache
+def packaged_listing() -> Outcome[Listing]:
+    """Reads the packaged listing without loading the shaders or their native library, for an editable install from the environment it stands in."""
+    path = installed(SHIPPED.with_suffix(".json"))
+    remedy = "Its install could not list the native declarations. `uv sync --reinstall-package rasm-textures --verbose` prints why"
+    return Listing.read((path,)) if path.is_file() else Error(Fault.of(Reason.ABSENT, path.parent, remedy, member=path.name))
+
+
+@cache
+def packaged_words() -> Outcome[Shipped]:
+    """Reads the words that name a texture file from the document of the library, which every install holds as it is written, so none has to be listed first."""
+    return RecordFile(path=installed(SHIPPED.with_name("texture_sets.json")), decoder=msgspec.json.Decoder(Shipped)).read()
+
+
+def listed(listing: Listing | None, /) -> Outcome[Listing]:
+    """Returns the listing given, or the packaged one."""
+    return packaged_listing() if listing is None else Ok(listing)
+
+
+# --- [RECORDS]
 
 
 def _parts(records: Mapping[str, _Record], /) -> tuple[Part, ...]:
@@ -498,62 +562,6 @@ def _words(preset: Preset, /) -> Iterator[tuple[int | float | None, str]]:
     for row in chain.from_iterable(preset.rows.values()):
         yield from ((number, row.name) for number in row.values.get("name", ()))
         yield from _words(row)
-
-
-def path_steps(path: str, /) -> tuple[str | int, ...]:
-    """Splits a path into the names and positions it passes."""
-    return tuple(int(step[1:-1]) if step.startswith("[") else step for step in re.findall(r"[^.\[\]]+|\[\d+\]", path))
-
-
-def nested_record(rows: Iterable[tuple[tuple[str | int, ...], object]], /) -> dict[str, object]:
-    """Builds the record that holds each value at its path, a run of positions as a list."""
-
-    def built(held: Iterable[tuple[tuple[str | int, ...], object]], /) -> object:
-        within = {step: inner[0][1] if not inner[0][0] else built(inner) for step, inner in grouped((steps[0], (steps[1:], value)) for steps, value in held).items()}
-        return [within[position] for position in sorted(step for step in within if isinstance(step, int))] or within
-
-    return msgspec.convert(built(rows), dict[str, object])
-
-
-def stated(document: object, path: str, /) -> object:
-    """Reads what a document states at a path such as `formed[0].lots.red.share`, a name inside a list finding the entry that states it, `None` where it states nothing."""
-
-    def entered(held: object, step: str | int, /) -> object:
-        match held, step:
-            case Mapping(), str():
-                return held.get(step)
-            case list(), int() if step < len(held):
-                return held[step]
-            case list(), str():
-                return next((entry for entry in held if isinstance(entry, Mapping) and entry.get("name") == step), None)
-            case _:
-                return None
-
-    return reduce(entered, path_steps(path), document)
-
-
-def joined(path: str, name: str, /) -> str:
-    """Returns the path of a member inside the record at another, either of them empty for the record itself."""
-    return ".".join(filter(None, (path, name)))
-
-
-@cache
-def packaged_listing() -> Outcome[Listing]:
-    """Reads the packaged listing without loading the shaders or their native library, for an editable install from the environment it stands in."""
-    path = installed(SHIPPED.with_suffix(".json"))
-    remedy = "Its install could not list the native declarations. `uv sync --reinstall-package rasm-textures --verbose` prints why"
-    return Listing.read((path,)) if path.is_file() else Error(Fault.of(Reason.ABSENT, path.parent, remedy, member=path.name))
-
-
-@cache
-def packaged_words() -> Outcome[Shipped]:
-    """Reads the words that name a texture file from the document of the library, which every install holds as it is written, so none has to be listed first."""
-    return RecordFile(path=installed(SHIPPED.with_name("texture_sets.json")), decoder=msgspec.json.Decoder(Shipped)).read()
-
-
-def listed(listing: Listing | None, /) -> Outcome[Listing]:
-    """Returns the listing given, or the packaged one."""
-    return packaged_listing() if listing is None else Ok(listing)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

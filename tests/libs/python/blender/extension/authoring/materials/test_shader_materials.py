@@ -92,14 +92,6 @@ def stored(**values: object) -> MaterialMaps:
     return MaterialMaps(settled(packaged_listing()), {name: plane if plane.ndim == 3 else plane.reshape(1, 1, -1) for name, plane in planes.items()})
 
 
-def _bakeable(value: Input, /) -> Expr | float | tuple[float, ...]:
-    """What a bake takes of a property: an output of a graph, a number, or the three lanes of a color."""
-    if isinstance(value, Expr):
-        return value
-    assert not isinstance(value, IdName | str | None)
-    return tuple(map(float, value[:3])) if isinstance(value, tuple) else value
-
-
 def shaded(receiver: bpy.types.Object, uv_map: str) -> MaterialMaps:
     """Bake what the first slot of an object wears over eight texels a side of its first UDIM tile."""
     material = receiver.material_slots[0].material
@@ -107,6 +99,14 @@ def shaded(receiver: bpy.types.Object, uv_map: str) -> MaterialMaps:
     domain = settled(UnwrappedObject.read(bpy.context, receiver, uv_map=uv_map).bind(lambda held: run_steps(held.domain(1001, (8, 8)))))
     with ExitStack() as scope:
         return settled(node_surface(scope, bpy.context, domain, {0: material}).bind(lambda raster: raster.maps()))
+
+
+def _bakeable(value: Input, /) -> Expr | float | tuple[float, ...]:
+    """What a bake takes of a property: an output of a graph, a number, or the three lanes of a color."""
+    if isinstance(value, Expr):
+        return value
+    assert not isinstance(value, IdName | str | None)
+    return tuple(map(float, value[:3])) if isinstance(value, tuple) else value
 
 
 # --- [FIXTURES] -------------------------------------------------------------------------

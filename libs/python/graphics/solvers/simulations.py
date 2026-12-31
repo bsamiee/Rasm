@@ -127,6 +127,11 @@ class Simulation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     native: Handle
     frame: float
 
+    @property
+    def earliest(self) -> float:
+        """Seconds from which every later time can still be reached."""
+        return msgspec.convert(self.library.functions["simulation_world_earliest_read"](self.native), float)
+
     def add(self, kind: str, /, **records: object) -> Outcome[Solver]:
         """Adds a solver, which starts at the time the simulation stands at.
 
@@ -154,11 +159,6 @@ class Simulation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         reached = self.library.call("simulation_world_advance", f"{time:g} s", self.native, time=time, pace=pace or {}, **(progress or Progress()).members)
         frame = reached.bind(lambda _: present("simulation", "frame", self.library.take("simulation_world_frame_read", self.native)))
         return frame.map(lambda frame: Frame(library=self.library, native=frame))
-
-    @property
-    def earliest(self) -> float:
-        """Seconds from which every later time can still be reached."""
-        return msgspec.convert(self.library.functions["simulation_world_earliest_read"](self.native), float)
 
 
 class SolverLibrary(NativeLibrary[Queue], frozen=True, kw_only=True, eq=False, dict=True):

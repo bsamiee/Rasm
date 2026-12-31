@@ -48,19 +48,14 @@ FLAGS: Final = enum_items((flag.prop.identifier, flag.prop.name, flag.prop.descr
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [LAYERS]
+
 
 class RenameScope(Enum):
     """Scenes a rename reaches."""
 
     SCENE = auto()
     FILE = auto()
-
-
-class Part(Enum):
-    """Settings the clipboard copies off the active layer."""
-
-    LAYER = auto()
-    COLLECTIONS = auto()
 
 
 class Renaming(bpy.types.PropertyGroup):
@@ -84,6 +79,16 @@ class Overriding(bpy.types.PropertyGroup):
     setup: Annotated[str, bpy.props.EnumProperty(name="Material", description="Material the whole layer renders in", items=())]
 
 
+# --- [CLIPBOARD]
+
+
+class Part(Enum):
+    """Settings the clipboard copies off the active layer."""
+
+    LAYER = auto()
+    COLLECTIONS = auto()
+
+
 class Copying(bpy.types.PropertyGroup):
     """Settings copied off the active layer."""
 
@@ -94,6 +99,9 @@ class Pasting(bpy.types.PropertyGroup):
     """Layers a paste writes."""
 
     scope: Annotated[str, bpy.props.EnumProperty(name="Layers", description="View layers the paste writes", items=enum_items(selection.LayerScope))]
+
+
+# --- [COLLECTIONS]
 
 
 class Splitting(bpy.types.PropertyGroup):
@@ -263,7 +271,13 @@ def _collection_rows(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[
     ))
 
 
-# --- [FREESTYLE]
+# --- [LINES]
+
+
+@Operator.of()
+def freestyle_copy(call: Call) -> Outcome[OperatorResult]:
+    """Copy active layer Freestyle settings and line sets to other used layers."""
+    return _freestyle_read(call.addon, call.context).bind(partial(_freestyle_written, call.addon, call.context))
 
 
 def _freestyle_read(_addon: Addon, context: bpy.types.Context, /) -> Outcome[Freestyle]:
@@ -274,15 +288,6 @@ def _freestyle_written(addon: Addon, context: bpy.types.Context, freestyle: Free
     """Writes Freestyle settings to every layer that renders and holds others."""
     held = selection.LayerScope.USED.owners(context).bind(lambda layers: keyed((layer, Freestyle.read(layer)) for layer in layers))
     return held.bind(lambda rows: Finished.of((freestyle.write(layer, addon.manifest.id) for layer, own in rows.items() if own != freestyle), unchanged="Used view layers match Freestyle settings"))
-
-
-@Operator.of()
-def freestyle_copy(call: Call) -> Outcome[OperatorResult]:
-    """Copy active layer Freestyle settings and line sets to other used layers."""
-    return _freestyle_read(call.addon, call.context).bind(partial(_freestyle_written, call.addon, call.context))
-
-
-# --- [LINE_ART]
 
 
 def _line_art_read(addon: Addon, context: bpy.types.Context) -> Outcome[Option[LineArt]]:
@@ -300,9 +305,10 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     `materials` are the surfaces a button gives a whole layer, one button for each.
     """
 
-    materials: tuple[LayerMaterial, ...] = (Clay(), ShaderAovs())
     attachment: ClassVar[Attachment[selection.LayerTag]] = selection.LAYER_TAG
     prerequisites: ClassVar[tuple[Declaration, ...]] = (selection.LAYER_TAG, LINE_STYLES, DRAWINGS, INKS)
+
+    materials: tuple[LayerMaterial, ...] = (Clay(), ShaderAovs())
 
     # --- [COMMANDS]
 
@@ -318,13 +324,6 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return *(setup.ownership for setup in self.materials), self._commands, collection_state, freestyle_copy
 
     # --- [PANELS]
-
-    @cached_property
-    def _commands(self) -> Layout:
-        return Layout.grid(
-            *map(Button, (view_layer_solo, view_layer_rename, view_layer_tint, view_layer_split)),
-            *(Button(command, enum=member) for command, member in ((self.override, "setup"), (view_layer_copy, "part"), (view_layer_paste, "scope"))),
-        )
 
     @cached_property
     def panel(self) -> Panel:
@@ -374,6 +373,13 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             matches=lambda addon, context, values: _line_art_read(addon, context).map(lambda held: tuple(held == Some(value) for value in values)),
         )
         return Panel(key="line_art", items=(Layout(presets, prerequisites=(self,)),), default_closed=True)
+
+    @cached_property
+    def _commands(self) -> Layout:
+        return Layout.grid(
+            *map(Button, (view_layer_solo, view_layer_rename, view_layer_tint, view_layer_split)),
+            *(Button(command, enum=member) for command, member in ((self.override, "setup"), (view_layer_copy, "part"), (view_layer_paste, "scope"))),
+        )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -67,24 +67,6 @@ def measured(source: Source, font: OpenTypeFont, /) -> VerticalMetrics:
     )
 
 
-def _line(source: Source, face: Face, font: OpenTypeFont, /) -> tuple[int, int]:
-    corpus, (least, most) = face.coverage.corpus, face.proportions.line_height
-    plain = _reach(font, ((text, language) for language, texts in corpus.prose.items() for text in texts))
-    marked = _reach(font, corpus.runs(corpus.marked, corpus.quranic, corpus.descending))
-    low, high = math.ceil(least * source.upem), math.floor(most * source.upem)
-    plain_top, plain_foot, marked_top, marked_foot = math.ceil(plain[0]), math.floor(plain[1]), math.ceil(marked[0]), math.floor(marked[1])
-    lowest = min(plain_foot, marked_foot)
-    top = max(plain_top, min(marked_top, lowest + high))
-    foot = max(lowest, min(plain_foot, top - high))
-    pad, extra = divmod(max(low - (top - foot), 0), 2)
-    return top + pad + extra, foot - pad
-
-
-def _reach(font: OpenTypeFont, texts: Iterable[tuple[str, str | None]], /) -> tuple[float, float]:
-    """Greatest height over and depth under the baseline of the texts a font holds every character of."""
-    return reduce(lambda held, box: (max(held[0], box.ymax), min(held[1], box.ymin)), (box for text, language in texts if (box := font.ink_bounds(text, language))), (0.0, 0.0))
-
-
 def scaled(source: Source, face: Face, /) -> Outcome[Source]:
     """Scales the script's glyphs to the stem height, the marked texts spanning at most the greatest line height, and moves every glyph and line metric onto the face's units per em. Digits inside a number sign keep its size.
 
@@ -110,6 +92,24 @@ def scaled(source: Source, face: Face, /) -> Outcome[Source]:
             metrics=metrics.scaled(unit),
         )
     )
+
+
+def _line(source: Source, face: Face, font: OpenTypeFont, /) -> tuple[int, int]:
+    corpus, (least, most) = face.coverage.corpus, face.proportions.line_height
+    plain = _reach(font, ((text, language) for language, texts in corpus.prose.items() for text in texts))
+    marked = _reach(font, corpus.runs(corpus.marked, corpus.quranic, corpus.descending))
+    low, high = math.ceil(least * source.upem), math.floor(most * source.upem)
+    plain_top, plain_foot, marked_top, marked_foot = math.ceil(plain[0]), math.floor(plain[1]), math.ceil(marked[0]), math.floor(marked[1])
+    lowest = min(plain_foot, marked_foot)
+    top = max(plain_top, min(marked_top, lowest + high))
+    foot = max(lowest, min(plain_foot, top - high))
+    pad, extra = divmod(max(low - (top - foot), 0), 2)
+    return top + pad + extra, foot - pad
+
+
+def _reach(font: OpenTypeFont, texts: Iterable[tuple[str, str | None]], /) -> tuple[float, float]:
+    """Greatest height over and depth under the baseline of the texts a font holds every character of."""
+    return reduce(lambda held, box: (max(held[0], box.ymax), min(held[1], box.ymin)), (box for text, language in texts if (box := font.ink_bounds(text, language))), (0.0, 0.0))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

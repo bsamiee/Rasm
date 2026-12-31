@@ -43,7 +43,7 @@ def _box(source: Source, name: str, /) -> Box:
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [LETTERS]
+# --- [DIGITS_AND_TAILS]
 
 
 def test_digits_shares_persian_drawings_restrokes_outlier_and_scales_zero(naskh: Face) -> None:
@@ -210,7 +210,7 @@ def test_join_bridge_leaves_a_dot_inside_the_band_apart(stepped: Callable[[bytes
     assert len(stepped(draw_ttf(glyphs), Step.JOINS).drawn("uni062C.fina").outline.pieces) == 3
 
 
-# --- [SIZES]
+# --- [SCALE_AND_LIGATURES]
 
 
 @pytest.mark.parametrize("height,marked,expected", [(0.70, (), 1433.6), (0.70, ("\u0627\u064e",), 1024.0), (None, (), 1024.0)], ids=["requested-height", "mark-at-limit", "original-height"])

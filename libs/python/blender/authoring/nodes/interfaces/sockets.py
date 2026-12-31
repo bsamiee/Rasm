@@ -35,8 +35,10 @@ from rasm.records.fields import Identifier
 SINGLE_MAX: Final = float(numpy.finfo(numpy.float32).max)
 SINGLE_MIN: Final = float(numpy.finfo(numpy.float32).tiny)
 """Smallest number above 0 a GPU tells from it."""
+
 CLASSED: Final = frozenset({"closure_type", "dimensions", "force_non_field", "is_panel_toggle", "select", "socket_type", "subtype"})
 """Members of an interface socket its class or its panel states, and those that only the interface list or an older Blender reads."""
+
 RANGED: Final = frozenset({bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketVector, bpy.types.NodeSocketIntVector3D})
 """Classes whose interface socket holds a least and a most, as that of a color or a rotation does not. Those of a color stay with its declaration, which reads a value Blender rounded back by them."""
 
@@ -153,6 +155,19 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         return Some(msgspec.structs.replace(port, default_value=value, control=try_downcast(EditorSettings, default)))
 
     @classmethod
+    def read(cls, live: bpy.types.NodeTreeInterfaceSocket, key: Identifier, /) -> Outcome[Self]:
+        """Reads an interface socket as it stands, with the curve or ramp it holds, a value it hides because it reads another input by that input alone."""
+        held = {name: value for name, value in writable_members(live).items() if name not in CLASSED and value is not False}
+        idle = "default_input" if held.get("default_input") == "VALUE" else "hide_value"
+        stated = {name: value for name, value in held.items() if name in cls.__struct_fields__ and name != idle}
+        settings = tuple((name, value) for name, value in held.items() if name not in cls.__struct_fields__)
+        editor = EDITORS.get(live.closure_type) if isinstance(live, bpy.types.NodeTreeInterfaceSocketClosure) else None
+        control = Ok(None) if editor is None else editor.read(live).map(lambda drawn: drawn)
+        return combined(bpy_type(bpy.types.NodeSocket, live.bl_socket_idname), control).map(
+            lambda kind, drawn: msgspec.structs.replace(cls(key=key, kind=kind, name=live.name, settings=settings, control=drawn), **stated)
+        )
+
+    @classmethod
     def _typed(cls, key: Identifier, kind: object, metadata: tuple[object, ...], stated: type[bpy.types.NodeSocket] | NodeInput | None, /, lanes: int = 0) -> Self | None:
         """Socket one value type gives under the metadata around it, None for a type no socket holds."""
         sides = get_args(kind) if get_origin(kind) is tuple and not lanes else ()
@@ -203,19 +218,6 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
             max_value=high,
             usual=None if None in usual else usual,
             items=items if shown is bpy.types.NodeSocketMenu else (),
-        )
-
-    @classmethod
-    def read(cls, live: bpy.types.NodeTreeInterfaceSocket, key: Identifier, /) -> Outcome[Self]:
-        """Reads an interface socket as it stands, with the curve or ramp it holds, a value it hides because it reads another input by that input alone."""
-        held = {name: value for name, value in writable_members(live).items() if name not in CLASSED and value is not False}
-        idle = "default_input" if held.get("default_input") == "VALUE" else "hide_value"
-        stated = {name: value for name, value in held.items() if name in cls.__struct_fields__ and name != idle}
-        settings = tuple((name, value) for name, value in held.items() if name not in cls.__struct_fields__)
-        editor = EDITORS.get(live.closure_type) if isinstance(live, bpy.types.NodeTreeInterfaceSocketClosure) else None
-        control = Ok(None) if editor is None else editor.read(live).map(lambda drawn: drawn)
-        return combined(bpy_type(bpy.types.NodeSocket, live.bl_socket_idname), control).map(
-            lambda kind, drawn: msgspec.structs.replace(cls(key=key, kind=kind, name=live.name, settings=settings, control=drawn), **stated)
         )
 
     @property
@@ -274,28 +276,6 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@cache
-def _declared(source: NodeInput, /) -> Socket:
-    """Reads the interface socket Blender makes for a link into the input, in a scratch group removed at once, raising `LookupError` when refused so a later call reads it again."""
-
-    def linked(tree: bpy.types.NodeTree, inlet: bpy.types.NodeGroupInput, target: bpy.types.NodeSocket, /) -> Outcome[bpy.types.NodeTreeInterfaceSocket]:
-        made = bpy_call(source.node, tree.links.new, inlet.outputs[-1], target, handle_dynamic_sockets=True)
-        return made.bind(lambda _: present(source.node, source.input, next(interface_sockets(tree), None)))
-
-    with ExitStack() as scratch:
-
-        def read(tree: bpy.types.NodeTree, /) -> Outcome[Socket]:
-            scratch.callback(bpy.data.node_groups.remove, tree, do_unlink=False)
-            target = new_node(tree, source.node).bind(lambda node: write(node, dict(source.members)).bind(lambda _: socket_at(node.inputs, source.input)))
-            return combined(new_node(tree, bpy.types.NodeGroupInput), target).bind(partial(linked, tree)).bind(lambda socket: Socket.read(socket, str(source.input)))
-
-        match new_group(tree_class(source.node), ".declaration").bind(read):
-            case Ok(spec):
-                return spec
-            case Error(faults):
-                raise LookupError("\n".join(fault.message for fault in faults))
-
-
 def value_types(annotation: object, metadata: tuple[object, ...] = (), /) -> tuple[tuple[object, tuple[object, ...]], ...]:
     """Types a value may take beneath aliases and unions, each with the metadata on it and around it, innermost first."""
     origin, arguments = get_origin(annotation), get_args(annotation)
@@ -324,6 +304,28 @@ def states_socket(entry: object, /) -> TypeIs[type[bpy.types.NodeSocket] | NodeI
 def meaning(metadata: tuple[object, ...], /) -> str:
     """Outermost description among metadata, empty without one."""
     return next((entry.description for entry in reversed(metadata) if isinstance(entry, msgspec.Meta) and entry.description is not None), "")
+
+
+@cache
+def _declared(source: NodeInput, /) -> Socket:
+    """Reads the interface socket Blender makes for a link into the input, in a scratch group removed at once, raising `LookupError` when refused so a later call reads it again."""
+
+    def linked(tree: bpy.types.NodeTree, inlet: bpy.types.NodeGroupInput, target: bpy.types.NodeSocket, /) -> Outcome[bpy.types.NodeTreeInterfaceSocket]:
+        made = bpy_call(source.node, tree.links.new, inlet.outputs[-1], target, handle_dynamic_sockets=True)
+        return made.bind(lambda _: present(source.node, source.input, next(interface_sockets(tree), None)))
+
+    with ExitStack() as scratch:
+
+        def read(tree: bpy.types.NodeTree, /) -> Outcome[Socket]:
+            scratch.callback(bpy.data.node_groups.remove, tree, do_unlink=False)
+            target = new_node(tree, source.node).bind(lambda node: write(node, dict(source.members)).bind(lambda _: socket_at(node.inputs, source.input)))
+            return combined(new_node(tree, bpy.types.NodeGroupInput), target).bind(partial(linked, tree)).bind(lambda socket: Socket.read(socket, str(source.input)))
+
+        match new_group(tree_class(source.node), ".declaration").bind(read):
+            case Ok(spec):
+                return spec
+            case Error(faults):
+                raise LookupError("\n".join(fault.message for fault in faults))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

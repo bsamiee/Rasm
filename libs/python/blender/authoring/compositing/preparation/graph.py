@@ -127,6 +127,63 @@ class StagedScene:
             .map(lambda _: None)
         )
 
+    def prefix(self, target: Preparation, path: Path, camera: CameraFrame, /) -> Outcome[tuple[Identifier, ...]]:
+        """Render the passes needed to prepare the next compositor stage."""
+        entry, record = target.entry, target.record.record
+        raster = group_input(COLOR_INPUT)
+        with bpy.context.temp_override(scene=self.scene), ExitStack() as scope:
+            entries = tuple(self.scene.compositor_effects)
+            for later in entries[entries.index(entry) + 1 :]:
+                unwrap(write(later, {"enable_for_render": False}, scope=scope))
+
+            def captured(pictures: Mapping[Identifier, Expr]) -> Outcome[tuple[Identifier, ...]]:
+                connect = partial(self.capture_link, scope, path, camera, raster, pictures)
+                return self.capture(scope, entry, target.nodes, connect).map(lambda _: tuple(pictures))
+
+            if (capture := record.capture) is not None:
+                context = GroupContext(scene=self.scene, namespace=self.namespace, config=self.config, view_layer=target.view_layer)
+                return capture(context, raster).bind(captured)
+            return captured({})
+
+    def resolved(self, entry: bpy.types.SceneCompositorEffect, path: tuple[bpy.types.CompositorNodeGroup, ...], *, scope: ExitStack | None = None) -> Outcome[tuple[Owner, bpy.types.NodeTree]]:
+        """Returns what the last step of a path runs its group with, and the group. A scope gets a copy of each group on the way, free to change."""
+
+        def reached(owner: Owner) -> Outcome[tuple[Owner, bpy.types.NodeTree]]:
+            def copied(keys: KeyedTree) -> Outcome[tuple[Owner, bpy.types.NodeTree]]:
+                if scope is None:
+                    return Ok((owner, keys.tree))
+                return build_id(copy_id(keys.tree), lambda copy: repointed(owner, copy).map(lambda _: (owner, copy)), scope)
+
+            return KeyedTree.used_by(owner, self.namespace).bind(copied)
+
+        def step(found: tuple[Owner, bpy.types.NodeTree], original: bpy.types.CompositorNodeGroup) -> Outcome[tuple[Owner, bpy.types.NodeTree]]:
+            tree = found[1]
+            return present(tree, original.name, try_downcast(bpy.types.CompositorNodeGroup, tree.nodes.get(original.name))).bind(reached)
+
+        return reduce(lambda done, original: done.bind(partial(step, original=original)), path, reached(entry))
+
+    def capture_link(self, scope: ExitStack, path: Path, camera: CameraFrame, raster: Expr, pictures: Mapping[Identifier, Expr], tree: bpy.types.NodeTree, /) -> Outcome[None]:
+        """Inserts the capture into existing links while preserving native multi-input ordering."""
+        group = (
+            combined(color_space(self.config, PyOpenColorIO.ROLE_SCENE_LINEAR), color_space(self.config, PyOpenColorIO.ROLE_DATA))
+            .map(partial(self.output, path, raster, camera, pictures))
+            .bind(lambda roots: NodeGroup.of("stage_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: raster.keeping(*roots)}, bpy.types.CompositorNodeTree))
+        )
+
+        def connect(source: bpy.types.NodeSocket, capture: bpy.types.NodeTree) -> Outcome[None]:
+            keys = KeyedTree.of(capture, self.namespace).sockets
+            links = links_of(source)
+
+            def insert(inlet: bpy.types.NodeSocket, outlet: bpy.types.NodeSocket) -> Outcome[None]:
+                return new_link(tree, source, inlet).bind(lambda _: accumulated(relinked(tree, outlet, link) for link in links)).map(lambda _: None)
+
+            return new_group_node(tree, capture).bind(lambda node: combined(socket_at(node.inputs, COLOR_INPUT.key, keys.inputs), socket_at(node.outputs, COLOR_RESULT.key, keys.outputs)).bind(insert))
+
+        return combined(
+            KeyedTree.of(tree, self.namespace).socket(INPUTS, COLOR_INPUT.key, output=True),
+            group.map(lambda held: msgspec.structs.replace(held, single=False, saved=Persistence.RUNTIME)).bind(lambda held: held.install(self.namespace, scope=scope)),
+        ).bind(connect)
+
     @staticmethod
     def output(path: Path, raster: Expr, frame: CameraFrame, pictures: Mapping[Identifier, Expr], linear: PyOpenColorIO.ColorSpace, data: PyOpenColorIO.ColorSpace) -> tuple[Expr, ...]:
         """Captures realized input pixels in the linear space and native coordinate bounds as data in the same multiview render."""
@@ -163,65 +220,10 @@ class StagedScene:
         grid = PixelGrid.of(neutral).base
         return *main, output({key: uv_mapped(value, grid, extension=("Extend", "Extend")) for key, value in pictures.items()}, "pictures")
 
-    def resolved(self, entry: bpy.types.SceneCompositorEffect, path: tuple[bpy.types.CompositorNodeGroup, ...], *, scope: ExitStack | None = None) -> Outcome[tuple[Owner, bpy.types.NodeTree]]:
-        """Returns what the last step of a path runs its group with, and the group. A scope gets a copy of each group on the way, free to change."""
-
-        def reached(owner: Owner) -> Outcome[tuple[Owner, bpy.types.NodeTree]]:
-            def copied(keys: KeyedTree) -> Outcome[tuple[Owner, bpy.types.NodeTree]]:
-                if scope is None:
-                    return Ok((owner, keys.tree))
-                return build_id(copy_id(keys.tree), lambda copy: repointed(owner, copy).map(lambda _: (owner, copy)), scope)
-
-            return KeyedTree.used_by(owner, self.namespace).bind(copied)
-
-        def step(found: tuple[Owner, bpy.types.NodeTree], original: bpy.types.CompositorNodeGroup) -> Outcome[tuple[Owner, bpy.types.NodeTree]]:
-            tree = found[1]
-            return present(tree, original.name, try_downcast(bpy.types.CompositorNodeGroup, tree.nodes.get(original.name))).bind(reached)
-
-        return reduce(lambda done, original: done.bind(partial(step, original=original)), path, reached(entry))
-
-    def prefix(self, target: Preparation, path: Path, camera: CameraFrame, /) -> Outcome[tuple[Identifier, ...]]:
-        """Render the passes needed to prepare the next compositor stage."""
-        entry, record = target.entry, target.record.record
-        raster = group_input(COLOR_INPUT)
-        with bpy.context.temp_override(scene=self.scene), ExitStack() as scope:
-            entries = tuple(self.scene.compositor_effects)
-            for later in entries[entries.index(entry) + 1 :]:
-                unwrap(write(later, {"enable_for_render": False}, scope=scope))
-
-            def captured(pictures: Mapping[Identifier, Expr]) -> Outcome[tuple[Identifier, ...]]:
-                connect = partial(self.capture_link, scope, path, camera, raster, pictures)
-                return self.capture(scope, entry, target.nodes, connect).map(lambda _: tuple(pictures))
-
-            if (capture := record.capture) is not None:
-                context = GroupContext(scene=self.scene, namespace=self.namespace, config=self.config, view_layer=target.view_layer)
-                return capture(context, raster).bind(captured)
-            return captured({})
-
-    def capture_link(self, scope: ExitStack, path: Path, camera: CameraFrame, raster: Expr, pictures: Mapping[Identifier, Expr], tree: bpy.types.NodeTree, /) -> Outcome[None]:
-        """Inserts the capture into existing links while preserving native multi-input ordering."""
-        group = (
-            combined(color_space(self.config, PyOpenColorIO.ROLE_SCENE_LINEAR), color_space(self.config, PyOpenColorIO.ROLE_DATA))
-            .map(partial(self.output, path, raster, camera, pictures))
-            .bind(lambda roots: NodeGroup.of("stage_capture", Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)), {COLOR_RESULT.key: raster.keeping(*roots)}, bpy.types.CompositorNodeTree))
-        )
-
-        def connect(source: bpy.types.NodeSocket, capture: bpy.types.NodeTree) -> Outcome[None]:
-            keys = KeyedTree.of(capture, self.namespace).sockets
-            links = links_of(source)
-
-            def insert(inlet: bpy.types.NodeSocket, outlet: bpy.types.NodeSocket) -> Outcome[None]:
-                return new_link(tree, source, inlet).bind(lambda _: accumulated(relinked(tree, outlet, link) for link in links)).map(lambda _: None)
-
-            return new_group_node(tree, capture).bind(lambda node: combined(socket_at(node.inputs, COLOR_INPUT.key, keys.inputs), socket_at(node.outputs, COLOR_RESULT.key, keys.outputs)).bind(insert))
-
-        return combined(
-            KeyedTree.of(tree, self.namespace).socket(INPUTS, COLOR_INPUT.key, output=True),
-            group.map(lambda held: msgspec.structs.replace(held, single=False, saved=Persistence.RUNTIME)).bind(lambda held: held.install(self.namespace, scope=scope)),
-        ).bind(connect)
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [EDITS]
 
 
 def repointed(owner: Owner, group: bpy.types.NodeTree, /) -> Outcome[None]:

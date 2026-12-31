@@ -14,7 +14,7 @@ from rasm.records.history import Dated, History, Retention, Step
 _START = datetime(2025, 6, 15, 12, tzinfo=UTC)
 _VALUES = strategies.text(min_size=1, max_size=4)
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _entry(value: str, seconds: float, /) -> Dated[str]:

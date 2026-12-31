@@ -93,7 +93,7 @@ class Sun(Case, frozen=True, kw_only=True):
 
 type Emitter = Point | Spot | Area | Sun
 
-# --- [ANGLES]
+# --- [POSITIONS]
 
 
 class Angle(msgspec.Struct, frozen=True, kw_only=True):
@@ -102,16 +102,16 @@ class Angle(msgspec.Struct, frozen=True, kw_only=True):
     azimuth: Bearing = 0.0
     elevation: Inclination = 0.0
 
+    @classmethod
+    def toward(cls, right: float, up: float, back: float, /) -> Self:
+        """Returns the angle something stands at, seen from the target."""
+        return cls(azimuth=math.atan2(right, back), elevation=math.atan2(up, math.hypot(right, back)))
+
     @property
     def direction(self) -> tuple[float, float, float]:
         """Unit vector away from the target over right, up, and back toward the camera."""
         level = math.cos(self.elevation)
         return level * math.sin(self.azimuth), math.sin(self.elevation), level * math.cos(self.azimuth)
-
-    @classmethod
-    def toward(cls, right: float, up: float, back: float, /) -> Self:
-        """Returns the angle something stands at, seen from the target."""
-        return cls(azimuth=math.atan2(right, back), elevation=math.atan2(up, math.hypot(right, back)))
 
     def location(self, distance: float, /) -> tuple[float, float, float]:
         """Returns the meters to the target's right, up, and back at a distance."""
@@ -127,6 +127,9 @@ class Distance(msgspec.Struct, frozen=True):
     """A fixed distance in meters, independent of the radius of a rig."""
 
     meters: Positive
+
+
+# --- [LAMPS_AND_CARDS]
 
 
 class LightRole(StrEnum):
@@ -157,6 +160,18 @@ class Light(Angle, frozen=True, kw_only=True, dict=True):
     temperature: Positive | None = None
     ies_profile: str | None = None
 
+    @cached_property
+    def bare(self) -> Self:
+        """The lamp without what shapes its beam past a cone: a grid, a focus, an uneven face and an IES file."""
+        match self.emitter:
+            case Area() as panel:
+                emitter: Emitter = msgspec.structs.replace(panel, spread=math.pi, edge=1.0, fade=1.0, focus=0.0)
+            case Spot() as bulb:
+                emitter = msgspec.structs.replace(bulb, focus=0.0)
+            case even:
+                emitter = even
+        return msgspec.structs.replace(self, emitter=emitter, ies_profile=None)
+
     @override
     def turned(self, angle: float, /, *, side: Literal[-1, 1] = 1) -> Self:
         """Turns the target with the lamp around the center of the rig."""
@@ -171,18 +186,6 @@ class Light(Angle, frozen=True, kw_only=True, dict=True):
         """Returns the meters across that span the lamp's angle from a distance."""
         half = self.size / 2.0
         return 2.0 * distance * (math.tan(half) if isinstance(self.emitter, Area) else math.sin(half))
-
-    @cached_property
-    def bare(self) -> Self:
-        """The lamp without what shapes its beam past a cone: a grid, a focus, an uneven face and an IES file."""
-        match self.emitter:
-            case Area() as panel:
-                emitter: Emitter = msgspec.structs.replace(panel, spread=math.pi, edge=1.0, fade=1.0, focus=0.0)
-            case Spot() as bulb:
-                emitter = msgspec.structs.replace(bulb, focus=0.0)
-            case even:
-                emitter = even
-        return msgspec.structs.replace(self, emitter=emitter, ies_profile=None)
 
     def flux(self, distance: float, /) -> float:
         """Returns the watts that put one watt per square meter on a card facing the lamp from a distance, one for a sun."""

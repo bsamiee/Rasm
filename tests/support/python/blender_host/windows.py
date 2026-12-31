@@ -29,6 +29,13 @@ class Window:
         assert manager is not None
         return manager.windows[0]
 
+    @property
+    def drag_threshold(self) -> int:
+        """Pixels the pointer travels before Blender takes a press for a drag."""
+        preferences = bpy.context.preferences
+        assert preferences is not None
+        return int(preferences.inputs.drag_threshold * preferences.system.ui_scale)
+
     def area(self, space_type: str = "VIEW_3D", /) -> tuple[bpy.types.Area, bpy.types.Region]:
         """Return the first editor of a type and the region holding its content."""
         shown = next(((area, region) for area in self.native.screen.areas if area.type == space_type for region in area.regions if region.type == "WINDOW"), None)
@@ -56,13 +63,6 @@ class Window:
         shown: object = self.native.screenshot(region=((region.x, region.y), (region.x + region.width, region.y + region.height)))
         assert isinstance(shown, memoryview)
         return numpy.asarray(shown, dtype=numpy.float32)[::-1] / 255.0
-
-    @property
-    def drag_threshold(self) -> int:
-        """Pixels the pointer travels before Blender takes a press for a drag."""
-        preferences = bpy.context.preferences
-        assert preferences is not None
-        return int(preferences.inputs.drag_threshold * preferences.system.ui_scale)
 
     def send(self, kind: "rna_enums.EventTypeItems", value: "rna_enums.EventValueItems" = "NOTHING", /, *, dx: int = 0, dy: int = 0) -> None:
         """Send a key or pointer event to the middle of the first 3D View, or `dx` pixels to the right of it and `dy` above."""

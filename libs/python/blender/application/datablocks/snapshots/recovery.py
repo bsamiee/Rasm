@@ -29,6 +29,11 @@ from rasm.records.fields import Identifier
 from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+NAMESPACE: Final = "datablocks"
+STORE: Final = Ownership(kind=bpy.types.Collection, key="revertible_edits", persistence=Persistence.FAKE_USER)
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Holder = bpy.types.ID | bpy.types.ViewLayer
@@ -118,25 +123,6 @@ class Ledger(msgspec.Struct, frozen=True):
         members = dict(self.members) | {at: topped(at, change) for at, change in changes.items()}
         edits = {edit: None, **self.edits} | ({} if detail is None else {edit: detail})
         return copy.replace(self, members=members, edits=edits)
-
-
-class Stored(msgspec.Struct, frozen=True, array_like=True):
-    """Ledger as the file holds it. A data-block removed since reads as None."""
-
-    members: tuple[tuple[bpy.types.ID | None, str, tuple[Row, ...]], ...] = ()
-    edits: tuple[tuple[Edit, object], ...] = ()
-    passing: tuple[Edit, ...] = ()
-
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-NAMESPACE: Final = "datablocks"
-STORE: Final = Ownership(kind=bpy.types.Collection, key="revertible_edits", persistence=Persistence.FAKE_USER)
-RECORD: Final = RecordProperty(name="ledger", decoder=msgspec.msgpack.Decoder(Stored))
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [EDITS]
 
 
 class RevertibleEdit[T = None](msgspec.Struct, frozen=True, kw_only=True):
@@ -230,6 +216,21 @@ class RevertibleEdit[T = None](msgspec.Struct, frozen=True, kw_only=True):
             return withdrawn(held, gone, scope=scope, report=report) if gone else Ok(None)
 
         return ledger().bind(reverted)
+
+
+class Stored(msgspec.Struct, frozen=True, array_like=True):
+    """Ledger as the file holds it. A data-block removed since reads as None."""
+
+    members: tuple[tuple[bpy.types.ID | None, str, tuple[Row, ...]], ...] = ()
+    edits: tuple[tuple[Edit, object], ...] = ()
+    passing: tuple[Edit, ...] = ()
+
+
+RECORD: Final = RecordProperty(name="ledger", decoder=msgspec.msgpack.Decoder(Stored))
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [EDITS]
 
 
 def passing[T](holder: Holder, change: Callable[[], Outcome[T]], /, *, scope: ExitStack, report: Callable[[Outcome[None]], object] = unwrap) -> Outcome[T]:
@@ -343,16 +344,6 @@ def settling_edits(report: Callable[[Outcome[None]], object], /) -> Generator[No
         yield
 
 
-def linked_changes(held: Ledger, /) -> dict[LinkedMember, Change]:
-    """Returns what all edits together did to each member of a linked data-block, by names that outlast an undo. One packed into the file goes back with it."""
-
-    def linked(block: RnaOwner) -> TypeGuard[bpy.types.ID]:
-        return isinstance(block, bpy.types.ID) and block.library is not None and not block.is_linked_packed
-
-    whole = ((block, path, parted(changes, {change.edit for change in changes})[1]) for (block, path), changes in held.members.items() if linked(block))
-    return {(IdReference.of(block), path): copy.replace(change, edit=("", None, "")) for block, path, change in whole if change is not None}
-
-
 def settle_edits(before: Mapping[LinkedMember, Change] = MappingProxyType({}), /) -> Outcome[None]:
     """Brings a file that came back in step with its record, `before` what the edits did to linked members ahead of an undo, nothing where a file has just opened.
 
@@ -380,6 +371,16 @@ def settle_edits(before: Mapping[LinkedMember, Change] = MappingProxyType({}), /
         return withdrawn(held, held.passing).map(lambda _: None) if held.passing else Ok(None)
 
     return ledger().bind(lambda held: settled(linked_changes(held)).bind(lambda _: ended(held)))
+
+
+def linked_changes(held: Ledger, /) -> dict[LinkedMember, Change]:
+    """Returns what all edits together did to each member of a linked data-block, by names that outlast an undo. One packed into the file goes back with it."""
+
+    def linked(block: RnaOwner) -> TypeGuard[bpy.types.ID]:
+        return isinstance(block, bpy.types.ID) and block.library is not None and not block.is_linked_packed
+
+    whole = ((block, path, parted(changes, {change.edit for change in changes})[1]) for (block, path), changes in held.members.items() if linked(block))
+    return {(IdReference.of(block), path): copy.replace(change, edit=("", None, "")) for block, path, change in whole if change is not None}
 
 
 # --- [MEMBERS]

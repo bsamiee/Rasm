@@ -32,6 +32,8 @@ IDENTITIES: Final = CryptomatteKind.OBJECT | CryptomatteKind.MATERIAL
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [OPTIONS]
+
 
 class IdSource(Enum):
     """Passes that tell objects and materials apart."""
@@ -65,6 +67,9 @@ class ContourSide(DescribedEnum):
     CENTER = auto(), "Half on each side"
     INSIDE = auto(), "On the nearer surface"
     OUTSIDE = auto(), "On the farther surface"
+
+
+# --- [CONTROLS]
 
 
 class DepthGap(msgspec.Struct, frozen=True, kw_only=True):
@@ -143,6 +148,19 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
     taper: DepthTaper = DepthTaper()
     paper: Paper = Paper()
 
+    @property
+    @override
+    def requested(self) -> PassRequest:
+        """Requests depth, normals and the identity passes."""
+        match self.source:
+            case IdSource.CRYPTOMATTE:
+                identities = IDENTITIES.matte_passes
+            case IdSource.INDEX:
+                identities = IDENTITIES.index_passes
+            case IdSource.NONE:
+                identities = PassRequest()
+        return msgspec.structs.replace(identities, passes=identities.passes | {PassFlags.depth.path, "use_pass_normal"})
+
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Finds the contours, then strokes the inner lines and the outer lines over the canvas.
@@ -194,23 +212,8 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
 
         return self.source.names().map(lambda passes: drawn(tuple(inputs.layer(name)["Red"] for name in passes)))
 
-    @property
-    @override
-    def requested(self) -> PassRequest:
-        """Requests depth, normals and the identity passes."""
-        match self.source:
-            case IdSource.CRYPTOMATTE:
-                identities = IDENTITIES.matte_passes
-            case IdSource.INDEX:
-                identities = IDENTITIES.index_passes
-            case IdSource.NONE:
-                identities = PassRequest()
-        return msgspec.structs.replace(identities, passes=identities.passes | {PassFlags.depth.path, "use_pass_normal"})
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [SURFACES]
 
 
 def depth_contours(depth: Expr, gap: Input[float], orthographic: Expr) -> tuple[Expr, Expr, Expr]:
@@ -243,15 +246,9 @@ def world_scale(nearest: Expr, orthographic: Expr, share: Input[float]) -> Expr:
     return switch(orthographic, focal * nearest, focal)
 
 
-# --- [PICTURE]
-
-
 def tone_contours(image: Expr, step: Input[float], grid: PixelGrid, greater: Expr) -> Expr:
     """Masks pixels where the display color changes by a step, 1 being the change from black to white. Its values are as far apart as the tones look."""
     return differences(image, grid, greater)[0] / sqrt(3.0) > step
-
-
-# --- [NEIGHBORHOODS]
 
 
 def differences(image: Expr, grid: PixelGrid, greater: Expr) -> tuple[Expr, tuple[Expr, Expr, Expr, Expr]]:

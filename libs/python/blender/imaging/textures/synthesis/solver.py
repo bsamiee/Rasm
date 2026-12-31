@@ -53,251 +53,6 @@ class Guide(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     covered: NDArray[numpy.bool] | None = None
 
 
-@dataclass(slots=True, eq=False, kw_only=True)
-class _Target:
-    """What is being covered, coarse at first and then finer and finer. Its arrays change in place as patches land.
-
-    - `plan`: Patches so far, over the margin of a target that does not repeat as well
-    - `settled`: Earlier plans as fine as the target is to be, each with the texels that keep its patches and seams
-    - `shown`: Oriented texel each texel shows, -1 where bare, and `raised` what its height is raised by
-    - `free`: Texels a patch may take
-    - `uses`: Times the target shows each texel of the exemplars
-    - `bias`: What it costs to take a patch from each exemplar, and `reuse` to show a place of it again
-    - `datum`: Meters for one unit of raised height, 0 where patches keep their own
-    """
-
-    sources: tuple[Exemplar, ...]
-    features: Features
-    candidates: Candidates
-    plan: PatchPlan
-    settled: tuple[tuple[PatchPlan, NDArray[numpy.bool]], ...]
-    shown: NDArray[numpy.intp]
-    raised: Plane
-    free: NDArray[numpy.bool]
-    wanted: Plane
-    painted: Plane
-    uses: Plane
-    bias: tuple[float, ...]
-    reuse: float
-    datum: float
-    generator: numpy.random.Generator
-
-    @property
-    def bare(self) -> NDArray[numpy.bool]:
-        """Texels still to be covered."""
-        return self.free & (self.plan.owners < 0)
-
-    # --- [COVERING]
-
-    def texels(self, origin: tuple[int, int], shape: tuple[int, int], /) -> tuple[NDArray[numpy.intp], ...]:
-        """Rows and columns of a window on a target that repeats."""
-        return numpy.ix_(*((first + numpy.arange(count)) % size for first, count, size in zip(origin, shape, self.plan.owners.shape, strict=True)))
-
-    def seen(self, shown: NDArray[numpy.intp], raised: "Plane | float", /) -> tuple[Plane, NDArray[numpy.bool]]:
-        """Features of oriented texels as raised, and which of them a patch may show."""
-        values, usable = self.candidates.look(shown)
-        values[..., 0] += raised
-        return values, usable
-
-    def aside(self, place: tuple[NDArray[numpy.intp], ...], index: NDArray[numpy.intp], /) -> Plane:
-        """What it costs that oriented texels are not what a guide asks there, a bare one nothing."""
-        difference = self.wanted[place] - self.candidates.guides(index)
-        cost = (self.painted[place] * numpy.square(difference)).sum(axis=2)
-        return numpy.asarray(self.candidates.strength * cost * (index >= 0), numpy.float32)
-
-    def joints(self, place: tuple[NDArray[numpy.intp], ...], old: Plane, new: Plane, /) -> Plane:
-        """Cost between `neighbors` of a window, `(3, pairs)`: as they are, with the second one new, and with the first one new. A bare side costs nothing."""
-        shown, raised, laid = self.shown[place], self.raised[place], self.plan.owners[place] >= 0
-
-        def along(first: "tuple[slice[int | None, int | None, None], ...]", second: "tuple[slice[int | None, int | None, None], ...]", step: int, /) -> Plane:
-            (beyond, goes), (before, came) = self.seen(shown[first] + step, raised[first]), self.seen(shown[second] - step, raised[second])
-            kept = (distance(old[first], before, came) + distance(beyond, old[second], goes)) * (laid[first] & laid[second])
-            entering = (distance(old[first], new[first]) + distance(beyond, new[second], goes)) * laid[first]
-            leaving = (distance(new[first], before, came) + distance(new[second], old[second])) * laid[second]
-            return numpy.stack((kept, entering, leaving)).reshape(3, -1)
-
-        return numpy.concatenate((along(numpy.s_[:-1, :], numpy.s_[1:, :], self.candidates.shape[1]), along(numpy.s_[:, :-1], numpy.s_[:, 1:], 1)), axis=1)
-
-    def flaws(self) -> Plane:
-        """What each texel costs: the seams it meets below and to its right, what a guide asks of it in vain, and far more where it is still to be covered."""
-        (rows, columns), bare = self.plan.owners.shape, self.bare
-
-        def found(band: "slice[int, int, None]", /) -> Plane:
-            shape = band.stop - band.start + 1, columns + 1
-            place = self.texels((band.start, 0), shape)
-            old, _ = self.seen(self.shown[place], self.raised[place])
-            seen = summed(neighbors(shape)[0], self.joints(place, old, old)[0], math.prod(shape)).reshape(shape)
-            return (seen + self.aside(place, self.shown[place]) + _BARE * bare[place])[:-1, :-1]
-
-        return numpy.concatenate(map_row_bands(found, rows, 4 * columns * self.candidates.values.shape[1]))
-
-    def fits(self, place: tuple[NDArray[numpy.intp], ...], shape: tuple[int, int], known: Plane, shared: NDArray[numpy.bool], count: int, /) -> list[tuple[int, int, int]]:
-        """Finds places near the best for a window, chosen by chance among those almost as good."""
-        costs = self.candidates.costs(known, shared[..., None].astype(numpy.float32), self.wanted[place], self.painted[place], self.free[place][..., None].astype(numpy.float32))
-        if not costs:
-            return []
-        near, sizes = (shape[0] // 2, shape[1] // 2), self.candidates.sizes
-        shares = numpy.split(self.uses[:-1], numpy.cumsum([math.prod(size) for size in sizes])[:-1])
-        crowded = [(self.reuse * uniform_filter(share.reshape(size), near, mode="nearest") + bias).ravel() for share, size, bias in zip(shares, sizes, self.bias, strict=True)]
-        dear = numpy.append(numpy.concatenate(crowded), 0.0)
-
-        def told(number: int, cost: Plane, /) -> tuple[Plane, NDArray[numpy.intp]]:
-            total = (cost + dear[self.candidates.texels[self.candidates.window(number, *near, (cost.shape[0], cost.shape[1]))]]).ravel()
-            good = numpy.argpartition(total, min(4000, total.size - 1))[:4000]
-            return total[good], numpy.column_stack((numpy.full(len(good), number), *numpy.divmod(good, cost.shape[1])))
-
-        totals, places = map(numpy.concatenate, zip(*starmap(told, costs.items()), strict=True))
-        chosen: list[tuple[int, int, int]] = []
-        for number, row, column in chain((places[totals.argmin()].tolist(),), places[self.generator.permutation(numpy.flatnonzero(totals <= totals.min() * 1.15 + 0.02))].tolist()):
-            if len(chosen) >= count:
-                break
-            if all(number != other or abs(row - down) + abs(column - across) > 3 for other, down, across in chosen):
-                chosen.append((number, row, column))
-        return chosen
-
-    def cover(self, origin: tuple[int, int], shape: tuple[int, int], core: NDArray[numpy.bool], count: int, /) -> bool:
-        """Cuts the best of `count` fits into a window where it is seen least, over what is bare and its `core`, where that lowers what the target costs. Answers whether one was laid."""
-        place = self.texels(origin, shape)
-        shown, free, laid = self.shown[place], self.free[place], self.plan.owners[place] >= 0
-        renewed = free & (core | ~laid)
-        if not renewed.any():
-            return False
-        old, _ = self.seen(shown, self.raised[place])
-        scale, aside = 4.0 / math.sqrt(math.prod(shape)), self.aside(place, shown)
-        rim, (begins, ends) = numpy.pad(numpy.zeros((shape[0] - 2, shape[1] - 2), numpy.bool), 1, constant_values=True), neighbors(shape)
-
-        def tried(number: int, row: int, column: int, /) -> tuple[float, Placement, float, NDArray[numpy.bool], NDArray[numpy.intp]]:
-            """What a fit takes, and how much more the whole target would then cost."""
-            index = self.candidates.window(number, row, column, shape)
-            new, usable = self.candidates.look(index)
-            both = laid & usable
-            raised = float(numpy.median((old[..., 0] - new[..., 0])[both])) if self.candidates.relief and both.any() else 0.0
-            new[..., 0] += raised
-            costs, lean = self.joints(place, old, new), scale * (self.aside(place, index) - aside)
-            barred = ~(usable & free) | (rim & laid)
-            taken = cut_window(shape, (renewed & ~barred).ravel(), barred.ravel(), costs, lean.ravel())
-            kept, entering, leaving = costs
-            after = numpy.where(taken[begins], numpy.where(taken[ends], 0.0, leaving), numpy.where(taken[ends], entering, kept))
-            taken = taken.reshape(shape)
-            spent = self.uses[self.candidates.texels[index[taken]]].sum() - numpy.maximum(0.0, self.uses[self.candidates.texels[shown[taken & laid]]] - 1.0).sum()
-            change = (after - kept).sum(dtype=numpy.float64) + lean[taken].sum() + self.reuse * scale * spent - _BARE * (taken & ~laid).sum()
-            return float(change), self.candidates.placed(number, row, column, shape, origin, raised * self.datum), raised, taken, index
-
-        best = min(starmap(tried, self.fits(place, shape, old, laid & ~renewed, count)), key=lambda trial: trial[0], default=None)
-        if best is None or best[0] > -1e-3:
-            return False
-        _, placement, raised, taken, index = best
-        self.plan = msgspec.structs.replace(self.plan, placements=(*self.plan.placements, placement))
-        self.lay(tuple(numpy.broadcast_to(part, shape)[taken] for part in place), index[taken], len(self.plan.placements) - 1, raised)
-        return True
-
-    def lay(self, place: tuple[NDArray[numpy.intp], ...], index: NDArray[numpy.intp], patch: int, raised: float, /) -> None:
-        """Puts a patch on texels of the target."""
-        before = self.shown[place]
-        numpy.subtract.at(self.uses, self.candidates.texels[before[before >= 0]], 1.0)
-        numpy.add.at(self.uses, self.candidates.texels[index], 1.0)
-        self.plan.owners[place], self.shown[place], self.raised[place] = patch, index, raised
-
-    def fill(self, patch: tuple[int, int], overlap: float, effort: float, /) -> Generator[float]:
-        """Covers the target outward from what it already holds, then goes over its worst places in windows of three sizes, yielding the share done."""
-        size, step = numpy.asarray(self.plan.owners.shape), numpy.maximum(1.0, numpy.asarray(patch) * (1.0 - overlap))
-        counts, bare = numpy.ceil(size / step).astype(int), self.plan.owners < 0
-        bare[0, 0] &= not bare.all()
-        far = distance_transform_edt(numpy.tile(bare, (3, 3)))[size[0] : 2 * size[0], size[1] : 2 * size[1]]
-        cells = (numpy.indices(tuple(counts)).reshape(2, -1) * size[:, None] // counts[:, None] + self.generator.integers(size)[:, None]) % size[:, None]
-        places = cells.T[numpy.argsort(far[*cells])].tolist()
-        for done, (row, column) in enumerate(places):
-            yield 0.4 * done / len(places)
-            self.cover((row - patch[0] // 2, column - patch[1] // 2), patch, numpy.zeros(patch, numpy.bool), 3)
-        tries, tried, idle = round(effort * float(self.free.sum() / step.prod())), 0, 0
-        labels = (numpy.arange(size[0]) * counts[0] // size[0])[:, None] * counts[1] + numpy.arange(size[1]) * counts[1] // size[1]
-        for scale in cycle((1.6, 1.0, 0.6)):
-            flaws = uniform_filter(self.flaws(), (max(3, patch[0] // 3), max(3, patch[1] // 3)), mode="wrap")
-            worst = [place for place in sorted(maximum_position(flaws, labels, numpy.arange(len(places))), key=lambda place: -flaws[place]) if flaws[place] > 0.0]
-            left = max(len(worst) if self.bare.any() else 0, tries - tried)
-            if idle == 3 or left <= 0 or not worst:
-                break
-            height, width = numpy.minimum(size, numpy.maximum(16, numpy.rint(numpy.multiply(patch, scale)))).astype(int).tolist()
-            down, across = numpy.ogrid[-1 : 1 : height * 1j, -1 : 1 : width * 1j]
-            core, better = (abs(down) < 0.4) & (abs(across) < 0.4), False
-            for row, column in worst[:left]:
-                yield 0.4 + 0.6 * min(1.0, tried / max(tries, 1))
-                tried += 1
-                better |= self.cover((int(row) - height // 2, int(column) - width // 2), (height, width), core, 4)
-            idle = 0 if better else idle + 1
-
-    def start(self, begun: NDArray[numpy.int32], stays: NDArray[numpy.bool], /) -> Outcome[None]:
-        """Lays the patches of an earlier plan where they still show usable texels, which one that stays has to."""
-        for number in numpy.unique(begun[begun >= 0]).tolist():
-            place, placement = (begun == number).nonzero(), self.plan.placements[number]
-            index = self.candidates.index(placement, *place, self.plan.period)
-            usable = self.candidates.look(index)[1]
-            if stays[place][~usable].any():
-                return Error(Fault.of(Reason.UNMET, Synthesis, placement, member="usable texels under a patch that stays"))
-            self.lay(tuple(part[usable] for part in place), index[usable], number, placement.datum / self.datum if self.datum else 0.0)
-        return Ok(None)
-
-    # --- [REFINING]
-
-    def refine(self) -> Generator[float, None, Outcome[None]]:
-        """Halves the distance between texels, then slides the patches and moves the seams to where they show least, but for those of an earlier plan that keep their place, yielding the share done."""
-        pitch, shape = self.plan.pitch / 2.0, (2 * self.plan.owners.shape[0], 2 * self.plan.owners.shape[1])
-        read = Scan.of(self.sources, pitch, [channel.exchange for channel in self.features.channels])
-        if isinstance(read, Error):
-            return read
-        yield 0.0
-        stays = _staying(self.settled, pitch, shape)
-        owners = numpy.where(stays >= 0, stays, self.plan.owners.repeat(2, axis=0).repeat(2, axis=1))
-        self.plan = msgspec.structs.replace(self.plan, owners=owners, pitch=pitch)
-        met = seams(self.plan)
-        yield from portion(self.slide(read.ok, met, frozenset(numpy.unique(stays).tolist())), start=0.0, share=0.5)
-        yield from portion(self.trace(read.ok, met, stays < 0), start=0.5, share=0.5)
-        return Ok(None)
-
-    def slide(self, scans: tuple[Scan, ...], met: tuple[NDArray[numpy.intp], NDArray[numpy.intp], NDArray[numpy.int32]], still: frozenset[int], /) -> Generator[float]:
-        """Slides each patch by at most one texel to where it agrees best with those it meets, yielding the share done."""
-        (rows, columns, patches), pitch, period, count = met, self.plan.pitch, self.plan.period, len(self.plan.placements)
-        one, other = (numpy.tile(side, 2) for side in patches)
-        steps = sorted(product((-1, 0, 1), repeat=2), key=lambda step: abs(step[0]) + abs(step[1]))
-        for patch, before in enumerate(self.plan.placements):
-            yield patch / count
-            meetings = numpy.flatnonzero((one == patch) | (other == patch))
-            if patch in still or not len(meetings):
-                continue
-            chosen = self.generator.choice(meetings, min(len(meetings), 1500), replace=False)
-            place, across = (rows.ravel()[chosen], columns.ravel()[chosen]), numpy.where(one[chosen] == patch, other[chosen], one[chosen])
-            theirs, shown = read_patches(self.plan, scans, across, *place, order=1)
-            beside, slides = self.features.along(theirs), [msgspec.structs.replace(before, of=(before.of[0] + right * pitch, before.of[1] + down * pitch)) for down, right in steps]
-            read = (scans[before.source].read(slide, *place, pitch, period, order=1) for slide in slides)
-            apart = [self.features.apart(self.features.along(own), beside, usable & shown).mean() for own, usable in read]
-            held = self.plan.placements
-            self.plan = msgspec.structs.replace(self.plan, placements=(*held[:patch], slides[int(numpy.argmin(apart))], *held[patch + 1 :]))
-
-    def trace(self, scans: tuple[Scan, ...], met: tuple[NDArray[numpy.intp], NDArray[numpy.intp], NDArray[numpy.int32]], free: NDArray[numpy.bool], /, *, reach: int = 3) -> Generator[float]:
-        """Moves each seam by up to `reach` texels to where the two patches it joins differ least, yielding the share done."""
-        (rows, columns, patches), (height, width), shown, count = met, self.plan.owners.shape, self.plan.owners.ravel(), len(self.plan.placements)
-        disk = numpy.asarray([step for step in product(range(-reach, reach + 1), repeat=2) if math.hypot(*step) <= reach]).T
-        low, high = numpy.sort(patches.astype(numpy.int64), axis=0)
-        pairs, member = numpy.unique(low * count + high, return_inverse=True)
-        for done, (pair, part) in enumerate(zip(pairs.tolist(), numpy.split(numpy.argsort(member, stable=True), numpy.cumsum(numpy.bincount(member))[:-1]), strict=False)):
-            yield done / len(pairs)
-            first, second = divmod(pair, count)
-            near = numpy.unique((rows[0, part, None] + disk[0]) % height * width + (columns[0, part, None] + disk[1]) % width)
-            band = near[((shown[near] == first) | (shown[near] == second)) & free.ravel()[near]]
-            if not len(band):
-                continue
-            down, across = numpy.divmod(band, width)
-            (one, held), (two, other) = (read_patches(self.plan, scans, numpy.full(len(band), patch, numpy.int32), down, across, order=1) for patch in (first, second))
-            cost = self.features.apart(self.features.along(one), self.features.along(two), held & other)
-            following = numpy.stack([(down + step) % height * width + (across + side) % width for step, side in ((1, 0), (0, 1), (-1, 0), (0, -1))])
-            beside = numpy.minimum(numpy.searchsorted(band, following), len(band) - 1)
-            beside[band[beside] != following] = -1
-            rim, here, ends = (beside < 0).any(axis=0), shown[band] == second, beside[:2].ravel()
-            begins, ends = numpy.tile(numpy.arange(len(band)), 2)[ends >= 0], ends[ends >= 0]
-            steps, new = cost[begins] + cost[ends], ((rim & here) | ~held) & other
-            shown[band] = numpy.where(cut(new, ((rim & ~here) | ~other) & ~new, begins, ends, numpy.stack((numpy.zeros_like(steps), steps, steps)), numpy.zeros(len(band))), second, first)
-
-
 class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
     """How a target is made from exemplars.
 
@@ -368,8 +123,6 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
             return Error(Fault.of(Reason.OUTSIDE, Synthesis, earlier.period, member=f"an earlier plan of the period {period}"))
         yield 0.0
 
-        # --- [COVERING]
-
         plan = PatchPlan(placements=(), owners=numpy.full((1, 1), -1, numpy.int32), pitch=pitch, period=period) if earlier is None else earlier
         near = numpy.ones(inner, numpy.bool) if changed is None else stretched(changed, inner)
         far = distance_transform_edt(~near) > min(patch) / 2.0 if near.any() else ~near
@@ -433,6 +186,251 @@ class Synthesis(msgspec.Struct, frozen=True, kw_only=True):
         height, width = numpy.minimum(numpy.maximum(3, numpy.rint(measured)), numpy.minimum(least, numpy.maximum(3, numpy.multiply((rows, columns), 0.75)))).astype(int).tolist()
         around = (rows + math.ceil(1.6 * height), columns + math.ceil(1.6 * width)) if earlier is None else (round(earlier.period[1] / pitch), round(earlier.period[0] / pitch))
         return (rows, columns), (height, width), (rows if self.periodic[0] else around[0], columns if self.periodic[1] else around[1])
+
+
+@dataclass(slots=True, eq=False, kw_only=True)
+class _Target:
+    """What is being covered, coarse at first and then finer and finer. Its arrays change in place as patches land.
+
+    - `plan`: Patches so far, over the margin of a target that does not repeat as well
+    - `settled`: Earlier plans as fine as the target is to be, each with the texels that keep its patches and seams
+    - `shown`: Oriented texel each texel shows, -1 where bare, and `raised` what its height is raised by
+    - `free`: Texels a patch may take
+    - `uses`: Times the target shows each texel of the exemplars
+    - `bias`: What it costs to take a patch from each exemplar, and `reuse` to show a place of it again
+    - `datum`: Meters for one unit of raised height, 0 where patches keep their own
+    """
+
+    sources: tuple[Exemplar, ...]
+    features: Features
+    candidates: Candidates
+    plan: PatchPlan
+    settled: tuple[tuple[PatchPlan, NDArray[numpy.bool]], ...]
+    shown: NDArray[numpy.intp]
+    raised: Plane
+    free: NDArray[numpy.bool]
+    wanted: Plane
+    painted: Plane
+    uses: Plane
+    bias: tuple[float, ...]
+    reuse: float
+    datum: float
+    generator: numpy.random.Generator
+
+    @property
+    def bare(self) -> NDArray[numpy.bool]:
+        """Texels still to be covered."""
+        return self.free & (self.plan.owners < 0)
+
+    # --- [COVERING]
+
+    def start(self, begun: NDArray[numpy.int32], stays: NDArray[numpy.bool], /) -> Outcome[None]:
+        """Lays the patches of an earlier plan where they still show usable texels, which one that stays has to."""
+        for number in numpy.unique(begun[begun >= 0]).tolist():
+            place, placement = (begun == number).nonzero(), self.plan.placements[number]
+            index = self.candidates.index(placement, *place, self.plan.period)
+            usable = self.candidates.look(index)[1]
+            if stays[place][~usable].any():
+                return Error(Fault.of(Reason.UNMET, Synthesis, placement, member="usable texels under a patch that stays"))
+            self.lay(tuple(part[usable] for part in place), index[usable], number, placement.datum / self.datum if self.datum else 0.0)
+        return Ok(None)
+
+    def fill(self, patch: tuple[int, int], overlap: float, effort: float, /) -> Generator[float]:
+        """Covers the target outward from what it already holds, then goes over its worst places in windows of three sizes, yielding the share done."""
+        size, step = numpy.asarray(self.plan.owners.shape), numpy.maximum(1.0, numpy.asarray(patch) * (1.0 - overlap))
+        counts, bare = numpy.ceil(size / step).astype(int), self.plan.owners < 0
+        bare[0, 0] &= not bare.all()
+        far = distance_transform_edt(numpy.tile(bare, (3, 3)))[size[0] : 2 * size[0], size[1] : 2 * size[1]]
+        cells = (numpy.indices(tuple(counts)).reshape(2, -1) * size[:, None] // counts[:, None] + self.generator.integers(size)[:, None]) % size[:, None]
+        places = cells.T[numpy.argsort(far[*cells])].tolist()
+        for done, (row, column) in enumerate(places):
+            yield 0.4 * done / len(places)
+            self.cover((row - patch[0] // 2, column - patch[1] // 2), patch, numpy.zeros(patch, numpy.bool), 3)
+        tries, tried, idle = round(effort * float(self.free.sum() / step.prod())), 0, 0
+        labels = (numpy.arange(size[0]) * counts[0] // size[0])[:, None] * counts[1] + numpy.arange(size[1]) * counts[1] // size[1]
+        for scale in cycle((1.6, 1.0, 0.6)):
+            flaws = uniform_filter(self.flaws(), (max(3, patch[0] // 3), max(3, patch[1] // 3)), mode="wrap")
+            worst = [place for place in sorted(maximum_position(flaws, labels, numpy.arange(len(places))), key=lambda place: -flaws[place]) if flaws[place] > 0.0]
+            left = max(len(worst) if self.bare.any() else 0, tries - tried)
+            if idle == 3 or left <= 0 or not worst:
+                break
+            height, width = numpy.minimum(size, numpy.maximum(16, numpy.rint(numpy.multiply(patch, scale)))).astype(int).tolist()
+            down, across = numpy.ogrid[-1 : 1 : height * 1j, -1 : 1 : width * 1j]
+            core, better = (abs(down) < 0.4) & (abs(across) < 0.4), False
+            for row, column in worst[:left]:
+                yield 0.4 + 0.6 * min(1.0, tried / max(tries, 1))
+                tried += 1
+                better |= self.cover((int(row) - height // 2, int(column) - width // 2), (height, width), core, 4)
+            idle = 0 if better else idle + 1
+
+    def cover(self, origin: tuple[int, int], shape: tuple[int, int], core: NDArray[numpy.bool], count: int, /) -> bool:
+        """Cuts the best of `count` fits into a window where it is seen least, over what is bare and its `core`, where that lowers what the target costs. Answers whether one was laid."""
+        place = self.texels(origin, shape)
+        shown, free, laid = self.shown[place], self.free[place], self.plan.owners[place] >= 0
+        renewed = free & (core | ~laid)
+        if not renewed.any():
+            return False
+        old, _ = self.seen(shown, self.raised[place])
+        scale, aside = 4.0 / math.sqrt(math.prod(shape)), self.aside(place, shown)
+        rim, (begins, ends) = numpy.pad(numpy.zeros((shape[0] - 2, shape[1] - 2), numpy.bool), 1, constant_values=True), neighbors(shape)
+
+        def tried(number: int, row: int, column: int, /) -> tuple[float, Placement, float, NDArray[numpy.bool], NDArray[numpy.intp]]:
+            """What a fit takes, and how much more the whole target would then cost."""
+            index = self.candidates.window(number, row, column, shape)
+            new, usable = self.candidates.look(index)
+            both = laid & usable
+            raised = float(numpy.median((old[..., 0] - new[..., 0])[both])) if self.candidates.relief and both.any() else 0.0
+            new[..., 0] += raised
+            costs, lean = self.joints(place, old, new), scale * (self.aside(place, index) - aside)
+            barred = ~(usable & free) | (rim & laid)
+            taken = cut_window(shape, (renewed & ~barred).ravel(), barred.ravel(), costs, lean.ravel())
+            kept, entering, leaving = costs
+            after = numpy.where(taken[begins], numpy.where(taken[ends], 0.0, leaving), numpy.where(taken[ends], entering, kept))
+            taken = taken.reshape(shape)
+            spent = self.uses[self.candidates.texels[index[taken]]].sum() - numpy.maximum(0.0, self.uses[self.candidates.texels[shown[taken & laid]]] - 1.0).sum()
+            change = (after - kept).sum(dtype=numpy.float64) + lean[taken].sum() + self.reuse * scale * spent - _BARE * (taken & ~laid).sum()
+            return float(change), self.candidates.placed(number, row, column, shape, origin, raised * self.datum), raised, taken, index
+
+        best = min(starmap(tried, self.fits(place, shape, old, laid & ~renewed, count)), key=lambda trial: trial[0], default=None)
+        if best is None or best[0] > -1e-3:
+            return False
+        _, placement, raised, taken, index = best
+        self.plan = msgspec.structs.replace(self.plan, placements=(*self.plan.placements, placement))
+        self.lay(tuple(numpy.broadcast_to(part, shape)[taken] for part in place), index[taken], len(self.plan.placements) - 1, raised)
+        return True
+
+    def lay(self, place: tuple[NDArray[numpy.intp], ...], index: NDArray[numpy.intp], patch: int, raised: float, /) -> None:
+        """Puts a patch on texels of the target."""
+        before = self.shown[place]
+        numpy.subtract.at(self.uses, self.candidates.texels[before[before >= 0]], 1.0)
+        numpy.add.at(self.uses, self.candidates.texels[index], 1.0)
+        self.plan.owners[place], self.shown[place], self.raised[place] = patch, index, raised
+
+    def fits(self, place: tuple[NDArray[numpy.intp], ...], shape: tuple[int, int], known: Plane, shared: NDArray[numpy.bool], count: int, /) -> list[tuple[int, int, int]]:
+        """Finds places near the best for a window, chosen by chance among those almost as good."""
+        costs = self.candidates.costs(known, shared[..., None].astype(numpy.float32), self.wanted[place], self.painted[place], self.free[place][..., None].astype(numpy.float32))
+        if not costs:
+            return []
+        near, sizes = (shape[0] // 2, shape[1] // 2), self.candidates.sizes
+        shares = numpy.split(self.uses[:-1], numpy.cumsum([math.prod(size) for size in sizes])[:-1])
+        crowded = [(self.reuse * uniform_filter(share.reshape(size), near, mode="nearest") + bias).ravel() for share, size, bias in zip(shares, sizes, self.bias, strict=True)]
+        dear = numpy.append(numpy.concatenate(crowded), 0.0)
+
+        def told(number: int, cost: Plane, /) -> tuple[Plane, NDArray[numpy.intp]]:
+            total = (cost + dear[self.candidates.texels[self.candidates.window(number, *near, (cost.shape[0], cost.shape[1]))]]).ravel()
+            good = numpy.argpartition(total, min(4000, total.size - 1))[:4000]
+            return total[good], numpy.column_stack((numpy.full(len(good), number), *numpy.divmod(good, cost.shape[1])))
+
+        totals, places = map(numpy.concatenate, zip(*starmap(told, costs.items()), strict=True))
+        chosen: list[tuple[int, int, int]] = []
+        for number, row, column in chain((places[totals.argmin()].tolist(),), places[self.generator.permutation(numpy.flatnonzero(totals <= totals.min() * 1.15 + 0.02))].tolist()):
+            if len(chosen) >= count:
+                break
+            if all(number != other or abs(row - down) + abs(column - across) > 3 for other, down, across in chosen):
+                chosen.append((number, row, column))
+        return chosen
+
+    def flaws(self) -> Plane:
+        """What each texel costs: the seams it meets below and to its right, what a guide asks of it in vain, and far more where it is still to be covered."""
+        (rows, columns), bare = self.plan.owners.shape, self.bare
+
+        def found(band: "slice[int, int, None]", /) -> Plane:
+            shape = band.stop - band.start + 1, columns + 1
+            place = self.texels((band.start, 0), shape)
+            old, _ = self.seen(self.shown[place], self.raised[place])
+            seen = summed(neighbors(shape)[0], self.joints(place, old, old)[0], math.prod(shape)).reshape(shape)
+            return (seen + self.aside(place, self.shown[place]) + _BARE * bare[place])[:-1, :-1]
+
+        return numpy.concatenate(map_row_bands(found, rows, 4 * columns * self.candidates.values.shape[1]))
+
+    def joints(self, place: tuple[NDArray[numpy.intp], ...], old: Plane, new: Plane, /) -> Plane:
+        """Cost between `neighbors` of a window, `(3, pairs)`: as they are, with the second one new, and with the first one new. A bare side costs nothing."""
+        shown, raised, laid = self.shown[place], self.raised[place], self.plan.owners[place] >= 0
+
+        def along(first: "tuple[slice[int | None, int | None, None], ...]", second: "tuple[slice[int | None, int | None, None], ...]", step: int, /) -> Plane:
+            (beyond, goes), (before, came) = self.seen(shown[first] + step, raised[first]), self.seen(shown[second] - step, raised[second])
+            kept = (distance(old[first], before, came) + distance(beyond, old[second], goes)) * (laid[first] & laid[second])
+            entering = (distance(old[first], new[first]) + distance(beyond, new[second], goes)) * laid[first]
+            leaving = (distance(new[first], before, came) + distance(new[second], old[second])) * laid[second]
+            return numpy.stack((kept, entering, leaving)).reshape(3, -1)
+
+        return numpy.concatenate((along(numpy.s_[:-1, :], numpy.s_[1:, :], self.candidates.shape[1]), along(numpy.s_[:, :-1], numpy.s_[:, 1:], 1)), axis=1)
+
+    def aside(self, place: tuple[NDArray[numpy.intp], ...], index: NDArray[numpy.intp], /) -> Plane:
+        """What it costs that oriented texels are not what a guide asks there, a bare one nothing."""
+        difference = self.wanted[place] - self.candidates.guides(index)
+        cost = (self.painted[place] * numpy.square(difference)).sum(axis=2)
+        return numpy.asarray(self.candidates.strength * cost * (index >= 0), numpy.float32)
+
+    def seen(self, shown: NDArray[numpy.intp], raised: "Plane | float", /) -> tuple[Plane, NDArray[numpy.bool]]:
+        """Features of oriented texels as raised, and which of them a patch may show."""
+        values, usable = self.candidates.look(shown)
+        values[..., 0] += raised
+        return values, usable
+
+    def texels(self, origin: tuple[int, int], shape: tuple[int, int], /) -> tuple[NDArray[numpy.intp], ...]:
+        """Rows and columns of a window on a target that repeats."""
+        return numpy.ix_(*((first + numpy.arange(count)) % size for first, count, size in zip(origin, shape, self.plan.owners.shape, strict=True)))
+
+    # --- [REFINING]
+
+    def refine(self) -> Generator[float, None, Outcome[None]]:
+        """Halves the distance between texels, then slides the patches and moves the seams to where they show least, but for those of an earlier plan that keep their place, yielding the share done."""
+        pitch, shape = self.plan.pitch / 2.0, (2 * self.plan.owners.shape[0], 2 * self.plan.owners.shape[1])
+        read = Scan.of(self.sources, pitch, [channel.exchange for channel in self.features.channels])
+        if isinstance(read, Error):
+            return read
+        yield 0.0
+        stays = _staying(self.settled, pitch, shape)
+        owners = numpy.where(stays >= 0, stays, self.plan.owners.repeat(2, axis=0).repeat(2, axis=1))
+        self.plan = msgspec.structs.replace(self.plan, owners=owners, pitch=pitch)
+        met = seams(self.plan)
+        yield from portion(self.slide(read.ok, met, frozenset(numpy.unique(stays).tolist())), start=0.0, share=0.5)
+        yield from portion(self.trace(read.ok, met, stays < 0), start=0.5, share=0.5)
+        return Ok(None)
+
+    def slide(self, scans: tuple[Scan, ...], met: tuple[NDArray[numpy.intp], NDArray[numpy.intp], NDArray[numpy.int32]], still: frozenset[int], /) -> Generator[float]:
+        """Slides each patch by at most one texel to where it agrees best with those it meets, yielding the share done."""
+        (rows, columns, patches), pitch, period, count = met, self.plan.pitch, self.plan.period, len(self.plan.placements)
+        one, other = (numpy.tile(side, 2) for side in patches)
+        steps = sorted(product((-1, 0, 1), repeat=2), key=lambda step: abs(step[0]) + abs(step[1]))
+        for patch, before in enumerate(self.plan.placements):
+            yield patch / count
+            meetings = numpy.flatnonzero((one == patch) | (other == patch))
+            if patch in still or not len(meetings):
+                continue
+            chosen = self.generator.choice(meetings, min(len(meetings), 1500), replace=False)
+            place, across = (rows.ravel()[chosen], columns.ravel()[chosen]), numpy.where(one[chosen] == patch, other[chosen], one[chosen])
+            theirs, shown = read_patches(self.plan, scans, across, *place, order=1)
+            beside, slides = self.features.along(theirs), [msgspec.structs.replace(before, of=(before.of[0] + right * pitch, before.of[1] + down * pitch)) for down, right in steps]
+            read = (scans[before.source].read(slide, *place, pitch, period, order=1) for slide in slides)
+            apart = [self.features.apart(self.features.along(own), beside, usable & shown).mean() for own, usable in read]
+            held = self.plan.placements
+            self.plan = msgspec.structs.replace(self.plan, placements=(*held[:patch], slides[int(numpy.argmin(apart))], *held[patch + 1 :]))
+
+    def trace(self, scans: tuple[Scan, ...], met: tuple[NDArray[numpy.intp], NDArray[numpy.intp], NDArray[numpy.int32]], free: NDArray[numpy.bool], /, *, reach: int = 3) -> Generator[float]:
+        """Moves each seam by up to `reach` texels to where the two patches it joins differ least, yielding the share done."""
+        (rows, columns, patches), (height, width), shown, count = met, self.plan.owners.shape, self.plan.owners.ravel(), len(self.plan.placements)
+        disk = numpy.asarray([step for step in product(range(-reach, reach + 1), repeat=2) if math.hypot(*step) <= reach]).T
+        low, high = numpy.sort(patches.astype(numpy.int64), axis=0)
+        pairs, member = numpy.unique(low * count + high, return_inverse=True)
+        for done, (pair, part) in enumerate(zip(pairs.tolist(), numpy.split(numpy.argsort(member, stable=True), numpy.cumsum(numpy.bincount(member))[:-1]), strict=False)):
+            yield done / len(pairs)
+            first, second = divmod(pair, count)
+            near = numpy.unique((rows[0, part, None] + disk[0]) % height * width + (columns[0, part, None] + disk[1]) % width)
+            band = near[((shown[near] == first) | (shown[near] == second)) & free.ravel()[near]]
+            if not len(band):
+                continue
+            down, across = numpy.divmod(band, width)
+            (one, held), (two, other) = (read_patches(self.plan, scans, numpy.full(len(band), patch, numpy.int32), down, across, order=1) for patch in (first, second))
+            cost = self.features.apart(self.features.along(one), self.features.along(two), held & other)
+            following = numpy.stack([(down + step) % height * width + (across + side) % width for step, side in ((1, 0), (0, 1), (-1, 0), (0, -1))])
+            beside = numpy.minimum(numpy.searchsorted(band, following), len(band) - 1)
+            beside[band[beside] != following] = -1
+            rim, here, ends = (beside < 0).any(axis=0), shown[band] == second, beside[:2].ravel()
+            begins, ends = numpy.tile(numpy.arange(len(band)), 2)[ends >= 0], ends[ends >= 0]
+            steps, new = cost[begins] + cost[ends], ((rim & here) | ~held) & other
+            shown[band] = numpy.where(cut(new, ((rim & ~here) | ~other) & ~new, begins, ends, numpy.stack((numpy.zeros_like(steps), steps, steps)), numpy.zeros(len(band))), second, first)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -533,6 +531,13 @@ def _exact(plan: PatchPlan, kept: NDArray[numpy.bool], pitch: float, /) -> tuple
 # --- [GUIDES]
 
 
+def stroke_directions(painted: NDArray[numpy.bool], /) -> Plane:
+    """Way each line of a drawing runs, as `Guide.direction` takes it, for a mask of what a brush covered."""
+    moment, _ = _grain(painted[..., None].astype(numpy.float32), numpy.ones_like(painted), max(1.0, 2.0 * float(distance_transform_edt(painted).max())))
+    angle = numpy.arctan2(moment[..., 1], moment[..., 0]) / 2.0
+    return numpy.where(painted[..., None], numpy.stack((numpy.cos(angle), -numpy.sin(angle)), axis=2), 0.0).astype(numpy.float32)
+
+
 def _guided(
     sources: tuple[Exemplar, ...], scans: tuple[Scan, ...], values: list[Plane], guide: Guide, pitch: float, patch: tuple[int, int], shape: tuple[int, int], /
 ) -> Outcome[tuple[Plane, Plane, list[Plane]]]:
@@ -575,13 +580,6 @@ def _guided(
     targets, weights, samples = zip(*told, strict=True)
     wanted, painted = (numpy.nan_to_num(numpy.concatenate(planes, axis=2, dtype=numpy.float32), copy=False) for planes in (targets, weights))
     return Ok((wanted, painted, [numpy.concatenate(planes, axis=2, dtype=numpy.float32) for planes in zip(*samples, strict=True)]))
-
-
-def stroke_directions(painted: NDArray[numpy.bool], /) -> Plane:
-    """Way each line of a drawing runs, as `Guide.direction` takes it, for a mask of what a brush covered."""
-    moment, _ = _grain(painted[..., None].astype(numpy.float32), numpy.ones_like(painted), max(1.0, 2.0 * float(distance_transform_edt(painted).max())))
-    angle = numpy.arctan2(moment[..., 1], moment[..., 0]) / 2.0
-    return numpy.where(painted[..., None], numpy.stack((numpy.cos(angle), -numpy.sin(angle)), axis=2), 0.0).astype(numpy.float32)
 
 
 def _grain(values: Plane, usable: NDArray[numpy.bool], spread: float, /) -> tuple[Plane, Plane]:

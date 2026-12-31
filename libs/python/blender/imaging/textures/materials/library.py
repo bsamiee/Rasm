@@ -24,28 +24,6 @@ from rasm.textures.materials.listing import Listing, Plane, SHIPPED
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class _Library(NativeLibrary[Queue | None], frozen=True, kw_only=True, eq=False, dict=True):
-    """The functions of the library that owns the design and its errors."""
-
-    @override
-    def failure(self, error: object, /) -> Mapping[str, object]:
-        """Reads and releases the error of an edit, a design or a call that forms it, which owns its texts."""
-        held = self.read("material_error_read", error)
-        cases = self.records.listing.interface.cases["material_refusal"]
-        refusal = next((name for name, code in cases.items() if code == held.refusal and name != "none"), None)
-        limits = {"least": held.least, "most": held.most} if refusal == "outside" else {}
-        details = {
-            "message": held.message.decode(),
-            "control": held.place.decode() or None,
-            "row": held.row - 1 if held.row else None,
-            "refusal": refusal,
-            "value": held.value if refusal in {"outside", "approved"} else None,
-            **limits,
-        }
-        self.functions["material_error_destroy"](error)
-        return details
-
-
 class LampResponse(msgspec.Struct, frozen=True, eq=False):
     """Native operation that computes fluorescence gains and a spectral color matrix for a lamp."""
 
@@ -124,7 +102,10 @@ class MaterialLibrary:
 
         return Listing.read(file.with_suffix(".json") for file in sources or (beside,)).bind(loaded)
 
-    # --- [PIXELS]
+    @property
+    def lamp_response(self) -> LampResponse:
+        """Spectral response of this library's materials."""
+        return LampResponse(self.native.functions["material_lamp_response"])
 
     def uploaded(self, values: "NDArray[numpy.generic[object]]", /) -> Outcome[Texture]:
         """Uploads a plane, integers as 32 bits unsigned and all else as single floats, the array itself where the processor reads one without gaps."""
@@ -147,11 +128,6 @@ class MaterialLibrary:
         known = self._domains.get(owner)
         return keyed((name, self.uploaded(plane)) for name, plane in planes.items()).map(lambda made: self._domains.setdefault(owner, made)) if known is None else Ok(known)
 
-    @property
-    def lamp_response(self) -> LampResponse:
-        """Spectral response of this library's materials."""
-        return LampResponse(self.native.functions["material_lamp_response"])
-
     def folded(self, planes: Mapping[str, Plane], taken: tuple[float, float, float, float], names: Iterable[str], /, *, joined: bool) -> dict[str, Plane]:
         """Takes the light of layers that pictures leave out into the color, the highlight and the slope of a surface, and returns the properties `names` asks for.
 
@@ -169,6 +145,28 @@ class MaterialLibrary:
             lanes[name][...] = plane
         self.native.functions["material_layers_fold"](texels.ctypes.data_as(ctypes.POINTER(texel)), extent[0] * extent[1], structure("packed_float4")(*taken), joined)
         return {name: lanes[name] for name in names}
+
+
+class _Library(NativeLibrary[Queue | None], frozen=True, kw_only=True, eq=False, dict=True):
+    """The functions of the library that owns the design and its errors."""
+
+    @override
+    def failure(self, error: object, /) -> Mapping[str, object]:
+        """Reads and releases the error of an edit, a design or a call that forms it, which owns its texts."""
+        held = self.read("material_error_read", error)
+        cases = self.records.listing.interface.cases["material_refusal"]
+        refusal = next((name for name, code in cases.items() if code == held.refusal and name != "none"), None)
+        limits = {"least": held.least, "most": held.most} if refusal == "outside" else {}
+        details = {
+            "message": held.message.decode(),
+            "control": held.place.decode() or None,
+            "row": held.row - 1 if held.row else None,
+            "refusal": refusal,
+            "value": held.value if refusal in {"outside", "approved"} else None,
+            **limits,
+        }
+        self.functions["material_error_destroy"](error)
+        return details
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

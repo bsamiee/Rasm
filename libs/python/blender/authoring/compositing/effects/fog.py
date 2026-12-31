@@ -99,6 +99,8 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
     patches: Patches = Patches()
     cutoff: Cutoff = Cutoff()
 
+    requested = PassRequest(passes=frozenset({PassFlags.depth.path}))
+
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
         """Covers the picture by the share of its light the fog absorbs, with the light the fog scatters.
@@ -125,8 +127,6 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
         spread = straight(blurred(color, frame.pixel_size(self.diffused.radius)))
         light = menu_switch(self.source, {FogLight.AMBIENT: self.ambient.color, FogLight.DIFFUSED: vector_math("MULTIPLY", spread, self.diffused.tint)})
         return Ok(set_alpha(vector_math("SCALE", light, coverage), coverage))
-
-    requested = PassRequest(passes=frozenset({PassFlags.depth.path}))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

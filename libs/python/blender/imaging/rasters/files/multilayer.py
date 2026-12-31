@@ -74,6 +74,15 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
     path: pathlib.Path
     parts: Mapping[int, OpenImageIO.ImageSpec]
 
+    @classmethod
+    def read(cls, path: pathlib.Path) -> Outcome[Self]:
+        """Indexes the parts of the file at `path`.
+
+        Returns:
+            Indexed file, or `UNREADABLE` fault.
+        """
+        return opened(path, lambda image: Ok(cls(path=path, parts=MappingProxyType(dict(headers(image))))))
+
     @property
     def layers(self) -> tuple[Layer, ...]:
         """Part layers in channel order."""
@@ -90,29 +99,6 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         """Left, top, width and height of the display window, which all parts of a file share."""
         first = next(iter(self.parts.values()))
         return first.full_x, first.full_y, first.full_width, first.full_height
-
-    @classmethod
-    def read(cls, path: pathlib.Path) -> Outcome[Self]:
-        """Indexes the parts of the file at `path`.
-
-        Returns:
-            Indexed file, or `UNREADABLE` fault.
-        """
-        return opened(path, lambda image: Ok(cls(path=path, parts=MappingProxyType(dict(headers(image))))))
-
-    @staticmethod
-    def joined_views(path: pathlib.Path, views: Mapping[str, pathlib.Path], /) -> Outcome[pathlib.Path]:
-        """Writes one multipart EXR from a file per view, keeping the channels and sample types of every part."""
-
-        def parts(view: str, file: pathlib.Path, image: OpenImageIO.ImageInput) -> Iterator[Subimage]:
-            for index, spec in headers(image):
-                name = f"{_title(spec) or index}.{view}"
-                attributes = (("view", view), ("name", name), ("oiio:subimagename", name))
-                yield Subimage(spec=spec, attributes=tuple((key, OpenImageIO.TypeString, value) for key, value in attributes), pixels=partial(_packed, file, image, index))
-
-        with ExitStack() as scope:
-            sources = completed(reader(scope, file).map(lambda image, view=view, file=file: tuple(parts(view, file, image))) for view, file in views.items())
-            return sources.bind(lambda groups: emitted(path, tuple(itertools.chain.from_iterable(groups))))
 
     def metadata(self, part: int = 0) -> Mapping[str, object]:
         """Returns an immutable mapping of header metadata attributes on `part`, empty when `part` is absent."""
@@ -193,24 +179,24 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
 
         return opened(self.path, lambda image: accumulated(hashed(image, *part) for part in self.parts.items()).map(lambda hashes: content_hash(type(self), *hashes)))
 
-    def _data(self, part: int, /) -> tuple[int, int, int, int]:
-        spec = self.parts[part]
-        return spec.x, spec.y, spec.width, spec.height
-
-    def _located(self, channels: Iterable[tuple[int, str]], /) -> Outcome[tuple[tuple[int, int], ...]]:
-        def located(part: int, name: str, /) -> Outcome[tuple[int, int]]:
-            spec = self.parts.get(part)
-            if spec is None or (index := spec.channelindex(name)) < 0:
-                return Error(Fault.of(Reason.ABSENT, f"{self.path}:{part}", member=name))
-            integers = spec.channelformat(index).basetype == OpenImageIO.UINT32
-            return Error(Fault.of(Reason.OUTSIDE, f"{self.path}:{part}", name, member="a channel of colors or numbers, not of whole IDs")) if integers else Ok((part, index))
-
-        return accumulated(itertools.starmap(located, channels))
-
     def picked(self, names: tuple[str, ...], channels: tuple[str, ...], /) -> Outcome[NDArray[numpy.float32]]:
         """Reads named channels of the first layer of `names` the file holds, `ABSENT` fault naming the last name."""
         layers = {layer.name: layer for layer in reversed(self.layers)}
         return present(self.path, next(reversed(names), "layer"), next((layers[name] for name in names if name in layers), None)).bind(lambda layer: self.plane(layer, channels))
+
+    @staticmethod
+    def joined_views(path: pathlib.Path, views: Mapping[str, pathlib.Path], /) -> Outcome[pathlib.Path]:
+        """Writes one multipart EXR from a file per view, keeping the channels and sample types of every part."""
+
+        def parts(view: str, file: pathlib.Path, image: OpenImageIO.ImageInput) -> Iterator[Subimage]:
+            for index, spec in headers(image):
+                name = f"{_title(spec) or index}.{view}"
+                attributes = (("view", view), ("name", name), ("oiio:subimagename", name))
+                yield Subimage(spec=spec, attributes=tuple((key, OpenImageIO.TypeString, value) for key, value in attributes), pixels=partial(_packed, file, image, index))
+
+        with ExitStack() as scope:
+            sources = completed(reader(scope, file).map(lambda image, view=view, file=file: tuple(parts(view, file, image))) for view, file in views.items())
+            return sources.bind(lambda groups: emitted(path, tuple(itertools.chain.from_iterable(groups))))
 
     @staticmethod
     def written(
@@ -294,6 +280,20 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
             return _Rewrite(path, window, shift, cache(channels), compression).run()
         except (RuntimeError, ValueError) as error:
             return Error(Fault.of(Reason.UNWRITABLE, path, error))
+
+    def _data(self, part: int, /) -> tuple[int, int, int, int]:
+        spec = self.parts[part]
+        return spec.x, spec.y, spec.width, spec.height
+
+    def _located(self, channels: Iterable[tuple[int, str]], /) -> Outcome[tuple[tuple[int, int], ...]]:
+        def located(part: int, name: str, /) -> Outcome[tuple[int, int]]:
+            spec = self.parts.get(part)
+            if spec is None or (index := spec.channelindex(name)) < 0:
+                return Error(Fault.of(Reason.ABSENT, f"{self.path}:{part}", member=name))
+            integers = spec.channelformat(index).basetype == OpenImageIO.UINT32
+            return Error(Fault.of(Reason.OUTSIDE, f"{self.path}:{part}", name, member="a channel of colors or numbers, not of whole IDs")) if integers else Ok((part, index))
+
+        return accumulated(itertools.starmap(located, channels))
 
 
 class _Rewrite(msgspec.Struct, frozen=True):
@@ -392,6 +392,15 @@ class _Rewrite(msgspec.Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def frozen_metadata_value(value: object) -> object:
+    """Returns a read-only copy for NumPy metadata values and other scalar values unchanged."""
+    if isinstance(value, numpy.ndarray):
+        held = value.copy()
+        held.setflags(write=False)
+        return held
+    return value
+
+
 def _title(spec: OpenImageIO.ImageSpec) -> str:
     return spec.get_string_attribute("oiio:subimagename") or spec.get_string_attribute("name")
 
@@ -447,15 +456,6 @@ def _plain(part: OpenEXR.Part) -> bool:
 def _uniform(spec: OpenImageIO.ImageSpec) -> bool:
     """Whether one array of rows holds every channel of a part exactly."""
     return not spec.tile_width and len({spec.channelformat(index).basetype == OpenImageIO.UINT32 for index in range(spec.nchannels)}) == 1
-
-
-def frozen_metadata_value(value: object) -> object:
-    """Returns a read-only copy for NumPy metadata values and other scalar values unchanged."""
-    if isinstance(value, numpy.ndarray):
-        held = value.copy()
-        held.setflags(write=False)
-        return held
-    return value
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

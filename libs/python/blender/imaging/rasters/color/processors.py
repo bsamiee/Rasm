@@ -77,6 +77,27 @@ def color_space(config: PyOpenColorIO.Config, space: WorkingSpace | str | PyOpen
             return named_space(config, name).to_result_with(lambda: Fault.of(RasterReason.INVALID_SPACE, config.getName() or config, member=name))
 
 
+def interop_space(config: PyOpenColorIO.Config, identifier: str, /) -> Option[PyOpenColorIO.ColorSpace]:
+    """Resolves a declared Color Interop ID using the preferred OCIO alias or a unique matching space."""
+    standard = identifier.removeprefix("blender:")
+    identities = {identifier, standard, f"blender:{standard}"} if ":" not in standard else {identifier}
+
+    def declared() -> Option[PyOpenColorIO.ColorSpace]:
+        matches = tuple(space for space in all_spaces(config) if space.getInteropID() in identities)
+        preferred = tuple(space for space in matches if space.getInteropID() == identifier) or matches
+        return Some(preferred[0]) if len(preferred) == 1 else NOTHING
+
+    if identifier in {"", "NONE"}:
+        return NOTHING
+    candidates = (config.getColorSpace(key) for key in dict.fromkeys((identifier, standard)))
+    return option.of_optional(next((space for space in candidates if space is not None and space.getInteropID() in identities), None)).or_else_with(declared)
+
+
+def named_space(config: PyOpenColorIO.Config, name: str, /, *, interop_id: str | None = None) -> Option[PyOpenColorIO.ColorSpace]:
+    """Resolves a native OCIO name, alias or role, falling back to an explicit interoperability ID."""
+    return option.of_optional(config.getColorSpace(name)).or_else_with(lambda: interop_space(config, name if interop_id is None else interop_id))
+
+
 def hdr(space: PyOpenColorIO.ColorSpace) -> bool:
     """Whether a display colorspace's OCIO encoding is hdr-video or edr-video."""
     return space.getEncoding() in {"hdr-video", "edr-video"}
@@ -290,27 +311,6 @@ def matching(config: PyOpenColorIO.Config, working: WorkingSpace | str, tristimu
         return Ok(weights / integral) if held else Error(Fault.of(Reason.INVALID, working, integral, member="finite spectral weights with nonzero finite RGB integrals"))
 
     return rgb(config, working, tristimulus).bind(normalized)
-
-
-def interop_space(config: PyOpenColorIO.Config, identifier: str, /) -> Option[PyOpenColorIO.ColorSpace]:
-    """Resolves a declared Color Interop ID using the preferred OCIO alias or a unique matching space."""
-    standard = identifier.removeprefix("blender:")
-    identities = {identifier, standard, f"blender:{standard}"} if ":" not in standard else {identifier}
-
-    def declared() -> Option[PyOpenColorIO.ColorSpace]:
-        matches = tuple(space for space in all_spaces(config) if space.getInteropID() in identities)
-        preferred = tuple(space for space in matches if space.getInteropID() == identifier) or matches
-        return Some(preferred[0]) if len(preferred) == 1 else NOTHING
-
-    if identifier in {"", "NONE"}:
-        return NOTHING
-    candidates = (config.getColorSpace(key) for key in dict.fromkeys((identifier, standard)))
-    return option.of_optional(next((space for space in candidates if space is not None and space.getInteropID() in identities), None)).or_else_with(declared)
-
-
-def named_space(config: PyOpenColorIO.Config, name: str, /, *, interop_id: str | None = None) -> Option[PyOpenColorIO.ColorSpace]:
-    """Resolves a native OCIO name, alias or role, falling back to an explicit interoperability ID."""
-    return option.of_optional(config.getColorSpace(name)).or_else_with(lambda: interop_space(config, name if interop_id is None else interop_id))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

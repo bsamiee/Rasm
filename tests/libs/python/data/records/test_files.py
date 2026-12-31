@@ -23,6 +23,17 @@ from rasm.records.fields import Count, Name
 from rasm.records.files import atomic_write, copy_files, make_folder, mirror_path, move, nearest_folder, read_with, RecordFile, remove_file, remove_folder, Update
 from rasm.testing.outcomes import refused, settled
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_NUMBERS = msgspec.json.Decoder(tuple[int, ...])
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _contents(folder: Path, /) -> dict[str, bytes | None]:
+    return {entry.relative_to(folder).as_posix(): entry.read_bytes() if entry.is_file() else None for entry in folder.rglob("*")}
+
+
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
@@ -33,11 +44,6 @@ class _Entry(msgspec.Struct, frozen=True, kw_only=True):
 
 
 _DECODER = msgspec.json.Decoder(_Entry)
-_NUMBERS = msgspec.json.Decoder(tuple[int, ...])
-
-
-def _contents(folder: Path, /) -> dict[str, bytes | None]:
-    return {entry.relative_to(folder).as_posix(): entry.read_bytes() if entry.is_file() else None for entry in folder.rglob("*")}
 
 
 def _answers[T, **P](patch: pytest.MonkeyPatch, method: Callable[P, T], /, *codes: int | None, late: bool = False) -> list[int | None]:
@@ -344,14 +350,6 @@ def test_atomic_write_on_macos_takes_a_plain_sync_where_the_drive_has_no_full_on
     assert len(plain) == synced * len(full)
 
 
-def test_read_with_opens_the_file_again_when_another_machine_replaced_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """NFS answers `ESTALE` for a file replaced between the open and the read."""
-    path = tmp_path / "state.json"
-    path.write_bytes(b"new")
-    _answers(monkeypatch, Path.read_bytes, errno.ESTALE)
-    assert settled(read_with(Path.read_bytes, path)) == b"new"
-
-
 def test_atomic_write_cleans_staging_folder_on_success_fault_and_exception(tmp_path: Path) -> None:
     """`atomic_write` replaces files atomically and removes its sibling staging directory after success, writer faults, or raised exceptions."""
     target = tmp_path / "state.bin"
@@ -395,6 +393,14 @@ def test_atomic_write_replaces_a_folder_and_restores_it_when_the_rename_fails(tm
 
     assert settled(atomic_write(target, staged)) == target
     assert _contents(tmp_path) == {"bundle": None, "bundle/sub": None, "bundle/new.txt": b"new"}
+
+
+def test_read_with_opens_the_file_again_when_another_machine_replaced_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """NFS answers `ESTALE` for a file replaced between the open and the read."""
+    path = tmp_path / "state.json"
+    path.write_bytes(b"new")
+    _answers(monkeypatch, Path.read_bytes, errno.ESTALE)
+    assert settled(read_with(Path.read_bytes, path)) == b"new"
 
 
 def test_copy_files_deduplicates_skips_samefile_copies_trees_and_accumulates_faults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

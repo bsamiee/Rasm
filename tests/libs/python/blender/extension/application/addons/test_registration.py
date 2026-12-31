@@ -30,6 +30,16 @@ from rasm.testing.outcomes import refused, settled
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Batch(msgspec.Struct, frozen=True, kw_only=True):
+    """Record a command line passes to its command."""
+
+    count: int
+    label: str
+
+
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
@@ -96,13 +106,6 @@ class Refusing(Metering):
     def register(cls) -> None:
         """Declines the registration."""
         raise RuntimeError("no light meter")
-
-
-class Batch(msgspec.Struct, frozen=True, kw_only=True):
-    """Record a command line passes to its command."""
-
-    count: int
-    label: str
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -185,7 +188,7 @@ def test_items_reach_the_menu_reload_scripts_registered(registered: Registered) 
         assert not imported.is_extended()
 
 
-# --- [TRANSLATIONS]
+# --- [ENTRIES]
 
 
 def test_a_persian_translation_draws_in_order_with_its_values(registered: Registered, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -196,9 +199,6 @@ def test_a_persian_translation_draws_in_order_with_its_values(registered: Regist
     registered((Translations(table={"fa": {("*", english): "{:.1f} استاپ بالای {}"}}),))
     monkeypatch.setattr(preferences.view, "language", "fa_IR")
     assert bpy.app.translations.pgettext(english).format(1.5, 3) == visual_order("1.5 استاپ بالای 3")
-
-
-# --- [COMMANDS]
 
 
 def test_cli_command_decodes_base64_json_and_refuses_missing_or_corrupt_args(registered: Registered) -> None:
@@ -219,9 +219,6 @@ def test_cli_command_decodes_base64_json_and_refuses_missing_or_corrupt_args(reg
 
     refused(command.executed(command.key, []), Reason.ABSENT)
     refused(command.executed(command.key, ["!!!not-base64!!!"]), Reason.UNREADABLE)
-
-
-# --- [CLASSES]
 
 
 def test_registration_acquires_both_nested_native_property_group_types(registered: Registered, scene: bpy.types.Scene, blend_file: BlendFile) -> None:

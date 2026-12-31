@@ -18,6 +18,7 @@ from rasm.testing.outcomes import refused, settled
 _FINITE = partial(strategies.floats, allow_nan=False, allow_infinity=False, allow_subnormal=False)
 _CHANNEL = _FINITE(0.01, 2.0)
 _RGB = strategies.tuples(_CHANNEL, _CHANNEL, _CHANNEL)
+
 _THRESHOLDS = TemporalDenoise(hue=1.0, saturation=1.0, value=1.0)
 
 

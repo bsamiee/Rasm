@@ -402,8 +402,6 @@ class Medium(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [SHADING]
-
 
 def _layer(surface: SurfaceFields, kind: Bsdf, units: Input[float], mesh: Input, filter_width: Input, /) -> tuple[Expr, Expr, Expr, dict[str, Input]]:
     """Shades a surface over a mesh that carries some of its relief, with the light from inside its body and as if that left like the rest, and states its properties."""
@@ -431,9 +429,6 @@ def _layer(surface: SurfaceFields, kind: Bsdf, units: Input[float], mesh: Input,
     placed = {} if surface.thickness is None else {"thickness": product(surface.thickness, units)}
     scaled = {name: product(term, units) if is_length(name) else term for name, term in core.items()}
     return (*shaded(surface, kind, scaled), properties | placed)
-
-
-# --- [LAYERS]
 
 
 def _layered[T](blend: Callable[[Input[float], T, T], T], factors: tuple[Input[float], ...], terms: tuple[T, ...], /) -> T:

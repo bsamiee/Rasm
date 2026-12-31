@@ -20,29 +20,7 @@ from rasm.datablocks.rna.structs import BpyStruct, property_at
 from rasm.records.faults import Outcome
 from rasm.records.iterables import reachable
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type EnumRow = tuple[str, str, str] | tuple[str, str, str, int] | EnumItem | EnumItem[int] | None
-type UpdateCallback = Callable[[BpyStruct, bpy.types.Context], None]
-type ChoiceRow = tuple[str, str, str, int | Callable[[], int], int]
-
-
-class PropertyCallbacks[T: BpyStruct = BpyStruct](TypedDict, total=False):
-    """Callbacks of one property over owners of `T`, as `bpy.props` takes them. `items` also takes the rows themselves."""
-
-    items: ReadOnly[tuple[EnumRow, ...] | Callable[[T, bpy.types.Context | None], Iterable[EnumRow]]]
-    get: ReadOnly[Callable[[T], object]]
-    set: ReadOnly[Callable[[T, Never], None]]
-    get_transform: ReadOnly[Callable[[T, Never, bool], object]]
-    set_transform: ReadOnly[Callable[[T, Never, Never, bool], object]]
-    poll: ReadOnly[Callable[[T, Never], bool]]
-    update: ReadOnly[Callable[[T, bpy.types.Context], None]]
-    search: ReadOnly[Callable[[T, bpy.types.Context, str], Iterable[str | tuple[str, str]]]]
-
-
 # --- [VALUES] ---------------------------------------------------------------------------
-
-CALLBACK_ARITIES: Final = MappingProxyType({name: len(get_args(hint)[0]) for name, hint in get_type_hints(PropertyCallbacks).items() if get_origin(hint) is Callable})
 
 TEXT_SUBTYPES: Final = frozenset({"FILE_PATH", "DIR_PATH", "FILE_NAME", "BYTE_STRING", "PASSWORD"})
 ARRAY_SUBTYPES: Final = frozenset([
@@ -69,7 +47,29 @@ NUMBERS: Final[Mapping[type[bpy.types.Property], tuple[bpy.props._PropertyDeferr
 })
 """Definitions of a single number and of an array of them."""
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type EnumRow = tuple[str, str, str] | tuple[str, str, str, int] | EnumItem | EnumItem[int] | None
+type UpdateCallback = Callable[[BpyStruct, bpy.types.Context], None]
+type ChoiceRow = tuple[str, str, str, int | Callable[[], int], int]
+
+
+class PropertyCallbacks[T: BpyStruct = BpyStruct](TypedDict, total=False):
+    """Callbacks of one property over owners of `T`, as `bpy.props` takes them. `items` also takes the rows themselves."""
+
+    items: ReadOnly[tuple[EnumRow, ...] | Callable[[T, bpy.types.Context | None], Iterable[EnumRow]]]
+    get: ReadOnly[Callable[[T], object]]
+    set: ReadOnly[Callable[[T, Never], None]]
+    get_transform: ReadOnly[Callable[[T, Never, bool], object]]
+    set_transform: ReadOnly[Callable[[T, Never, Never, bool], object]]
+    poll: ReadOnly[Callable[[T, Never], bool]]
+    update: ReadOnly[Callable[[T, bpy.types.Context], None]]
+    search: ReadOnly[Callable[[T, bpy.types.Context, str], Iterable[str | tuple[str, str]]]]
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [DEFINITIONS]
 
 
 def property_definitions(form: type, /) -> dict[str, bpy.props._PropertyDeferred]:
@@ -107,19 +107,6 @@ def redeclared(prop: bpy.types.FloatProperty | bpy.types.IntProperty | bpy.types
             return replaced_keywords(bpy.props.EnumProperty(items=enum_items(prop.enum_items)), text | flags)
 
 
-def subclass[T](base: type[T], name: str, members: Mapping[str, object], /, *mixins: type) -> type[T]:
-    """Return a class of a name that derives from another one and has these members."""
-    derived = new_class(name, (*mixins, base), exec_body=lambda namespace: namespace.update(members))
-    if not issubclass(derived, base):
-        raise TypeError(derived)
-    return derived
-
-
-def annotated_subclass[T](form: type[T], name: str, annotations: Mapping[str, object], /) -> type[T]:
-    """Return a subclass with annotations of its own, in the module of the class it derives from."""
-    return subclass(form, name, {"__module__": form.__module__, "__annotations__": dict(annotations)})
-
-
 def group_target(definition: bpy.props._PropertyDeferred, /) -> type[bpy.types.PropertyGroup] | None:
     """Return the property group a pointer or collection holds."""
     match definition.function, definition.keywords.get("type"):
@@ -134,6 +121,27 @@ def group_definitions(form: type[bpy.types.PropertyGroup], /) -> dict[type[bpy.t
     fields = cache(property_definitions)
     groups = reachable((form,), lambda group: (target for definition in fields(group).values() if (target := group_target(definition)) is not None))
     return {group: fields(group) for group in groups}
+
+
+# --- [CLASSES]
+
+
+def subclass[T](base: type[T], name: str, members: Mapping[str, object], /, *mixins: type) -> type[T]:
+    """Return a class of a name that derives from another one and has these members."""
+    derived = new_class(name, (*mixins, base), exec_body=lambda namespace: namespace.update(members))
+    if not issubclass(derived, base):
+        raise TypeError(derived)
+    return derived
+
+
+def annotated_subclass[T](form: type[T], name: str, annotations: Mapping[str, object], /) -> type[T]:
+    """Return a subclass with annotations of its own, in the module of the class it derives from."""
+    return subclass(form, name, {"__module__": form.__module__, "__annotations__": dict(annotations)})
+
+
+# --- [CALLBACKS]
+
+CALLBACK_ARITIES: Final = MappingProxyType({name: len(get_args(hint)[0]) for name, hint in get_type_hints(PropertyCallbacks).items() if get_origin(hint) is Callable})
 
 
 def hosted(

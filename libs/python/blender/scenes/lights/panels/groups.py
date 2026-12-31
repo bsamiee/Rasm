@@ -90,16 +90,11 @@ class Assignment(ScopeForm):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [LOOKUPS]
-
 
 def selected_lights(view_layer: bpy.types.ViewLayer, addon: Addon, /, *, split: bool = False) -> dict[bpy.types.Object, dict[bpy.types.Object, int | None]]:
     """Returns selected lights with their children and lobe slots, optionally restricting selection to split lights."""
     children = grouped((tag.source, (item, tag.slot)) for item, tag in CHILDREN.blocks(addon.manifest.id))
     return {item: dict(children.get(item, ())) for item in view_layer.objects.selected if isinstance(item.data, bpy.types.Light) and (not split or item in children)}
-
-
-# --- [COMMANDS]
 
 
 @Operator.of(Assignment, condition=CYCLES)

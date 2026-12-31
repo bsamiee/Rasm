@@ -56,6 +56,7 @@ from rasm.textures.materialx.networks import Network
 # --- [VALUES] ---------------------------------------------------------------------------
 
 DISPLACEMENT_METHOD: Final = "blender_displacement_method"
+
 THICKNESS: Final = "thickness"
 """Output of a document that holds the thickness EEVEE reads, in meters."""
 
@@ -253,24 +254,6 @@ def material_document(name: str, live: LiveTree, frame: Frame, /, *, method: str
     return document
 
 
-# --- [RECEIVERS]
-
-
-def _worn(context: bpy.types.Context, wearer: bpy.types.Object | None, /) -> Receiver:
-    """Reads the UV maps of an object by name, the drawn one blank, with their density, its bounds and its size."""
-    if wearer is None:
-        return Receiver()
-    held, scale = wearer.evaluated_get(context.evaluated_depsgraph_get()).data, sum(map(abs, float_values(wearer.matrix_world.to_scale()))) / 3.0
-    if not isinstance(held, bpy.types.Mesh):
-        return Receiver(world_scale=scale)
-    charts = {layer.name: "" if layer.active_render is True else layer.name for layer in held.uv_layers}
-    densities = {charts[name]: density / scale for name, density in uv_densities(held).items()}
-    return Receiver(world_scale=scale, charts=charts, densities=densities, bounds=texture_box(wearer.data if isinstance(wearer.data, bpy.types.Mesh) else held))
-
-
-# --- [IMAGES]
-
-
 def _image(pictures: _Pictures, picture: bpy.types.Image, /) -> str | None:
     """Keeps the files behind an image as they are, or its pixels where Blender holds something else."""
     source, tiled = Path(bpy.path.abspath(picture.filepath, library=picture.library)), picture.source == "TILED"
@@ -305,6 +288,18 @@ def _baked(context: bpy.types.Context, material: bpy.types.Material, wearer: bpy
         return plain.map(lambda held: ImageFile(pixels=held, colorspace=space))
 
     return run_steps(bake_maps(context, wearer, {socket.name: Bake(image=(texels, texels), source={material: socket}, displaced=False)}, uv_map=uv_map)).bind(read)
+
+
+def _worn(context: bpy.types.Context, wearer: bpy.types.Object | None, /) -> Receiver:
+    """Reads the UV maps of an object by name, the drawn one blank, with their density, its bounds and its size."""
+    if wearer is None:
+        return Receiver()
+    held, scale = wearer.evaluated_get(context.evaluated_depsgraph_get()).data, sum(map(abs, float_values(wearer.matrix_world.to_scale()))) / 3.0
+    if not isinstance(held, bpy.types.Mesh):
+        return Receiver(world_scale=scale)
+    charts = {layer.name: "" if layer.active_render is True else layer.name for layer in held.uv_layers}
+    densities = {charts[name]: density / scale for name, density in uv_densities(held).items()}
+    return Receiver(world_scale=scale, charts=charts, densities=densities, bounds=texture_box(wearer.data if isinstance(wearer.data, bpy.types.Mesh) else held))
 
 
 # --- [READING]

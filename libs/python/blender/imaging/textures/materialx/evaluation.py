@@ -13,10 +13,17 @@ from rasm.rasters.frames import unit_vectors
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.networks import component_count, graph_values, selected_output
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_FRAME: Final[Mapping[str, NDArray[numpy.float64]]] = MappingProxyType({
+    name: axis for names, axis in zip((("tangent", "Tworld"), ("bitangent", "Bworld"), ("normal", "Nworld")), numpy.eye(3), strict=True) for name in names
+})
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Samples = NDArray[numpy.float32 | numpy.float64]
 type Read = Samples | str | Input
+
 type Calculation = (
     Callable[[Samples], object]
     | Callable[[Samples, Samples], object]
@@ -42,6 +49,8 @@ class SampledImage(Struct, frozen=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [SAMPLING]
 
 
 def graph_samples(graph: Document | NodeGraph, charts: Mapping[str, Samples], primary: str, image: Callable[[SampledImage, Samples], Samples], /) -> Callable[[PortElement], Samples]:
@@ -170,9 +179,8 @@ def _mapped_normal(encoded: Samples, scale: Samples, normal: Samples, tangent: S
     return tangent * x * scale[..., [0]] + bitangent * y * scale[..., [-1]] + normal * z
 
 
-_FRAME: Final[Mapping[str, Samples]] = MappingProxyType({
-    name: axis for names, axis in zip((("tangent", "Tworld"), ("bitangent", "Bworld"), ("normal", "Nworld")), numpy.eye(3), strict=True) for name in names
-})
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 _CALCULATIONS: Final[Mapping[str, Calculation]] = MappingProxyType({
     **{operation.__name__: operation for operation in (numpy.add, numpy.subtract, numpy.multiply, numpy.divide, numpy.power, numpy.sqrt, numpy.sign, numpy.sin, numpy.cos, numpy.tan, numpy.exp)},
     **{operation.__name__: operation for operation in (numpy.floor, numpy.ceil, numpy.round)},

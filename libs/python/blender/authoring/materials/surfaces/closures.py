@@ -55,12 +55,12 @@ PRINCIPLED_INPUTS: Final[Mapping[str, str | None]] = MappingProxyType({
     "geometry_coat_tangent": None,
 })
 """Inputs of a Principled BSDF by the OpenPBR term they share, `None` for one it lacks. Any other goes by the same name."""
+
 _PRINCIPLED_UNITS: Final[Mapping[str, float]] = MappingProxyType({"specular_weight": 0.5, "thin_film_thickness": 1000.0})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Bsdf = type[bpy.types.ShaderNodeBsdfPrincipled | bpy.types.ShaderNodeBsdfOpenPBR]
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -150,23 +150,6 @@ def principled_openpbr(native: Mapping[str, Input], /) -> dict[str, Input]:
     }
 
 
-def _reach(radius: Input, scale: Input, /) -> dict[str, Input]:
-    """States how far light goes below a surface by its longest lane, as OpenPBR holds the lanes to that at most."""
-    match radius:
-        case (int() | float() as red, int() | float() as green, int() | float() as blue) if (longest := max(red, green, blue)) > 0.0:
-            return {"subsurface_radius": product(scale, longest), "subsurface_radius_scale": (red / longest, green / longest, blue / longest)}
-        case _:
-            return {}
-
-
-def _reflectance(level: Input, index: Input, /, *, plain: bool) -> dict[str, Input]:
-    """States how much a dielectric reflects as a weight, or in its index beside a metal, which that weight would dim too."""
-    if level == 0.5 or plain:
-        return {"specular_weight": product(level, 2.0), "specular_ior": index}
-    step = arithmetic("MULTIPLY", arithmetic("SQRT", product(level, 2.0)), arithmetic("DIVIDE", arithmetic("SUBTRACT", index, 1.0), arithmetic("ADD", index, 1.0)))
-    return {"specular_weight": 1.0, "specular_ior": arithmetic("DIVIDE", arithmetic("ADD", 1.0, step), arithmetic("SUBTRACT", 1.0, step))}
-
-
 def stretch_gain(anisotropy: Input, /) -> Input:
     """Factor from a roughness that is the geometric mean of both GGX widths to the one OpenPBR stretches."""
     if anisotropy == 0.0:
@@ -231,6 +214,53 @@ def closure_openpbr(kind: type[bpy.types.Node], native: Mapping[str, Input], /, 
             return matte, (f"No property describes {rna_definition(kind).name}, so a matte body of its color stands in",)
 
 
+def conductor_colors(ior: Input, extinction: Input, /) -> tuple[Input, Input]:
+    """Colors of a metal from its complex index of refraction in each band: seen head-on, and the tint OpenPBR multiplies them by at the angle whose cosine is a seventh."""
+
+    def projected[V: (float, Expr)](n: V, k: V, root: Callable[[V], V], /) -> tuple[V, V]:
+        cosine, sine2, n2, k2 = 1.0 / 7.0, 48.0 / 49.0, n * n, k * k
+        facing = 1.0 - 4.0 * n / (n2 + 2.0 * n + 1.0 + k2)
+        held = n2 - k2 - sine2
+        span = root(held * held + 4.0 * n2 * k2)
+        lean = 2.0 * cosine * root(0.5 * (span + held) + 1e-9)
+        across = (span + cosine**2 - lean) / (span + cosine**2 + lean)
+        along = (cosine**2 * span + sine2**2 - lean * sine2) / (cosine**2 * span + sine2**2 + lean * sine2)
+        return facing, 0.5 * across * (1.0 + along) / (facing + (1.0 - facing) * (1.0 - cosine) ** 5)
+
+    if isinstance(ior, tuple) and isinstance(extinction, tuple):
+        bands = tuple(projected(float(n), float(k), sqrt) for n, k in zip(ior[:3], extinction[:3], strict=True))
+        return (*(min(max(face, 0.0), 1.0) for face, _ in bands), 1.0), (*(min(max(edge, 0.0), 1.0) for _, edge in bands), 1.0)
+    facing, tint = projected(vector_math("MAXIMUM", ior, 0.0), vector_math("MAXIMUM", extinction, 0.0), lambda square: square**0.5)
+    return combine_color(*(unit_factor(lane) for lane in lanes(facing))), combine_color(*(unit_factor(lane) for lane in lanes(tint)))
+
+
+@cache
+def stock_default(kind: type[bpy.types.Node], name: str, /) -> Value:
+    """Reads the default of a native shader input."""
+    match NodeInput(node=kind, input=name).declared():
+        case Ok(socket):
+            return socket.default_value
+        case issue:
+            raise LookupError(kind, name, issue)
+
+
+def _reach(radius: Input, scale: Input, /) -> dict[str, Input]:
+    """States how far light goes below a surface by its longest lane, as OpenPBR holds the lanes to that at most."""
+    match radius:
+        case (int() | float() as red, int() | float() as green, int() | float() as blue) if (longest := max(red, green, blue)) > 0.0:
+            return {"subsurface_radius": product(scale, longest), "subsurface_radius_scale": (red / longest, green / longest, blue / longest)}
+        case _:
+            return {}
+
+
+def _reflectance(level: Input, index: Input, /, *, plain: bool) -> dict[str, Input]:
+    """States how much a dielectric reflects as a weight, or in its index beside a metal, which that weight would dim too."""
+    if level == 0.5 or plain:
+        return {"specular_weight": product(level, 2.0), "specular_ior": index}
+    step = arithmetic("MULTIPLY", arithmetic("SQRT", product(level, 2.0)), arithmetic("DIVIDE", arithmetic("SUBTRACT", index, 1.0), arithmetic("ADD", index, 1.0)))
+    return {"specular_weight": 1.0, "specular_ior": arithmetic("DIVIDE", arithmetic("ADD", 1.0, step), arithmetic("SUBTRACT", 1.0, step))}
+
+
 def _unlike(kind: type[bpy.types.Node], native: Mapping[str, Input], members: Mapping[str, Value], /) -> tuple[str, ...]:
     """Names each way OpenPBR shades otherwise than a closure with these inputs."""
     principled, below = kind is bpy.types.ShaderNodeBsdfPrincipled, kind is bpy.types.ShaderNodeSubsurfaceScattering
@@ -263,36 +293,6 @@ def _filmed(native: Mapping[str, Input], /) -> dict[str, Input]:
     """States a film that is there wherever its thickness in nanometers is above 0."""
     thickness = product(native.get("Thin Film Thickness", 0.0), 0.001)
     return {"thin_film_weight": arithmetic("GREATER_THAN", thickness, 0.0), "thin_film_thickness": thickness, "thin_film_ior": native.get("Thin Film IOR")}
-
-
-def conductor_colors(ior: Input, extinction: Input, /) -> tuple[Input, Input]:
-    """Colors of a metal from its complex index of refraction in each band: seen head-on, and the tint OpenPBR multiplies them by at the angle whose cosine is a seventh."""
-
-    def projected[V: (float, Expr)](n: V, k: V, root: Callable[[V], V], /) -> tuple[V, V]:
-        cosine, sine2, n2, k2 = 1.0 / 7.0, 48.0 / 49.0, n * n, k * k
-        facing = 1.0 - 4.0 * n / (n2 + 2.0 * n + 1.0 + k2)
-        held = n2 - k2 - sine2
-        span = root(held * held + 4.0 * n2 * k2)
-        lean = 2.0 * cosine * root(0.5 * (span + held) + 1e-9)
-        across = (span + cosine**2 - lean) / (span + cosine**2 + lean)
-        along = (cosine**2 * span + sine2**2 - lean * sine2) / (cosine**2 * span + sine2**2 + lean * sine2)
-        return facing, 0.5 * across * (1.0 + along) / (facing + (1.0 - facing) * (1.0 - cosine) ** 5)
-
-    if isinstance(ior, tuple) and isinstance(extinction, tuple):
-        bands = tuple(projected(float(n), float(k), sqrt) for n, k in zip(ior[:3], extinction[:3], strict=True))
-        return (*(min(max(face, 0.0), 1.0) for face, _ in bands), 1.0), (*(min(max(edge, 0.0), 1.0) for _, edge in bands), 1.0)
-    facing, tint = projected(vector_math("MAXIMUM", ior, 0.0), vector_math("MAXIMUM", extinction, 0.0), lambda square: square**0.5)
-    return combine_color(*(unit_factor(lane) for lane in lanes(facing))), combine_color(*(unit_factor(lane) for lane in lanes(tint)))
-
-
-@cache
-def stock_default(kind: type[bpy.types.Node], name: str, /) -> Value:
-    """Reads the default of a native shader input."""
-    match NodeInput(node=kind, input=name).declared():
-        case Ok(socket):
-            return socket.default_value
-        case issue:
-            raise LookupError(kind, name, issue)
 
 
 # --- [PARTS]

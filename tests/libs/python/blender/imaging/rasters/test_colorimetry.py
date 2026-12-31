@@ -19,6 +19,8 @@ from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [ISOLATION]
+
 
 def test_importing_the_package_leaves_how_numpy_prints() -> None:
     """A fresh interpreter prints a float32 the same before and after the color modules load."""
@@ -80,15 +82,15 @@ def test_blackbody_matches_independently_integrated_planck_spectra() -> None:
     numpy.testing.assert_allclose(colorimetry.blackbody(temperatures), whites / whites[..., 1:2], atol=4e-5, rtol=0)
 
 
+# --- [CONVERSIONS]
+
+
 def test_coordinates_produce_exact_xy_and_nan_for_nonpositive_sum() -> None:
     """Chromaticity coordinates divide by X+Y+Z when positive and emit NaN when X+Y+Z <= 0."""
     xyz = numpy.array([[1.0, 2.0, 5.0], [0.0, 0.0, 0.0], [-1.0, 0.5, 0.5], [-2.0, -1.0, -1.0]], dtype=numpy.float64)
     xy = colorimetry.coordinates(xyz)
     numpy.testing.assert_allclose(xy[0], [0.125, 0.25], atol=1e-12)
     assert numpy.all(numpy.isnan(xy[1:]))
-
-
-# --- [CONVERSIONS]
 
 
 @pytest.mark.parametrize(

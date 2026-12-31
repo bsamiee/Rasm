@@ -11,7 +11,7 @@ from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.trees.links import endpoints
 from rasm.testing.outcomes import settled
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class Interpolation(StrEnum):

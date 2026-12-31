@@ -195,6 +195,9 @@ def _registrations(scripts: Sequence[BaseTable], records: Sequence[BaseTable], n
     }
 
 
+# --- [SUBSTITUTIONS]
+
+
 def _rules(sub: BaseTable, /) -> Iterable[tuple[tuple[str, ...], tuple[str, ...]]] | None:
     """Glyph sequences a subtable replaces with their replacements, `None` for a contextual one."""
     match sub:
@@ -333,6 +336,9 @@ def _text_names(
             taken.add(unique.text)
             pending.extend(alternatives(glyph, unique))
     return named
+
+
+# --- [POSITIONING]
 
 
 def _kerned(subs: tuple[BaseTable, ...], texts: Mapping[str, str], /) -> tuple[frozendict[tuple[Group, ...], ValueRecord], ...]:

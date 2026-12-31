@@ -58,6 +58,10 @@ from rasm.textures.materials.texture_sets import color_config
 from rasm.textures.materialx.documents import data_library, read_document, resolved_filename, search_path
 from rasm.textures.materialx.networks import component_count, enclosing, is_connected, Network
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_MOST_OCTAVES: Final = 256
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -93,11 +97,9 @@ class _TextureSpace(Protocol):
     def captureImage(self, image: Image, /) -> Image: ...
 
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_MOST_OCTAVES: Final = 256
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [OUTPUTS]
 
 
 def bake_outputs(
@@ -306,6 +308,14 @@ def _pass(label: str, output: Output, /) -> Pass:
     return Pass(layer=label, channels=tuple(channels), role=PassRole.COLOR if output.isColorType() else PassRole.DATA)
 
 
+# --- [CHARTS]
+
+
+def reachable_nodes(outputs: Iterable[Output], /) -> tuple[Node, ...]:
+    """Returns distinct upstream nodes reachable from `outputs` in graph traversal order."""
+    return tuple({node.getNamePath(): node for output in outputs for edge in output.traverseGraph() if isinstance(node := edge.getUpstreamElement(), Node)}.values())
+
+
 def _chart(node: Node, /) -> str | None:
     """Names the UV map a node reads, blank for the default one, which USD calls `st`, and nothing for a node that reads none."""
     stated = {"texcoord": "index", "geompropvalue": "geomprop", "UsdPrimvarReader": "varname"}.get(node.getCategory())
@@ -342,17 +352,7 @@ def _read_of_mesh(output: Output, /) -> Iterator[str | None]:
                     yield from _read_of_mesh(inner)
 
 
-def _pixels(image: Image, /) -> NDArray[numpy.float32]:
-    shape = (image.getHeight(), image.getWidth(), image.getChannelCount())
-    address = image.getResourceBuffer()
-    if not address:
-        raise MemoryError(shape)
-    return numpy.frombuffer((c_float * prod(shape)).from_address(address), dtype=numpy.float32).reshape(shape)
-
-
-def reachable_nodes(outputs: Iterable[Output], /) -> tuple[Node, ...]:
-    """Returns distinct upstream nodes reachable from `outputs` in graph traversal order."""
-    return tuple({node.getNamePath(): node for output in outputs for edge in output.traverseGraph() if isinstance(node := edge.getUpstreamElement(), Node)}.values())
+# --- [TEXTURES]
 
 
 def read_texture(path: Path, layer: str, width: int, encoding: str | None, target: str, config: PyOpenColorIO.Config, /) -> Outcome[NDArray[numpy.float32]]:
@@ -397,6 +397,85 @@ def read_texture(path: Path, layer: str, width: int, encoding: str | None, targe
     return opened(path, decoded, straight=True)
 
 
+def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path, str, int, str | None], Outcome[str]], /) -> Outcome[None]:
+    """Validates a texture node's sampler settings and binds resolved image resources through `register`."""
+    target = context.getShaderGenerator().getTarget()
+    definition = _texture_definition(node, target)
+    if definition is None:
+        return Ok(None)
+
+    graph, place = node.getParent(), node.getNamePath()
+    declaration = graph.getDeclaration(target) if isinstance(graph, NodeGraph) else None
+
+    def authored(port: Input) -> Input:
+        port = node.getActiveInput(port.getName()) or port
+        if not port.hasInterfaceName():
+            return port
+        return port.getInterfaceInput() or (declaration.getActiveInput(port.getInterfaceName()) if declaration is not None else None) or port
+
+    ports = {port.getName(): authored(port) for port in definition.getActiveInputs()}
+    files = {name: port for name, port in ports.items() if port.getType() == FILENAME_TYPE_STRING}
+    default = ports.get("default")
+    if not files or default is None:
+        return Ok(None)
+    if any(map(is_connected, files.values())):
+        return Error(Fault.of(Reason.OUTSIDE, place, member="static texture filenames"))
+    if not any(file.getValueString() for file in files.values()):
+        node.addInput("in", node.getType()).copyContentFrom(node.getActiveInput("default") or default)
+        seq.iter(node.removeInput)(port.getName() for port in node.getInputs() if port.getName() != "in")
+        node.removeAttribute(node.NODE_DEF_ATTRIBUTE)
+        node.setCategory("dot")
+        return Ok(None)
+    samplers = {name: ports[name] for name in ("uaddressmode", "vaddressmode", "filtertype", "layer") if name in ports}
+    settings, width = {name: port.getValueString() for name, port in samplers.items()}, context.getTypeDesc(node.getType()).getSize()
+    if any(map(is_connected, samplers.values())):
+        return Error(Fault.of(Reason.OUTSIDE, place, member="static texture address and filter modes"))
+    if settings.get("filtertype") == "cubic":
+        return Error(Fault.of(Reason.OUTSIDE, place, "cubic", member="Metal texture filters"))
+    if "constant" in {settings.get("uaddressmode"), settings.get("vaddressmode")}:
+        colors = tuple(numpy.asarray(default.getValue(), dtype=numpy.float32).ravel())
+        if is_connected(default) or not any(colors == (level,) * min(width, 3) + (1.0,) * max(width - 3, 0) for level in (0.0, 1.0)):
+            return Error(Fault.of(Reason.OUTSIDE, place, default.getValueString(), member="opaque black or white Metal border"))
+        samplers["default"] = default
+    for name, port in samplers.items():
+        if (stated := node.getInput(name)) is not None and stated.hasInterfaceName():
+            stated.copyContentFrom(port)
+
+    def bound(name: str, file: Input) -> Outcome[None]:
+        filename = file.getValueString()
+        if not filename or UDIM_TOKEN in filename or UV_TILE_TOKEN in filename:
+            return Error(Fault.of(Reason.ABSENT, place, filename, member=f"resolved {name}"))
+        encoding = file.getActiveColorSpace() if node.isColorType() else None
+        space = None if encoding in {"data", "none", "raw"} else encoding
+
+        def install(resource: str) -> None:
+            port = node.getInput(name) or node.addInput(name, file.getType())
+            port.setConnectedInterfaceName("")
+            port.setFilePrefix("")
+            port.setValueString(resource)
+            port.setColorSpace("data")
+
+        return register(Path(filename), settings.get("layer", ""), width, space).map(install)
+
+    return completed(starmap(bound, files.items())).map(lambda _: None)
+
+
+def _pixels(image: Image, /) -> NDArray[numpy.float32]:
+    shape = (image.getHeight(), image.getWidth(), image.getChannelCount())
+    address = image.getResourceBuffer()
+    if not address:
+        raise MemoryError(shape)
+    return numpy.frombuffer((c_float * prod(shape)).from_address(address), dtype=numpy.float32).reshape(shape)
+
+
+def _texture_definition(node: Node, target: str, /) -> NodeDef | None:
+    definition = node.getDeclaration(target)
+    return definition if isinstance(definition, NodeDef) and definition.getNodeGroup() in {"texture2d", "texture3d"} else None
+
+
+# --- [PREPARATION]
+
+
 def limited_octaves(nodes: Iterable[Node], context: GenContext, /) -> Outcome[None]:
     """Adds up the octaves of fractal noise one pixel evaluates, twice in noise of 2 or 4 lanes, against what one GPU command finishes in time.
 
@@ -415,11 +494,6 @@ def limited_octaves(nodes: Iterable[Node], context: GenContext, /) -> Outcome[No
         lambda held: sum(count for count, _ in held) <= _MOST_OCTAVES,
         lambda held: Fault.of(Reason.OUTSIDE, max(held)[1], sum(count for count, _ in held), member=f"at most {_MOST_OCTAVES} octaves of noise for one pixel"),
     ).map(lambda _: None)
-
-
-def _texture_definition(node: Node, target: str, /) -> NodeDef | None:
-    definition = node.getDeclaration(target)
-    return definition if isinstance(definition, NodeDef) and definition.getNodeGroup() in {"texture2d", "texture3d"} else None
 
 
 def expand_graph(source: Document, library: Document, context: GenContext, paths: FileSearchPath, tile: int | None, outputs: tuple[Output, ...], /) -> None:
@@ -485,69 +559,6 @@ def expand_graph(source: Document, library: Document, context: GenContext, paths
         seq.iter(partial(bridge, graph))(output for output in graph.getOutputs() if output.hasNodeGraphString())
     reachable = {node.getNamePath() for node in reachable_nodes(outputs)}
     seq.iter(lambda graph: graph.flattenSubgraphs(target, lambda node: node.getNamePath() in reachable and compound(node)))(graphs)
-
-
-def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path, str, int, str | None], Outcome[str]], /) -> Outcome[None]:
-    """Validates a texture node's sampler settings and binds resolved image resources through `register`."""
-    target = context.getShaderGenerator().getTarget()
-    definition = _texture_definition(node, target)
-    if definition is None:
-        return Ok(None)
-
-    graph, place = node.getParent(), node.getNamePath()
-    declaration = graph.getDeclaration(target) if isinstance(graph, NodeGraph) else None
-
-    def authored(port: Input) -> Input:
-        port = node.getActiveInput(port.getName()) or port
-        if not port.hasInterfaceName():
-            return port
-        return port.getInterfaceInput() or (declaration.getActiveInput(port.getInterfaceName()) if declaration is not None else None) or port
-
-    ports = {port.getName(): authored(port) for port in definition.getActiveInputs()}
-    files = {name: port for name, port in ports.items() if port.getType() == FILENAME_TYPE_STRING}
-    default = ports.get("default")
-    if not files or default is None:
-        return Ok(None)
-    if any(map(is_connected, files.values())):
-        return Error(Fault.of(Reason.OUTSIDE, place, member="static texture filenames"))
-    if not any(file.getValueString() for file in files.values()):
-        node.addInput("in", node.getType()).copyContentFrom(node.getActiveInput("default") or default)
-        seq.iter(node.removeInput)(port.getName() for port in node.getInputs() if port.getName() != "in")
-        node.removeAttribute(node.NODE_DEF_ATTRIBUTE)
-        node.setCategory("dot")
-        return Ok(None)
-    samplers = {name: ports[name] for name in ("uaddressmode", "vaddressmode", "filtertype", "layer") if name in ports}
-    settings, width = {name: port.getValueString() for name, port in samplers.items()}, context.getTypeDesc(node.getType()).getSize()
-    if any(map(is_connected, samplers.values())):
-        return Error(Fault.of(Reason.OUTSIDE, place, member="static texture address and filter modes"))
-    if settings.get("filtertype") == "cubic":
-        return Error(Fault.of(Reason.OUTSIDE, place, "cubic", member="Metal texture filters"))
-    if "constant" in {settings.get("uaddressmode"), settings.get("vaddressmode")}:
-        colors = tuple(numpy.asarray(default.getValue(), dtype=numpy.float32).ravel())
-        if is_connected(default) or not any(colors == (level,) * min(width, 3) + (1.0,) * max(width - 3, 0) for level in (0.0, 1.0)):
-            return Error(Fault.of(Reason.OUTSIDE, place, default.getValueString(), member="opaque black or white Metal border"))
-        samplers["default"] = default
-    for name, port in samplers.items():
-        if (stated := node.getInput(name)) is not None and stated.hasInterfaceName():
-            stated.copyContentFrom(port)
-
-    def bound(name: str, file: Input) -> Outcome[None]:
-        filename = file.getValueString()
-        if not filename or UDIM_TOKEN in filename or UV_TILE_TOKEN in filename:
-            return Error(Fault.of(Reason.ABSENT, place, filename, member=f"resolved {name}"))
-        encoding = file.getActiveColorSpace() if node.isColorType() else None
-        space = None if encoding in {"data", "none", "raw"} else encoding
-
-        def install(resource: str) -> None:
-            port = node.getInput(name) or node.addInput(name, file.getType())
-            port.setConnectedInterfaceName("")
-            port.setFilePrefix("")
-            port.setValueString(resource)
-            port.setColorSpace("data")
-
-        return register(Path(filename), settings.get("layer", ""), width, space).map(install)
-
-    return completed(starmap(bound, files.items())).map(lambda _: None)
 
 
 def linearize_literals(nodes: Iterable[Node], config: PyOpenColorIO.Config, working_name: str, /) -> Outcome[None]:

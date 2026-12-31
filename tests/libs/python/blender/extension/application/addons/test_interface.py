@@ -34,16 +34,7 @@ if TYPE_CHECKING:
 
 type Point = tuple[float, float]
 
-
-class _Quiet(Log):
-    """Log of a case that provokes refusals, kept out of the file its scene is judged by."""
-
-    @override
-    def record(self, faults: tuple[Fault, ...], /, *, level: int = logging.ERROR) -> None:
-        """Drops the faults."""
-
-
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _square(moved: Callable[[float], Outcome[None]], /) -> Gizmo[Point]:
@@ -65,9 +56,18 @@ def _ring(moved: Callable[[float], Outcome[None]], /) -> Gizmo[Point]:
     return Gizmo.point(TargetHandler[Point, tuple[float, ...]](get=lambda _center: (0.0, 0.0, 0.0), set=write), size=20.0, origin=lambda center: center)
 
 
-# --- [TESTS] ----------------------------------------------------------------------------
+# --- [FIXTURES] -------------------------------------------------------------------------
 
-# --- [PANELS]
+
+class _Quiet(Log):
+    """Log of a case that provokes refusals, kept out of the file its scene is judged by."""
+
+    @override
+    def record(self, faults: tuple[Fault, ...], /, *, level: int = logging.ERROR) -> None:
+        """Drops the faults."""
+
+
+# --- [TESTS] ----------------------------------------------------------------------------
 
 
 def test_a_panel_shows_why_an_item_fails_and_draws_the_others(extension: Extension, window: Window) -> None:
@@ -93,9 +93,6 @@ def test_a_panel_shows_why_an_item_fails_and_draws_the_others(extension: Extensi
     assert label == "Exposure"
 
 
-# --- [SHORTCUTS]
-
-
 @pytest.mark.usefixtures("window")
 def test_viewport_keymap_installs_native_shortcuts_and_releases_them(extension: Extension) -> None:
     """A shortcut with Ctrl also takes Command on a Mac, and the button that selects is the left one, clicked, as Blender is installed. Both go with the extension."""
@@ -116,9 +113,6 @@ def test_viewport_keymap_installs_native_shortcuts_and_releases_them(extension: 
         assert assigned == [*((("K", "PRESS", 0, 1),) if sys.platform == "darwin" else ()), ("K", "PRESS", 1, 0), ("LEFTMOUSE", "CLICK", 0, 0)]
 
     assert not any(item.idname == operator for item in keymap.keymap_items)
-
-
-# --- [GIZMOS]
 
 
 @pytest.mark.parametrize("build", [_square, _ring])

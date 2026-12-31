@@ -49,6 +49,7 @@ class Plot(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """
 
     trace_color: ClassVar[Color] = (1.0, 1.0, 1.0, 0.75)
+
     width: float
     height: float
     x: tuple[float, float] = (0.0, 1.0)

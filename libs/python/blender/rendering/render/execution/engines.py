@@ -22,6 +22,13 @@ from rasm.render.execution.replay import EnginePass, register_passes, report_fau
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+ENGINE_SAMPLES: Final = MappingProxyType({
+    "BLENDER_EEVEE": ("eevee.taa_render_samples", "eevee.taa_samples"),
+    "BLENDER_WORKBENCH": ("display.render_aa", "display.viewport_aa"),
+    "CYCLES": ("cycles.samples", "cycles.preview_samples"),
+})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -95,14 +102,6 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
         engine = self.built(addon)
         return engine, Interface(lambda: self.joined(engine.bl_idname))
 
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-ENGINE_SAMPLES: Final = MappingProxyType({
-    "BLENDER_EEVEE": ("eevee.taa_render_samples", "eevee.taa_samples"),
-    "BLENDER_WORKBENCH": ("display.render_aa", "display.viewport_aa"),
-    "CYCLES": ("cycles.samples", "cycles.preview_samples"),
-})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

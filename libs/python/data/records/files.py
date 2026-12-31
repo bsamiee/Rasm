@@ -277,19 +277,9 @@ def _sync_descriptor(descriptor: int, /) -> None:
 # --- [ENTRIES]
 
 
-def _changed(act: Callable[[Path], object], path: Path, /) -> Outcome[Path]:
-    return catch(act, exception=OSError)(path).map(lambda _: path).map_error(partial(Fault.of, Reason.UNWRITABLE, path))
-
-
 def make_folder(path: Path, /) -> Outcome[Path]:
     """Creates a folder and its parents, or keeps the one already there."""
     return _changed(_create_folder, path)
-
-
-def _create_folder(path: Path, /) -> None:
-    created = tuple(takewhile(lambda folder: not folder.is_dir(), (path, *path.parents)))
-    path.mkdir(parents=True, exist_ok=True)
-    seq.iter(_sync)(folder.parent for folder in created)
 
 
 def remove_file(path: Path, /) -> Outcome[Path]:
@@ -323,6 +313,33 @@ def move(source: Path, target: Path, /) -> Outcome[Path]:
         Ok(target), `UNWRITABLE` fault, its cause `FileExistsError` where the target is held.
     """
     return _changed(partial(_take, source), target)
+
+
+def copy_files(pairs: Iterable[tuple[Path, Path]], /) -> Outcome[tuple[Path, ...]]:
+    """Copies whole files in source and target order, merging directories with the destination's permissions."""
+
+    def copy(source: Path, target: Path) -> Outcome[Path]:
+        try:
+            if target.exists() and target.samefile(source):
+                return Ok(target)
+            if source.is_dir():
+                _create_folder(target)
+                return completed(copy(child, target / child.name) for child in source.iterdir()).map(lambda _: target)
+            return atomic_write(target, lambda stage: Ok(shutil.copy2(source, stage)))
+        except OSError as cause:
+            return Error(Fault.of(Reason.UNWRITABLE, target, cause))
+
+    return accumulated(starmap(copy, sorted(frozenset(pairs))))
+
+
+def _changed(act: Callable[[Path], object], path: Path, /) -> Outcome[Path]:
+    return catch(act, exception=OSError)(path).map(lambda _: path).map_error(partial(Fault.of, Reason.UNWRITABLE, path))
+
+
+def _create_folder(path: Path, /) -> None:
+    created = tuple(takewhile(lambda folder: not folder.is_dir(), (path, *path.parents)))
+    path.mkdir(parents=True, exist_ok=True)
+    seq.iter(_sync)(folder.parent for folder in created)
 
 
 def _take(source: Path, target: Path, /) -> None:
@@ -384,23 +401,6 @@ def _link(source: Path, target: Path, /) -> None:
         undo.callback(target.unlink)
         source.unlink()
         undo.pop_all()
-
-
-def copy_files(pairs: Iterable[tuple[Path, Path]], /) -> Outcome[tuple[Path, ...]]:
-    """Copies whole files in source and target order, merging directories with the destination's permissions."""
-
-    def copy(source: Path, target: Path) -> Outcome[Path]:
-        try:
-            if target.exists() and target.samefile(source):
-                return Ok(target)
-            if source.is_dir():
-                _create_folder(target)
-                return completed(copy(child, target / child.name) for child in source.iterdir()).map(lambda _: target)
-            return atomic_write(target, lambda stage: Ok(shutil.copy2(source, stage)))
-        except OSError as cause:
-            return Error(Fault.of(Reason.UNWRITABLE, target, cause))
-
-    return accumulated(starmap(copy, sorted(frozenset(pairs))))
 
 
 # --- [PATHS]

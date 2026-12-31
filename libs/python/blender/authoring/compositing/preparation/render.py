@@ -56,6 +56,71 @@ from rasm.render.resolution.framing import render_rasters, stated_rasters
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
+    """Renders as `render` does, after effects of a catalog have prepared the images they compute outside the compositor, frame by frame."""
+
+    catalog: EffectCatalog
+    precision: Precision = Precision()
+
+    def prepares(self, scene: bpy.types.Scene, /, *, namespace: str) -> Outcome[bool]:
+        """Whether an effect the scene renders with prepares its image outside the compositor."""
+        return self._targets(scene, namespace).map(bool)
+
+    def render(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> Outcome[tuple[Written, ...]]:
+        """Renders part of a scene with its effects and puts the scene back as it was.
+
+        Args:
+            scene: Scene to render.
+            call: Part to render, `None` for a still of the current frame as the scene is set.
+            namespace: Owner of the effects, an add-on's `manifest.id` or a script's own.
+            finished: Called with each frame once its last file is on disk and while its picture is in the scene's render slot.
+
+        Returns:
+            Every file the render wrote, or the faults of an effect, the render, a path or `finished`.
+        """
+        return run_render_steps(self.steps(scene, call, namespace=namespace, finished=finished))
+
+    def steps(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> RenderSteps[tuple[Written, ...]]:
+        """Renders as `render` does, asking for each run of Blender's own."""
+        part = call or RenderCall()
+        held = msgspec.structs.replace(part, layers=None, camera=None, region=None, values=())
+
+        def prepared(_: None, targets: tuple[Preparation, ...], rasters: tuple[Raster, Raster] | None) -> RenderSteps[tuple[Written, ...]]:
+            job = _StagedJob(StagedScene(scene, namespace), self.precision, rasters, partial(self._targets, scene, namespace))
+            ready = job.targets(evaluated_scene(scene)) if targets and part.frames is None else Ok(targets)
+            return (yield from continued(ready, lambda entries: job.rendered(held, entries, finished) if entries else NATIVE_RENDERER.steps(scene, held, namespace=namespace, finished=finished)))
+
+        def entered() -> RenderSteps[tuple[Written, ...]]:
+            with render_overrides(scene, part) as ready:
+                found = combined(ready, self._targets(scene, namespace), stated_rasters(scene, namespace)).outcome
+                return (yield from continued(found, lambda rows: within(partial(render_context, scene), prepared(*rows))))
+
+        return within(lambda: bpy.context.temp_override(scene=scene), entered())
+
+    def _targets(self, scene: bpy.types.Scene, namespace: str, evaluated: bpy.types.Scene | None = None, /) -> Outcome[tuple[Preparation, ...]]:
+        """Finds the effects to prepare, nested ones included: what runs in an evaluated copy of the scene, or without one all that could at some frame."""
+        effects = SceneEffects(scene, self.catalog, namespace)
+
+        placed = {held.owner: held for held in effects.entries() if issubclass(held.effect.record, StagedEffect)}
+        stacks = {held.owner: held for held in SceneStacks(effects).entries()}
+
+        def found(owner: bpy.types.SceneCompositorEffect, paths: tuple[str, ...]) -> Outcome[tuple[Preparation, ...]]:
+            flagged = owner if evaluated is None else evaluated.compositor_effects[owner.name]
+            if not flagged.enable_for_render and Enabled.RENDER not in paths:
+                return Ok(())
+            if owner in stacks:
+                return stack_stages(stacks[owner], owner, evaluated)
+            held = placed[owner]
+            now = (held if evaluated is None else held.at(evaluated)).read()
+            return now.map(lambda entry: (Preparation(entry=owner, effect=held.effect, record=entry),) if staged_entry(entry, animated=bool(paths)) else ())
+
+        def animated(owner: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Preparation, ...]]:
+            return (animated_paths(owner) if evaluated is None else Ok(())).bind(partial(found, owner))
+
+        owners = scene.compositor_effects if scene.render.use_compositing else ()
+        return accumulated(animated(owner) for owner in owners if owner in placed or owner in stacks).map(lambda rows: tuple(chain.from_iterable(rows)))
+
+
 @dataclass(slots=True, eq=False)
 class _StagedJob:
     """Prepares each view and holds its passes, images and effect groups for frame replay."""
@@ -68,6 +133,8 @@ class _StagedJob:
     prepared: dict[int, tuple[Authored, ...]] = field(default_factory=dict, init=False)
     images: dict[SceneFrame, list[bpy.types.Image]] = field(default_factory=dict, init=False)
     states: dict[tuple[str, str], object] = field(default_factory=dict, init=False)
+
+    # --- [REPLAY]
 
     @staticmethod
     def restored(groups: tuple[Authored, ...]) -> Outcome[None]:
@@ -87,6 +154,8 @@ class _StagedJob:
                 return Error(Fault.of(Reason.UNMET, scene, first.entry.name, member="use_lock_interface"))
             case _:
                 return Ok(None)
+
+    # --- [RENDERING]
 
     def frame(self, directory: Path, sample: SceneFrame, passes: PassSource | StoredPasses, original: tuple[Authored, ...], /) -> RenderSteps[None]:
         """Reads the passes of a frame under the authored groups and engines, then prepares each staged entry from the picture that enters it."""
@@ -142,6 +211,8 @@ class _StagedJob:
 
         entries = accumulated(Authored.of(entry) for entry in dict.fromkeys(target.entry for target in targets))
         return (yield from continued(combined(replayed.spans(scene), entries).outcome, lambda held: prepared(*held)))
+
+    # --- [PREPARATION]
 
     def image(self, path: Path, buffers: tuple[tuple[str, OpenImageIO.ImageBuf], ...]) -> Outcome[bpy.types.Image]:
         """Writes prepared pixels as one EXR part per view and loads them as one premultiplied data image, multiview across views."""
@@ -287,71 +358,6 @@ class _StagedJob:
         """Releases decoded staged buffers while keeping their EXR sources available."""
         seq.iter(lambda image: image.buffers_free())(self.images.get(SceneFrame.of(scene), ()) if scene.session_uid == self.staging.scene.session_uid else ())
         return Ok(None)
-
-
-class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
-    """Renders as `render` does, after effects of a catalog have prepared the images they compute outside the compositor, frame by frame."""
-
-    catalog: EffectCatalog
-    precision: Precision = Precision()
-
-    def prepares(self, scene: bpy.types.Scene, /, *, namespace: str) -> Outcome[bool]:
-        """Whether an effect the scene renders with prepares its image outside the compositor."""
-        return self._targets(scene, namespace).map(bool)
-
-    def _targets(self, scene: bpy.types.Scene, namespace: str, evaluated: bpy.types.Scene | None = None, /) -> Outcome[tuple[Preparation, ...]]:
-        """Finds the effects to prepare, nested ones included: what runs in an evaluated copy of the scene, or without one all that could at some frame."""
-        effects = SceneEffects(scene, self.catalog, namespace)
-
-        placed = {held.owner: held for held in effects.entries() if issubclass(held.effect.record, StagedEffect)}
-        stacks = {held.owner: held for held in SceneStacks(effects).entries()}
-
-        def found(owner: bpy.types.SceneCompositorEffect, paths: tuple[str, ...]) -> Outcome[tuple[Preparation, ...]]:
-            flagged = owner if evaluated is None else evaluated.compositor_effects[owner.name]
-            if not flagged.enable_for_render and Enabled.RENDER not in paths:
-                return Ok(())
-            if owner in stacks:
-                return stack_stages(stacks[owner], owner, evaluated)
-            held = placed[owner]
-            now = (held if evaluated is None else held.at(evaluated)).read()
-            return now.map(lambda entry: (Preparation(entry=owner, effect=held.effect, record=entry),) if staged_entry(entry, animated=bool(paths)) else ())
-
-        def animated(owner: bpy.types.SceneCompositorEffect) -> Outcome[tuple[Preparation, ...]]:
-            return (animated_paths(owner) if evaluated is None else Ok(())).bind(partial(found, owner))
-
-        owners = scene.compositor_effects if scene.render.use_compositing else ()
-        return accumulated(animated(owner) for owner in owners if owner in placed or owner in stacks).map(lambda rows: tuple(chain.from_iterable(rows)))
-
-    def render(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> Outcome[tuple[Written, ...]]:
-        """Renders part of a scene with its effects and puts the scene back as it was.
-
-        Args:
-            scene: Scene to render.
-            call: Part to render, `None` for a still of the current frame as the scene is set.
-            namespace: Owner of the effects, an add-on's `manifest.id` or a script's own.
-            finished: Called with each frame once its last file is on disk and while its picture is in the scene's render slot.
-
-        Returns:
-            Every file the render wrote, or the faults of an effect, the render, a path or `finished`.
-        """
-        return run_render_steps(self.steps(scene, call, namespace=namespace, finished=finished))
-
-    def steps(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> RenderSteps[tuple[Written, ...]]:
-        """Renders as `render` does, asking for each run of Blender's own."""
-        part = call or RenderCall()
-        held = msgspec.structs.replace(part, layers=None, camera=None, region=None, values=())
-
-        def prepared(_: None, targets: tuple[Preparation, ...], rasters: tuple[Raster, Raster] | None) -> RenderSteps[tuple[Written, ...]]:
-            job = _StagedJob(StagedScene(scene, namespace), self.precision, rasters, partial(self._targets, scene, namespace))
-            ready = job.targets(evaluated_scene(scene)) if targets and part.frames is None else Ok(targets)
-            return (yield from continued(ready, lambda entries: job.rendered(held, entries, finished) if entries else NATIVE_RENDERER.steps(scene, held, namespace=namespace, finished=finished)))
-
-        def entered() -> RenderSteps[tuple[Written, ...]]:
-            with render_overrides(scene, part) as ready:
-                found = combined(ready, self._targets(scene, namespace), stated_rasters(scene, namespace)).outcome
-                return (yield from continued(found, lambda rows: within(partial(render_context, scene), prepared(*rows))))
-
-        return within(lambda: bpy.context.temp_override(scene=scene), entered())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

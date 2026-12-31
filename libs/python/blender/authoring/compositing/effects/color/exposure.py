@@ -100,18 +100,6 @@ def exposed(color: Input, stops: Input) -> Expr:
     return Expr(kind=bpy.types.CompositorNodeExposure, inputs=(("Image", color), ("Exposure", stops)), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
-def _products(placed: Iterable[PlacedEffect[Exposure]], count: int, enabled: Enabled, read: Callable[[BpyStruct, str], Outcome[NDArray[numpy.float64]]], /) -> Outcome[NDArray[numpy.float64]]:
-    def samples(held: PlacedEffect[Exposure]) -> Outcome[tuple[NDArray[numpy.float64], ...]]:
-        inputs = (held.input(lambda entry: entry.record.stops), held.input(item_key(Entry.blend, Blend.opacity)))
-        return accumulated((*(found.bind(lambda owner: read(owner, "value")) for found in inputs), read(held.owner, enabled.value)))
-
-    def product(found: tuple[tuple[NDArray[numpy.float64], ...], ...]) -> NDArray[numpy.float64]:
-        values, weights, flags = numpy.asarray(found, dtype=numpy.float64).reshape(len(found), 3, count).transpose(1, 0, 2)
-        return numpy.asarray(numpy.prod(1.0 + weights * flags * numpy.expm1(values * numpy.log(2.0)), axis=0), dtype=numpy.float64)
-
-    return accumulated(map(samples, placed)).map(product)
-
-
 def later(placed: PlacedEffect, /) -> Outcome[dict[Identifier, Keyframes]]:
     """Keys the later gain of an effect to what the Exposure effects after it add up to, on each frame of the scene."""
     scene = placed.scene
@@ -139,10 +127,21 @@ def gain(addon: Addon, scene: bpy.types.Scene, *, enabled: Enabled = Enabled.REN
         return present(scene, bpy.types.ViewLayer, layer).bind(lambda selected: evaluate_frames(selected, (SceneFrame.of(scene),), read).map(lambda values: values[0]))
 
 
+def _products(placed: Iterable[PlacedEffect[Exposure]], count: int, enabled: Enabled, read: Callable[[BpyStruct, str], Outcome[NDArray[numpy.float64]]], /) -> Outcome[NDArray[numpy.float64]]:
+    def samples(held: PlacedEffect[Exposure]) -> Outcome[tuple[NDArray[numpy.float64], ...]]:
+        inputs = (held.input(lambda entry: entry.record.stops), held.input(item_key(Entry.blend, Blend.opacity)))
+        return accumulated((*(found.bind(lambda owner: read(owner, "value")) for found in inputs), read(held.owner, enabled.value)))
+
+    def product(found: tuple[tuple[NDArray[numpy.float64], ...], ...]) -> NDArray[numpy.float64]:
+        values, weights, flags = numpy.asarray(found, dtype=numpy.float64).reshape(len(found), 3, count).transpose(1, 0, 2)
+        return numpy.asarray(numpy.prod(1.0 + weights * flags * numpy.expm1(values * numpy.log(2.0)), axis=0), dtype=numpy.float64)
+
+    return accumulated(map(samples, placed)).map(product)
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 UNDER_EXPOSURE: Final = DerivedInputs(sockets=(LATER,), keyframes=later)
-
 
 exposure: Final = CompositorEffect(Exposure, pointwise=True, synonyms=("exposure", "stops", "ev", "brightness", "brighten", "darken", "gain", "exposure compensation"), main=(Exposure.stops,))
 flicker: Final = CompositorEffect(Flicker, pointwise=True, synonyms=("flicker", "lamp flicker", "strobe", "pulse", "unstable light", "light variation", "candle"), main=(Flicker.amplitude,))
@@ -152,7 +151,6 @@ local_exposure: Final = CompositorEffect(
     synonyms=("local exposure", "tone mapping", "local contrast", "shadows highlights", "dynamic range", "hdr", "clarity", "compress highlights"),
     main=(LocalExposure.highlights,),
 )
-
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

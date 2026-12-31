@@ -30,9 +30,10 @@ lazy from rasm.records.iterables import grouped
 class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
     """ufo2ft feature writer placing the positioning of a source that spaces glyphs before the marks ufo2ft attaches to letters, and the rest after them and before the ones it attaches to marks."""
 
-    source: Source
     tableTag: ClassVar[str] = "GPOS"  # ruff: ignore[mixed-case-variable-in-class-scope]
     mode: ClassVar[str] = "append"
+
+    source: Source
 
     @property
     def _substitutions(self) -> tuple[ast.Statement, ...]:
@@ -153,6 +154,8 @@ class _Layout(ast.FeatureFile):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [STATEMENTS]
+
 
 def _read_back(font: Font, statements: Iterable[ast.Statement], own: Container[ast.Statement], /) -> list[ast.Statement]:
     """Statements with those ufo2ft added read back from their text, as it spells their glyphs in a form fontTools prints and does not build. They follow the ones that stood before."""
@@ -162,41 +165,44 @@ def _read_back(font: Font, statements: Iterable[ast.Statement], own: Container[a
     return [*(statement for statement in held if statement in own), *Parser(StringIO(added.asFea()), font.keys()).parse().statements]
 
 
-def _shared(rules: tuple[ChainContextualRule, ...], most: int, /) -> Iterator[tuple[ChainContextualRule, ...]]:
-    """Parts consecutive rules into groups one subtable matches by class, each class spelled by the parts it shares with the others of its group, as long as that makes no more rules of a group than asked. A rule alone keeps its classes."""
-    if len(rules) == 1:
-        yield rules
-        return
-    if len(rules) <= most:
-        parts = tuple(_parts(frozenset(held) for rule in rules for held in rule[column]) for column in range(3))
-        spelled = tuple(tuple(tuple(tuple(part for part in shares if part <= frozenset(held)) for held in classes) for shares, classes in zip(parts, rule[:3], strict=True)) for rule in rules)
-        if sum(math.prod(len(choices) for classes in rule for choices in classes) for rule in spelled) <= most:
-            yield tuple(
-                copy.replace(rule, prefix=prefix, glyphs=glyphs, suffix=suffix) for rule, held in zip(rules, spelled, strict=True) for prefix, glyphs, suffix in product(*starmap(product, held))
+def _statements(source: Source, kinds: tuple[type[Lookup], ...], systems: Collection[tuple[str, str]], inherited: Mapping[str, Iterable[ast.LookupReferenceStatement]], /) -> Iterator[ast.Statement]:
+    """Lookup definitions, then features by language system, one the original registers for `locl` alone or not at all taking those of its script's default system, else of `DFLT`, as a shaper that finds a system reads no other."""
+    known = {system for lookup in source.lookups for tag, registered in lookup.features.items() if tag != "locl" for system in registered}
+    entries = sorted(((index, lookup) for index, lookup in enumerate(source.lookups) if isinstance(lookup, kinds)), key=lambda entry: entry[1].order)
+    chained = dict.fromkeys(held for _, lookup in entries if isinstance(lookup, ChainedSubstitution) for held in (*lookup.contextual, lookup))
+    uses = dict.fromkeys(*rule.input for lookup in chained for rule in lookup.rules)
+    applied = dict.fromkeys(change for glyphs, held in uses for change in held if isinstance(change, Substitution) and (len(held) > 1 or not change.rules.keys() >= {(glyph,) for glyph in glyphs}))
+    shared = _packed(change for _, held in uses for change in held if isinstance(change, Substitution) and change not in applied)
+    contextual = dict.fromkeys(nested for lookup in chained for nested in lookup.contextual)
+    marks = (tuple(sorted(held)) for lookup in (*chained, *applied, *(lookup for _, lookup in entries)) for held in (lookup.mark_attachment, lookup.mark_filtering) if held is not None)
+    classes = _classes(kinds[0].__name__, (*(glyphs for lookup in chained for rule in lookup.rules for column in rule.classes for glyphs in column), *marks))
+    written: dict[Lookup, ast.LookupBlock] = {}
+    parts: list[ast.LookupBlock] = []
+    for index, (nested, members) in enumerate((*((change, (change,)) for change in applied), *shared.items(), *((lookup, (lookup,)) for lookup in contextual))):
+        held = _blocks(f"nested{index}", nested, written, classes)
+        parts.extend(held)
+        written |= dict.fromkeys(members, held[-1])
+    blocks = [(lookup.features, _blocks(f"lookup{index}", lookup, written, classes)) for index, lookup in entries]
+
+    def declared(feature: str, /) -> ast.FeatureBlock:
+        block = ast.FeatureBlock(feature)
+        members = [(features[feature], held[-1]) for features, held in blocks if feature in features]
+        attachments = tuple(inherited.get(feature, ()))
+        block.statements = [
+            *(
+                ast.ScriptStatement(script),
+                ast.LanguageStatement(language, include_default=False, required=any(registered.get(system, False) for registered, _ in active for system in reached)),
+                *attachments,
+                *(ast.LookupReferenceStatement(held) for _, held in active),
             )
-            return
-    half = len(rules) // 2
-    yield from (*_shared(rules[:half], most), *_shared(rules[half:], most))
+            for script, language in systems
+            for reached in ({(script, language), next((system for system in ((script, language), (script, "dflt")) if system in known), (OTTags.DEFAULT_SCRIPT, "dflt"))},)
+            if (active := [(registered, held) for registered, held in members if not registered or not reached.isdisjoint(registered)]) or attachments
+        ]
+        return block
 
-
-def _parts(classes: Iterable[frozenset[str]], /) -> tuple[frozenset[str], ...]:
-    """Largest sets of glyphs that no class divides, by the places of the classes that hold each glyph, a bit for each."""
-    places: dict[str, int] = {}
-    for place, held in enumerate(dict.fromkeys(classes)):
-        places.update({glyph: places.get(glyph, 0) | 1 << place for glyph in held})
-    return tuple(map(frozenset, grouped((held, glyph) for glyph, held in sorted(places.items())).values()))
-
-
-def _spacing(lookup: Lookup, /) -> bool:
-    """Whether a lookup changes an advance."""
-    match lookup:
-        case Adjustment(rules=rules, following=following):
-            changes: Iterable[ValueRecord | None] = (*rules.values(), *following.values())
-        case ChainedAdjustment(rules=contexts):
-            changes = (change for rule in contexts for _, change in rule.input)
-        case _:
-            changes = ()
-    return any(change is not None and (change.x_advance or change.y_advance) for change in changes)
+    yield from (*classes.values(), *parts, *(*held for _, held in blocks))
+    yield from map(declared, dict.fromkeys(*features for features, _ in blocks))
 
 
 def _blocks(name: str, lookup: Lookup, written: Mapping[Lookup, ast.LookupBlock], classes: Mapping[tuple[str, ...], ast.GlyphClassDefinition], /) -> tuple[ast.LookupBlock, ...]:
@@ -253,19 +259,6 @@ def _substituted(parts: tuple[str, ...], targets: tuple[str, ...], /, *, alterna
             return (*(() if first else (ast.SubtableStatement(),)), ast.LigatureSubstStatement([], list(map(ast.GlyphName, parts)), [], targets[0], forceChain=False))
 
 
-def _value(adjustment: ValueRecord, /) -> ast.ValueRecord:
-    return ast.ValueRecord(xPlacement=adjustment.x_placement, yPlacement=adjustment.y_placement, xAdvance=adjustment.x_advance, yAdvance=adjustment.y_advance or None)
-
-
-def _classes(name: str, groups: Iterable[tuple[str, ...]], /) -> Mapping[tuple[str, ...], ast.GlyphClassDefinition]:
-    """Definitions of the classes of several glyphs named more than once."""
-    return {glyphs: ast.GlyphClassDefinition(f"{name}_{index}", ast.GlyphClass(list(glyphs))) for index, (glyphs, count) in enumerate(Counter(groups).items()) if count > 1 and len(glyphs) > 1}
-
-
-def _spelled(glyphs: tuple[str, ...], classes: Mapping[tuple[str, ...], ast.GlyphClassDefinition], /) -> ast.GlyphClass | ast.GlyphClassName:
-    return ast.GlyphClassName(classes[glyphs]) if glyphs in classes else ast.GlyphClass(list(glyphs))
-
-
 def _chained[A](
     rules: tuple[Context[A], ...],
     statement: type[ast.ChainContextSubstStatement | ast.ChainContextPosStatement],
@@ -281,6 +274,34 @@ def _chained[A](
         before, within, after = ([_spelled(glyphs, classes) for glyphs in held] for held in rule.classes)
         applied = [blocks(glyphs, change) or None for glyphs, change in rule.input]
         yield statement(before, within, after, applied) if any(applied) else ignore([(before, within, after)])
+
+
+def _value(adjustment: ValueRecord, /) -> ast.ValueRecord:
+    return ast.ValueRecord(xPlacement=adjustment.x_placement, yPlacement=adjustment.y_placement, xAdvance=adjustment.x_advance, yAdvance=adjustment.y_advance or None)
+
+
+def _classes(name: str, groups: Iterable[tuple[str, ...]], /) -> Mapping[tuple[str, ...], ast.GlyphClassDefinition]:
+    """Definitions of the classes of several glyphs named more than once."""
+    return {glyphs: ast.GlyphClassDefinition(f"{name}_{index}", ast.GlyphClass(list(glyphs))) for index, (glyphs, count) in enumerate(Counter(groups).items()) if count > 1 and len(glyphs) > 1}
+
+
+def _spelled(glyphs: tuple[str, ...], classes: Mapping[tuple[str, ...], ast.GlyphClassDefinition], /) -> ast.GlyphClass | ast.GlyphClassName:
+    return ast.GlyphClassName(classes[glyphs]) if glyphs in classes else ast.GlyphClass(list(glyphs))
+
+
+# --- [LOOKUPS]
+
+
+def _spacing(lookup: Lookup, /) -> bool:
+    """Whether a lookup changes an advance."""
+    match lookup:
+        case Adjustment(rules=rules, following=following):
+            changes: Iterable[ValueRecord | None] = (*rules.values(), *following.values())
+        case ChainedAdjustment(rules=contexts):
+            changes = (change for rule in contexts for _, change in rule.input)
+        case _:
+            changes = ()
+    return any(change is not None and (change.x_advance or change.y_advance) for change in changes)
 
 
 def _packed[L: (Substitution, Adjustment)](changes: Iterable[L], /) -> Mapping[L, tuple[L, ...]]:
@@ -315,44 +336,29 @@ def _splits[A](rules: Iterable[Context[A]], /) -> Iterator[bool]:
     return (splits for splits, _, _ in islice(accumulate(rules, extended, initial=(False, frozenset(), frozenset())), 1, None))
 
 
-def _statements(source: Source, kinds: tuple[type[Lookup], ...], systems: Collection[tuple[str, str]], inherited: Mapping[str, Iterable[ast.LookupReferenceStatement]], /) -> Iterator[ast.Statement]:
-    """Lookup definitions, then features by language system, one the original registers for `locl` alone or not at all taking those of its script's default system, else of `DFLT`, as a shaper that finds a system reads no other."""
-    known = {system for lookup in source.lookups for tag, registered in lookup.features.items() if tag != "locl" for system in registered}
-    entries = sorted(((index, lookup) for index, lookup in enumerate(source.lookups) if isinstance(lookup, kinds)), key=lambda entry: entry[1].order)
-    chained = dict.fromkeys(held for _, lookup in entries if isinstance(lookup, ChainedSubstitution) for held in (*lookup.contextual, lookup))
-    uses = dict.fromkeys(*rule.input for lookup in chained for rule in lookup.rules)
-    applied = dict.fromkeys(change for glyphs, held in uses for change in held if isinstance(change, Substitution) and (len(held) > 1 or not change.rules.keys() >= {(glyph,) for glyph in glyphs}))
-    shared = _packed(change for _, held in uses for change in held if isinstance(change, Substitution) and change not in applied)
-    contextual = dict.fromkeys(nested for lookup in chained for nested in lookup.contextual)
-    marks = (tuple(sorted(held)) for lookup in (*chained, *applied, *(lookup for _, lookup in entries)) for held in (lookup.mark_attachment, lookup.mark_filtering) if held is not None)
-    classes = _classes(kinds[0].__name__, (*(glyphs for lookup in chained for rule in lookup.rules for column in rule.classes for glyphs in column), *marks))
-    written: dict[Lookup, ast.LookupBlock] = {}
-    parts: list[ast.LookupBlock] = []
-    for index, (nested, members) in enumerate((*((change, (change,)) for change in applied), *shared.items(), *((lookup, (lookup,)) for lookup in contextual))):
-        held = _blocks(f"nested{index}", nested, written, classes)
-        parts.extend(held)
-        written |= dict.fromkeys(members, held[-1])
-    blocks = [(lookup.features, _blocks(f"lookup{index}", lookup, written, classes)) for index, lookup in entries]
-
-    def declared(feature: str, /) -> ast.FeatureBlock:
-        block = ast.FeatureBlock(feature)
-        members = [(features[feature], held[-1]) for features, held in blocks if feature in features]
-        attachments = tuple(inherited.get(feature, ()))
-        block.statements = [
-            *(
-                ast.ScriptStatement(script),
-                ast.LanguageStatement(language, include_default=False, required=any(registered.get(system, False) for registered, _ in active for system in reached)),
-                *attachments,
-                *(ast.LookupReferenceStatement(held) for _, held in active),
+def _shared(rules: tuple[ChainContextualRule, ...], most: int, /) -> Iterator[tuple[ChainContextualRule, ...]]:
+    """Parts consecutive rules into groups one subtable matches by class, each class spelled by the parts it shares with the others of its group, as long as that makes no more rules of a group than asked. A rule alone keeps its classes."""
+    if len(rules) == 1:
+        yield rules
+        return
+    if len(rules) <= most:
+        parts = tuple(_parts(frozenset(held) for rule in rules for held in rule[column]) for column in range(3))
+        spelled = tuple(tuple(tuple(tuple(part for part in shares if part <= frozenset(held)) for held in classes) for shares, classes in zip(parts, rule[:3], strict=True)) for rule in rules)
+        if sum(math.prod(len(choices) for classes in rule for choices in classes) for rule in spelled) <= most:
+            yield tuple(
+                copy.replace(rule, prefix=prefix, glyphs=glyphs, suffix=suffix) for rule, held in zip(rules, spelled, strict=True) for prefix, glyphs, suffix in product(*starmap(product, held))
             )
-            for script, language in systems
-            for reached in ({(script, language), next((system for system in ((script, language), (script, "dflt")) if system in known), (OTTags.DEFAULT_SCRIPT, "dflt"))},)
-            if (active := [(registered, held) for registered, held in members if not registered or not reached.isdisjoint(registered)]) or attachments
-        ]
-        return block
+            return
+    half = len(rules) // 2
+    yield from (*_shared(rules[:half], most), *_shared(rules[half:], most))
 
-    yield from (*classes.values(), *parts, *(*held for _, held in blocks))
-    yield from map(declared, dict.fromkeys(*features for features, _ in blocks))
+
+def _parts(classes: Iterable[frozenset[str]], /) -> tuple[frozenset[str], ...]:
+    """Largest sets of glyphs that no class divides, by the places of the classes that hold each glyph, a bit for each."""
+    places: dict[str, int] = {}
+    for place, held in enumerate(dict.fromkeys(classes)):
+        places.update({glyph: places.get(glyph, 0) | 1 << place for glyph in held})
+    return tuple(map(frozenset, grouped((held, glyph) for glyph, held in sorted(places.items())).values()))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

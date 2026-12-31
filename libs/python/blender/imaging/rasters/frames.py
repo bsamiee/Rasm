@@ -34,17 +34,17 @@ class Rectangle(msgspec.Struct, frozen=True, kw_only=True):
             message = f"sides out of order, left {self.left:g} and right {self.right:g}, bottom {self.bottom:g} and top {self.top:g}"
             raise ValueError(message)
 
-    @property
-    def size(self) -> tuple[float, float]:
-        """Width and height in the rectangle's coordinate space."""
-        return self.right - self.left, self.top - self.bottom
-
     @classmethod
     def bounding(cls, points: NDArray[numpy.float64]) -> Self:
         """Returns rectangle spanning the first two components of `points`."""
         corners = points[..., :2].reshape(-1, 2)
         (left, bottom), (right, top) = corners.min(axis=0), corners.max(axis=0)
         return cls(left=float(left), bottom=float(bottom), right=float(right), top=float(top))
+
+    @property
+    def size(self) -> tuple[float, float]:
+        """Width and height in the rectangle's coordinate space."""
+        return self.right - self.left, self.top - self.bottom
 
     def window(self, height: int, width: int) -> tuple["slice[int, int, None]", "slice[int, int, None]"]:
         """Returns row and column slices of a top-first plane holding the pixels whose centers lie strictly inside, intersected with the frame."""
@@ -154,6 +154,10 @@ class Homography(ArrayRecord, frozen=True, kw_only=True, eq=False):
         """Maps plane samples to image, zero coverage beyond vanishing line."""
         return _projected(self.matrix, samples)
 
+    def to_plane(self, samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+        """Maps image samples to plane, zero coverage beyond vanishing line."""
+        return _projected(numpy.asarray(numpy.linalg.inv(self.matrix), dtype=numpy.float64), samples)
+
     def proportion(self, width: float, height: float, /, *, relative_focal_length: float | None = None) -> float:
         """Tells the shape of the rectangle a lens saw as this quad of a picture so many pixels wide and high.
 
@@ -173,10 +177,6 @@ class Homography(ArrayRecord, frozen=True, kw_only=True, eq=False):
             relative_focal_length = 1.0 / math.sqrt(max(0.01, (doubt * 0.75**-2 - lean * float(depths.prod())) / (doubt + lean**2)))
         across, up = numpy.hypot(lengths, depths * relative_focal_length)
         return float(across / up)
-
-    def to_plane(self, samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-        """Maps image samples to plane, zero coverage beyond vanishing line."""
-        return _projected(numpy.asarray(numpy.linalg.inv(self.matrix), dtype=numpy.float64), samples)
 
 
 class StMap(ArrayRecord, frozen=True, kw_only=True, eq=False):
@@ -230,27 +230,6 @@ class StMap(ArrayRecord, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _folded(position: NDArray[numpy.float64], size: int, mode: OpenImageIO.Wrap) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64] | float]:
-    if mode == OpenImageIO.Wrap.Periodic:
-        return numpy.mod(position, 1.0), 1.0
-    center = 0.5 / size
-    if mode == OpenImageIO.Wrap.Mirror:
-        return numpy.clip(1.0 - numpy.abs(numpy.mod(position, 2.0) - 1.0), center, 1.0 - center), 1.0
-    coverage = 1.0 if mode == OpenImageIO.Wrap.Clamp else numpy.clip(numpy.minimum(position, 1.0 - position) * size + 0.5, 0.0, 1.0)
-    return numpy.clip(position, center, 1.0 - center), coverage
-
-
-@numpy.errstate(over="ignore")
-def _projected(matrix: NDArray[numpy.float64], samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-    """Projects homogeneous `(..., 3)` samples through `matrix`, dropping points beyond the vanishing line."""
-    finite = numpy.isfinite(samples[..., :2]).all(axis=-1, keepdims=True)
-    homogeneous = numpy.where(finite, samples[..., :2], 0.0) @ matrix[:, :2].T + matrix[:, 2]
-    near = finite & (homogeneous[..., 2:] > 0.0)
-    planar = numpy.divide(homogeneous[..., :2], homogeneous[..., 2:], out=numpy.zeros_like(homogeneous[..., :2]), where=near)
-    covered = near & numpy.isfinite(planar).all(axis=-1, keepdims=True)
-    return numpy.concatenate((numpy.where(covered, planar, 0.0), numpy.where(covered, samples[..., 2:], 0.0)), axis=-1)
-
-
 def unit_vectors[V: numpy.float32 | numpy.float64](vectors: NDArray[V], /, *, minimum: float = 0.0) -> NDArray[V]:
     """Normalizes vectors along the last axis, scaling lengths below `minimum` by its reciprocal."""
     lengths = numpy.linalg.vector_norm(vectors, axis=-1, keepdims=True)
@@ -296,6 +275,27 @@ def resampled(plane: NDArray[numpy.float32], source: Raster, target: Raster, /, 
     transform = tuple(map(float, (across, 0.0, 0.0, 0.0, down, 0.0, left, top, 1.0)))
     roi = OpenImageIO.ROI(0, width, 0, height, 0, 1, 0, plane.shape[2])
     return checked(OpenImageIO.ImageBufAlgo.warp(OpenImageIO.ImageBuf(numpy.ascontiguousarray(plane)), transform, filtername, filterwidth, wrap="clamp", roi=roi)).bind(pixels)
+
+
+def _folded(position: NDArray[numpy.float64], size: int, mode: OpenImageIO.Wrap) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64] | float]:
+    if mode == OpenImageIO.Wrap.Periodic:
+        return numpy.mod(position, 1.0), 1.0
+    center = 0.5 / size
+    if mode == OpenImageIO.Wrap.Mirror:
+        return numpy.clip(1.0 - numpy.abs(numpy.mod(position, 2.0) - 1.0), center, 1.0 - center), 1.0
+    coverage = 1.0 if mode == OpenImageIO.Wrap.Clamp else numpy.clip(numpy.minimum(position, 1.0 - position) * size + 0.5, 0.0, 1.0)
+    return numpy.clip(position, center, 1.0 - center), coverage
+
+
+@numpy.errstate(over="ignore")
+def _projected(matrix: NDArray[numpy.float64], samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+    """Projects homogeneous `(..., 3)` samples through `matrix`, dropping points beyond the vanishing line."""
+    finite = numpy.isfinite(samples[..., :2]).all(axis=-1, keepdims=True)
+    homogeneous = numpy.where(finite, samples[..., :2], 0.0) @ matrix[:, :2].T + matrix[:, 2]
+    near = finite & (homogeneous[..., 2:] > 0.0)
+    planar = numpy.divide(homogeneous[..., :2], homogeneous[..., 2:], out=numpy.zeros_like(homogeneous[..., :2]), where=near)
+    covered = near & numpy.isfinite(planar).all(axis=-1, keepdims=True)
+    return numpy.concatenate((numpy.where(covered, planar, 0.0), numpy.where(covered, samples[..., 2:], 0.0)), axis=-1)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

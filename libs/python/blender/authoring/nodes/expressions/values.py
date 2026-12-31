@@ -167,14 +167,6 @@ class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             case _:
                 return self._color_components.at(component, bpy.types.NodeSocketFloat)
 
-    @cached_property
-    def _color_components(self) -> "Expr":
-        return Expr.of(bpy.types.ShaderNodeSeparateColor, self, socket_type=bpy.types.NodeSocketFloat, members={"mode": "RGB"})
-
-    @cached_property
-    def _vector_components(self) -> "Expr":
-        return Expr.of(bpy.types.ShaderNodeSeparateXYZ, self, socket_type=bpy.types.NodeSocketFloat)
-
     def at(self, socket: str | int, socket_type: type[bpy.types.NodeSocket] | None = None, /, *, structure_type: StructureType | None = None) -> "Expr":
         """Reads an output of this declaration, preserving any known native type and structure."""
         origin = self.occurrence
@@ -190,6 +182,14 @@ class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def keeping(self, *roots: "Expr") -> "Expr":
         """Returns the same node holding `roots` in every graph it lowers into."""
         return msgspec.structs.replace(self, kept=(*self.kept, *roots))
+
+    @cached_property
+    def _color_components(self) -> "Expr":
+        return Expr.of(bpy.types.ShaderNodeSeparateColor, self, socket_type=bpy.types.NodeSocketFloat, members={"mode": "RGB"})
+
+    @cached_property
+    def _vector_components(self) -> "Expr":
+        return Expr.of(bpy.types.ShaderNodeSeparateXYZ, self, socket_type=bpy.types.NodeSocketFloat)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -351,6 +351,25 @@ def socket_type_of(*terms: Input) -> type[bpy.types.NodeSocket]:
     return max(map(carrier, terms), key=lambda shape: SCALAR_SOCKETS.index(shape) if shape in SCALAR_SOCKETS else len(SCALAR_SOCKETS), default=bpy.types.NodeSocketFloat)
 
 
+def broadcast(term: Input, socket_type: type[bpy.types.NodeSocket]) -> Input:
+    """Writes a numeric constant in the components of a vector or color as Blender converts it, color opacity reading 1."""
+    match term, socket_type:
+        case bool(), bpy.types.NodeSocketInt:
+            return int(term)
+        case (int() | float() as x, int() | float() as y, int() | float() as z, *_), bpy.types.NodeSocketVector:
+            return (x, y, z)
+        case (int() | float() as x, int() | float() as y, int() | float() as z), bpy.types.NodeSocketColor:
+            return (x, y, z, 1.0)
+        case (int() | float() as x, int() | float() as y), bpy.types.NodeSocketVector | bpy.types.NodeSocketColor:
+            return broadcast((x, y, 0.0), socket_type)
+        case (int() | float()) as value, bpy.types.NodeSocketVector:
+            return (value, value, value)
+        case (int() | float()) as value, bpy.types.NodeSocketColor:
+            return (value, value, value, 1.0)
+        case _:
+            return term
+
+
 def output_type(kind: type[bpy.types.Node], socket: str | int, members: Mapping[str, Value], /) -> type[bpy.types.NodeSocket]:
     """Socket type of an output by the template of its class, else as Blender makes the node under its modes, a number where the node has no such output yet."""
     template = declared_sockets(kind, output=True).get(socket)
@@ -372,25 +391,6 @@ def carried_type(kind: type[bpy.types.Node], members: Mapping[str, Value], input
 def several(operand: "Input | tuple[Expr, ...]", /) -> TypeIs["tuple[Expr, ...]"]:
     """Whether an operand is a tuple of expressions, one link each."""
     return isinstance(operand, tuple) and any(isinstance(term, Expr) for term in operand)
-
-
-def broadcast(term: Input, socket_type: type[bpy.types.NodeSocket]) -> Input:
-    """Writes a numeric constant in the components of a vector or color as Blender converts it, color opacity reading 1."""
-    match term, socket_type:
-        case bool(), bpy.types.NodeSocketInt:
-            return int(term)
-        case (int() | float() as x, int() | float() as y, int() | float() as z, *_), bpy.types.NodeSocketVector:
-            return (x, y, z)
-        case (int() | float() as x, int() | float() as y, int() | float() as z), bpy.types.NodeSocketColor:
-            return (x, y, z, 1.0)
-        case (int() | float() as x, int() | float() as y), bpy.types.NodeSocketVector | bpy.types.NodeSocketColor:
-            return broadcast((x, y, 0.0), socket_type)
-        case (int() | float()) as value, bpy.types.NodeSocketVector:
-            return (value, value, value)
-        case (int() | float()) as value, bpy.types.NodeSocketColor:
-            return (value, value, value, 1.0)
-        case _:
-            return term
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

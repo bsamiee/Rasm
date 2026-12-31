@@ -29,8 +29,6 @@ from rasm.testing.outcomes import settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-# --- [PIXELS]
-
 
 def test_clip_planes_of_a_view_cut_lines_and_points(window: Window) -> None:
     """A plane keeping x above 8 cuts a line there and hides the point before it."""
@@ -92,9 +90,6 @@ def test_depth_capture_owns_pixels_after_native_buffer_reuse() -> None:
     numpy.testing.assert_allclose(second, numpy.full((2, 2), 0.75), atol=1e-7)
 
 
-# --- [TEXT]
-
-
 @pytest.mark.parametrize(
     "text, drawn",
     [
@@ -106,9 +101,6 @@ def test_depth_capture_owns_pixels_after_native_buffer_reuse() -> None:
 def test_text_is_drawn_in_visual_order(text: str, drawn: str) -> None:
     """Letters join and run from right to left, a mark after its letter, with brackets turned in right-to-left text alone."""
     assert visual_order(text) == drawn
-
-
-# --- [OVERLAYS]
 
 
 def test_drawing_under_the_pointer_survives_file_reload(registered: Registered, window: Window, blend_file: BlendFile) -> None:

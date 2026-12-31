@@ -69,7 +69,6 @@ class Operation(Struct, frozen=True, dict=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-
 # --- [ARITHMETIC]
 
 
@@ -291,6 +290,12 @@ def _tilted(given: Given, expr: Expr, /) -> Input:
 # --- [TEXTURES]
 
 
+def fractal(point: Input, octaves: int, roughness: Input, lacunarity: Input, /, *, dimensions: str) -> Expr:
+    """Places plain fractal noise, the sum both hosts compute alike."""
+    given, plain = (point, 1.0, float(octaves - 1), roughness, lacunarity, 0.0), {"noise_dimensions": dimensions, "noise_type": "FBM", "normalize": False}
+    return Expr.of(bpy.types.ShaderNodeTexNoise, *given, socket="Fac", socket_type=bpy.types.NodeSocketFloat, members=plain)
+
+
 @numpy.errstate(over="ignore")
 def _hashed(seed: float, axis: float, /) -> float:
     """Draws the number in the unit interval Blender hashes from two single-precision seeds, each step mixing one of three words with the one before it."""
@@ -302,12 +307,6 @@ def _hashed(seed: float, axis: float, /) -> float:
 def _offset(seed: float, axes: int, /) -> tuple[float, float, float]:
     x, y, z = (100.0 + 100.0 * _hashed(seed, float(axis)) if axis < axes else 0.0 for axis in range(3))
     return x, y, z
-
-
-def fractal(point: Input, octaves: int, roughness: Input, lacunarity: Input, /, *, dimensions: str) -> Expr:
-    """Places plain fractal noise, the sum both hosts compute alike."""
-    given, plain = (point, 1.0, float(octaves - 1), roughness, lacunarity, 0.0), {"noise_dimensions": dimensions, "noise_type": "FBM", "normalize": False}
-    return Expr.of(bpy.types.ShaderNodeTexNoise, *given, socket="Fac", socket_type=bpy.types.NodeSocketFloat, members=plain)
 
 
 def _noise(point: Input, detail: float, roughness: Input[float], lacunarity: Input[float], /, *, dimensions: str, normalize: bool) -> Expr:
@@ -517,6 +516,7 @@ _OPERATIONS: Final = (
         for origin, target in (("world", "object"), ("object", "world"))
     ),
 )
+
 BY_NODE: Final = MappingProxyType(grouped((row.template.kind, row) for row in _OPERATIONS))
 BY_CATEGORY: Final = MappingProxyType(grouped((row.category, row) for row in _OPERATIONS))
 
@@ -544,6 +544,7 @@ COMPOSITES: Final[Mapping[type[bpy.types.Node], Callable[[Given, Expr], Input]]]
     bpy.types.ShaderNodeLayerWeight: _weighed,
 })
 """Blender nodes MaterialX states as several, each written out in simpler Blender nodes from its inputs by socket and the node itself, or as nothing for a mode MaterialX cannot state."""
+
 SETTLED: Final = frozenset(("Blend", "Detail", "Distortion"))
 """Inputs that decide the shape of a node written out, so a linked one can leave it without an equivalent."""
 

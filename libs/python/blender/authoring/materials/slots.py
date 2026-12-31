@@ -53,16 +53,16 @@ def wearer(receiver: bpy.types.Object, /) -> Outcome[bpy.types.Object]:
     return Ok(receiver) if receiver.library is None else Error(Fault.of(Reason.UNMET, receiver, "What it wears stands in the file it is linked from", member="a library override"))
 
 
+def replace_material(scope: ExitStack, receiver: bpy.types.Object, old: bpy.types.Material, new: bpy.types.Material, namespace: str, /) -> Outcome[None]:
+    """Shows a material in place of one that a modifier puts on an object, which has no slot for it, through a modifier behind that one."""
+    return attach_modifier(_exchanged.group, receiver, namespace, {"old": old, "new": new}, name=new.name, scope=scope).map(lambda _: None)
+
+
 @node_group(bpy.types.GeometryNodeTree, members={"is_modifier": True})
 def _exchanged(
     geometry: Annotated[Expr, bpy.types.NodeSocketGeometry], old: Annotated[Expr, bpy.types.NodeSocketMaterial], new: Annotated[Expr, bpy.types.NodeSocketMaterial]
 ) -> Annotated[Expr, bpy.types.NodeSocketGeometry]:
     return Expr.of(bpy.types.GeometryNodeReplaceMaterial, geometry, old, new, socket_type=bpy.types.NodeSocketGeometry)
-
-
-def replace_material(scope: ExitStack, receiver: bpy.types.Object, old: bpy.types.Material, new: bpy.types.Material, namespace: str, /) -> Outcome[None]:
-    """Shows a material in place of one that a modifier puts on an object, which has no slot for it, through a modifier behind that one."""
-    return attach_modifier(_exchanged.group, receiver, namespace, {"old": old, "new": new}, name=new.name, scope=scope).map(lambda _: None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

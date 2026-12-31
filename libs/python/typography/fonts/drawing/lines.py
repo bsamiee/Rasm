@@ -29,13 +29,6 @@ class Line(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     level: float
     kerns: Mapping[bool, Mapping[tuple[str, ...], int]] | None = None
 
-    @staticmethod
-    def steps(reach: float, /) -> tuple[int, ...]:
-        """Whole steps through a reach, one by one near the seat and at quarter intervals of each doubling farther away."""
-        limit = math.floor(math.nextafter(reach, math.inf))
-        intervals = (range(1 << power, min(limit, 2 << power), 1 << max(0, power - 2)) for power in range(limit.bit_length()))
-        return (*(*interval for interval in intervals), limit) if limit else ()
-
     @cached_property
     def names(self) -> tuple[str, ...]:
         """Name of each letter."""
@@ -79,8 +72,17 @@ class Line(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         marked = kerned(tables[True])
         return letters, marked, marked if after else kerned(tables[False])
 
+    @staticmethod
+    def steps(reach: float, /) -> tuple[int, ...]:
+        """Whole steps through a reach, one by one near the seat and at quarter intervals of each doubling farther away."""
+        limit = math.floor(math.nextafter(reach, math.inf))
+        intervals = (range(1 << power, min(limit, 2 << power), 1 << max(0, power - 2)) for power in range(limit.bit_length()))
+        return (*(*interval for interval in intervals), limit) if limit else ()
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [LINES]
 
 
 def lined(source: Source, face: Face, level: float, /) -> Line:
@@ -92,6 +94,12 @@ def lined(source: Source, face: Face, level: float, /) -> Line:
     return Line(glyphs=glyphs, kerns={marked: _kerns(source, names, marked=marked) for marked in (False, True)}, clearance=face.proportions.clearance * source.upem, level=level)
 
 
+def ligatures(source: Source, /) -> tuple[Glyph, ...]:
+    """Ligatures of letters a lookup of the source forms."""
+    formed = {target for lookup in source.substitutions for targets in lookup.rules.values() for target in targets}
+    return tuple(glyph for glyph in source.by_role(Role.LIGATURE) if glyph.name.text in formed and all(unicodedata.category(chr(code)) == "Lo" for code in glyph.name.codes))
+
+
 def _kerns(source: Source, names: Container[str], /, *, marked: bool) -> dict[tuple[str, ...], int]:
     """Distance `kern` adds after the first of each pair of some letters, the lookups that see marks left out where one follows it."""
     held = (lookup.rules for lookup in source.lookups if isinstance(lookup, Adjustment) and "kern" in lookup.features and (not marked or lookup.flags & LOOKUP_FLAG_IGNORE_MARKS))
@@ -99,10 +107,7 @@ def _kerns(source: Source, names: Container[str], /, *, marked: bool) -> dict[tu
     return {pair: sum(values) for pair, values in grouped(rows).items()}
 
 
-def ligatures(source: Source, /) -> tuple[Glyph, ...]:
-    """Ligatures of letters a lookup of the source forms."""
-    formed = {target for lookup in source.substitutions for targets in lookup.rules.values() for target in targets}
-    return tuple(glyph for glyph in source.by_role(Role.LIGATURE) if glyph.name.text in formed and all(unicodedata.category(chr(code)) == "Lo" for code in glyph.name.codes))
+# --- [CLASSES]
 
 
 def products(rows: Iterable[tuple[int, ...]], /) -> tuple[tuple[frozenset[int], ...], ...]:
@@ -142,14 +147,6 @@ def moved(area: shapely.Geometry, shifts: NDArray[numpy.float64], /) -> list[sha
     return list(shapely.transform(numpy.full(len(shifts), area, dtype=numpy.object_), lambda points: points + numpy.repeat(shifts, size, axis=0)))
 
 
-def _overlaps(area: shapely.Geometry, blocked: NDArray[numpy.object_], places: NDArray[numpy.float64], moves: NDArray[numpy.float64], /) -> NDArray[numpy.bool]:
-    """Whether the extents of an area and of each blocked one share ground at each move."""
-    (least, most), bounds = numpy.reshape(shapely.bounds(area), (2, 2)), shapely.bounds(blocked).reshape(-1, 2, 2) + places[:, None]
-    across, up = ((least[axis] + moves[:, axis] < bounds[:, 1, axis][:, None]) & (most[axis] + moves[:, axis] > bounds[:, 0, axis][:, None]) for axis in (0, 1))
-    met: NDArray[numpy.bool] = numpy.logical_and(across, up)
-    return met
-
-
 def stands_clear(area: shapely.Geometry, blocked: NDArray[numpy.object_], places: NDArray[numpy.float64], moves: NDArray[numpy.float64], /) -> NDArray[numpy.bool]:
     """Whether an area keeps out of each blocked one at each move, the extents alone deciding it where they stand apart."""
     near = _overlaps(area, blocked, places, moves)
@@ -168,6 +165,14 @@ def meets(area: shapely.Geometry, blocked: NDArray[numpy.object_], places: NDArr
         met[rows[touching]] = last[touching] + 1
         near[rows[touching]] = False
         near[rows, last] = False
+    return met
+
+
+def _overlaps(area: shapely.Geometry, blocked: NDArray[numpy.object_], places: NDArray[numpy.float64], moves: NDArray[numpy.float64], /) -> NDArray[numpy.bool]:
+    """Whether the extents of an area and of each blocked one share ground at each move."""
+    (least, most), bounds = numpy.reshape(shapely.bounds(area), (2, 2)), shapely.bounds(blocked).reshape(-1, 2, 2) + places[:, None]
+    across, up = ((least[axis] + moves[:, axis] < bounds[:, 1, axis][:, None]) & (most[axis] + moves[:, axis] > bounds[:, 0, axis][:, None]) for axis in (0, 1))
+    met: NDArray[numpy.bool] = numpy.logical_and(across, up)
     return met
 
 

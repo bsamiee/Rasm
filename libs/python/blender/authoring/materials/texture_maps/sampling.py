@@ -25,11 +25,14 @@ from rasm.textures.materials.maps import beside
 
 FIELDS: Final = Ownership(kind=bpy.types.Image, key="material_fields", persistence=Persistence.USED)
 DATA_SETTINGS: Final = ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA, alpha_mode="CHANNEL_PACKED", use_view_as_render=False)
+
 ADDRESS_MODES: Final[Mapping[str, tuple[str, str]]] = MappingProxyType({"periodic": ("REPEAT", "repeat"), "clamp": ("EXTEND", "clamp"), "constant": ("CLIP", "black"), "mirror": ("MIRROR", "mirror")})
 MATERIALX_ADDRESS: Final[Mapping[str, str]] = MappingProxyType({blender: mode for mode, (blender, _) in ADDRESS_MODES.items()})
 IMAGE_INTERPOLATION: Final[Mapping[str, str]] = MappingProxyType({mode.lower(): mode for mode in ("Closest", "Linear", "Cubic")})
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+type ImageSource = Path | bpy.types.Image | FileImage | GeneratedImage | ImagePlane
 
 
 class ImagePlane(msgspec.Struct, frozen=True, eq=False):
@@ -42,8 +45,6 @@ class ImagePlane(msgspec.Struct, frozen=True, eq=False):
         """Lays the lanes of every plane side by side."""
         return beside(*self.planes)
 
-
-type ImageSource = Path | bpy.types.Image | FileImage | GeneratedImage | ImagePlane
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

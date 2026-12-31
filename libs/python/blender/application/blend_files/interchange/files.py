@@ -110,6 +110,8 @@ class HandlerSettings(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [CALLS]
+
 
 def export_collection(
     operator: OperatorFunction, collection: bpy.types.Collection, path: Path, /, *, view_layer: bpy.types.ViewLayer | None = None, hook: UsdHookFactory | None = None, **options: OperatorValue
@@ -267,7 +269,7 @@ def configure_importer(collection: bpy.types.Collection, settings: HandlerSettin
     return _scene_layer(view_layer).bind(lambda held: within(*held))
 
 
-# --- [WRITING]
+# --- [WRITES]
 
 
 def _export(

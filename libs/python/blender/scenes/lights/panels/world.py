@@ -113,11 +113,6 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True):
 
     retention: Callable[[Addon], Outcome[Retention]] | None = None
 
-    @staticmethod
-    def declarations(_addon: Addon) -> Declarations:
-        """Returns attachment, ownerships, and operators."""
-        return ENVIRONMENT, ENVIRONMENT_WORLD, CLOUD_OBJECT, CLOUD_MESH, CLOUD_MATERIAL, *cloud_density.group.imported_ownership(), cloud_place, environment_place, environment_restore
-
     @property
     def panel(self) -> Panel:
         """Buttons that place and restore the environment over its settings and those of the world."""
@@ -135,6 +130,11 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True):
             default_closed=True,
         )
 
+    @staticmethod
+    def declarations(_addon: Addon) -> Declarations:
+        """Returns attachment, ownerships, and operators."""
+        return ENVIRONMENT, ENVIRONMENT_WORLD, CLOUD_OBJECT, CLOUD_MESH, CLOUD_MATERIAL, *cloud_density.group.imported_ownership(), cloud_place, environment_place, environment_restore
+
 
 class SceneSun(msgspec.Struct, frozen=True, kw_only=True):
     """Sun of a scene in an add-on: its settings, commands and paths, and the world that follows it."""
@@ -146,15 +146,15 @@ class SceneSun(msgspec.Struct, frozen=True, kw_only=True):
         """World whose skies and images follow the sun."""
         return WorldEnvironment(retention=self.retention)
 
-    def declarations(self, _addon: Addon) -> Declarations:
-        """Registers the sun and world settings, their owned data and the panel commands."""
-        return SUN_SETTINGS, self.environment, *SUN_OBJECTS, *SUN_DATA, self.panel
-
     @property
     def panel(self) -> Panel:
         """Buttons that place, sync and remove the scene sun over its day in words and its settings."""
         commands = Layout.row(Button(sun_place, text="Place Sun"), Button(sun_sync, text="Sync"), Button(sun_remove, text="", icon="X"), align=True)
         return Panel(key="sun", items=(commands, Label(solar_caption), Form(SUN_SETTINGS, retention=self.retention)), default_closed=True)
+
+    def declarations(self, _addon: Addon) -> Declarations:
+        """Registers the sun and world settings, their owned data and the panel commands."""
+        return SUN_SETTINGS, self.environment, *SUN_OBJECTS, *SUN_DATA, self.panel
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -236,16 +236,16 @@ def refresh_sun(scene: IdReference[bpy.types.Scene], addon: Addon) -> Outcome[Op
     return scene.resolve().bind(lambda held: place_from_settings(held, addon)).map(lambda _: Some("Update Sun"))
 
 
-def _registered(attachment: Attachment, addon: Addon, /) -> bool:
-    return addon.identifier(attachment.key) in attachment.owner.bl_rna.properties
-
-
 def solar_caption(addon: Addon, context: bpy.types.Context) -> tuple[str, ...]:
     """Returns sunrise, solar noon, sunset, day length and the sun's position at the start of the scene's study."""
     if context.scene is None:
         return ()
     study = SUN_SETTINGS.read(addon, context.scene).bind(stated_study)
     return addon.log.to_option(study.bind(lambda held: _solar_events(Study(site=held.site, start=held.start, refraction=held.refraction)))).default_value(())
+
+
+def _registered(attachment: Attachment, addon: Addon, /) -> bool:
+    return addon.identifier(attachment.key) in attachment.owner.bl_rna.properties
 
 
 @lru_cache
@@ -264,11 +264,6 @@ def _solar_events(moment: Study, /) -> Outcome[tuple[str, ...]]:
 # --- [ENVIRONMENT]
 
 
-def _build_world(world: bpy.types.World, addon: Addon, /, *, scope: ExitStack | None = None) -> Outcome[None]:
-    settings = tree_of(world).bind(partial(ENVIRONMENT.read, addon))
-    return settings.bind(lambda environment: write_environment(world, environment, addon.manifest.id, scope=scope))
-
-
 def refresh_environment(world: IdReference[bpy.types.World], addon: Addon) -> Outcome[Option[str]]:
     """Rebuilds a world and moves the sun of each scene that shows it without naming an undo step."""
 
@@ -282,6 +277,11 @@ def backdrop_panel(member: DataPath, /) -> Panel:
     """Draws controls for the ray slot named by the backdrop member."""
     field = member.path
     return Panel(key=item_key("environment", field), title="Reflection" if field == RaySlot.GLOSSY.name.lower() else label(field), items=(_draw_backdrop,), data=member, default_closed=True)
+
+
+def _build_world(world: bpy.types.World, addon: Addon, /, *, scope: ExitStack | None = None) -> Outcome[None]:
+    settings = tree_of(world).bind(partial(ENVIRONMENT.read, addon))
+    return settings.bind(lambda environment: write_environment(world, environment, addon.manifest.id, scope=scope))
 
 
 def _draw_backdrop(layout: bpy.types.UILayout, _context: bpy.types.Context, holder: BpyStruct, _addon: Addon, /) -> None:

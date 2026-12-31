@@ -285,7 +285,7 @@ class Renders:
             captured = source_file(self.addon.manifest.id).read(scene).bind(numbered)
             return captured.bind(lambda frame: capture_folder(scope).bind(partial(saved, frame)))
 
-    # --- [OTHER RENDERS]
+    # --- [OTHER_RENDERS]
 
     def renewed(self) -> Self:
         """Forgets the slots and renders of the file that was open."""
@@ -293,16 +293,6 @@ class Renders:
         self._numbers.clear()
         self._captures.clear()
         return self
-
-    def _heard(self, scene: bpy.types.Scene, /) -> bool:
-        return not is_private_render(scene) and not rendering(scene) and any(isinstance(taker, ResultRead) for taker in self.takers)
-
-    def _observed(self, scene: bpy.types.Scene, slot: int, effects: tuple[bpy.types.SceneCompositorEffect, ...] | None, /) -> Outcome[None]:
-        """Reads the picture in a slot, leaving out one removed since it was rendered."""
-        if not self._heard(scene):
-            return Ok(None)
-        with selected(scene, slot) as shown:
-            return self._captured(scene, slot, effects, _Request(), (), Ok(())) if shown.is_ok() else Ok(None)
 
     def begun(self, scene: bpy.types.Scene, /) -> Outcome[None]:
         if self._heard(scene):
@@ -319,6 +309,16 @@ class Renders:
             self.defer(partial(later, IdReference.of(scene), slot), ExitStack(), None)
         return Ok(None)
 
+    def _heard(self, scene: bpy.types.Scene, /) -> bool:
+        return not is_private_render(scene) and not rendering(scene) and any(isinstance(taker, ResultRead) for taker in self.takers)
+
+    def _observed(self, scene: bpy.types.Scene, slot: int, effects: tuple[bpy.types.SceneCompositorEffect, ...] | None, /) -> Outcome[None]:
+        """Reads the picture in a slot, leaving out one removed since it was rendered."""
+        if not self._heard(scene):
+            return Ok(None)
+        with selected(scene, slot) as shown:
+            return self._captured(scene, slot, effects, _Request(), (), Ok(())) if shown.is_ok() else Ok(None)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -326,9 +326,6 @@ class Renders:
 def _steady() -> bool:
     """Whether nobody can edit a scene while it is read: on Blender's main thread, or under a render that locks the interface."""
     return current_thread() is main_thread() or context_member(bpy.context, bpy.types.WindowManager).to_option().filter(lambda manager: manager.is_interface_locked).is_some()
-
-
-# --- [FILES]
 
 
 def _copied(file: Written, path: Path, /) -> Outcome[Path]:
@@ -397,7 +394,6 @@ def _renders(addon: Addon) -> Generator[Renders]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 RENDERS: Final = Resource[Renders](made=_renders, renewed=Renders.renewed)
-
 rewrite: Final = Finish(run=_renamed, formats=EXR, depths=frozenset({Depth.HALF, Depth.FLOAT}))
 
 # --- [EXPORTS] --------------------------------------------------------------------------

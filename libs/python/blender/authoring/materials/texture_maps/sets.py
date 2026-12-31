@@ -46,6 +46,7 @@ class Textured(msgspec.Struct, frozen=True, kw_only=True):
     """
 
     ownership: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="textured", persistence=Persistence.USED, single=False)
+
     maps: Mapping[TextureFile, str] = msgspec.field(default_factory=dict)
     openpbr: bool = True
     projection: Literal["FLAT", "BOX"] = "FLAT"

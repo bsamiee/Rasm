@@ -86,8 +86,6 @@ class Reconciliation:
             self.watched.add(tree)
             preserve_links(tree, self.links)
 
-    # --- [DEFINITIONS]
-
     def define(self, desired: Graph | GroupDefinition, tree: bpy.types.NodeTree, adopt: Mapping[Identifier, bpy.types.Node] = MappingProxyType({}), /) -> Outcome[bool]:
         """Brings a tree to a declaration once per group. An unchanged declaration keeps manual edits, restoring only missing nodes and content."""
         match desired:
@@ -130,15 +128,6 @@ class Reconciliation:
             else new_group(group.graph.kind, name or group.name).bind(lambda tree: self._new(group, tree, source)).map(lambda tree: (tree, True))
         )
 
-    def _new(self, group: GroupDefinition, tree: bpy.types.NodeTree, source: bpy.types.ID | None = None, /) -> Outcome[bpy.types.NodeTree]:
-        slot = None if group.single else tree.session_uid
-
-        def fill(live: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
-            self.groups[type(live), OwnershipTag(key=group.key, source=source, slot=slot)] = live
-            return self.define(group, live).map(lambda _: live)
-
-        return group.ownership.adopt(self.namespace, tree, source=source, slot=slot, scope=self.resources).bind(fill)
-
     def place(self, group: GroupDefinition, node: bpy.types.Node, /) -> Outcome[bool]:
         """Gives a group node its definition: a person's own copy of it is brought up to date where it is, another tree they attached stays, and an older one from a library gives way to a local one, as this file cannot edit it."""
 
@@ -169,6 +158,15 @@ class Reconciliation:
             case _:
                 return self.make(group, name=f".{group.name}").bind(attach)
 
+    def _new(self, group: GroupDefinition, tree: bpy.types.NodeTree, source: bpy.types.ID | None = None, /) -> Outcome[bpy.types.NodeTree]:
+        slot = None if group.single else tree.session_uid
+
+        def fill(live: bpy.types.NodeTree) -> Outcome[bpy.types.NodeTree]:
+            self.groups[type(live), OwnershipTag(key=group.key, source=source, slot=slot)] = live
+            return self.define(group, live).map(lambda _: live)
+
+        return group.ownership.adopt(self.namespace, tree, source=source, slot=slot, scope=self.resources).bind(fill)
+
     def finish(self) -> Outcome[None]:
         """Removes what the committed edit left behind."""
 
@@ -198,11 +196,13 @@ class TreeEdit:
     graph: Graph
     keys: KeyedTree
     """The tree as the last edit left it."""
+
     interface: Interface | None
     digest: ContentHash
     adopt: Mapping[Identifier, bpy.types.Node]
     placed: dict[Identifier, bpy.types.Node] = field(default_factory=dict, init=False)
     """Live node of every step."""
+
     changed: dict[Identifier, frozenset[tuple[str, bool]]] = field(default_factory=dict, init=False)
     """Sockets a person gave another value, by identifier and side, of every step whose declaration changed."""
 
@@ -300,6 +300,87 @@ class TreeEdit:
 
     # --- [NODES]
 
+    def _steps(self) -> dict[Identifier, Identifier]:
+        """Keep each step on its live node, matching outputs first and treating each zone pair as a link.
+
+        Returns:
+            Live keys by declared key, matching steps on the same socket or sources, including past
+            inserted or removed steps. Prefer matches by mode, then those whose sources line up,
+            then those of the same kind alone.
+        """
+        graph, original, namespace = self.graph, self.original, self.edit.namespace
+
+        @cache
+        def kindred(key: Identifier, live: Identifier, /) -> bool:
+            return isinstance(original[live], graph.nodes[key].kind)
+
+        known = {key: key for key in graph.nodes if key in original and kindred(key, key)}
+        pending = dict.fromkeys(key for key, node in graph.nodes.items() if node.derived and key not in known)
+        spare = dict.fromkeys(key for key, node in original.items() if key not in known and (read_declaration(node, namespace, DeclaredNode) or DeclaredNode()).derived)
+        if not pending or not spare:
+            return known
+
+        order = list(known.items())
+        feeding = grouped((link.target.node, link) for link in graph.links)
+        entries = grouped((output, entry) for entry, output in graph.zones.items())
+        sources = {key: (*(link.source.node for link in feeding.get(key, ())), *entries.get(key, ())) for key in graph.nodes}
+        consumers = grouped((source, step) for step, found in sources.items() for source in found)
+        zones = ((self.wires.by_node.get(node.paired_output), (None, key)) for key, node in original.items() if is_zone(node) and node.paired_output is not None)
+        held: dict[Identifier, tuple[tuple[str | None, Identifier], ...]] = grouped(
+            chain(((target, (inlet, source)) for source, _, target, inlet in self.wires.rows), ((key, entry) for key, entry in zones if key is not None))
+        )
+        users = grouped((source, (socket, node)) for node in original for socket, source in held.get(node, ()))
+        beneath = {node: tuple(source for _, source in rows) for node, rows in held.items()}
+
+        @cache
+        def alike(key: Identifier, live: Identifier, /) -> bool:
+            node, spec = original[live], graph.nodes[key]
+            modes = {path: value for path, value in spec.members.items() if isinstance(value, str)}
+            return kindred(key, live) and not differing(node, modes) and (not isinstance(spec.content, GroupDefinition) or spec.content.holds(node, namespace).default_value(value=False))
+
+        @cache
+        def feeds(key: Identifier, live: Identifier, /) -> tuple[tuple[str | None, Identifier], ...]:
+            sockets = KeyedTree(tree=self.keys.tree, namespace=namespace, given=self.keys.declared, placed={key: original[live]}, contents=graph.contents)
+            links = ((socket.identifier, link.source.node) for link in feeding.get(key, ()) for socket in sockets.socket(key, link.target.socket, output=False).to_option().to_list())
+            return (*links, *((None, entry) for entry in entries.get(key, ())))
+
+        def in_place(step: Identifier, node: Identifier, /) -> bool:
+            new, old = sources.get(step, ()), beneath.get(node, ())
+            return kindred(step, node) and len(new) == len(old) and all(map(kindred, new, old))
+
+        def ends() -> Iterator[tuple[Identifier, Identifier]]:
+            return product((step for step in pending if step not in consumers), (node for node in spare if node not in users))
+
+        def up() -> Iterator[tuple[Identifier, Identifier]]:
+            pairs = ((step, above, user, socket) for step, node in order for above in consumers.get(step, ()) for socket, user in users.get(node, ()))
+            return ((above, user) for step, above, user, socket in pairs if above in pending and user in spare and (socket, step) in feeds(above, user))
+
+        def down(*, past: bool = False) -> Iterator[tuple[Identifier, Identifier]]:
+            """Compare sources on each socket, looking beyond inserted and removed steps on the last pass."""
+            for step, node in order:
+                live = grouped(held.get(node, ()))
+                for socket, new in grouped(feeds(step, node)).items():
+                    old = live.get(socket, ())
+                    if past:
+                        further = reachable(filter(pending.__contains__, new), lambda key: filter(pending.__contains__, sources.get(key, ())))
+                        yield from ((found, prior) for prior in old for found in further)
+                        old = tuple(reachable(filter(spare.__contains__, old), lambda key: filter(spare.__contains__, beneath.get(key, ()))))
+                    yield from product(new, old)
+
+        def settle(search: Callable[[], Iterator[tuple[Identifier, Identifier]]], match: Callable[[Identifier, Identifier], bool], /) -> bool:
+            before = len(order)
+            for step, node in search():
+                if step in pending and node in spare and match(step, node):
+                    del pending[step], spare[node]
+                    order.append((step, node))
+            return len(order) > before
+
+        directions, past = (ends, down, up), partial(down, past=True)
+        stages = ((alike, directions), (in_place, (down, up)), (alike, (past,)), (kindred, (*directions, past)))
+        while pending and spare and any(settle(search, match) for match, searches in stages for search in searches):
+            pass
+        return dict(order)
+
     def _add(self, key: Identifier, /) -> Outcome[bool]:
         def include(node: bpy.types.Node) -> Outcome[bool]:
             self.placed[key] = node
@@ -392,88 +473,20 @@ class TreeEdit:
 
             return remove_on_exit(scratch, bpy.data.node_groups.remove, new_group(type(self.keys.tree), ".defaults")).bind(reference).bind(restored)
 
-    # --- [STEPS]
-
-    def _steps(self) -> dict[Identifier, Identifier]:
-        """Keep each step on its live node, matching outputs first and treating each zone pair as a link.
-
-        Returns:
-            Live keys by declared key, matching steps on the same socket or sources, including past
-            inserted or removed steps. Prefer matches by mode, then those whose sources line up,
-            then those of the same kind alone.
-        """
-        graph, original, namespace = self.graph, self.original, self.edit.namespace
-
-        @cache
-        def kindred(key: Identifier, live: Identifier, /) -> bool:
-            return isinstance(original[live], graph.nodes[key].kind)
-
-        known = {key: key for key in graph.nodes if key in original and kindred(key, key)}
-        pending = dict.fromkeys(key for key, node in graph.nodes.items() if node.derived and key not in known)
-        spare = dict.fromkeys(key for key, node in original.items() if key not in known and (read_declaration(node, namespace, DeclaredNode) or DeclaredNode()).derived)
-        if not pending or not spare:
-            return known
-
-        order = list(known.items())
-        feeding = grouped((link.target.node, link) for link in graph.links)
-        entries = grouped((output, entry) for entry, output in graph.zones.items())
-        sources = {key: (*(link.source.node for link in feeding.get(key, ())), *entries.get(key, ())) for key in graph.nodes}
-        consumers = grouped((source, step) for step, found in sources.items() for source in found)
-        zones = ((self.wires.by_node.get(node.paired_output), (None, key)) for key, node in original.items() if is_zone(node) and node.paired_output is not None)
-        held: dict[Identifier, tuple[tuple[str | None, Identifier], ...]] = grouped(
-            chain(((target, (inlet, source)) for source, _, target, inlet in self.wires.rows), ((key, entry) for key, entry in zones if key is not None))
-        )
-        users = grouped((source, (socket, node)) for node in original for socket, source in held.get(node, ()))
-        beneath = {node: tuple(source for _, source in rows) for node, rows in held.items()}
-
-        @cache
-        def alike(key: Identifier, live: Identifier, /) -> bool:
-            node, spec = original[live], graph.nodes[key]
-            modes = {path: value for path, value in spec.members.items() if isinstance(value, str)}
-            return kindred(key, live) and not differing(node, modes) and (not isinstance(spec.content, GroupDefinition) or spec.content.holds(node, namespace).default_value(value=False))
-
-        @cache
-        def feeds(key: Identifier, live: Identifier, /) -> tuple[tuple[str | None, Identifier], ...]:
-            sockets = KeyedTree(tree=self.keys.tree, namespace=namespace, given=self.keys.declared, placed={key: original[live]}, contents=graph.contents)
-            links = ((socket.identifier, link.source.node) for link in feeding.get(key, ()) for socket in sockets.socket(key, link.target.socket, output=False).to_option().to_list())
-            return (*links, *((None, entry) for entry in entries.get(key, ())))
-
-        def in_place(step: Identifier, node: Identifier, /) -> bool:
-            new, old = sources.get(step, ()), beneath.get(node, ())
-            return kindred(step, node) and len(new) == len(old) and all(map(kindred, new, old))
-
-        def ends() -> Iterator[tuple[Identifier, Identifier]]:
-            return product((step for step in pending if step not in consumers), (node for node in spare if node not in users))
-
-        def up() -> Iterator[tuple[Identifier, Identifier]]:
-            pairs = ((step, above, user, socket) for step, node in order for above in consumers.get(step, ()) for socket, user in users.get(node, ()))
-            return ((above, user) for step, above, user, socket in pairs if above in pending and user in spare and (socket, step) in feeds(above, user))
-
-        def down(*, past: bool = False) -> Iterator[tuple[Identifier, Identifier]]:
-            """Compare sources on each socket, looking beyond inserted and removed steps on the last pass."""
-            for step, node in order:
-                live = grouped(held.get(node, ()))
-                for socket, new in grouped(feeds(step, node)).items():
-                    old = live.get(socket, ())
-                    if past:
-                        further = reachable(filter(pending.__contains__, new), lambda key: filter(pending.__contains__, sources.get(key, ())))
-                        yield from ((found, prior) for prior in old for found in further)
-                        old = tuple(reachable(filter(spare.__contains__, old), lambda key: filter(spare.__contains__, beneath.get(key, ()))))
-                    yield from product(new, old)
-
-        def settle(search: Callable[[], Iterator[tuple[Identifier, Identifier]]], match: Callable[[Identifier, Identifier], bool], /) -> bool:
-            before = len(order)
-            for step, node in search():
-                if step in pending and node in spare and match(step, node):
-                    del pending[step], spare[node]
-                    order.append((step, node))
-            return len(order) > before
-
-        directions, past = (ends, down, up), partial(down, past=True)
-        stages = ((alike, directions), (in_place, (down, up)), (alike, (past,)), (kindred, (*directions, past)))
-        while pending and spare and any(settle(search, match) for match, searches in stages for search in searches):
-            pass
-        return dict(order)
+    def _retire(self, artist: frozenset[bpy.types.Node], /) -> bool:
+        """Has the nodes no step stands on removed once the edit commits, those a person's links or frames still use staying as theirs."""
+        tree, edit = self.keys.tree, self.edit
+        retiring = self.wires.by_node.keys() - self.placed.values()
+        if not retiring:
+            return False
+        incoming, held = predecessors(tree), self.wires.by_node.keys() | self.placed.values()
+        frames = {parent for node in tree.nodes if node not in held and (parent := node.parent) is not None and parent in retiring}
+        preserved = frozenset(reachable((retiring & artist) | frames, lambda node: tuple(source for source in (*incoming[node], node.parent) if source is not None and source in retiring)))
+        gone = retiring - preserved
+        edit.detached.update(child for node in gone for child in group_tree(node).to_list())
+        edit.retired.extend(partial(node.__delitem__, edit.namespace) for node in tree.nodes if node in preserved)
+        edit.retired.extend(partial(tree.nodes.remove, node) for node in tree.nodes if node in gone)
+        return True
 
     # --- [LINKS]
 
@@ -573,21 +586,6 @@ class TreeEdit:
             return reconcile_links(self.keys.tree, wanted, held, restore=True).map(lambda _: True)
 
         return applied_changes(map(relinked, dict.fromkeys(endpoints(link)[3] for link in places)))
-
-    def _retire(self, artist: frozenset[bpy.types.Node], /) -> bool:
-        """Has the nodes no step stands on removed once the edit commits, those a person's links or frames still use staying as theirs."""
-        tree, edit = self.keys.tree, self.edit
-        retiring = self.wires.by_node.keys() - self.placed.values()
-        if not retiring:
-            return False
-        incoming, held = predecessors(tree), self.wires.by_node.keys() | self.placed.values()
-        frames = {parent for node in tree.nodes if node not in held and (parent := node.parent) is not None and parent in retiring}
-        preserved = frozenset(reachable((retiring & artist) | frames, lambda node: tuple(source for source in (*incoming[node], node.parent) if source is not None and source in retiring)))
-        gone = retiring - preserved
-        edit.detached.update(child for node in gone for child in group_tree(node).to_list())
-        edit.retired.extend(partial(node.__delitem__, edit.namespace) for node in tree.nodes if node in preserved)
-        edit.retired.extend(partial(tree.nodes.remove, node) for node in tree.nodes if node in gone)
-        return True
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

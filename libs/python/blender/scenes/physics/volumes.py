@@ -47,42 +47,12 @@ _KEY: Final = "fluid_volume"
 _SOLVED: Final = re.compile(r"[0-9a-f]{32}")
 _SHOWN: Final = ".shown"
 _LOCK: Final = ".smoke.lock"
+
 OBJECTS: Final = Ownership(kind=bpy.types.Object, key=_KEY, persistence=Persistence.USED)
 VOLUMES: Final = Ownership(kind=bpy.types.Volume, key=_KEY, persistence=Persistence.USED)
 MATERIALS: Final = Ownership(kind=bpy.types.Material, key=_KEY, persistence=Persistence.USED)
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [FOLDERS]
-
-
-def _file(path: str, /) -> str:
-    """Identity of a file, including where it lies when two of the same name solve into one folder."""
-    return content_hash(FluidDomain, abspath(path)).hex()
-
-
-def frames_folder(domain: bpy.types.Object, settings: FluidDomain, /) -> Outcome[PurePosixPath]:
-    """Folder this file solves a box into, relative to the blend file where the settings start with `//`."""
-    stated = settings.folder or f"//smoke/{bpy.path.clean_name(domain.name)}"
-    owner = _file(bpy.data.filepath) if bpy.data.filepath else content_hash(FluidDomain, getpid(), domain.session_uid).hex()
-    return Ok(PurePosixPath(stated, owner)).filter_with(
-        lambda _: bool(bpy.data.filepath) or not stated.startswith("//"), lambda _: Fault.of(Reason.UNMET, domain, member="a saved file or an absolute folder for its smoke frames")
-    )
-
-
-def absolute_folder(folder: PurePosixPath, /) -> Path:
-    """Resolves a blend-relative folder and normalizes parent components for locks and path comparisons."""
-    return Path(abspath(bpy.path.abspath(str(folder))))
-
-
-def shown_folder(addon: Addon, domain: bpy.types.Object, /) -> Option[Path]:
-    """Finds the folder whose frames show in a box, which is another file's where this one was saved as a copy of it."""
-    return VOLUMES.find(addon.manifest.id, source=domain).bind(_read_from)
-
-
-def _read_from(volume: bpy.types.Volume, /) -> Option[Path]:
-    """Folder a volume reads its frames from."""
-    return Some(Path(abspath(bpy.path.abspath(volume.filepath, library=volume.library))).parent).filter(lambda _: bool(volume.filepath))
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 @dataclass(slots=True, eq=False)
@@ -158,6 +128,40 @@ class _Frames:
         if volume.grids.error_message or _read_from(volume).filter(self.missing.__contains__).is_some():
             return "Missing smoke frames. Solve again on a Mac"
         return f"Solved from frame {volume.frame_start} to {volume.frame_start + volume.frame_duration - 1}"
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [FOLDERS]
+
+
+def frames_folder(domain: bpy.types.Object, settings: FluidDomain, /) -> Outcome[PurePosixPath]:
+    """Folder this file solves a box into, relative to the blend file where the settings start with `//`."""
+    stated = settings.folder or f"//smoke/{bpy.path.clean_name(domain.name)}"
+    owner = _file(bpy.data.filepath) if bpy.data.filepath else content_hash(FluidDomain, getpid(), domain.session_uid).hex()
+    return Ok(PurePosixPath(stated, owner)).filter_with(
+        lambda _: bool(bpy.data.filepath) or not stated.startswith("//"), lambda _: Fault.of(Reason.UNMET, domain, member="a saved file or an absolute folder for its smoke frames")
+    )
+
+
+def absolute_folder(folder: PurePosixPath, /) -> Path:
+    """Resolves a blend-relative folder and normalizes parent components for locks and path comparisons."""
+    return Path(abspath(bpy.path.abspath(str(folder))))
+
+
+def shown_folder(addon: Addon, domain: bpy.types.Object, /) -> Option[Path]:
+    """Finds the folder whose frames show in a box, which is another file's where this one was saved as a copy of it."""
+    return VOLUMES.find(addon.manifest.id, source=domain).bind(_read_from)
+
+
+def _file(path: str, /) -> str:
+    """Identity of a file, including where it lies when two of the same name solve into one folder."""
+    return content_hash(FluidDomain, abspath(path)).hex()
+
+
+def _read_from(volume: bpy.types.Volume, /) -> Option[Path]:
+    """Folder a volume reads its frames from."""
+    return Some(Path(abspath(bpy.path.abspath(volume.filepath, library=volume.library))).parent).filter(lambda _: bool(volume.filepath))
 
 
 def _shown(addon: Addon, /) -> dict[Path, int]:
@@ -275,7 +279,7 @@ def forget_frames(addon: Addon, domain: bpy.types.Object, /) -> Outcome[int]:
     )
 
 
-# --- [MATERIAL]
+# --- [MATERIALS]
 
 
 def _shaded(domain: bpy.types.Object, volume: bpy.types.Volume, settings: FluidDomain, namespace: str, scope: ExitStack, quantities: tuple[Quantity, ...], /) -> Outcome[None]:

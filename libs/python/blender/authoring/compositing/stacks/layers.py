@@ -213,6 +213,15 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
         """Returns the layer, the effect or the mask at a place."""
         return present(type(self), place, next((item for item in self._row(place) if item.key == place.leaf), None))
 
+    def places(self) -> Iterator[StackPlace]:
+        """Yields every layer, effect and mask, each before what it holds."""
+        for layer in self.layers:
+            for item in (layer, *layer.effects):
+                place = StackPlace(layer.key, item.key if isinstance(item, Entry) else None)
+                yield place
+                if item.blend is not None:
+                    yield from (msgspec.structs.replace(place, mask=mask.key) for mask in item.blend.masks)
+
     def _row(self, place: StackPlace, /) -> tuple[StackLayer[R], ...] | tuple[Entry[R], ...] | tuple[BlendMask, ...]:
         """The layers, effects or masks a place is one of, none in a layer or effect the stack lacks."""
         if place.effect is None and place.mask is None:
@@ -224,15 +233,6 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
             return layer.effects
         owner = layer if place.effect is None else next((entry for entry in layer.effects if entry.key == place.effect), None)
         return () if owner is None or owner.blend is None else owner.blend.masks
-
-    def places(self) -> Iterator[StackPlace]:
-        """Yields every layer, effect and mask, each before what it holds."""
-        for layer in self.layers:
-            for item in (layer, *layer.effects):
-                place = StackPlace(layer.key, item.key if isinstance(item, Entry) else None)
-                yield place
-                if item.blend is not None:
-                    yield from (msgspec.structs.replace(place, mask=mask.key) for mask in item.blend.masks)
 
     # --- [EDITS]
 
@@ -248,25 +248,6 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
     def changed(self, key: str, edit: Callable[[StackLayer[R]], StackLayer], /) -> Self:
         """Returns the stack with one layer edited."""
         return msgspec.structs.replace(self, layers=tuple(edit(layer) if layer.key == key else layer for layer in self.layers))
-
-    def _siblings(self, place: StackPlace, edit: "Callable[[tuple[StackLayer[R] | Entry[R] | BlendMask, ...]], Iterable[StackLayer | Entry | BlendMask]]", /) -> Self:
-        """Edits the layers, effects or masks a place is one of."""
-
-        def masked(blend: Blend | None) -> Blend:
-            held = blend or Blend()
-            return msgspec.structs.replace(held, masks=tuple(edit(held.masks)))
-
-        def within(layer: StackLayer[R]) -> StackLayer:
-            match place:
-                case StackPlace(effect=None):
-                    return msgspec.structs.replace(layer, blend=masked(layer.blend))
-                case StackPlace(mask=None):
-                    return msgspec.structs.replace(layer, effects=tuple(edit(layer.effects)))
-                case _:
-                    effects = tuple(msgspec.structs.replace(entry, blend=masked(entry.blend)) if entry.key == place.effect else entry for entry in layer.effects)
-                    return msgspec.structs.replace(layer, effects=effects)
-
-        return msgspec.structs.replace(self, layers=tuple(edit(self.layers))) if place.effect is None and place.mask is None else self.changed(place.layer, within)
 
     def siblings(self, place: StackPlace, /) -> tuple[str, ...]:
         """Returns the keys of the layers, effects or masks a place is one of, in order."""
@@ -294,9 +275,6 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
             return self._siblings(target, lambda held: (*held, item) if index is None else (*held[:index], item, *held[index:]))
 
         return self.item(place).map(inserted)
-
-    def _free(self, layer: StackLayer, /) -> StackLayer:
-        return duplicated(layer) if any(held.key == layer.key for held in self.layers) else layer
 
     def removed(self, place: StackPlace, /) -> Outcome[Self]:
         """Returns the stack without a layer, an effect or a mask."""
@@ -340,6 +318,28 @@ class LayerStack[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=
             return stack, dict(zip((found for found in origin.places() if found in place), fresh, strict=True))
 
         return origin.item(place).bind(added).map(paired)
+
+    def _siblings(self, place: StackPlace, edit: "Callable[[tuple[StackLayer[R] | Entry[R] | BlendMask, ...]], Iterable[StackLayer | Entry | BlendMask]]", /) -> Self:
+        """Edits the layers, effects or masks a place is one of."""
+
+        def masked(blend: Blend | None) -> Blend:
+            held = blend or Blend()
+            return msgspec.structs.replace(held, masks=tuple(edit(held.masks)))
+
+        def within(layer: StackLayer[R]) -> StackLayer:
+            match place:
+                case StackPlace(effect=None):
+                    return msgspec.structs.replace(layer, blend=masked(layer.blend))
+                case StackPlace(mask=None):
+                    return msgspec.structs.replace(layer, effects=tuple(edit(layer.effects)))
+                case _:
+                    effects = tuple(msgspec.structs.replace(entry, blend=masked(entry.blend)) if entry.key == place.effect else entry for entry in layer.effects)
+                    return msgspec.structs.replace(layer, effects=effects)
+
+        return msgspec.structs.replace(self, layers=tuple(edit(self.layers))) if place.effect is None and place.mask is None else self.changed(place.layer, within)
+
+    def _free(self, layer: StackLayer, /) -> StackLayer:
+        return duplicated(layer) if any(held.key == layer.key for held in self.layers) else layer
 
     # --- [INPUTS]
 

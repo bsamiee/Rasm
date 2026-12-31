@@ -32,12 +32,6 @@ from rasm.records.names import label
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-@Operator.of(icon="PREFERENCES", options=frozenset())
-def show_preferences(call: Call) -> Outcome[None]:
-    """Open the calling extension's preferences in Blender."""
-    return EditorArea.current(call.context).bind(lambda area: area.run(bpy.ops.preferences.addon_show, {"module": call.addon.package})).map(lambda _: None)
-
-
 class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
     """Preferences of the extension: every attachment on `bpy.types.AddonPreferences`, then confirmations, shortcuts and stored settings.
 
@@ -97,6 +91,12 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@Operator.of(icon="PREFERENCES", options=frozenset())
+def show_preferences(call: Call) -> Outcome[None]:
+    """Open the calling extension's preferences in Blender."""
+    return EditorArea.current(call.context).bind(lambda area: area.run(bpy.ops.preferences.addon_show, {"module": call.addon.package})).map(lambda _: None)
 
 
 def _collected(kind: type[BpyStruct], flags: tuple[str, ...], declared: Declarations, /) -> tuple[Panel, ...]:

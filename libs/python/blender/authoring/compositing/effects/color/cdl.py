@@ -79,16 +79,6 @@ class Exported(CorrectionFile, EffectForm):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _corrections(path: str, /) -> Outcome[tuple[tuple[Option[str], PyOpenColorIO.CDLTransform], ...]]:
-    return reloaded(path, PyOpenColorIO.GetCurrentConfig()).bind(lambda resolved: corrections(Path(resolved)))
-
-
-def _offered(operator: Imported, _context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-    """Corrections of the file under the pointer in the browser, by their position."""
-    found = typed(str, operator, getattr(operator, "filepath", None)).bind(_corrections)
-    return enum_items((str(position), name.default_value(str(position + 1)), "", "NONE", position) for rows in found.to_option().to_list() for position, (name, _) in enumerate(rows))
-
-
 def import_cdl(call: Call[Imported]) -> Outcome[OperatorResult]:
     """Read a correction from a file into this effect."""
     path, properties = str(call.paths[0]), call.properties
@@ -124,6 +114,16 @@ def export_cdl(call: Call[Exported]) -> Outcome[OperatorResult]:
         .bind(lambda built: CorrectionFile.output(properties).written({call.paths[0]: built}))
         .map(Finished.wrote)
     )
+
+
+def _corrections(path: str, /) -> Outcome[tuple[tuple[Option[str], PyOpenColorIO.CDLTransform], ...]]:
+    return reloaded(path, PyOpenColorIO.GetCurrentConfig()).bind(lambda resolved: corrections(Path(resolved)))
+
+
+def _offered(operator: Imported, _context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+    """Corrections of the file under the pointer in the browser, by their position."""
+    found = typed(str, operator, getattr(operator, "filepath", None)).bind(_corrections)
+    return enum_items((str(position), name.default_value(str(position + 1)), "", "NONE", position) for rows in found.to_option().to_list() for position, (name, _) in enumerate(rows))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

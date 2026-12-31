@@ -35,15 +35,14 @@ from rasm.records.transactions import commit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-
-class Unmanaged(msgspec.Struct, frozen=True):
-    """Marks a color, or a record that holds some, whose numbers stay in every working space: amounts per channel, and colors laid on a picture formed for a display."""
-
-
 type SceneColor = Annotated[tuple[float, float, float, float], bpy.types.NodeSocketColor]
 type DisplayColor = Annotated[SceneColor, Unmanaged]
 type ColorUser = GroupUser | bpy.types.Node
 type Recolored = tuple[bool, tuple[tuple[BpyStruct, Animation], ...]]
+
+
+class Unmanaged(msgspec.Struct, frozen=True):
+    """Marks a color, or a record that holds some, whose numbers stay in every working space: amounts per channel, and colors laid on a picture formed for a display."""
 
 
 class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):

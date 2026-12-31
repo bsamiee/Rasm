@@ -70,16 +70,6 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     colorspace: str
     density: float
 
-    @staticmethod
-    def layer_names(path: pathlib.Path) -> Outcome[tuple[str, ...]]:
-        """Reads Photoshop layer and group names without decoding the composite or channel pixels."""
-
-        def names(_page: tifffile.TiffPage, data: bytes | None) -> Outcome[tuple[str, ...]]:
-            headers = read_layer_headers(data) if data is not None else ()
-            return Ok(tuple(unicode_name(layer) for layer in headers if (setting := section_divider(layer)) is None or setting.kind is not psdtags.PsdSectionDividerType.BOUNDING_SECTION_DIVIDER))
-
-        return _read_page(path, names)
-
     @classmethod
     def read(cls, path: pathlib.Path, *, colorspace: str = "") -> Outcome[Self]:
         """Reads a layered TIFF document's composite plane, resolution density, and Photoshop layer tree."""
@@ -95,6 +85,16 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     return Ok(cls(layers=layers, composite=composite, colorspace=colorspace, density=page_density(page)))
 
         return _read_page(path, document)
+
+    @staticmethod
+    def layer_names(path: pathlib.Path) -> Outcome[tuple[str, ...]]:
+        """Reads Photoshop layer and group names without decoding the composite or channel pixels."""
+
+        def names(_page: tifffile.TiffPage, data: bytes | None) -> Outcome[tuple[str, ...]]:
+            headers = read_layer_headers(data) if data is not None else ()
+            return Ok(tuple(unicode_name(layer) for layer in headers if (setting := section_divider(layer)) is None or setting.kind is not psdtags.PsdSectionDividerType.BOUNDING_SECTION_DIVIDER))
+
+        return _read_page(path, names)
 
     def written(self, path: pathlib.Path, config: PyOpenColorIO.Config) -> Outcome[pathlib.Path]:
         """Writes layered TIFF with colorspace ICC profile.
@@ -229,29 +229,6 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _written(path: pathlib.Path, write: Callable[[pathlib.Path], object]) -> Outcome[pathlib.Path]:
-    encode = catch(write, exception=ValueError)
-    return atomic_write(path, lambda stage: encode(stage).map_error(functools.partial(Fault.of, Reason.UNWRITABLE, path)))
-
-
-def _read_page[T](path: pathlib.Path, decode: Callable[[tifffile.TiffPage, bytes | None], Outcome[T]]) -> Outcome[T]:
-    """Opens the composite page and decodes its optional Photoshop tag within the file lifetime."""
-    try:
-        with tifffile.TiffFile(path) as tif:
-            page = tif.pages[0].aspage()
-            match page.tags.valueof("ImageSourceData"):
-                case None:
-                    return decode(page, None)
-                case bytes() | bytearray() | memoryview() as data:
-                    return decode(page, bytes(data))
-                case other:
-                    return Error(Fault.of(RasterReason.CORRUPT_IMAGE, path, f"unexpected ImageSourceData tag type {type(other).__name__}"))
-    except OSError as error:
-        return Error(Fault.of(Reason.UNREADABLE, path, error))
-    except (tifffile.TiffFileError, ValueError, struct.error, AssertionError, KeyError, IndexError) as error:
-        return Error(Fault.of(RasterReason.CORRUPT_IMAGE, path, error))
-
-
 def typed_plane(array: "NDArray[numpy.generic[object]]") -> NDArray[Coded] | None:
     """Narrows a decoded TIFF or big-endian PSD channel array to a native-endian `Coded` dtype or returns None."""
     kind = next((sample for sample in (numpy.uint8, numpy.uint16, numpy.float32) if sample is array.dtype.type), None)
@@ -339,6 +316,29 @@ def place_channel(plane: NDArray[Coded] | None, stored: psdtags.PsdRectangle, wi
     if plane is not None and plane.size and bottom > top and right > left:
         out[top - within.top : bottom - within.top, left - within.left : right - within.left] = plane[top - stored.top : bottom - stored.top, left - stored.left : right - stored.left]
     return out
+
+
+def _read_page[T](path: pathlib.Path, decode: Callable[[tifffile.TiffPage, bytes | None], Outcome[T]]) -> Outcome[T]:
+    """Opens the composite page and decodes its optional Photoshop tag within the file lifetime."""
+    try:
+        with tifffile.TiffFile(path) as tif:
+            page = tif.pages[0].aspage()
+            match page.tags.valueof("ImageSourceData"):
+                case None:
+                    return decode(page, None)
+                case bytes() | bytearray() | memoryview() as data:
+                    return decode(page, bytes(data))
+                case other:
+                    return Error(Fault.of(RasterReason.CORRUPT_IMAGE, path, f"unexpected ImageSourceData tag type {type(other).__name__}"))
+    except OSError as error:
+        return Error(Fault.of(Reason.UNREADABLE, path, error))
+    except (tifffile.TiffFileError, ValueError, struct.error, AssertionError, KeyError, IndexError) as error:
+        return Error(Fault.of(RasterReason.CORRUPT_IMAGE, path, error))
+
+
+def _written(path: pathlib.Path, write: Callable[[pathlib.Path], object]) -> Outcome[pathlib.Path]:
+    encode = catch(write, exception=ValueError)
+    return atomic_write(path, lambda stage: encode(stage).map_error(functools.partial(Fault.of, Reason.UNWRITABLE, path)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -31,6 +31,8 @@ DEBOUNCE: Final = 0.03
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type Producer = Callable[[Addon, bpy.types.Context], Outcome[Mapping[Hashable, PreviewJob]]]
+
 
 class PreviewPriority(IntEnum):
     """Rank of a preview, those of one rank made in the order they were asked for."""
@@ -46,9 +48,6 @@ class PreviewJob(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     rank: PreviewPriority
     run: Callable[[], Outcome[None]]
     playback: bool = False
-
-
-type Producer = Callable[[Addon, bpy.types.Context], Outcome[Mapping[Hashable, PreviewJob]]]
 
 
 class PreviewBudget(bpy.types.PropertyGroup):
@@ -149,7 +148,7 @@ class PictureFeed[K: Hashable, R: Hashable, V](msgspec.Struct, frozen=True, kw_o
     def _results(self) -> Resource[_Results[K, R, V]]:
         return Resource(made=lambda _addon: nullcontext(_Results()), renewed=_Results.cleared)
 
-    # --- [READS]
+    # --- [REQUESTS]
 
     def shown(self, addon: Addon, place: K, /) -> Option[Outcome[V]]:
         """Returns the result for a place, Nothing while it is being made or nobody asked for it."""

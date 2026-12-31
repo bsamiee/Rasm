@@ -21,6 +21,7 @@ from rasm.records.transactions import commit
 LINK_STATE: Final = Descriptor.of(bpy.types.CollectionObject, "light_linking.link_state", bpy.types.EnumProperty)
 RECEIVERS: Final = Descriptor(root=bpy.types.ObjectLightLinking, prop=bpy.types.ObjectLightLinking.bl_rna.properties["receiver_collection"])
 BLOCKERS: Final = Descriptor(root=bpy.types.ObjectLightLinking, prop=bpy.types.ObjectLightLinking.bl_rna.properties["blocker_collection"])
+
 LINK_SETS: Final[Mapping[Descriptor, Ownership[bpy.types.Collection]]] = MappingProxyType({
     link: Ownership(kind=bpy.types.Collection, key=link.prop.identifier, persistence=Persistence.USED) for link in (RECEIVERS, BLOCKERS)
 })

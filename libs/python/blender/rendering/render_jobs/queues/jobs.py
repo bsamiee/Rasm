@@ -122,11 +122,6 @@ class Job(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Folder of stored frames and tiles, beside this job's file."""
         return Path(self.file).with_suffix(".raw")
 
-    def with_paths(self, place: Callable[[str], str], /) -> Self:
-        """Applies a change of location to the file and every output, preserving directory markers."""
-        outputs = {output: f"{place(path)}{'/' if path.endswith('/') else ''}" for output, path in self.outputs.items()}
-        return msgspec.structs.replace(self, file=place(self.file), output_root=place(self.output_root), outputs=outputs)
-
     @property
     def title(self) -> str:
         """Scene, layer when set, and frame range."""
@@ -152,6 +147,11 @@ class Job(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Work of a frame divided evenly between its tiles and the task joining them."""
         return self.weight / (len(self.tiles) + 1)
 
+    def with_paths(self, place: Callable[[str], str], /) -> Self:
+        """Applies a change of location to the file and every output, preserving directory markers."""
+        outputs = {output: f"{place(path)}{'/' if path.endswith('/') else ''}" for output, path in self.outputs.items()}
+        return msgspec.structs.replace(self, file=place(self.file), output_root=place(self.output_root), outputs=outputs)
+
 
 class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Jobs in render order, with the Blender and the extension that saved them and alone render them the same.
@@ -172,16 +172,6 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         orphaned = tuple(source for job in self.jobs if (source := job.raw_source) is not None and (source not in job.prerequisites or not self.jobs[source].raw_frames))
         if orphaned:
             raise ValueError("raw sources must be producer prerequisites", orphaned)
-
-    @cached_property
-    def _dependencies(self) -> dict[int, tuple[int, ...]]:
-        """Job indices and the jobs each depends on."""
-        return {part: job.prerequisites for part, job in enumerate(self.jobs)}
-
-    @cached_property
-    def _order(self) -> tuple[int, ...]:
-        """Validates the dependency graph and orders source jobs before the jobs that read them."""
-        return tuple(TopologicalSorter(self._dependencies).static_order())
 
     @cached_property
     def key(self) -> str:
@@ -210,7 +200,17 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Folders of stored frames beside this queue's own snapshots, leaving out a job file saved anywhere else."""
         return tuple(job.raw_path for job in self.jobs for file in (Path(job.file),) if job.stores_frames and file.match("snapshots/*/[0-9]*_*.blend") and KEY.fullmatch(file.parent.name))
 
-    # --- [TASKS]
+    @cached_property
+    def _dependencies(self) -> dict[int, tuple[int, ...]]:
+        """Job indices and the jobs each depends on."""
+        return {part: job.prerequisites for part, job in enumerate(self.jobs)}
+
+    @cached_property
+    def _order(self) -> tuple[int, ...]:
+        """Validates the dependency graph and orders source jobs before the jobs that read them."""
+        return tuple(TopologicalSorter(self._dependencies).static_order())
+
+    # --- [SCHEDULING]
 
     def tasks(self, scout_frames: int = 0) -> tuple[Task, ...]:
         """Returns every task in render order: a job after its prerequisites, the first `scout_frames` frames of each ready job before the rest of any, and a frame after its tiles."""
@@ -282,10 +282,6 @@ class RenderQueue(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _tiles(pixels: tuple[int, int], side: int, /) -> range:
-    return range(math.prod(len(range(0, length, side)) for length in pixels))
-
-
 def tile_regions(pixels: tuple[int, int], side: int | None, /, *, index: int | None = None) -> tuple[tuple[int, int, int, int], ...]:
     """Divides a picture into square tiles, in rows from the bottom left as render borders count, those at the far edges cut to the picture.
 
@@ -302,6 +298,10 @@ def tile_regions(pixels: tuple[int, int], side: int | None, /, *, index: int | N
         for row, column in (divmod(position, columns),)
         for left, bottom in ((column * size, row * size),)
     )
+
+
+def _tiles(pixels: tuple[int, int], side: int, /) -> range:
+    return range(math.prod(len(range(0, length, side)) for length in pixels))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

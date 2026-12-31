@@ -38,26 +38,6 @@ if TYPE_CHECKING:
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-@dataclass(slots=True, kw_only=True)
-class _Drag:
-    """Rows shown when a drag began and the dragged item's place among them."""
-
-    move: Callable[[bpy.types.Context, int, int], Outcome[None]]
-    rows: int
-    origin: int
-    current: int
-    pitch: float
-
-    def moved(self, context: bpy.types.Context, travel: int = 0) -> Outcome[None]:
-        """Takes the item to the row a distance leads to, its first one by default."""
-        target = min(max(self.origin + round(travel / self.pitch), 0), self.rows - 1)
-
-        def kept(_: None) -> None:
-            self.current = target
-
-        return Ok(None) if target == self.current else bpy_call("list", self.move, context, self.current, target).bind(identity).map(kept)
-
-
 class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
     """List over a collection, with Blender's add, remove and move buttons where the extension defines the collection.
 
@@ -138,6 +118,45 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
 
     def _draggable(self, collection: ResolvedPath[bpy.types.CollectionProperty], /) -> bool:
         return self.move is not None or collection.descriptor.prop.is_runtime
+
+    def _dragging(self, addon: Addon, collection: ResolvedPath[bpy.types.CollectionProperty], name: str, /) -> Operator:
+        prop = collection.descriptor.prop
+
+        def moved(owner: BpyStruct, size: int, select: Callable[[int], None], shown: frozenset[int], step: int, context: bpy.types.Context, start: int, target: int) -> Outcome[None]:
+            """Moves an item between two rows, whose items are found again after each move, as an item can take others along."""
+            items = getattr(owner, prop.identifier)
+            if len(items) != size:
+                return Error(Fault.of(Reason.ABSENT, owner, member=prop.identifier))
+
+            def rows() -> tuple[int, ...]:
+                return tuple(row for row, item in enumerate(items) if item.as_pointer() in shown)[::step]
+
+            current = rows()
+            source, end = current[start], current[target]
+            return (Ok(items.move(source, end)) if self.move is None else self.move(addon, context, source, end)).map(lambda _: select(rows()[target]))
+
+        def began(call: Call, _travel: Travel) -> Outcome[_Drag]:
+            context = call.context
+            ui, owner, active = context.ui_list, getattr(context, name, None), getattr(context, f"{name}_active", None)
+            stored = None if active is None else (active, str(getattr(context, f"{name}_index")))
+            selection = _selection(context, name, "" if ui is None else ui.list_id, stored).to_optional()
+            if ui is None or owner is None or selection is None:
+                return Error(Fault.of(Reason.ABSENT, "bpy.context", member="ui_list"))
+            items, (read, select) = getattr(owner, prop.identifier), selection
+            shown, current = self._rows(addon, context, ui, items, _title(prop)), read()
+            step = -1 if ui.use_filter_sort_reverse else 1
+            if current not in shown:
+                return Error(Fault.of(Reason.ABSENT, prop.identifier, member=current))
+            slot, held = shown[::step].index(current), frozenset(items[row].as_pointer() for row in shown)
+            return Ok(_Drag(move=partial(moved, owner, len(items), select, held, step), rows=len(shown), origin=slot, current=slot, pitch=-float(Metrics.read(context).unit)))
+
+        def drag_item(_call: Call) -> None:
+            """Drag the active item to another row. Escape puts it back."""
+
+        modal = Modal(
+            gesture=Gesture.DRAG_Y, begin=began, preview=lambda call, drag, travel: drag.moved(call.context, travel.dy).map(lambda _: NOTHING), restore=lambda call, drag: drag.moved(call.context)
+        )
+        return Operator(run=drag_item, invoke=modal, options=frozenset({"INTERNAL", "UNDO"}), key=f"{self.key}_drag")
 
     # --- [DRAWING]
 
@@ -290,46 +309,25 @@ class UIList[Item: BpyStruct = BpyStruct](Keyed, frozen=True, kw_only=True):
         rows = range(size) if self.where is None else compress(range(size), addon.log.to_option(bpy_call(ui.bl_idname, self.where, addon, context, ui, items).bind(identity)).default_value(()))
         return tuple(row for row in rows if not named or named[row])
 
-    # --- [DRAGGING]
 
-    def _dragging(self, addon: Addon, collection: ResolvedPath[bpy.types.CollectionProperty], name: str, /) -> Operator:
-        prop = collection.descriptor.prop
+@dataclass(slots=True, kw_only=True)
+class _Drag:
+    """Rows shown when a drag began and the dragged item's place among them."""
 
-        def moved(owner: BpyStruct, size: int, select: Callable[[int], None], shown: frozenset[int], step: int, context: bpy.types.Context, start: int, target: int) -> Outcome[None]:
-            """Moves an item between two rows, whose items are found again after each move, as an item can take others along."""
-            items = getattr(owner, prop.identifier)
-            if len(items) != size:
-                return Error(Fault.of(Reason.ABSENT, owner, member=prop.identifier))
+    move: Callable[[bpy.types.Context, int, int], Outcome[None]]
+    rows: int
+    origin: int
+    current: int
+    pitch: float
 
-            def rows() -> tuple[int, ...]:
-                return tuple(row for row, item in enumerate(items) if item.as_pointer() in shown)[::step]
+    def moved(self, context: bpy.types.Context, travel: int = 0) -> Outcome[None]:
+        """Takes the item to the row a distance leads to, its first one by default."""
+        target = min(max(self.origin + round(travel / self.pitch), 0), self.rows - 1)
 
-            current = rows()
-            source, end = current[start], current[target]
-            return (Ok(items.move(source, end)) if self.move is None else self.move(addon, context, source, end)).map(lambda _: select(rows()[target]))
+        def kept(_: None) -> None:
+            self.current = target
 
-        def began(call: Call, _travel: Travel) -> Outcome[_Drag]:
-            context = call.context
-            ui, owner, active = context.ui_list, getattr(context, name, None), getattr(context, f"{name}_active", None)
-            stored = None if active is None else (active, str(getattr(context, f"{name}_index")))
-            selection = _selection(context, name, "" if ui is None else ui.list_id, stored).to_optional()
-            if ui is None or owner is None or selection is None:
-                return Error(Fault.of(Reason.ABSENT, "bpy.context", member="ui_list"))
-            items, (read, select) = getattr(owner, prop.identifier), selection
-            shown, current = self._rows(addon, context, ui, items, _title(prop)), read()
-            step = -1 if ui.use_filter_sort_reverse else 1
-            if current not in shown:
-                return Error(Fault.of(Reason.ABSENT, prop.identifier, member=current))
-            slot, held = shown[::step].index(current), frozenset(items[row].as_pointer() for row in shown)
-            return Ok(_Drag(move=partial(moved, owner, len(items), select, held, step), rows=len(shown), origin=slot, current=slot, pitch=-float(Metrics.read(context).unit)))
-
-        def drag_item(_call: Call) -> None:
-            """Drag the active item to another row. Escape puts it back."""
-
-        modal = Modal(
-            gesture=Gesture.DRAG_Y, begin=began, preview=lambda call, drag, travel: drag.moved(call.context, travel.dy).map(lambda _: NOTHING), restore=lambda call, drag: drag.moved(call.context)
-        )
-        return Operator(run=drag_item, invoke=modal, options=frozenset({"INTERNAL", "UNDO"}), key=f"{self.key}_drag")
+        return Ok(None) if target == self.current else bpy_call("list", self.move, context, self.current, target).bind(identity).map(kept)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

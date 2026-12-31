@@ -72,7 +72,6 @@ class RenderFiles(msgspec.Struct, frozen=True):
 
     decoder: ClassVar[msgspec.json.Decoder[StoredRender]] = msgspec.json.Decoder(StoredRender)
     settings_decoder: ClassVar[msgspec.json.Decoder[Snapshot]] = msgspec.json.Decoder(Snapshot)
-
     folder: Path
 
     @property
@@ -243,10 +242,6 @@ class StoredRenders:
         self._looked(refresh=True)
         return annotated
 
-    def _lock(self, key: ContentHash, /) -> Path:
-        """Names the lock of a render, outside the folder that storing it again replaces. Renders share sixteen, so none is left behind for each."""
-        return self.folder / f".{key.hex()[0]}.lock"
-
     def remove(self, keys: Iterable[ContentHash], /) -> Outcome[None]:
         """Removes renders with their files, those already gone included."""
         removed = accumulated(remove_folder(self.files(key).folder) for key in keys)
@@ -271,6 +266,10 @@ class StoredRenders:
         cleared = read_with(size, self.folder).bind(lambda freed: remove_folder(self.folder).map(lambda _: freed))
         self._looked(refresh=True)
         return cleared
+
+    def _lock(self, key: ContentHash, /) -> Path:
+        """Names the lock of a render, outside the folder that storing it again replaces. Renders share sixteen, so none is left behind for each."""
+        return self.folder / f".{key.hex()[0]}.lock"
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

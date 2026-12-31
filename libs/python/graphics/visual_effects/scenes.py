@@ -163,12 +163,6 @@ class SolverState(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     sight: Mapping[str, object]
 
 
-class _Blank(msgspec.Struct, frozen=True, eq=False):
-    """What stands for a texture, a field or a solver while a scene is checked on a machine that has none."""
-
-    native: object = None
-
-
 # --- [DOCUMENT]
 
 
@@ -329,14 +323,6 @@ class Scene(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         return stated.bind(parsed).bind(lambda scene: _checked(scene).map(lambda _: scene))
 
-    def edited(self, changes: Mapping[str, object], /) -> Outcome[Self]:
-        """Returns the scene with other values at places, all of them or none.
-
-        Args:
-            changes: Values by place, as `solvers.fire.scene.fluid.wind` or `layers[0].record.volumes[0].amount`. `None` takes away what stands there, and a place one past the end of a list adds to it.
-        """
-        return edited_document(msgspec.to_builtins(self.document), changes).bind(lambda held: type(self).read(held, self.catalog, self.solving, folder=self.folder))
-
     @property
     def text(self) -> str:
         """The document as text a person can edit."""
@@ -357,8 +343,6 @@ class Scene(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def files(self) -> tuple[Path, ...]:
         """Files the scene reads, each once."""
         return tuple(dict.fromkeys(self.folder / held.file for held in self.references if isinstance(held, FileReference)))
-
-    # --- [STAGES]
 
     @cached_property
     def films(self) -> Mapping[str, int]:
@@ -400,6 +384,14 @@ class Scene(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
         return {films: stage(films) for films in dict.fromkeys((caller, *drawn, *seen))}
 
+    def edited(self, changes: Mapping[str, object], /) -> Outcome[Self]:
+        """Returns the scene with other values at places, all of them or none.
+
+        Args:
+            changes: Values by place, as `solvers.fire.scene.fluid.wind` or `layers[0].record.volumes[0].amount`. `None` takes away what stands there, and a place one past the end of a list adds to it.
+        """
+        return edited_document(msgspec.to_builtins(self.document), changes).bind(lambda held: type(self).read(held, self.catalog, self.solving, folder=self.folder))
+
     def taken(self, film: int, time: float, /) -> Outcome[float]:
         """Answers when the frame was taken that a film shows at a time, by the count of the library, which has a frame in the gate from 1/256 of its length before it is due."""
         layer = self.layers[film]
@@ -411,8 +403,6 @@ class Scene(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             return float(time - seconds + (math.floor(run * rate + _FRAME_TOLERANCE) / rate if rate else run))
 
         return self.catalog.record(layer.operation, _resolved(_clock(layer), time, lambda _: _Blank()), layer.name).map(shown)
-
-    # --- [DRAWING]
 
     def play(self, effects: EffectLibrary, solvers: SolverLibrary | None, read: Callable[[Path], Outcome["NDArray[numpy.generic[object]]"]], /) -> Outcome["Playback"]:
         """Opens the scene for drawing.
@@ -444,6 +434,15 @@ class Scene(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return operation.map(lambda maker: SolverState(operation=maker, buffers=buffers, capacity=self.solvers[solver].get("capacity"), time=reached, sight=sight))
 
 
+class _Blank(msgspec.Struct, frozen=True, eq=False):
+    """What stands for a texture, a field or a solver while a scene is checked on a machine that has none."""
+
+    native: object = None
+
+
+# --- [PLAYBACK]
+
+
 class _Drawn(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """A stage as it was drawn last: its moment, the pictures that left it for a film, and what its operations keep."""
 
@@ -460,6 +459,7 @@ class Playback:
     effects: EffectLibrary
     solvers: SolverLibrary | None
     read: Callable[[Path], Outcome["NDArray[numpy.generic[object]]"]]
+
     _pictures: Mapping[Path, Texture] = dataclasses.field(default_factory=dict, init=False)
     _targets: Mapping[tuple[tuple[int, ...], LayerOutput], Texture] = dataclasses.field(default_factory=dict, init=False)
     _drawn: dict[tuple[int, ...], _Drawn] = dataclasses.field(default_factory=dict, init=False)
@@ -514,8 +514,6 @@ class Playback:
         pictures = keyed((path, read(path)) for path in scene.files)
         targets = keyed(((films, output), self.effects.queue.create((rows, columns, 4))) for films, stage in scene.stages.items() for output in stage.shared)
         return combined(pictures, targets).bind(changed)
-
-    # --- [STEPS]
 
     def _follow(self, scene: Scene, pictures: Mapping[Path, Texture], /) -> Outcome[None]:
         """Gives the solvers what drives them in a scene, or starts them where they never ran or run on another clock."""
@@ -636,6 +634,30 @@ class Playback:
 # --- [READING]
 
 
+def edited_document(document: object, changes: Mapping[str, object], /) -> Outcome[dict[str, object]]:
+    """Applies the path edits accepted by `Scene.edited` to a document before loading the scene. A value of `None` deletes the entry."""
+    for place, change in changes.items():
+        try:
+            document = _with(document, tuple(_STEP.findall(place)), change)
+        except ValueError as error:
+            return Error(Fault.of(Reason.INVALID, place, error))
+    return converted_value(dict[str, object], "scene", document)
+
+
+def _with(value: object, steps: tuple[str, ...], change: object, /) -> object:
+    """Returns a document with another value at a place, or without one where the change is `None`."""
+    if not steps:
+        return change
+    step, rest = steps[0], steps[1:]
+    if isinstance(value, list | tuple):
+        index = int(step)
+        held = _with(value[index] if index < len(value) else {}, rest, change)
+        return (*value[:index], *(() if held is None else (held,)), *value[index + 1 :])
+    members = {str(name): held for name, held in value.items()} if isinstance(value, Mapping) else {}
+    held = _with(members.pop(step, {}), rest, change)
+    return members if held is None else {**members, step: held}
+
+
 def _layers(layers: tuple[Layer, ...], /) -> Iterator[tuple[int, Layer, Mapping[str, Layer]]]:
     """Pairs each layer with a persistent index of the layers preceding it."""
     empty: Map[str, Layer] = Map()
@@ -692,30 +714,6 @@ def _supplied(value: object, place: str, /) -> Outcome["SceneReference | tuple[S
 
     parsed = _parsed(value, place)
     return parsed.bind(lambda held: Ok(None) if held is None else accumulated(map(reference, held)) if isinstance(held, tuple) else reference(held))
-
-
-def edited_document(document: object, changes: Mapping[str, object], /) -> Outcome[dict[str, object]]:
-    """Applies the path edits accepted by `Scene.edited` to a document before loading the scene. A value of `None` deletes the entry."""
-    for place, change in changes.items():
-        try:
-            document = _with(document, tuple(_STEP.findall(place)), change)
-        except ValueError as error:
-            return Error(Fault.of(Reason.INVALID, place, error))
-    return converted_value(dict[str, object], "scene", document)
-
-
-def _with(value: object, steps: tuple[str, ...], change: object, /) -> object:
-    """Returns a document with another value at a place, or without one where the change is `None`."""
-    if not steps:
-        return change
-    step, rest = steps[0], steps[1:]
-    if isinstance(value, list | tuple):
-        index = int(step)
-        held = _with(value[index] if index < len(value) else {}, rest, change)
-        return (*value[:index], *(() if held is None else (held,)), *value[index + 1 :])
-    members = {str(name): held for name, held in value.items()} if isinstance(value, Mapping) else {}
-    held = _with(members.pop(step, {}), rest, change)
-    return members if held is None else {**members, step: held}
 
 
 # --- [CHECKING]
@@ -819,6 +817,39 @@ def _blanks(solving: Records | None, kind: str, /) -> Mapping[str, Input]:
     return {member.name: _UNREAD for given in read.parameters if given.type in layouts for member in layouts[given.type].members.values() if member.record is not None}
 
 
+def _misplaced(layer: Layer, /) -> Iterator[tuple[str, SceneReference]]:
+    """Finds what stands where no operation can read it, each with what can stand there."""
+    yield from (("a file, a field of a solver or a supplied picture in its record", held) for held in _references(layer.record) if isinstance(held, LayerOutput | SolverSprites | SolverReference))
+    for sprites in (held for held in _references(layer.inputs) if isinstance(held, SolverSprites)):
+        yield from (("looks and lights of particles that name nothing outside them", held) for held in _references((sprites.looks, sprites.sight, sprites.fields)))
+        yield from (("pictures and volumes to draw particles from", held) for held in _references(sprites.inputs) if isinstance(held, SolverSprites))
+
+
+# --- [TRAVERSAL]
+
+
+def _walk(value: object, /) -> Iterator[object]:
+    """Visits each value in document order, including the settings of particles and keyframes."""
+    yield value
+    parts: Iterable[object]
+    match value:
+        case SolverSprites():
+            parts = value.looks, value.sight, value.fields, value.inputs
+        case Curve(keyframes=keyframes):
+            parts = (held for _, held in keyframes)
+        case Mapping():
+            parts = value.values()
+        case list() | tuple():
+            parts = value
+        case _:
+            return
+    yield from chain.from_iterable(map(_walk, parts))
+
+
+def _references(value: object, /) -> Iterator[SceneReference]:
+    return (held for held in _walk(value) if isinstance(held, FileReference | SolverField | SolverSprites | LayerOutput | SuppliedImage | SolverReference))
+
+
 def _box(solvers: Mapping[str, Mapping[str, object]], solver: str, /) -> object:
     """Reads the box a solver lives in, that of the fluid it follows if it follows one."""
     match solvers.get(solver):
@@ -828,14 +859,6 @@ def _box(solvers: Mapping[str, Mapping[str, object]], solver: str, /) -> object:
             return domain
         case _:
             return None
-
-
-def _misplaced(layer: Layer, /) -> Iterator[tuple[str, SceneReference]]:
-    """Finds what stands where no operation can read it, each with what can stand there."""
-    yield from (("a file, a field of a solver or a supplied picture in its record", held) for held in _references(layer.record) if isinstance(held, LayerOutput | SolverSprites | SolverReference))
-    for sprites in (held for held in _references(layer.inputs) if isinstance(held, SolverSprites)):
-        yield from (("looks and lights of particles that name nothing outside them", held) for held in _references((sprites.looks, sprites.sight, sprites.fields)))
-        yield from (("pictures and volumes to draw particles from", held) for held in _references(sprites.inputs) if isinstance(held, SolverSprites))
 
 
 def _alike(one: object, other: object, /) -> bool:
@@ -850,7 +873,7 @@ def _alike(one: object, other: object, /) -> bool:
             return one == other
 
 
-# --- [TIME]
+# --- [EVALUATION]
 
 
 def _clock(layer: Layer, /) -> Mapping[str, object]:
@@ -858,8 +881,9 @@ def _clock(layer: Layer, /) -> Mapping[str, object]:
     return {name: value for name, value in layer.record.items() if name in {"base", "gauge", "seconds", "stop"}}
 
 
-def _unsupplied(name: str, moment: float, /) -> Outcome[Texture]:
-    return Error(Fault.of(Reason.ABSENT, "caller", f"The scene asks for it at {moment:g} s", member=name))
+def _times(value: object, /) -> frozenset[float]:
+    """Times at which a value has a keyframe, and the start."""
+    return frozenset(chain((0.0,), (time for held in _walk(value) if isinstance(held, Curve) for time, _ in held.keyframes)))
 
 
 def _mixed(before: object, after: object, share: float, /) -> object:
@@ -894,31 +918,8 @@ def _given(inputs: Mapping[str, object], supply: Callable[[object], Input], /) -
     return {role: tuple(map(supply, value)) if isinstance(value, tuple) else supply(value) for role, value in inputs.items() if value is not None}
 
 
-def _walk(value: object, /) -> Iterator[object]:
-    """Visits each value in document order, including the settings of particles and keyframes."""
-    yield value
-    parts: Iterable[object]
-    match value:
-        case SolverSprites():
-            parts = value.looks, value.sight, value.fields, value.inputs
-        case Curve(keyframes=keyframes):
-            parts = (held for _, held in keyframes)
-        case Mapping():
-            parts = value.values()
-        case list() | tuple():
-            parts = value
-        case _:
-            return
-    yield from chain.from_iterable(map(_walk, parts))
-
-
-def _references(value: object, /) -> Iterator[SceneReference]:
-    return (held for held in _walk(value) if isinstance(held, FileReference | SolverField | SolverSprites | LayerOutput | SuppliedImage | SolverReference))
-
-
-def _times(value: object, /) -> frozenset[float]:
-    """Times at which a value has a keyframe, and the start."""
-    return frozenset(chain((0.0,), (time for held in _walk(value) if isinstance(held, Curve) for time, _ in held.keyframes)))
+def _unsupplied(name: str, moment: float, /) -> Outcome[Texture]:
+    return Error(Fault.of(Reason.ABSENT, "caller", f"The scene asks for it at {moment:g} s", member=name))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

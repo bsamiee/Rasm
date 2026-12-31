@@ -28,7 +28,16 @@ from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.records.iterables import grouped
 from rasm.render.capture.frames import COMBINED, combined_channels, view_of
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_OWN: Final = ContextVar[Mapping[int, Mapping[str, Value]]](f"{__name__}_own", default=MappingProxyType({}))
+
 # --- [TYPES] ----------------------------------------------------------------------------
+
+type ScenePasses = Mapping[str, LayerPasses]
+type PassSource = Callable[[bpy.types.Scene, int], Outcome[ScenePasses]]
+
+# --- [PASSES]
 
 
 class EnginePass(msgspec.Struct, frozen=True, kw_only=True):
@@ -47,6 +56,8 @@ class EnginePass(msgspec.Struct, frozen=True, kw_only=True):
 COLOR_PASS: Final = EnginePass(name=COMBINED, chanid="RGBA")
 MOTION_PASS: Final = EnginePass(name="Vector", chanid="XYZW")
 UV_PASS: Final = EnginePass(name="UV", chanid="UVA")
+
+# --- [TILES]
 
 
 class Tile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -122,10 +133,6 @@ class LayerPasses(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return completed(tile.map(placed) for tile in self.tiles(names)).map(lambda _: {view: Tile(view=view, planes=tuple(planes.items())) for view, planes in joined.items()})
 
 
-type ScenePasses = Mapping[str, LayerPasses]
-type PassSource = Callable[[bpy.types.Scene, int], Outcome[ScenePasses]]
-
-
 class StoredTile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Multilayer file holding one tile of a frame, the part of its pixels that belongs to the tile where not all do, and its camera view where the file names none."""
 
@@ -171,11 +178,9 @@ class _StoredPass(msgspec.Struct, frozen=True, kw_only=True):
     engine_pass: EnginePass
 
 
-_OWN: Final = ContextVar[Mapping[int, Mapping[str, Value]]](f"{__name__}_own", default=MappingProxyType({}))
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [SOURCES]
+# --- [SETUP]
 
 
 def stored_layers(names: Iterable[str], tiles: tuple[StoredTile, ...], /) -> ScenePasses:
@@ -193,9 +198,6 @@ def stored_layers(names: Iterable[str], tiles: tuple[StoredTile, ...], /) -> Sce
     })
 
 
-# --- [SETTINGS]
-
-
 def own_settings(scene: bpy.types.Scene, /) -> Mapping[str, Value]:
     """Returns the settings by data path that a render has a scene hold otherwise for its own work, with the values someone gave them."""
     return _OWN.get().get(scene.session_uid, {})
@@ -210,9 +212,6 @@ def hold_settings(scope: ExitStack, scene: bpy.types.Scene, values: Mapping[str,
         scope.callback(_OWN.reset, token)
 
     return write(scene, values, scope=scope).map(kept)
-
-
-# --- [ENGINE]
 
 
 @contextmanager

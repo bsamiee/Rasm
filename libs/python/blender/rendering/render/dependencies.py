@@ -30,27 +30,8 @@ from rasm.records.iterables import grouped, reachable
 from rasm.render.compositor_effects import Enabled
 from rasm.render.view_layers.selection import layer_of, rendered_layers, rendered_objects
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type Numbers = NDArray[numpy.bool | numpy.uint8 | numpy.int32 | numpy.float32 | numpy.float64]
-type Geometry = bpy.types.Mesh | bpy.types.Curve | bpy.types.Curves | bpy.types.PointCloud | bpy.types.GreasePencil | bpy.types.Key | bpy.types.Action
-type Selected = tuple[BpyStruct, tuple[Descriptor, ...] | None]
-type Subject = bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect | bpy.types.ViewLayer
-type Reached = Subject | tuple[bpy.types.ID]
-"""Subject, or a data-block in a tuple for its shape without the materials it wears, as a view layer that overrides them shows it."""
-
-
-class _Content(msgspec.Struct, frozen=True):
-    """Hash of what a subject holds itself, what it refers to, and whether the hash tells all of it."""
-
-    digest: ContentHash = b""
-    refers: tuple[Reached, ...] = ()
-    complete: bool = True
-
-
 # --- [VALUES] ---------------------------------------------------------------------------
 
-UNKNOWN: Final = _Content(complete=False)
 UNSEEN: Final = frozenset(
     kind.bl_rna.properties[name]
     for kind, names in (
@@ -89,6 +70,26 @@ UNSEEN_LEAVES: Final = frozenset({
 })
 """Last steps of the paths an editor alone reads, that Blender computes from others or that a render sets for itself."""
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Numbers = NDArray[numpy.bool | numpy.uint8 | numpy.int32 | numpy.float32 | numpy.float64]
+type Geometry = bpy.types.Mesh | bpy.types.Curve | bpy.types.Curves | bpy.types.PointCloud | bpy.types.GreasePencil | bpy.types.Key | bpy.types.Action
+type Selected = tuple[BpyStruct, tuple[Descriptor, ...] | None]
+type Subject = bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect | bpy.types.ViewLayer
+type Reached = Subject | tuple[bpy.types.ID]
+"""Subject, or a data-block in a tuple for its shape without the materials it wears, as a view layer that overrides them shows it."""
+
+
+class _Content(msgspec.Struct, frozen=True):
+    """Hash of what a subject holds itself, what it refers to, and whether the hash tells all of it."""
+
+    digest: ContentHash = b""
+    refers: tuple[Reached, ...] = ()
+    complete: bool = True
+
+
+UNKNOWN: Final = _Content(complete=False)
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -116,19 +117,10 @@ def dependencies(*parts: tuple[bpy.types.Scene, str | None, *tuple[bpy.types.Obj
     return accumulated(starmap(pictured, parts))
 
 
-def settings_fingerprint(scene: bpy.types.Scene, /) -> Outcome[ContentHash]:
-    """Hashes the settings of a scene that a picture shows, those of its layers and all it refers to left out."""
-    return _reader()(scene).map(lambda held: held.digest)
-
-
 @overload
 def content_fingerprint(owner: Subject, *, before_modifier: str | None = None) -> Outcome[Option[ContentHash]]: ...
-
-
 @overload
 def content_fingerprint(owner: tuple[Subject, ...], *, before_modifier: str | None = None) -> Outcome[tuple[Option[ContentHash], ...]]: ...
-
-
 def content_fingerprint(owner: Subject | tuple[Subject, ...], *, before_modifier: str | None = None) -> Outcome[Option[ContentHash]] | Outcome[tuple[Option[ContentHash], ...]]:
     """Hashes a data-block, an effect, or a node with those it reads, together with all they reach.
 
@@ -147,6 +139,11 @@ def content_fingerprint(owner: Subject | tuple[Subject, ...], *, before_modifier
         return _reached((subject,), read).map(lambda found: NOTHING if None in found.values() else Some(content_hash(type(subject), *found.values())))
 
     return accumulated(map(whole, owner))
+
+
+def settings_fingerprint(scene: bpy.types.Scene, /) -> Outcome[ContentHash]:
+    """Hashes the settings of a scene that a picture shows, those of its layers and all it refers to left out."""
+    return _reader()(scene).map(lambda held: held.digest)
 
 
 # --- [REACH]

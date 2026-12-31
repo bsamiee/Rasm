@@ -108,13 +108,6 @@ class ObjectInstances(ArrayRecord, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _drawn(item: bpy.types.DepsgraphObjectInstance, /) -> tuple[bpy.types.Object | None, tuple[bpy.types.Object, str | None] | None]:
-    evaluated, parent, system = item.instance_object if item.is_instance else item.object, item.parent, item.particle_system
-    source = evaluated.original if evaluated is not None else None
-    maker = parent.original if parent is not None else None
-    return (source if isinstance(source, bpy.types.Object) else None, (maker, system.name if system is not None else None) if isinstance(maker, bpy.types.Object) else None)
-
-
 def evaluated_depsgraph(view_layer: bpy.types.ViewLayer, *, context: bpy.types.Context | None = None) -> Outcome[bpy.types.Depsgraph]:
     """Returns the layer's updated dependency graph in the supplied context."""
     host = bpy.context if context is None else context
@@ -171,6 +164,13 @@ def dynamic_overrides(view_layer: bpy.types.ViewLayer, values: Mapping[bpy.types
 
             graph = commit(build_id(option.of_optional(scene.dynamic_override).map(copy_id).default_with(new), evaluated, staging), staging, lifetime)
         yield graph
+
+
+def _drawn(item: bpy.types.DepsgraphObjectInstance, /) -> tuple[bpy.types.Object | None, tuple[bpy.types.Object, str | None] | None]:
+    evaluated, parent, system = item.instance_object if item.is_instance else item.object, item.parent, item.particle_system
+    source = evaluated.original if evaluated is not None else None
+    maker = parent.original if parent is not None else None
+    return (source if isinstance(source, bpy.types.Object) else None, (maker, system.name if system is not None else None) if isinstance(maker, bpy.types.Object) else None)
 
 
 def _overridden(override: bpy.types.DynamicOverride, target: bpy.types.ID, members: Mapping[str, Value | BpyStruct], /) -> Outcome[tuple[None, ...]]:

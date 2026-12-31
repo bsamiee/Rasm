@@ -57,11 +57,6 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
     scale: Annotated[Input[float], msgspec.Meta(description="Share of the picture inside the camera, below 1 with overscan")] = 1.0
     meters: Annotated[Input[float], msgspec.Meta(description="Meters in a Blender unit")] = 1.0
 
-    @property
-    def values(self) -> dict[Identifier, Value]:
-        """Values of the hidden inputs by key."""
-        return {key: socket.default_value for key, part in controls(self, FRAME) for socket in (part.socket,) if socket is not None}
-
     @classmethod
     def of(cls, scene: bpy.types.Scene, namespace: str, /) -> Outcome[Self]:
         """Reads the pixel aspect, the share of the camera within the picture, and the unit scale of a scene, by the grids it states where it states any."""
@@ -75,6 +70,11 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
             return cls(aspect=across / up, scale=camera.bounds.size[0] / data.bounds.size[0], meters=meters)
 
         return combined(stated_rasters(scene, namespace), base_framing(scene, namespace)).map(framed)
+
+    @property
+    def values(self) -> dict[Identifier, Value]:
+        """Values of the hidden inputs by key."""
+        return {key: socket.default_value for key, part in controls(self, FRAME) for socket in (part.socket,) if socket is not None}
 
     def window(self, spec: OpenImageIO.ImageSpec, /) -> tuple[Rectangle, tuple[float, float]]:
         """Returns the rectangle a captured image covers in the camera frame, and the size of that frame, over its greater side."""
@@ -129,15 +129,6 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Camera frame with each value reading its hidden input."""
         return FRAME_INPUTS
 
-    def camera(self) -> Outcome[Raster]:
-        """Reads the pixel grid of the camera frame at the size the scene renders now."""
-        held = self.context.rasters
-        return Ok(held[1]) if held is not None else render_rasters(self.context.scene, self.context.namespace).map(lambda found: found[1])
-
-    def input(self, *path: object) -> Expr:
-        """Reads an input by its key, for one an effect states apart from its record."""
-        return group_input(self.sockets[item_key(*(part.key if isinstance(part, Socket | InterfacePanel) else part for part in path))])
-
     @cached_property
     def space(self) -> FrameSpace:
         """Positions within the camera frame of the entering picture."""
@@ -164,6 +155,15 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def passes(self) -> Mapping[str, str]:
         """Native pass identifiers by output name."""
         return MappingProxyType({name: identifier for name, (identifier, _) in self.output_ports.items()})
+
+    def camera(self) -> Outcome[Raster]:
+        """Reads the pixel grid of the camera frame at the size the scene renders now."""
+        held = self.context.rasters
+        return Ok(held[1]) if held is not None else render_rasters(self.context.scene, self.context.namespace).map(lambda found: found[1])
+
+    def input(self, *path: object) -> Expr:
+        """Reads an input by its key, for one an effect states apart from its record."""
+        return group_input(self.sockets[item_key(*(part.key if isinstance(part, Socket | InterfacePanel) else part for part in path))])
 
     def layer(self, socket: str, socket_type: type[bpy.types.NodeSocket] | None = None) -> Expr:
         """Reads a render pass by its name or identifier, in its own socket type unless one is given."""

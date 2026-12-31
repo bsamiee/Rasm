@@ -26,10 +26,6 @@ from rasm.textures.materialx.documents import length_units
 from rasm.textures.materialx.networks import Feed, Network, Stated
 from rasm.textures.materialx.surfaces import OPENPBR, OPENPBR_LENGTHS
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type Light = tuple[Input, Input]
-
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _LOBES: Final[Mapping[str, str]] = MappingProxyType({
@@ -42,14 +38,23 @@ _LOBES: Final[Mapping[str, str]] = MappingProxyType({
     "emission_": "emission_luminance",
 })
 """Input that turns off those of a lobe, by the start of their names."""
+
 _SCALED: Final = frozenset((*OPENPBR_LENGTHS, "emission_luminance"))
 """Inputs that count in the units of a scene."""
+
 _NONE: Final = (0.0, 0.0, 0.0)
+
 _RADIAL: Final = Expr.of(bpy.types.ShaderNodeTangent, socket_type=bpy.types.NodeSocketVector, members={"direction_type": "RADIAL", "axis": "Z", "uv_map": ""})
 """Direction around an object's own Z, along which Blender stretches a highlight that states none."""
+
 _CLEAR: Final = Expr.of(bpy.types.ShaderNodeBsdfTransparent, inputs={"Color": WHITE}, socket_type=bpy.types.NodeSocketShader)
+
 _MIRROR: Final = 0.25
 """Reflectance of the highest index OpenPBR takes, 3, above which a layer hides what is below it."""
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Light = tuple[Input, Input]
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

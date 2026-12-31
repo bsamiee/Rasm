@@ -20,7 +20,6 @@ from rasm.render.view_layers.passes import Family, PassFlags, PassRequest
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type TermFilter = Callable[[Identifier, Expr, Family | None, Expr, Mapping[str, str]], Expr]
-type Recombination = Lobes | LightGroups
 type Gain = Annotated[float, msgspec.Meta(ge=-32.0, le=32.0, description="Light in stops", extra={"usual": (-3.0, 3.0)})]
 
 
@@ -48,6 +47,9 @@ class LightGroup(LightTerm, frozen=True, kw_only=True):
     name: Annotated[str, Fixed]
     tint: Annotated[Input[tuple[float, float, float]], msgspec.Meta(description="Color multiplying the light", extra={"color": True})] = (1.0, 1.0, 1.0)
     key: Annotated[str, Fixed] = ""
+
+
+type Recombination = Lobes | LightGroups
 
 
 class Lobes(Case, frozen=True, kw_only=True):

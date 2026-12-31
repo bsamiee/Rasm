@@ -217,6 +217,17 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns the forward and inverse destinations beside a chosen path."""
         return tuple(path.with_stem(f"{path.stem}_{PyOpenColorIO.TransformDirectionToString(direction)}") for direction in DIRECTIONS)
 
+    # --- [REGISTRATION]
+
+    @property
+    def prerequisites(self) -> tuple[Declaration, ...]:
+        """Charts the calibration reads."""
+        return (self.charts,)
+
+    def declarations(self, _addon: Addon) -> Declarations:
+        """Returns the scene calibration, the matrix group, and the calibration commands."""
+        return (self.calibrations, *color_matrix.group.imported_ownership(), self.panel, self.node_panel)
+
     @cached_property
     def panel(self) -> Panel:
         """Image editor chart placement, optional correction by an effect and file export."""
@@ -246,17 +257,6 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Node editor matrix splice panel, inactive outside an editable shader tree."""
         insert = Operator.of(condition=self.shader)(self.insert_calibration)
         return Panel(key=f"{KEY}_node", title=label(KEY), items=(*properties(self.calibrations, "source", "direction"), Button(insert)), active=self.shader, default_closed=True)
-
-    # --- [REGISTRATION]
-
-    @property
-    def prerequisites(self) -> tuple[Declaration, ...]:
-        """Charts the calibration reads."""
-        return (self.charts,)
-
-    def declarations(self, _addon: Addon) -> Declarations:
-        """Returns the scene calibration, the matrix group, and the calibration commands."""
-        return (self.calibrations, *color_matrix.group.imported_ownership(), self.panel, self.node_panel)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

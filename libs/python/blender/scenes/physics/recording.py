@@ -146,6 +146,8 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Kelvin of what fills the box."""
         return self.listing.numbers("simulation_air", self.medium.name.lower())["temperature"][0]
 
+    # --- [STEPS]
+
     def recording(self, addon: Addon, /) -> Generator[float, None, Outcome[Recording]]:
         """Reads detached steps, giving back the frame and camera before each pause."""
         start, stride = self.span.start, self.stride
@@ -364,8 +366,6 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         fields = {name: {**noise, "octaves": {"detail": 0.0, "roughness": 0.5, "lacunarity": 2.0}}} if source.patches > 0.0 and gives else {}
         row = {"base": base, **gives, **(moving if velocity.length > 0.0 else {}), "shape": shape}
         return _Source(values=row, fields=fields, quantities=quantities)
-
-    # --- [SHAPES]
 
     def _surface(self, item: bpy.types.Object, graph: bpy.types.Depsgraph, placement: Matrix, ends: NDArray[numpy.float64], reach: float, /) -> Outcome[MeshField | None]:
         """Measures a shared mesh at half cells, cutting oversized meshes beside the box before sampling."""

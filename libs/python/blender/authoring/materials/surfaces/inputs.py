@@ -13,7 +13,6 @@ from rasm.nodes.expressions.values import clamp, elementwise, Expr, Input, mix, 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Ior = Annotated[Input[float], msgspec.Meta(ge=1.0, le=3.0)]
@@ -34,12 +33,8 @@ def ports(terms: Iterable[tuple[str, Input]], /) -> dict[str, Input]:
 
 @overload
 def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Input[float]) -> Input[float]: ...
-
-
 @overload
 def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Input) -> Input: ...
-
-
 def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Input) -> Input:
     """Computes an operation on literals, or on connected terms the node that remains once those deciding nothing are left out."""
     return simplified(elementwise(operation, *operands))
@@ -47,12 +42,8 @@ def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Input) -> Inp
 
 @overload
 def product(first: Input[float], second: Input[float], /) -> Input[float]: ...
-
-
 @overload
 def product(first: Input, second: Input, /) -> Input: ...
-
-
 def product(first: Input, second: Input, /) -> Input:
     """Multiplies two terms."""
     return arithmetic("MULTIPLY", first, second)
@@ -97,12 +88,8 @@ def mean_share(share: Input, /) -> Input[float]:
 
 @overload
 def blended(factor: Input[float], first: Input[float], second: Input[float], /) -> Input[float]: ...
-
-
 @overload
 def blended(factor: Input, first: Input, second: Input, /) -> Input: ...
-
-
 def blended(factor: Input, first: Input, second: Input, /) -> Input:
     """Blends terms, equal ones, an end of the range and literals needing no node."""
     return simplified(mix(factor, first, second))

@@ -35,6 +35,16 @@ def joined(source: Source, face: Face, /) -> Outcome[Source]:
             return Error(Fault.of(Reason.ABSENT, source.face.postscript, member="medial forms to read the joining stroke from"))
 
 
+def shortened(source: Source, face: Face, /) -> Outcome[Source]:
+    """Shortens each final and isolated letter of a tailed joining group past the tail length, none where the face sets no length."""
+    stem, length = source.bounds(source.key(face.script.stem)), face.proportions.tail_length
+    if stem is None or length is None:
+        return Ok(source)
+    shorten = measures.naming(partial(_shortened, face.proportions, source.upem, measures.nuqta(source, face.dotted).area, length * stem.height))
+    letters = (glyph for glyph in source.by_role(Role.LETTER) if not glyph.name.form.left and joining_group(glyph.name.codes[0]) in face.script.tails)
+    return Ok(source.replaced(*(shorten(source.drawn(glyph.name.text)) or glyph for glyph in letters)))
+
+
 def _bridged(source: Source, face: Face, line: float, foot: float, thickness: float, /) -> Source:
     reach, length, kashida = math.ceil(face.proportions.join_overlap * source.upem), face.proportions.kashida_length * source.upem, (face.script.kashida,)
     named, shift = source.named, Offset(0.0, -foot)
@@ -81,16 +91,6 @@ def _bridged(source: Source, face: Face, line: float, foot: float, thickness: fl
             if glyph.name.codes == kashida
         ),
     )
-
-
-def shortened(source: Source, face: Face, /) -> Outcome[Source]:
-    """Shortens each final and isolated letter of a tailed joining group past the tail length, none where the face sets no length."""
-    stem, length = source.bounds(source.key(face.script.stem)), face.proportions.tail_length
-    if stem is None or length is None:
-        return Ok(source)
-    shorten = measures.naming(partial(_shortened, face.proportions, source.upem, measures.nuqta(source, face.dotted).area, length * stem.height))
-    letters = (glyph for glyph in source.by_role(Role.LETTER) if not glyph.name.form.left and joining_group(glyph.name.codes[0]) in face.script.tails)
-    return Ok(source.replaced(*(shorten(source.drawn(glyph.name.text)) or glyph for glyph in letters)))
 
 
 def _shortened(proportions: Proportions, em: float, nuqta: float, length: float, glyph: Glyph, /) -> Glyph | None:

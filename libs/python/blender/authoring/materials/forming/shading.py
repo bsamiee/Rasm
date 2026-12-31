@@ -18,51 +18,6 @@ from rasm.nodes.interfaces.sockets import Fixed
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def soaked(color: Expr, filled: Expr, ior: Expr, /, liquid: Input[float] = 1.333) -> Expr:
-    """Darkens a color as a liquid replaces the air in pores and weakens their scattering, by Kubelka and Munk."""
-
-    def contrast(medium: Input[float], /) -> Expr:
-        squared = (ior / medium) ** 2.0
-        return ((squared - 1.0) / (squared + 2.0)) ** 2.0
-
-    scattering = mix(filled, 1.0, contrast(liquid) / contrast(1.0))
-
-    def kept(channel: Expr, /) -> Expr:
-        reflected = math("MINIMUM", math("MAXIMUM", channel, 0.001), 0.999)
-        absorption = (1.0 - reflected) * (1.0 - reflected) / (2.0 * reflected)
-        return scattering / (absorption + scattering + (absorption * (absorption + 2.0 * scattering)) ** 0.5)
-
-    return combine_color(kept(color["Red"]), kept(color["Green"]), kept(color["Blue"]))
-
-
-def filmed(held: SurfaceState, liquid_roughness: Input[float], texture: Input[float], /) -> tuple[Substance, Expr, Expr, Expr]:
-    """Joins the clear layers of a surface with the water on it.
-
-    Water fills the valleys of relief too fine to resolve before it stands above them. A mean film `f`
-    over a span `s` covers `sqrt(2 f / s)` of the area until its level meets the crests, and keeps its
-    volume at every level.
-
-    Returns:
-        The coat as one substance, the share of the area it covers, the share under water and the height of its face.
-    """
-
-    def stacked(lower: tuple[Expr, Substance], layer: Layer, /) -> tuple[Expr, Substance]:
-        weight, glass = lower
-        laid = layer.clear * (layer.thickness > 0.0)
-        over = layer.substance.over(glass, laid)
-        shown = weight * (1.0 - layer.opacity)
-        return shown + laid * (1.0 - shown), msgspec.structs.replace(over, color=glass.color * layer.transmittance)
-
-    bare = number(0.0), Substance.of((1.0, 1.0, 1.0, 1.0), 0.0)
-    glazed, glass = reduce(stacked, held.layers, bare)
-    film = positive(held.water)
-    partial = film * 2.0 < texture
-    wet = mix(partial, 1.0, math("SQRT", film * 2.0 / texture)) * (film > 0.0)
-    weight = glazed + wet * (1.0 - glazed)
-    top = Substance.of((1.0, 1.0, 1.0, 1.0), liquid_roughness, ior=1.333).over(glass, wet / weight)
-    return msgspec.structs.replace(top, color=glass.color), weight, wet, mix(wet, held.coat_height, held.coat_height + mix(partial, film, (wet - 0.5) * texture))
-
-
 @node_group(bpy.types.ShaderNodeTree, members={"description": "Shades the surface the processes formed, wet where they left it wet", "color_tag": "OUTPUT", "default_group_node_width": 200})
 def shade_surface(surface: Formed = None, /, *, arris: Length = 0.0, texture: Length = 0.000025, liquid_roughness: Share = 0.05, chalkiness: Share = 0.6) -> dict[str, Input]:
     """Shades a formed surface.
@@ -205,6 +160,51 @@ def surroundings(
         "ground_height": mix(landed, reach, height),
         "above": above[attribute] * covered,
     }
+
+
+def soaked(color: Expr, filled: Expr, ior: Expr, /, liquid: Input[float] = 1.333) -> Expr:
+    """Darkens a color as a liquid replaces the air in pores and weakens their scattering, by Kubelka and Munk."""
+
+    def contrast(medium: Input[float], /) -> Expr:
+        squared = (ior / medium) ** 2.0
+        return ((squared - 1.0) / (squared + 2.0)) ** 2.0
+
+    scattering = mix(filled, 1.0, contrast(liquid) / contrast(1.0))
+
+    def kept(channel: Expr, /) -> Expr:
+        reflected = math("MINIMUM", math("MAXIMUM", channel, 0.001), 0.999)
+        absorption = (1.0 - reflected) * (1.0 - reflected) / (2.0 * reflected)
+        return scattering / (absorption + scattering + (absorption * (absorption + 2.0 * scattering)) ** 0.5)
+
+    return combine_color(kept(color["Red"]), kept(color["Green"]), kept(color["Blue"]))
+
+
+def filmed(held: SurfaceState, liquid_roughness: Input[float], texture: Input[float], /) -> tuple[Substance, Expr, Expr, Expr]:
+    """Joins the clear layers of a surface with the water on it.
+
+    Water fills the valleys of relief too fine to resolve before it stands above them. A mean film `f`
+    over a span `s` covers `sqrt(2 f / s)` of the area until its level meets the crests, and keeps its
+    volume at every level.
+
+    Returns:
+        The coat as one substance, the share of the area it covers, the share under water and the height of its face.
+    """
+
+    def stacked(lower: tuple[Expr, Substance], layer: Layer, /) -> tuple[Expr, Substance]:
+        weight, glass = lower
+        laid = layer.clear * (layer.thickness > 0.0)
+        over = layer.substance.over(glass, laid)
+        shown = weight * (1.0 - layer.opacity)
+        return shown + laid * (1.0 - shown), msgspec.structs.replace(over, color=glass.color * layer.transmittance)
+
+    bare = number(0.0), Substance.of((1.0, 1.0, 1.0, 1.0), 0.0)
+    glazed, glass = reduce(stacked, held.layers, bare)
+    film = positive(held.water)
+    partial = film * 2.0 < texture
+    wet = mix(partial, 1.0, math("SQRT", film * 2.0 / texture)) * (film > 0.0)
+    weight = glazed + wet * (1.0 - glazed)
+    top = Substance.of((1.0, 1.0, 1.0, 1.0), liquid_roughness, ior=1.333).over(glass, wet / weight)
+    return msgspec.structs.replace(top, color=glass.color), weight, wet, mix(wet, held.coat_height, held.coat_height + mix(partial, film, (wet - 0.5) * texture))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -34,8 +34,10 @@ from rasm.textures.materialx.surfaces import Direction, surface_document, Surfac
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _INCH: Final = 0.0254
+
 _LAYERS: Final = ("coat_color", "subsurface_color", "transmission_color", "fluorescence")
 """Layers a set can lack a picture for, by the property whose fourth lane weighs them, in the order a fold takes their factors."""
+
 _BODY: Final = frozenset({"base_color", "slope", "specular_roughness"})
 """What a fold changes. A property that follows from one of these first shows the light of the layers taken in."""
 
@@ -104,13 +106,6 @@ class _Packing(msgspec.Struct, frozen=True, eq=False, dict=True):
         """What files hold as the surface looks with those layers taken in and its light beside white."""
         return frozenset({"emission_color", *(name for name, sources in self.whole.listing.sources.items() if sources[0] in _BODY)})
 
-    def matters(self, name: str, /) -> bool:
-        """Whether a property shows anywhere: one of a layer where the layer does, and one it can lack once it differs from an untouched surface."""
-        listing = self.whole.listing
-        layer, index, always = listing.layers[name]
-        differs = (self.whole.reach(name) != numpy.array(listing.channels[name].unformed, numpy.float32)).any()
-        return (index is None or self.whole.reach(layer)[1, index] > 0.0) and bool(always or differs)
-
     @property
     def supplied(self) -> set[str]:
         """Properties and lanes no constant states: what files hold or give back, what went into them, and what has no meaning without its own."""
@@ -128,6 +123,13 @@ class _Packing(msgspec.Struct, frozen=True, eq=False, dict=True):
         back = (lane for name in mixed for lane in inverted(name, dict(lanes[name]), lambda *_: zero, listing))
         light = () if self.white is None else (Lane("emission_color", 3),)
         return gone.union(map(str, (*self.best, *back, *light)))
+
+    def matters(self, name: str, /) -> bool:
+        """Whether a property shows anywhere: one of a layer where the layer does, and one it can lack once it differs from an untouched surface."""
+        listing = self.whole.listing
+        layer, index, always = listing.layers[name]
+        differs = (self.whole.reach(name) != numpy.array(listing.channels[name].unformed, numpy.float32)).any()
+        return (index is None or self.whole.reach(layer)[1, index] > 0.0) and bool(always or differs)
 
     def credit(self, name: str, known: Container[Lane], steps: Mapping[Lane, float], /) -> tuple[bool, float | None]:
         """Whether a channel or a constant tells anything of a property, and how near it has to come back, `None` where constants tell it whole or nothing does."""
@@ -239,6 +241,15 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
 
     files: tuple[TextureFile, ...]
 
+    @classmethod
+    def named(cls, listing: Listing | None = None, /) -> "dict[str, TextureProfile]":
+        """Returns the profile of each program and exchange format the listing states, by its name."""
+
+        def stated(held: Listing, /) -> "dict[str, TextureProfile]":
+            return {name: cls(files) for name, files in msgspec.convert(held.profiles, dict[str, tuple[TextureFile, ...]]).items()}
+
+        return listed(listing).map(stated).default_value({})
+
     @cached_property
     def properties(self) -> tuple[str, ...]:
         """What the channels of its files hold, in first-use order."""
@@ -248,15 +259,6 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
         """Stored properties the files and their document follow from, so one surface formed with those of several profiles serves them all."""
         packed = (Lane(source).address(listing).name for name in self.properties for source in listing.sources.get(name, (name,)))
         return tuple(dict.fromkeys((*OpenPBR.properties(listing), "visibility", *SLOPES.values(), *packed)))
-
-    @classmethod
-    def named(cls, listing: Listing | None = None, /) -> "dict[str, TextureProfile]":
-        """Returns the profile of each program and exchange format the listing states, by its name."""
-
-        def stated(held: Listing, /) -> "dict[str, TextureProfile]":
-            return {name: cls(files) for name, files in msgspec.convert(held.profiles, dict[str, tuple[TextureFile, ...]]).items()}
-
-        return listed(listing).map(stated).default_value({})
 
     def write(self, surfaces: Mapping[str, MaterialMaps | MaterialFile], folder: Path, /, *, texels: int = 2**22) -> Generator[float, None, Outcome[Delivery]]:
         """Writes the textures of each surface by the name its files open with, about `texels` texels of it in memory at once, then the MaterialX document that shades with them on its tile or UV layer.
@@ -354,9 +356,7 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
             (sheets, library, known), best = opened.ok, packing.best
             steps = {lane: sheets[number].step(position) for lane, (number, position) in best.items()}
             outcomes = {
-                name: packing.credit(name, known, steps)
-                for name in listing.distinct(tuple(filter(stated.__contains__, listing.channels)))
-                if name not in listing.sources and packing.matters(name)
+                name: packing.credit(name, known, steps) for name in listing.distinct(tuple(filter(stated.__contains__, listing.channels))) if name not in listing.sources and packing.matters(name)
             }
             near = {name: step for name, (_, step) in outcomes.items() if step is not None}
             wanted = dict.fromkeys((*self.sources(listing), *self.properties, *near, *(listing.layers[name][0] for name in near)))

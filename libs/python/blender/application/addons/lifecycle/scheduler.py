@@ -22,6 +22,8 @@ _PAUSE: Final = 0.05
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type _Queue = dict[Hashable, _Work]
+
 
 class CapturedContext(msgspec.Struct, frozen=True):
     """Window, scene, view layer and editor that deferred work returns to."""
@@ -65,9 +67,6 @@ class _Work(msgspec.Struct, frozen=True, eq=False):
         return answer.map_error(lambda faults: (faults[0], *faults[1:], *bpy_call(self.title, self.close).swap().default_value(())))
 
 
-type _Queue = dict[Hashable, _Work]
-
-
 class Scheduler(AbstractContextManager["Scheduler"]):
     """Owns a main-loop queue in the GUI and synchronous work in background, refused while the operation that reached it locks the interface and held back while somebody draws a stroke."""
 
@@ -104,18 +103,6 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 
     # --- [TIMERS]
 
-    def _timed(self, asked: object, tick: Callable[[], float | None], after: float, /, *, persistent: bool = True) -> None:
-        """Registers a timer once for equal requests while it runs, and none in background, where no main loop runs."""
-        timers, held = bpy.app.timers, self._timers
-        if held is None or self._background or timers.is_registered(held.get(asked, tick)):
-            return
-        self._timers = {key: timer for key, timer in held.items() if timers.is_registered(timer)} | {asked: tick}
-        timers.register(tick, first_interval=after, persistent=persistent)
-
-    def _stopped(self) -> None:
-        timers, held, self._timers = bpy.app.timers, self._timers or {}, None
-        seq.iter(timers.unregister)(filter(timers.is_registered, held.values()))
-
     def repeat(self, step: Callable[[], Outcome[float | None]], /, *, after: float = 0.0, persistent: bool = True, rendering: bool = False) -> None:
         """Call a step on the main loop until it returns `None`, waiting the seconds it returns between calls.
 
@@ -129,54 +116,19 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 
         self._timed(step, tick, after, persistent=persistent)
 
+    def _timed(self, asked: object, tick: Callable[[], float | None], after: float, /, *, persistent: bool = True) -> None:
+        """Registers a timer once for equal requests while it runs, and none in background, where no main loop runs."""
+        timers, held = bpy.app.timers, self._timers
+        if held is None or self._background or timers.is_registered(held.get(asked, tick)):
+            return
+        self._timers = {key: timer for key, timer in held.items() if timers.is_registered(timer)} | {asked: tick}
+        timers.register(tick, first_interval=after, persistent=persistent)
+
+    def _stopped(self) -> None:
+        timers, held, self._timers = bpy.app.timers, self._timers or {}, None
+        seq.iter(timers.unregister)(filter(timers.is_registered, held.values()))
+
     # --- [QUEUE]
-
-    def _reset(self, queue: _Queue | None, /) -> None:
-        with self._lock:
-            pending, self._queue = self._queue, queue
-        self._discard((pending or {}).values())
-
-    def _discard(self, pending: Reversible[_Work], /) -> None:
-        closed = accumulated(bpy_call(work.title, work.close) for work in reversed(pending))
-        if isinstance(closed, Error):
-            self._on_fault(closed.error)
-
-    def _tick(self) -> float:
-        queue = self._queue
-        if queue is None or not queue or blocked():
-            return _PAUSE
-        with self._lock:
-            works = queue.copy()
-            queue.clear()
-
-        def advanced(work: _Work) -> bool:
-            if self._queue is queue:
-                return work.step().map_error(self._on_fault).default_value(value=False)
-            self._discard((work,))
-            return False
-
-        going = {key: work for key, work in works.items() if advanced(work)}
-        with self._lock:
-            if self._queue is queue:
-                later = queue.copy()
-                queue.clear()
-                queue.update(going | later)
-                return _INTERVAL
-        self._discard(going.values())
-        return _INTERVAL
-
-    def _submit(self, key: Hashable, work: _Work, queue: _Queue | None, /) -> Outcome[None]:
-        with self._lock:
-            active = queue if self._queue is queue else None
-            if active is not None and not self._background:
-                active.setdefault(key, work)
-                return Ok(None)
-        if active is None or current_thread() is not main_thread():
-            return work.step("inactive or unavailable scheduler").map(lambda _: None)
-        going: Outcome[bool] = Ok(True)
-        while going.default_value(value=False):
-            going = work.step(None if self._queue is active else "file it began in")
-        return going.map(lambda _: None)
 
     def run(self, steps: Generator[float, None, Outcome[object] | None], /) -> Outcome[None]:
         """Take the steps of a generator on the main loop, the first inside the call where Blender takes changes now.
@@ -247,6 +199,53 @@ class Scheduler(AbstractContextManager["Scheduler"]):
             yield called
         finally:
             scope.clear()
+
+    def _reset(self, queue: _Queue | None, /) -> None:
+        with self._lock:
+            pending, self._queue = self._queue, queue
+        self._discard((pending or {}).values())
+
+    def _discard(self, pending: Reversible[_Work], /) -> None:
+        closed = accumulated(bpy_call(work.title, work.close) for work in reversed(pending))
+        if isinstance(closed, Error):
+            self._on_fault(closed.error)
+
+    def _tick(self) -> float:
+        queue = self._queue
+        if queue is None or not queue or blocked():
+            return _PAUSE
+        with self._lock:
+            works = queue.copy()
+            queue.clear()
+
+        def advanced(work: _Work) -> bool:
+            if self._queue is queue:
+                return work.step().map_error(self._on_fault).default_value(value=False)
+            self._discard((work,))
+            return False
+
+        going = {key: work for key, work in works.items() if advanced(work)}
+        with self._lock:
+            if self._queue is queue:
+                later = queue.copy()
+                queue.clear()
+                queue.update(going | later)
+                return _INTERVAL
+        self._discard(going.values())
+        return _INTERVAL
+
+    def _submit(self, key: Hashable, work: _Work, queue: _Queue | None, /) -> Outcome[None]:
+        with self._lock:
+            active = queue if self._queue is queue else None
+            if active is not None and not self._background:
+                active.setdefault(key, work)
+                return Ok(None)
+        if active is None or current_thread() is not main_thread():
+            return work.step("inactive or unavailable scheduler").map(lambda _: None)
+        going: Outcome[bool] = Ok(True)
+        while going.default_value(value=False):
+            going = work.step(None if self._queue is active else "file it began in")
+        return going.map(lambda _: None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

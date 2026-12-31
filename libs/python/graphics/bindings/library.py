@@ -119,11 +119,11 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
         """Scope of each call, which drains what it leaves to the object runtime of its host."""
         return self.queue.pool if isinstance(self.queue, Queue) else nullcontext
 
+    # --- [CALLS]
+
     def failure(self, error: object, /) -> Mapping[str, object]:
         """Reads the error a call left into members of a `NativeFailure`, an `NSError` unless a library with an error of its own reads that here."""
         return self.queue.failure(error) if isinstance(self.queue, Queue) else {}
-
-    # --- [CALLS]
 
     def texture(self: "NativeLibrary[Queue]", address: int, /, *, keeper: object | None = None) -> Outcome[Texture]:
         """Reads a texture offered by the library together with its sparse backing, if any."""
@@ -196,6 +196,8 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
         if isinstance(answer, ctypes.POINTER(kind)):
             return answer.contents
         raise TypeError(name)
+
+    # --- [CLEANUP]
 
     def own(self, kind: str, handle: Handle, /) -> Handle:
         """Releases an object a function gave once nothing refers to its handle, as `create` and `take` do."""

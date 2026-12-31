@@ -31,7 +31,6 @@ from rasm.textures.materials.listing import Listing, packaged_listing, Role, Slo
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -66,9 +65,6 @@ def design_rows(addon: Addon, listing: Callable[[], Outcome[Listing]] = packaged
             *_menus(addon, listing),
         ),
     )
-
-
-# --- [PANEL]
 
 
 def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon, /) -> None:
@@ -167,9 +163,6 @@ def _bake_settings(layout: bpy.types.UILayout, context: bpy.types.Context, desig
         around = body.column()
         around.active = design.use_surroundings
         seq.iter(partial(around.prop, design))(("surroundings", "excluded"))
-
-
-# --- [MENUS]
 
 
 def _menus(addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> tuple[Append | Menu, ...]:

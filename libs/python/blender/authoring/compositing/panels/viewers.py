@@ -71,9 +71,20 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Show or clear a pinned result in the compositor or Render Viewer."""
 
     catalog: EffectCatalog
+
     entering: ClassVar[End] = End(node=INPUTS, socket=COLOR_INPUT.key)
     leaving: ClassVar[End] = End(node=OUTPUTS, socket=COLOR_RESULT.key)
     ends: ClassVar[tuple[tuple[str, End], ...]] = (("Input", entering), ("Result", leaving))
+
+    @cached_property
+    def viewing(self) -> Operator[ViewTarget]:
+        """Command showing an entry's group output."""
+        return Operator(form=ViewTarget, run=self.view_output, options=frozenset({"INTERNAL", "UNDO"}))
+
+    @cached_property
+    def clearing(self) -> Operator[EffectForm]:
+        """Command removing an entry's owned Viewer."""
+        return Operator(form=EffectForm, run=self.clear_viewer, options=frozenset({"INTERNAL", "UNDO"}))
 
     def entry(self, addon: Addon, scene: bpy.types.Scene, name: str) -> Outcome[bpy.types.SceneCompositorEffect]:
         """Finds a named offered or pinned entry."""
@@ -125,16 +136,6 @@ class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             .bind(lambda scene: self.entry(call.addon, scene, call.properties.name))
             .bind(lambda entry: cleared_viewer(call.addon, entry).map(lambda removed: Finished() if removed else Cancelled(reason=f"{entry.name} has no Viewer")))
         )
-
-    @cached_property
-    def viewing(self) -> Operator[ViewTarget]:
-        """Command showing an entry's group output."""
-        return Operator(form=ViewTarget, run=self.view_output, options=frozenset({"INTERNAL", "UNDO"}))
-
-    @cached_property
-    def clearing(self) -> Operator[EffectForm]:
-        """Command removing an entry's owned Viewer."""
-        return Operator(form=EffectForm, run=self.clear_viewer, options=frozenset({"INTERNAL", "UNDO"}))
 
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns the view and clear commands."""

@@ -47,6 +47,8 @@ def _sample(shown: EffectPreview, graph: Callable[[GraphInputs], Expr], plane: N
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
+# --- [GEOMETRY]
+
 
 def test_shapes_and_gradients_measure_the_distances_geometry_gives(addon: Addon) -> None:
     """Distances to each outline at points worked out by hand, below zero inside, and the round seam a smooth join adds."""
@@ -155,6 +157,9 @@ def test_a_mirrored_or_turned_picture_keeps_its_pixels_and_a_flat_one_is_clear(
         return Placement(rotation=rotation, scale=(scale, 1.0)).placed(inputs.color, inputs.space)
 
     assert_pixels_close(_sample(shown, placed, plate), transform(plate), atol=atol)
+
+
+# --- [FILTERS]
 
 
 @pytest.mark.parametrize("rank", [1, 3, 5], ids=["largest", "median", "smallest"])

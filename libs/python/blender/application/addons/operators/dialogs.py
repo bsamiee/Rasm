@@ -24,7 +24,6 @@ from rasm.records.structs import Case
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 

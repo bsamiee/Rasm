@@ -56,8 +56,6 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [CHARTS]
-
 
 class PlacedChart(msgspec.Struct, frozen=True, kw_only=True):
     """Chart placed on an image, with the mean color of each patch once it was sampled."""
@@ -108,9 +106,6 @@ class ChartImage(bpy.types.PropertyGroup):
     opacity: Annotated[float, bpy.props.FloatProperty(name="Opacity", description="Patch fill opacity", subtype="FACTOR", min=0.0, max=1.0, default=0.5)]
 
 
-# --- [EDITING]
-
-
 class Mirror(Enum):
     """Patch order mirror axis, valued by its corner permutation in `Quad` corner order."""
 
@@ -136,7 +131,6 @@ class ChartEditing(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     charts: ClassVar[Attachment[ChartImage]] = Attachment(key="chart", form=ChartImage, owner=bpy.types.Image)
     placed: ClassVar[RecordProperty[PlacedChart]] = RecordProperty(name="placed", decoder=msgspec.msgpack.Decoder(PlacedChart))
     views: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="chart_view", persistence=Persistence.USED)
-
     frames: Frames
     horizontal: Icon
     vertical: Icon
@@ -438,9 +432,6 @@ def _described(finding: Finding, chart: PublishedChart, /) -> str:
             return f"View spans {math.degrees(field_of_view):.0f} degrees"
         case Clipped(patches=patches):
             return f"Patches {', '.join(chart.checker.patches[index] for index in patches)} leave image"
-
-
-# --- [DRAWING]
 
 
 @lru_cache(maxsize=16)

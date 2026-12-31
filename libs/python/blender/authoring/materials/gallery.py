@@ -72,6 +72,8 @@ _TEXTURE: Final = Comparison().texture / (Comparison().color + Comparison().text
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type _Source = tuple[IdReference[bpy.types.Material], str, str, int] | tuple[LibraryFile, str, int]
+
 # --- [QUERIES]
 
 
@@ -170,9 +172,6 @@ class OwnMaterial(SearchEntry, frozen=True, eq=False, kw_only=True):
                 return reference.resolve()
 
 
-type _Source = tuple[IdReference[bpy.types.Material], str, str, int] | tuple[LibraryFile, str, int]
-
-
 class _Measure(Protocol):
     """Measures a selected part of a photograph at its physical width."""
 
@@ -219,7 +218,16 @@ class MaterialGallery:
         page = QUERY.read(self.addon, context).map(lambda query: self.page(query.page))
         return page.bind(lambda matches: present("Library", f"material {index + 1}", matches[index] if 0 <= index < len(matches) else None))
 
-    # --- [SEARCH]
+    def picture(self, index: int, match: Match, /) -> bpy.types.ImagePreview | bpy.types.Material | None:
+        """Page preview, falling back to a local material whose icon Blender renders on demand."""
+        picture = PREVIEWS[self.addon].read((MaterialGallery, index), self.key(match)).bind(identity)
+        if picture.is_none() and isinstance(match.entry, OwnMaterial) and not isinstance(match.entry.source, LibraryFile):
+            return match.entry.source.resolve().to_option().to_optional()
+        return picture.to_optional()
+
+    def key(self, match: Match, /) -> object:
+        """What tells one picture from another."""
+        return match.title, match.text, match.entry, None if self.asked is None else self.asked.width
 
     def _advance(self) -> Outcome[float | None]:
         return Ok(None if next(self._course, None) is None else 0.0)
@@ -270,15 +278,6 @@ class MaterialGallery:
         yield 0.0
         return Ok(None) if file is None else self._measured(library, file, part=question.part, width=question.photograph_width)
 
-    # --- [PICTURES]
-
-    def picture(self, index: int, match: Match, /) -> bpy.types.ImagePreview | bpy.types.Material | None:
-        """Page preview, falling back to a local material whose icon Blender renders on demand."""
-        picture = PREVIEWS[self.addon].read((MaterialGallery, index), self.key(match)).bind(identity)
-        if picture.is_none() and isinstance(match.entry, OwnMaterial) and not isinstance(match.entry.source, LibraryFile):
-            return match.entry.source.resolve().to_option().to_optional()
-        return picture.to_optional()
-
     def _pictured(self, question: Question, /) -> Generator[float]:
         """Pictures every match of a page at one real size, a design nobody measured formed first where this machine can."""
         previews, page = PREVIEWS[self.addon], self.page(question.page)
@@ -295,76 +294,8 @@ class MaterialGallery:
                 self.addon.log.faults(previews.written(slot, key, picture, notify=_redrawn))
                 yield 0.0
 
-    def key(self, match: Match, /) -> object:
-        """What tells one picture from another."""
-        return match.title, match.text, match.entry, None if self.asked is None else self.asked.width
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [READING]
-
-
-def _searched(addon: Addon, library: MaterialLibrary, own: tuple[OwnMaterial, ...], looks: Path | None, /) -> Outcome[MaterialSearch]:
-    """Gathers the words of every material, without the looks where this machine holds none, which the log says once."""
-    return addon.log.to_option(MaterialSearch.of(library, own, looks=looks)).map(Ok).default_with(lambda: MaterialSearch.of(library, own))
-
-
-def _surfaces() -> tuple[bpy.types.Material, ...]:
-    return tuple(held for held in bpy.data.materials if not held.is_grease_pencil)
-
-
-def _stated(material: bpy.types.Material, /) -> _Source:
-    """States a material of the open file with what tells that it changed: its name, the bake it shows and its preview."""
-    preview = material.preview
-    codes = numpy.empty(0 if preview is None else math.prod(preview.image_size), numpy.int32)
-    if preview is not None and codes.size:
-        preview.image_pixels.foreach_get(codes)
-    return IdReference.of(material), material.name, MaterialDesign.of(material).map(lambda design: design.formed).default_value(""), hash(codes.tobytes())
-
-
-def _files() -> tuple[_Source, ...]:
-    """Lists the files of every asset library on this machine beside the open one, each with when it was written."""
-    current, stated = Path(bpy.data.filepath), catch(Path.stat, exception=OSError)
-    paths = ((shelf.name, path) for shelf in asset_libraries() for path in shelf.files().default_value(()) if path != current)
-    return tuple((LibraryFile(path), name, held.st_mtime_ns) for name, path in paths for held in stated(path).to_option().to_list())
-
-
-def _materials_of(library: MaterialLibrary, source: _Source, /) -> Outcome[tuple[OwnMaterial, ...]]:
-    """Reads one material of the open file, or those a file of an asset library offers in a database of its own."""
-    match source:
-        case (LibraryFile() as file, shelf, _):
-            with bpy.data.temp_data(filepath="") as data:
-                names = file.contents(assets_only=True).map(lambda contents: contents.names(bpy.types.Material))
-                held = names.bind(lambda offered: file.link({bpy.types.Material: offered}, data=data, assets_only=True) if offered else Ok(()))
-                return held.map(lambda materials: tuple(OwnMaterial.of(library, material, file, shelf) for material in materials))
-        case (reference, *_):
-            return Ok(tuple(OwnMaterial.of(library, material) for material in reference.resolve().to_option().to_list()))
-
-
-def _seen(library: MaterialLibrary, preview: bpy.types.ImagePreview, width: float, /) -> Look | None:
-    """Measures what a preview shows, `None` for one Blender has yet to render. One of unknown size is kept as small as it is shown, as an asset library can hold hundreds."""
-    columns, rows = preview.image_size
-    pixels = numpy.empty((rows, columns, 4), numpy.float32)
-    if not pixels.size:
-        return None
-    preview.image_pixels_float.foreach_get(pixels.ravel())
-    plane = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), pixels[::-1])
-    look = Appearance.of(library, unassociated(plane), width=width).map(lambda seen: Look(seen, plane, (width, width * rows / columns)))
-    return look.bind(lambda held: Ok(held) if width else held.square(1.0, 128).map(lambda small: msgspec.structs.replace(held, picture=small))).to_option().to_optional()
-
-
-def _previewed(material: bpy.types.Material, /) -> bpy.types.Material:
-    """Has Blender render the preview of a material anew, in place of the picture it is kept with."""
-    if material.preview is not None:
-        material.preview.is_image_custom = False
-    return material
-
-
-def _displayed(plane: Plane, /) -> Plane:
-    """Encodes a picture as an icon holds it."""
-    return applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), rgba(plane))
-
 
 # --- [PLACING]
 
@@ -454,6 +385,12 @@ def place_found_material(call: Call[PictureChoice]) -> Outcome[OperatorResult]:
     return GALLERY[call.addon].at(context, call.properties.index).bind(pressed)
 
 
+def find_by_photograph(call: Call) -> Outcome[OperatorResult]:
+    """Finds materials that look like a photograph."""
+    asked = QUERY.read(call.addon, call.context).bind(lambda query: write(query, {"photograph": str(call.paths[0]), "show": True}))
+    return asked.bind(lambda _: _redrawn()).map(lambda _: Finished())
+
+
 def _chosen(call: Call[KeptMaterial], /) -> Outcome[tuple[bpy.types.Material, Path, AssetMetadata]]:
     """Reads what a person keeps, the library it goes to and what it is found by there."""
     words = frozenset(filter(None, map(str.strip, call.properties.words.split(","))))
@@ -479,30 +416,7 @@ def keep_active_material(call: Call[KeptMaterial]) -> Generator[float, None, Out
     return written.map(lambda path: Finished.wrote((path,)))
 
 
-def find_by_photograph(call: Call) -> Outcome[OperatorResult]:
-    """Finds materials that look like a photograph."""
-    asked = QUERY.read(call.addon, call.context).bind(lambda query: write(query, {"photograph": str(call.paths[0]), "show": True}))
-    return asked.bind(lambda _: _redrawn()).map(lambda _: Finished())
-
-
-def _sought(photographs: Photographs, call: Call[MarkChoice], /) -> tuple[Outcome[Path], Callable[[], Outcome[MaterialQuery]]]:
-    """The photograph looked for and what finds its marks."""
-    addon = call.addon
-    selected = QUERY.read(addon, call.context).map(lambda query: query.photograph)
-
-    def find() -> Outcome[MaterialQuery]:
-        return selected.bind(lambda path: QUERY.read(addon, bpy.context).filter_with(lambda query: query.photograph == path, lambda _: Fault.of(Reason.ABSENT, path)))
-
-    return selected.bind(lambda path: photographs.develop(addon, Path(bpy.path.abspath(path)))), find
-
-
 # --- [PANEL]
-
-
-def _redrawn() -> Outcome[None]:
-    for space in (bpy.types.SpaceProperties, bpy.types.SpaceView3D):
-        AreaQuery(space=space).redraw()
-    return Ok(None)
 
 
 def material_finder(looks: Path | None, photographs: Photographs, /) -> Layout:
@@ -563,6 +477,30 @@ def _drawn(looks: Path | None, photographs: Photographs, mark: OperatorCall, col
             row.label(text=f"of {-(-len(gallery.found) // PAGE)}", translate=False)
 
 
+def _sought(photographs: Photographs, call: Call[MarkChoice], /) -> tuple[Outcome[Path], Callable[[], Outcome[MaterialQuery]]]:
+    """The photograph looked for and what finds its marks."""
+    addon = call.addon
+    selected = QUERY.read(addon, call.context).map(lambda query: query.photograph)
+
+    def find() -> Outcome[MaterialQuery]:
+        return selected.bind(lambda path: QUERY.read(addon, bpy.context).filter_with(lambda query: query.photograph == path, lambda _: Fault.of(Reason.ABSENT, path)))
+
+    return selected.bind(lambda path: photographs.develop(addon, Path(bpy.path.abspath(path)))), find
+
+
+def _redrawn() -> Outcome[None]:
+    for space in (bpy.types.SpaceProperties, bpy.types.SpaceView3D):
+        AreaQuery(space=space).redraw()
+    return Ok(None)
+
+
+def _reopened(addon: Addon, /) -> dict[str, PropertyCallbacks[MaterialQuery]]:
+    def reopened(_query: MaterialQuery, _context: bpy.types.Context, /) -> None:
+        GALLERY[addon].forget()
+
+    return {"show": {"update": reopened}}
+
+
 # --- [WORDING]
 
 
@@ -595,15 +533,71 @@ def _reason(match: Match, /) -> str:
     return "\n".join(filter(None, lines))
 
 
+# --- [READING]
+
+
+def _searched(addon: Addon, library: MaterialLibrary, own: tuple[OwnMaterial, ...], looks: Path | None, /) -> Outcome[MaterialSearch]:
+    """Gathers the words of every material, without the looks where this machine holds none, which the log says once."""
+    return addon.log.to_option(MaterialSearch.of(library, own, looks=looks)).map(Ok).default_with(lambda: MaterialSearch.of(library, own))
+
+
+def _surfaces() -> tuple[bpy.types.Material, ...]:
+    return tuple(held for held in bpy.data.materials if not held.is_grease_pencil)
+
+
+def _stated(material: bpy.types.Material, /) -> _Source:
+    """States a material of the open file with what tells that it changed: its name, the bake it shows and its preview."""
+    preview = material.preview
+    codes = numpy.empty(0 if preview is None else math.prod(preview.image_size), numpy.int32)
+    if preview is not None and codes.size:
+        preview.image_pixels.foreach_get(codes)
+    return IdReference.of(material), material.name, MaterialDesign.of(material).map(lambda design: design.formed).default_value(""), hash(codes.tobytes())
+
+
+def _files() -> tuple[_Source, ...]:
+    """Lists the files of every asset library on this machine beside the open one, each with when it was written."""
+    current, stated = Path(bpy.data.filepath), catch(Path.stat, exception=OSError)
+    paths = ((shelf.name, path) for shelf in asset_libraries() for path in shelf.files().default_value(()) if path != current)
+    return tuple((LibraryFile(path), name, held.st_mtime_ns) for name, path in paths for held in stated(path).to_option().to_list())
+
+
+def _materials_of(library: MaterialLibrary, source: _Source, /) -> Outcome[tuple[OwnMaterial, ...]]:
+    """Reads one material of the open file, or those a file of an asset library offers in a database of its own."""
+    match source:
+        case (LibraryFile() as file, shelf, _):
+            with bpy.data.temp_data(filepath="") as data:
+                names = file.contents(assets_only=True).map(lambda contents: contents.names(bpy.types.Material))
+                held = names.bind(lambda offered: file.link({bpy.types.Material: offered}, data=data, assets_only=True) if offered else Ok(()))
+                return held.map(lambda materials: tuple(OwnMaterial.of(library, material, file, shelf) for material in materials))
+        case (reference, *_):
+            return Ok(tuple(OwnMaterial.of(library, material) for material in reference.resolve().to_option().to_list()))
+
+
+def _seen(library: MaterialLibrary, preview: bpy.types.ImagePreview, width: float, /) -> Look | None:
+    """Measures what a preview shows, `None` for one Blender has yet to render. One of unknown size is kept as small as it is shown, as an asset library can hold hundreds."""
+    columns, rows = preview.image_size
+    pixels = numpy.empty((rows, columns, 4), numpy.float32)
+    if not pixels.size:
+        return None
+    preview.image_pixels_float.foreach_get(pixels.ravel())
+    plane = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), pixels[::-1])
+    look = Appearance.of(library, unassociated(plane), width=width).map(lambda seen: Look(seen, plane, (width, width * rows / columns)))
+    return look.bind(lambda held: Ok(held) if width else held.square(1.0, 128).map(lambda small: msgspec.structs.replace(held, picture=small))).to_option().to_optional()
+
+
+def _previewed(material: bpy.types.Material, /) -> bpy.types.Material:
+    """Has Blender render the preview of a material anew, in place of the picture it is kept with."""
+    if material.preview is not None:
+        material.preview.is_image_custom = False
+    return material
+
+
+def _displayed(plane: Plane, /) -> Plane:
+    """Encodes a picture as an icon holds it."""
+    return applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE), rgba(plane))
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-def _reopened(addon: Addon, /) -> dict[str, PropertyCallbacks[MaterialQuery]]:
-    def reopened(_query: MaterialQuery, _context: bpy.types.Context, /) -> None:
-        GALLERY[addon].forget()
-
-    return {"show": {"update": reopened}}
-
 
 GALLERY: Final = Resource[MaterialGallery](made=lambda addon: nullcontext(MaterialGallery(addon)), renewed=MaterialGallery.forget)
 """What each enabled extension found last in the open file."""

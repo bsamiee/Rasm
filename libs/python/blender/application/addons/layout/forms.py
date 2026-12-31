@@ -153,6 +153,11 @@ class Form(msgspec.Struct, frozen=True, dict=True):
 
     # --- [DRAWING]
 
+    @property
+    def pointer(self) -> str:
+        """Context member the header hands the holder to its buttons and popover under."""
+        return f"{self.attachment.key}_host"
+
     def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Resolves the form, its holder and its controls once."""
 
@@ -173,11 +178,6 @@ class Form(msgspec.Struct, frozen=True, dict=True):
             return Ok(lambda context, data: found(data).or_else_with(lambda: context_member(context, owner).to_option()))
         return self.host.resolved(addon).map(lambda path: lambda context, data: path.at(context, data).bind(lambda place: found(getattr(*place))))
 
-    @property
-    def pointer(self) -> str:
-        """Context member the header hands the holder to its buttons and popover under."""
-        return f"{self.attachment.key}_host"
-
     # --- [COMMANDS]
 
     def held(self, addon: Addon, context: bpy.types.Context, /) -> Outcome[GroupValues]:
@@ -189,14 +189,6 @@ class Form(msgspec.Struct, frozen=True, dict=True):
             return present("bpy.context", self.attachment.owner, host).bind(partial(self.attachment.values, addon))
 
         return self.host_reader(addon).bind(located)
-
-    def _edited(self, addon: Addon, context: bpy.types.Context, write: Callable[[GroupValues], Outcome[bool]], /) -> Outcome[OperatorResult]:
-        """Runs an edit, keeping the values before it when it changes one."""
-        return self._stepped(addon, context, lambda held, kept: held.edit(partial(write, held), kept), "No value changed")
-
-    def _stepped(self, addon: Addon, context: bpy.types.Context, step: Callable[[GroupValues, Retention], Outcome[bool]], unchanged: str, /) -> Outcome[OperatorResult]:
-        retention = Ok(Retention()) if self.retention is None else self.retention(addon)
-        return combined(self.held(addon, context), retention).bind(step).map(lambda changed: Finished() if changed else Cancelled(reason=unchanged))
 
     def _reset(self, call: Call) -> Outcome[OperatorResult]:
         """Return every property to its default."""
@@ -229,6 +221,14 @@ class Form(msgspec.Struct, frozen=True, dict=True):
     def _lock(self, call: Call[FieldForm]) -> Outcome[OperatorResult]:
         """Keep the property when presets apply."""
         return self.held(call.addon, call.context).bind(lambda held: held.toggle_lock(call.properties.field)).map(lambda _: Finished())
+
+    def _edited(self, addon: Addon, context: bpy.types.Context, write: Callable[[GroupValues], Outcome[bool]], /) -> Outcome[OperatorResult]:
+        """Runs an edit, keeping the values before it when it changes one."""
+        return self._stepped(addon, context, lambda held, kept: held.edit(partial(write, held), kept), "No value changed")
+
+    def _stepped(self, addon: Addon, context: bpy.types.Context, step: Callable[[GroupValues, Retention], Outcome[bool]], unchanged: str, /) -> Outcome[OperatorResult]:
+        retention = Ok(Retention()) if self.retention is None else self.retention(addon)
+        return combined(self.held(addon, context), retention).bind(step).map(lambda changed: Finished() if changed else Cancelled(reason=unchanged))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

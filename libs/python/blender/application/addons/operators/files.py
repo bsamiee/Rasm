@@ -28,7 +28,6 @@ from rasm.records.names import label
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -253,7 +252,6 @@ def _present(paths: tuple[Path, ...], /) -> tuple[Path, ...]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 EXCLUSIVE: Final = Resource[dict[Identifier, tuple[str, ...]]](made=lambda _addon: nullcontext({}))
-
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

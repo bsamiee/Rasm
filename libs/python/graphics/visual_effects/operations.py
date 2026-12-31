@@ -69,14 +69,14 @@ class Operation(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     format: str = "rgba16_float"
     stream: Stream | None = None
 
-    def result(self, role: str = "picture", /) -> "Result":
-        """Names a picture of this operation as what a later one takes. Drawing the later one draws this one first, in the same call."""
-        return Result(operation=self, role=role)
-
     @property
     def sources(self) -> "tuple[Result, ...]":
         """Results of other operations this one reads."""
         return tuple(value for value in chain.from_iterable(map(_listed, self.inputs.values())) if isinstance(value, Result))
+
+    def result(self, role: str = "picture", /) -> "Result":
+        """Names a picture of this operation as what a later one takes. Drawing the later one draws this one first, in the same call."""
+        return Result(operation=self, role=role)
 
 
 class Result(msgspec.Struct, frozen=True, kw_only=True):
@@ -103,16 +103,16 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
     others: tuple[Records, ...] = ()
 
     @cached_property
+    def operations(self) -> Mapping[str, str]:
+        """Operations by name, each with the native record its settings fill."""
+        return {name: signature.parameters[0].type for name, (_, signature) in self._planned.items()}
+
+    @cached_property
     def _planned(self) -> Mapping[str, tuple[Records, Signature]]:
         """Each operation's planner and the records in which its types and roles are defined."""
         return {
             name.removesuffix("_plan"): (records, signature) for records in (self.records, *self.others) for name, signature in records.listing.interface.functions.items() if name.endswith("_plan")
         }
-
-    @cached_property
-    def operations(self) -> Mapping[str, str]:
-        """Operations by name, each with the native record its settings fill."""
-        return {name: signature.parameters[0].type for name, (_, signature) in self._planned.items()}
 
     def joined(self, *others: Records) -> Self:
         """Returns the catalog with the operations of other libraries."""
@@ -183,10 +183,6 @@ class Catalog(msgspec.Struct, frozen=True, eq=False, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _listed(value: Input | tuple[Input, ...], /) -> tuple[Input, ...]:
-    return (value,) if isinstance(value, Texture | Buffer | Result) else value
-
-
 def mapped_value(value: object, transform: Callable[[object], object], /) -> object:
     """Transforms each leaf in member and array order."""
     match value:
@@ -196,6 +192,10 @@ def mapped_value(value: object, transform: Callable[[object], object], /) -> obj
             return tuple(mapped_value(item, transform) for item in value)
         case _:
             return transform(value)
+
+
+def _listed(value: Input | tuple[Input, ...], /) -> tuple[Input, ...]:
+    return (value,) if isinstance(value, Texture | Buffer | Result) else value
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

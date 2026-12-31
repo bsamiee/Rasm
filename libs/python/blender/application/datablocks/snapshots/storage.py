@@ -25,6 +25,7 @@ class RecordProperty[T](msgspec.Struct, frozen=True, kw_only=True):
     reference_code: ClassVar[int] = 0
     data_key: ClassVar[str] = ".data"
     references_key: ClassVar[str] = ".references"
+
     name: str
     decoder: msgspec.msgpack.Decoder[T]
     enc_hook: Callable[[object], object] | None = None
@@ -44,24 +45,6 @@ class RecordProperty[T](msgspec.Struct, frozen=True, kw_only=True):
             return Ok(NOTHING) if held is None else typed(IDPropertyGroup, self.name, held).bind(unpacked).map(Some)
 
         return bpy_call(host, lambda: host.get(self.name)).bind(found)
-
-    def _decoded(self, host: BpyStruct, references: IDPropertyGroup, data: bytes, /) -> Outcome[T]:
-        decoder = self.decoder
-        extension = decoder.ext_hook if decoder.ext_hook is not None else msgspec.msgpack.Ext
-        hook = decoder.dec_hook
-
-        def extended(code: int, payload: memoryview) -> object:
-            return references.get(bytes(payload).decode()) if code == self.reference_code else extension(code, payload)
-
-        def decoded(kind: type, value: object) -> object:
-            return value if hook is None or isinstance(value, get_origin(kind) or kind) else hook(kind, value)
-
-        unpack = (
-            msgspec.msgpack.Decoder(decoder.type, strict=decoder.strict, dec_hook=decoded if hook is not None else None, ext_hook=extended)
-            if next(iter(references.keys()), None) is not None
-            else decoder
-        )
-        return catch(unpack.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.OUTSIDE, host, member=self.name))
 
     def write(self, host: BpyStruct, record: T) -> Outcome[None]:
         """Encodes a record and replaces the custom property in one native write."""
@@ -84,6 +67,24 @@ class RecordProperty[T](msgspec.Struct, frozen=True, kw_only=True):
     def remove(self, host: BpyStruct) -> Outcome[bool]:
         """Removes the record, returning whether it existed."""
         return bpy_call(host, lambda: host.pop(self.name, None) is not None)
+
+    def _decoded(self, host: BpyStruct, references: IDPropertyGroup, data: bytes, /) -> Outcome[T]:
+        decoder = self.decoder
+        extension = decoder.ext_hook if decoder.ext_hook is not None else msgspec.msgpack.Ext
+        hook = decoder.dec_hook
+
+        def extended(code: int, payload: memoryview) -> object:
+            return references.get(bytes(payload).decode()) if code == self.reference_code else extension(code, payload)
+
+        def decoded(kind: type, value: object) -> object:
+            return value if hook is None or isinstance(value, get_origin(kind) or kind) else hook(kind, value)
+
+        unpack = (
+            msgspec.msgpack.Decoder(decoder.type, strict=decoder.strict, dec_hook=decoded if hook is not None else None, ext_hook=extended)
+            if next(iter(references.keys()), None) is not None
+            else decoder
+        )
+        return catch(unpack.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.OUTSIDE, host, member=self.name))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

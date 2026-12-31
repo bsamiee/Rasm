@@ -17,6 +17,7 @@ from rasm.rasters.arithmetic import Elementwise, Namespace
 # --- [VALUES] ---------------------------------------------------------------------------
 
 LIGHT: Final = frozenset({"emission_color", "emission_luminance"})
+
 TERMS: Final[Mapping[str, tuple[float, ...]]] = MappingProxyType({
     **dict.fromkeys(("base_weight", "conductor_weight", "specular_weight", "coat_darkening", "geometry_opacity"), (1.0,)),
     **dict.fromkeys(("base_color", "subsurface_color"), (0.8,) * 3),
@@ -41,6 +42,7 @@ They are the inputs of OpenPBR but for five. `stretch` and `coat_stretch` hold t
 a vector at twice its angle, y up. `subsurface_reach` is the free path of each band, `dispersion` the reciprocal
 of the Abbe number, and `conductor_weight` the specular weight of a metal, for a surface that dims it apart.
 """
+
 _TINY: Final = 1e-6
 _TRACE: Final = 1e-12
 

@@ -43,6 +43,7 @@ CALCULATIONS: Final[Mapping[object, numpy.ufunc]] = MappingProxyType({
     "SQRT": numpy.sqrt,
     "SUBTRACT": numpy.subtract,
 })
+
 CHANNELS: Final[Mapping[str | int, int]] = MappingProxyType({key: index for names in (XYZ, RGBA) for index, name in enumerate(names) for key in (name, index)})
 KEEPING_BLACK: Final = frozenset({bpy.types.CompositorNodeBlur, bpy.types.CompositorNodeDisplace, bpy.types.CompositorNodeExposure, bpy.types.CompositorNodeMapUV})
 MEASURING: Final = frozenset({bpy.types.CompositorNodeImageCoordinates, bpy.types.CompositorNodeImageInfo, bpy.types.CompositorNodeRelativeToPixel})

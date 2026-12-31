@@ -119,7 +119,7 @@ def _editable(collection: bpy.types.Collection, /) -> bool:
     return collection.is_editable and collection.override_library is None and collection.importer is None
 
 
-# --- [CREATION]
+# --- [HIERARCHIES]
 
 
 def create_collection(name: str, /, *, parent: bpy.types.Collection | None = None, members: Iterable[CollectionMember] = ()) -> Outcome[bpy.types.Collection]:
@@ -136,9 +136,6 @@ def create_collection(name: str, /, *, parent: bpy.types.Collection | None = Non
         return change_members(made, link=linked).bind(lambda _: accumulated(change_members(held, link=(made,)) for held in places)).map(lambda _: made)
 
     return build_id(bpy_call(name, bpy.data.collections.new, name), placed)
-
-
-# --- [HIERARCHIES]
 
 
 def copy_collection(
@@ -185,6 +182,29 @@ def copy_collection(
             return placed.map(lambda _: made)
 
         return commit(combined(copied(tree), copied(sources), copied(blocks)).bind(finished), rollback)
+
+
+def remove_collection(collection: bpy.types.Collection, /, *, keep_members: bool = False) -> Outcome[int]:
+    """Removes a collection with the local collections only it holds and the objects nothing else uses, or alone, its members going to every collection that held it.
+
+    Returns:
+        How many data-blocks went.
+    """
+    if keep_members:
+        return _dissolved(collection)
+    tree = frozenset((collection, *collection.children_recursive))
+    users = bpy.data.user_map(subset=tuple(tree))
+    shared = tuple(child for child in tree - {collection} if child.library is not None or child.use_fake_user or users.get(child, set()) - tree)
+    included = tree - frozenset(reachable(shared, lambda child: child.children))
+    overrides = frozenset(hierarchy_members(tuple(included), bpy.data))
+    items = Block(dict.fromkeys(item for owner in included for item in owner.objects if item not in overrides))
+    answer = remove_ids(tuple(included))
+    while items and isinstance(answer, Ok):
+        unused, items = items.partition(lambda item: not item.users)
+        if not unused:
+            break
+        answer = remove_ids(tuple(unused)).map(partial(add, answer.ok))
+    return answer
 
 
 def _placed_behind(parent: bpy.types.Collection | None, first: bpy.types.Collection, copy: bpy.types.Collection, /) -> Outcome[object]:
@@ -240,29 +260,6 @@ def _repointed(copies: Mapping[bpy.types.ID, bpy.types.ID], /) -> Outcome[None]:
         yield from (custom(owner),) if hasattr(owner, "__getitem__") else ()
 
     return accumulated(chain.from_iterable(map(repointed, reachable(mapping.values(), held_structs)))).map(lambda _: None)
-
-
-def remove_collection(collection: bpy.types.Collection, /, *, keep_members: bool = False) -> Outcome[int]:
-    """Removes a collection with the local collections only it holds and the objects nothing else uses, or alone, its members going to every collection that held it.
-
-    Returns:
-        How many data-blocks went.
-    """
-    if keep_members:
-        return _dissolved(collection)
-    tree = frozenset((collection, *collection.children_recursive))
-    users = bpy.data.user_map(subset=tuple(tree))
-    shared = tuple(child for child in tree - {collection} if child.library is not None or child.use_fake_user or users.get(child, set()) - tree)
-    included = tree - frozenset(reachable(shared, lambda child: child.children))
-    overrides = frozenset(hierarchy_members(tuple(included), bpy.data))
-    items = Block(dict.fromkeys(item for owner in included for item in owner.objects if item not in overrides))
-    answer = remove_ids(tuple(included))
-    while items and isinstance(answer, Ok):
-        unused, items = items.partition(lambda item: not item.users)
-        if not unused:
-            break
-        answer = remove_ids(tuple(unused)).map(partial(add, answer.ok))
-    return answer
 
 
 def _dissolved(collection: bpy.types.Collection, /) -> Outcome[int]:

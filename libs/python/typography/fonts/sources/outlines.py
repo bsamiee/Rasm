@@ -112,8 +112,6 @@ class Outline(msgspec.Struct, frozen=True, dict=True):
 
     contours: tuple[tuple[Point, ...], ...] = ()
 
-    # --- [CONSTRUCTION]
-
     @classmethod
     def of(cls, drawing: Callable[[AbstractPen], object], /) -> Self:
         """Reads what a function draws on a segment pen, cubic segments converted to quadratics within one unit."""
@@ -153,18 +151,10 @@ class Outline(msgspec.Struct, frozen=True, dict=True):
 
     # --- [BOOLEANS]
 
-    def _path(self) -> pathops.Path:  # type: ignore[no-any-unimported]
-        path = pathops.Path()
-        self.draw(_rounded(path.getPen()))
-        return path
-
     @cached_property
     def fill(self) -> pathops.Path:  # type: ignore[no-any-unimported]
         """Filled area as a skia-pathops path, its overlaps removed and its outer contours counter-clockwise."""
         return pathops.simplify(self._path(), keep_starting_points=False)
-
-    def _combined(self, other: Outline, operation: int, /) -> Outline:
-        return Outline.of(pathops.op(self._path(), other._path(), operation, keep_starting_points=False).draw)
 
     def __add__(self, other: Outline, /) -> Outline:
         """Returns the contours of both outlines, overlaps kept."""
@@ -186,6 +176,14 @@ class Outline(msgspec.Struct, frozen=True, dict=True):
         """Returns the shared area over the joint area of two outlines, 0 when both are empty."""
         joint = (self | other).area
         return (self & other).area / joint if joint else 0.0
+
+    def _path(self) -> pathops.Path:  # type: ignore[no-any-unimported]
+        path = pathops.Path()
+        self.draw(_rounded(path.getPen()))
+        return path
+
+    def _combined(self, other: Outline, operation: int, /) -> Outline:
+        return Outline.of(pathops.op(self._path(), other._path(), operation, keep_starting_points=False).draw)
 
     # --- [PARTS]
 
@@ -256,12 +254,6 @@ class Outline(msgspec.Struct, frozen=True, dict=True):
         """Mean stroke width, twice the area over the perimeter, 0 for an empty outline."""
         return 2 * self.area / self.perimeter if self.perimeter else 0.0
 
-    @cached_property
-    def _statistics(self) -> StatisticsPen:
-        pen = StatisticsPen()
-        self.fill.draw(pen)
-        return pen
-
     @property
     def centroid(self) -> tuple[float, float]:
         """Center of mass of the filled area."""
@@ -311,6 +303,12 @@ class Outline(msgspec.Struct, frozen=True, dict=True):
                 return float(maximum_inscribed_circle(filled, tolerance=0.25).length)
             case _:
                 return 0.0
+
+    @cached_property
+    def _statistics(self) -> StatisticsPen:
+        pen = StatisticsPen()
+        self.fill.draw(pen)
+        return pen
 
     def gap(self, other: Outline, /, axis: Axis | None = None) -> float:
         """Returns the signed distance between two outlines, nearest or along an axis, negated as the overlap depth, infinite where they never face.
@@ -380,6 +378,24 @@ class Outline(msgspec.Struct, frozen=True, dict=True):
 
     # --- [PENS]
 
+    def swept(self, width: float, angle: float, /, *, closed: bool = False) -> Outline:
+        """Returns the stroke of a broad nib `width` units wide held at `angle` degrees and drawn along each contour."""
+        degrees = numpy.float64(remainder(angle, 360.0))
+        half = (cosdg(degrees) * width / 2, sindg(degrees) * width / 2)
+        return Outline.union(*self._ribbons((-half[0], -half[1]), half, closed=closed))
+
+    def stroked(self, width: float, /, *, closed: bool = False) -> Outline:
+        """Returns the stroke of a round pen `width` units across drawn along each contour."""
+        path = pathops.Path()
+        self.draw(_rounded(path.getPen()), closed=closed)
+        path.stroke(width, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 1.0)
+        path.convertConicsToQuads()
+        return Outline.union(Outline.of(path.draw))
+
+    def extruded(self, vector: tuple[float, float], /) -> Outline:
+        """Returns the area the outline sweeps moving along a vector, the solid a shadow face casts."""
+        return Outline.union(self, self.shifted(*vector), *self._ribbons((0.0, 0.0), vector, closed=True))
+
     def _ribbons(self, start: tuple[float, float], end: tuple[float, float], /, *, closed: bool) -> tuple[Outline, ...]:
         """Areas a straight nib from `start` to `end` sweeps along each segment, one outline per piece to fix its own winding, a quadratic split where its tangent runs parallel to the nib so no swept piece folds."""
         nx, ny = end[0] - start[0], end[1] - start[1]
@@ -402,24 +418,6 @@ class Outline(msgspec.Struct, frozen=True, dict=True):
             for segment in self.segments(closed=closed)
             for piece in split(segment)
         )
-
-    def swept(self, width: float, angle: float, /, *, closed: bool = False) -> Outline:
-        """Returns the stroke of a broad nib `width` units wide held at `angle` degrees and drawn along each contour."""
-        degrees = numpy.float64(remainder(angle, 360.0))
-        half = (cosdg(degrees) * width / 2, sindg(degrees) * width / 2)
-        return Outline.union(*self._ribbons((-half[0], -half[1]), half, closed=closed))
-
-    def stroked(self, width: float, /, *, closed: bool = False) -> Outline:
-        """Returns the stroke of a round pen `width` units across drawn along each contour."""
-        path = pathops.Path()
-        self.draw(_rounded(path.getPen()), closed=closed)
-        path.stroke(width, pathops.LineCap.ROUND_CAP, pathops.LineJoin.ROUND_JOIN, 1.0)
-        path.convertConicsToQuads()
-        return Outline.union(Outline.of(path.draw))
-
-    def extruded(self, vector: tuple[float, float], /) -> Outline:
-        """Returns the area the outline sweeps moving along a vector, the solid a shadow face casts."""
-        return Outline.union(self, self.shifted(*vector), *self._ribbons((0.0, 0.0), vector, closed=True))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

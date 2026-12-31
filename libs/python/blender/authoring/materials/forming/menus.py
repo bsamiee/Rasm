@@ -135,17 +135,7 @@ class ProcessMenu(msgspec.Struct, frozen=True, kw_only=True):
         )
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-def _shown[K](context: bpy.types.Context, path: str, kind: type[K], /) -> Outcome[K]:
-    """What the editor under a click shows at a path of the context."""
-    return present(context, path, struct_at(context, path, kind))
-
-
-def _on_active[R](call: Call, edit: Callable[[bpy.types.Object, float], Outcome[R]], /) -> Outcome[R]:
-    """Runs an edit on the active object, with the meters of one unit of its scene."""
-    return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: edit(receiver, length_scale(call.context.scene)))
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @Operator.of(StepChoice, condition=_SHADER_EDITOR, icon="SORT_ASC")
@@ -193,6 +183,18 @@ def crack_along_curves(call: Call[AttributeChoice]) -> Outcome[OperatorResult]:
     curves, name = sorted(drawn, key=lambda item: item.name), call.properties.name or None
     return _on_active(call, lambda receiver, units: crack_along(receiver, curves, attribute=name, meters_per_unit=units)).map(lambda held: Finished(skipped=held[1]))
 
+
+def _shown[K](context: bpy.types.Context, path: str, kind: type[K], /) -> Outcome[K]:
+    """What the editor under a click shows at a path of the context."""
+    return present(context, path, struct_at(context, path, kind))
+
+
+def _on_active[R](call: Call, edit: Callable[[bpy.types.Object, float], Outcome[R]], /) -> Outcome[R]:
+    """Runs an edit on the active object, with the meters of one unit of its scene."""
+    return _shown(call.context, "active_object", bpy.types.Object).bind(lambda receiver: edit(receiver, length_scale(call.context.scene)))
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
 
 _EDITS: Final = (
     Append(

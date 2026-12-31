@@ -22,12 +22,16 @@ from rasm.textures.materialx.surfaces import OPENPBR, OPENPBR_LENGTHS
 
 WHITE: Final = (1.0, 1.0, 1.0, 1.0)
 _BLACK: Final = (0.0, 0.0, 0.0, 1.0)
+
 _COAT: Final[Mapping[str, Input]] = MappingProxyType({"coat_ior": 1.5, "coat_darkening": 0.0})
 """The one coat of models that state its weight and roughness alone."""
+
 _FIBERS: Final = "OpenPBR has another fiber model, matched by eye"
 _SHADED: Final = "Blender finds what is hidden from the light"
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [SURFACES]
 
 
 def _open_pbr(node: ReadNode, /) -> dict[str, Input]:
@@ -225,6 +229,12 @@ def turned(tangent: Input, turn: Input, normal: Input, /) -> Input:
     return vector_rotate(value_or(tangent, uv_frame("")[1]), turn, value_or(normal, geometry_normal()))
 
 
+def index_of_refraction(reflectance: Input, /) -> Input:
+    """Index of refraction that reflects a share of the light head-on."""
+    root = arithmetic("SQRT", reflectance)
+    return arithmetic("DIVIDE", arithmetic("ADD", 1.0, root), arithmetic("SUBTRACT", 1.0, root))
+
+
 def _cut(opacity: Input, threshold: Input, /) -> Input:
     """Covers a surface whole wherever its opacity reaches a threshold."""
     return arithmetic("SUBTRACT", 1.0, arithmetic("LESS_THAN", opacity, threshold))
@@ -271,12 +281,6 @@ def _gulbrandsen(facing: NDArray[numpy.float64], edge: NDArray[numpy.float64], /
     n = g * (1.0 - r) / (1.0 + r) + (1.0 - g) * (1.0 + root) / (1.0 - root)
     k = numpy.sqrt(numpy.maximum((r * (n + 1.0) ** 2 - (n - 1.0) ** 2) / (1.0 - r), 0.0))
     return conductor_colors(tuple(n.tolist()), tuple(k.tolist()))[1]
-
-
-def index_of_refraction(reflectance: Input, /) -> Input:
-    """Index of refraction that reflects a share of the light head-on."""
-    root = arithmetic("SQRT", reflectance)
-    return arithmetic("DIVIDE", arithmetic("ADD", 1.0, root), arithmetic("SUBTRACT", 1.0, root))
 
 
 def _toward(node: ReadNode, share: str, /) -> Input:

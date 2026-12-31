@@ -43,7 +43,7 @@ def test_coverage_exclusion_keeps_required_and_kept_codes(code: int) -> None:
     assert Coverage().exclusion(code) is None
 
 
-# --- [SIGNS]
+# --- [GLYPHS]
 
 
 def test_the_signs_persian_dimensions_need_are_drawn_from_the_faces_own(stepped: Callable[[bytes, Step], Source]) -> None:

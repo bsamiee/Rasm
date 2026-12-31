@@ -115,6 +115,16 @@ class Telemetry(Log):
         self._instrumented(msgspec.structs.replace(self._choices, export=None))
         self._listeners.attached(stack, flushed, handlers.save_post, handlers.render_complete, handlers.render_cancel)
 
+    @override
+    def configure(self, held: bpy.types.PropertyGroup, /) -> Outcome[None]:
+        """Open the log again when its preferences or online access changed, keeping the one before where the new file is refused."""
+
+        def reopened(chosen: Choices) -> Outcome[None]:
+            previous = self._choices
+            return Ok(None) if chosen == previous and self._provider is not None else catch(self._instrumented, exception=OSError)(chosen).map_error(lambda error: self._restored(previous, error))
+
+        return typed(LogPreferences, self.service, held).map(LogPreferences.chosen).bind(reopened)
+
     def _instrumented(self, chosen: Choices, /) -> None:
         package = self.logger.name
         self._released()
@@ -136,16 +146,6 @@ class Telemetry(Log):
     def _released(self) -> None:
         self._provider = None
         self._package.close()
-
-    @override
-    def configure(self, held: bpy.types.PropertyGroup, /) -> Outcome[None]:
-        """Open the log again when its preferences or online access changed, keeping the one before where the new file is refused."""
-
-        def reopened(chosen: Choices) -> Outcome[None]:
-            previous = self._choices
-            return Ok(None) if chosen == previous and self._provider is not None else catch(self._instrumented, exception=OSError)(chosen).map_error(lambda error: self._restored(previous, error))
-
-        return typed(LogPreferences, self.service, held).map(LogPreferences.chosen).bind(reopened)
 
     def _restored(self, previous: Choices, error: OSError, /) -> Faults:
         self._instrumented(previous)

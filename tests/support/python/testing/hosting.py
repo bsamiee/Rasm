@@ -31,6 +31,9 @@ class Answer(msgspec.Struct, frozen=True, kw_only=True):
     body: bytes = b""
 
 
+# --- [FIXTURES] -------------------------------------------------------------------------
+
+
 class Hosted(ExitStack):
     """Loopback servers that close with the case."""
 
@@ -40,31 +43,15 @@ class Hosted(ExitStack):
         received: list[Received] = []
 
         class Handler(BaseHTTPRequestHandler):
-            @override
-            def log_message(self, format: str, *args: object) -> None:
-                """Leaves the request out of the output of a case, which reads it from the server."""
-
-            def _body(self) -> bytes | None:
-                """Read a body whole, chunk by chunk where its client states no length, or nothing of one its client cut off."""
-                if "transfer-encoding" in self.headers:
-                    chunks = bytearray()
-                    for line in iter(self.rfile.readline, b""):
-                        size = int(line.partition(b";")[0], 16)
-                        if not size:
-                            return bytes(chunks)
-                        chunks.extend(self.rfile.read(size))
-                        if self.rfile.read(2) != b"\r\n":
-                            return None
-                    return None
-                size = int(self.headers.get("content-length", 0))
-                body = self.rfile.read(size)
-                return body if len(body) == size else None
-
             def __getattr__(self, name: str) -> Callable[[], None]:
                 """Answer a request of any method, which its class looks up as `do_<METHOD>`."""
                 if name.startswith("do_"):
                     return self._answer
                 raise AttributeError(name)
+
+            @override
+            def log_message(self, format: str, *args: object) -> None:
+                """Leaves the request out of the output of a case, which reads it from the server."""
 
             def _answer(self) -> None:
                 if (body := self._body()) is None:
@@ -82,6 +69,22 @@ class Hosted(ExitStack):
                 self.end_headers()
                 self.wfile.write(answer.body)
 
+            def _body(self) -> bytes | None:
+                """Read a body whole, chunk by chunk where its client states no length, or nothing of one its client cut off."""
+                if "transfer-encoding" in self.headers:
+                    chunks = bytearray()
+                    for line in iter(self.rfile.readline, b""):
+                        size = int(line.partition(b";")[0], 16)
+                        if not size:
+                            return bytes(chunks)
+                        chunks.extend(self.rfile.read(size))
+                        if self.rfile.read(2) != b"\r\n":
+                            return None
+                    return None
+                size = int(self.headers.get("content-length", 0))
+                body = self.rfile.read(size)
+                return body if len(body) == size else None
+
         host = "127.0.0.1"
         server = self.enter_context(ThreadingHTTPServer((host, 0), Handler))
         server.daemon_threads = False
@@ -90,9 +93,6 @@ class Hosted(ExitStack):
         self.callback(running.join)
         self.callback(server.shutdown)
         return f"http://{host}:{server.server_port}", received
-
-
-# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture

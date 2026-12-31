@@ -48,10 +48,6 @@ class SurfacePart(msgspec.Struct, frozen=True, kw_only=True):
         """Whether everything in the photograph is the surface, seen straight on."""
         return self.corners == Quad().corners and all(counts for _, counts in self.colors)
 
-    def _seen(self) -> Outcome[Homography]:
-        found = Homography.of(Quad(corners=self.corners))
-        return found.bind(lambda held: held.to_result_with(lambda: Fault.of(Reason.UNMET, "photograph", member="four corners in the order of a rectangle")))
-
     def width(self, size: tuple[int, int], line: tuple[Point, Point], length: float, /) -> Outcome[float]:
         """Tells how wide the part is, by a line on the surface that is so long.
 
@@ -78,18 +74,6 @@ class SurfacePart(msgspec.Struct, frozen=True, kw_only=True):
         shown = lit if self.corners == Quad().corners and shorter is None else combined(lit, self._seen()).bind(lambda codes, seen: _straightened(codes, seen, shorter, self.relative_focal_length))
         return shown.map(self._counted)
 
-    def _counted(self, codes: NDArray[numpy.uint8], /) -> NDArray[numpy.uint8]:
-        """Takes what goes with a color that does not count out of the picture."""
-        if all(counts for _, counts in self.colors):
-            return codes
-        steps = numpy.stack(numpy.meshgrid(*(numpy.arange(_STEPS),) * 3, indexing="ij"), axis=-1).reshape(-1, _STEPS, 3)
-        light = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), ((steps + 0.5) / _STEPS).astype(numpy.float32))
-        colors = numpy.array([color for color, _ in self.colors], numpy.float64)
-        apart = xyz_to_oklab(light @ BT709_RGB_TO_XYZ.T)[..., None, :] - xyz_to_oklab(colors @ BT709_RGB_TO_XYZ.T)
-        counts = numpy.array([held for _, held in self.colors])[numpy.square(apart).sum(axis=-1).argmin(axis=-1)].reshape(_STEPS, _STEPS, _STEPS)
-        red, green, blue = numpy.moveaxis(codes[..., :3] // (256 // _STEPS), -1, 0)
-        return numpy.dstack((codes[..., :3], numpy.where(counts[red, green, blue], codes[..., 3], 0).astype(numpy.uint8)))
-
     def cut(self, file: Path, folder: Path, /) -> Outcome[Path]:
         """Writes the part as a picture of its own into a folder, once for each content, for whatever reads files. A photograph that is surface throughout stays where it is.
 
@@ -102,6 +86,22 @@ class SurfacePart(msgspec.Struct, frozen=True, kw_only=True):
             return Ok(target) if target.is_file() else self.read(file).bind(lambda codes: write_codes(target, codes))
 
         return Ok(file) if self.is_whole else file_hash(file).bind(kept)
+
+    def _seen(self) -> Outcome[Homography]:
+        found = Homography.of(Quad(corners=self.corners))
+        return found.bind(lambda held: held.to_result_with(lambda: Fault.of(Reason.UNMET, "photograph", member="four corners in the order of a rectangle")))
+
+    def _counted(self, codes: NDArray[numpy.uint8], /) -> NDArray[numpy.uint8]:
+        """Takes what goes with a color that does not count out of the picture."""
+        if all(counts for _, counts in self.colors):
+            return codes
+        steps = numpy.stack(numpy.meshgrid(*(numpy.arange(_STEPS),) * 3, indexing="ij"), axis=-1).reshape(-1, _STEPS, 3)
+        light = applied(srgb_curve(PyOpenColorIO.TRANSFORM_DIR_FORWARD), ((steps + 0.5) / _STEPS).astype(numpy.float32))
+        colors = numpy.array([color for color, _ in self.colors], numpy.float64)
+        apart = xyz_to_oklab(light @ BT709_RGB_TO_XYZ.T)[..., None, :] - xyz_to_oklab(colors @ BT709_RGB_TO_XYZ.T)
+        counts = numpy.array([held for _, held in self.colors])[numpy.square(apart).sum(axis=-1).argmin(axis=-1)].reshape(_STEPS, _STEPS, _STEPS)
+        red, green, blue = numpy.moveaxis(codes[..., :3] // (256 // _STEPS), -1, 0)
+        return numpy.dstack((codes[..., :3], numpy.where(counts[red, green, blue], codes[..., 3], 0).astype(numpy.uint8)))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -60,11 +60,6 @@ class Folders:
     video: ClassVar[_Folder] = _Folder()
     audio: ClassVar[_Folder] = _Folder()
 
-    @property
-    def platform(self) -> PlatformDirsABC:
-        """The per-user folders the platform gives a program of this name."""
-        return PlatformDirs(self.program, appauthor=False)
-
     @classmethod
     def of(
         cls, program: str, /, *, output: Path | None = None, config: Path | None = None, data: Path | None = None, cache: Path | None = None, state: Path | None = None, runtime: Path | None = None
@@ -83,6 +78,11 @@ class Folders:
         made = {} if output is None else {kind: output / kind for kind in ("log", "image", "video", "audio")}
         kept = {"config": config, "data": data, "cache": cache, "state": state, "runtime": runtime}
         return cls(program=program, chosen=made | {kind: path for kind, path in kept.items() if path is not None})
+
+    @property
+    def platform(self) -> PlatformDirsABC:
+        """The per-user folders the platform gives a program of this name."""
+        return PlatformDirs(self.program, appauthor=False)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

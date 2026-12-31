@@ -41,6 +41,9 @@ _OUTWARD: Final = "outward"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type Drawn = DrawnObject | MarkedEdges
+"""Strokes a design reads."""
+
 
 @final
 class DrawnObject(msgspec.Struct, frozen=True):
@@ -66,10 +69,6 @@ class MarkedEdges(msgspec.Struct, frozen=True):
     name: str
     width: float = 0.0
     ends: tuple[float, float] = (0.0, 0.0)
-
-
-type Drawn = DrawnObject | MarkedEdges
-"""Strokes a design reads."""
 
 
 def read_plane(image: bpy.types.Image, /) -> Outcome[Plane]:
@@ -161,6 +160,53 @@ def open_picture(path: str, plane: Plane | None, folder: Path, name: str, scope:
 # --- [STROKES]
 
 
+def read_strokes(source: Drawn, receiver: Receiver, namespace: str, /) -> Outcome[tuple[Mapping[str, object], ...] | None]:
+    """States what is drawn on an object, or along edges marked on the one a design is formed over, as places along strokes, in meters in the space the design is formed in.
+
+    Curves, Bézier and NURBS paths and Grease Pencil are read as Blender evaluates them, modifiers included, and a mesh as it renders.
+    Half the width of a curve is its radius, times its bevel depth where it has one, and the pressure is the opacity.
+
+    Returns:
+        One record per place, `None` for edges nobody marked there, or a fault for an object that draws no curve.
+    """
+
+    def marked(item: bpy.types.Object, edges: MarkedEdges, /) -> Outcome[GeometryComponent | None]:
+        with ExitStack() as scope:
+            evaluate_as_rendered(scope, bpy.context, item)
+            return _curves(_marked.group, {"source": item, "name": edges.name}, namespace)
+
+    match source:
+        case MarkedEdges() as edges:
+            held = Ok(None) if receiver.item is None else bpy_call(receiver.item, marked, receiver.item, edges).bind(identity)
+            return held.map(lambda curves: None if curves is None else _along(edges, receiver, curves))
+        case DrawnObject(item, relative):
+            drawn = _curves(_strokes.group, {"source": item}, namespace).bind(partial(present, item, "drawn curves"))
+            return drawn.map(lambda curves: _drawn(item, receiver, curves, relative=relative))
+
+
+def draw_strokes(rows: object, name: str, unit: float, scope: ExitStack, /) -> Outcome[bpy.types.Object]:
+    """Builds a curve object from the places a design states, `unit` the meters of one length, with its width as radius."""
+    held = msgspec.convert(rows, tuple[_Place, ...])
+    starts = [index for index, place in enumerate(held) if place.before != index - 1]
+
+    def filled(curve: bpy.types.Curve, /) -> Outcome[bpy.types.Object]:
+        curve.dimensions = "3D"
+        for first, last in pairwise((*starts, len(held))):
+            root = (held[held[first].before],) if held[first].before < len(held) else ()
+            path = (*root, *held[first:last])
+            curved = any(place.smoothness > 0.0 for place in path)
+            spline = curve.splines.new("BEZIER" if curved else "POLY")
+            (spline.bezier_points if curved else spline.points).add(len(path) - 1)
+            for bend, place in zip(spline.bezier_points, path):
+                bend.co, bend.radius = tuple(lane / unit for lane in place.position), place.width / unit
+                bend.handle_left_type = bend.handle_right_type = "AUTO" if place.smoothness > 0.0 else "VECTOR"
+            for corner, place in zip(spline.points, path):
+                corner.co, corner.radius = (*(lane / unit for lane in place.position), 1.0), place.width / unit
+        return build_id(bpy_call(name, bpy.data.objects.new, label(name), curve), Ok, scope)
+
+    return build_id(bpy_call(name, bpy.data.curves.new, label(name), "CURVE"), filled, scope) if held else Error(Fault.of(Reason.ABSENT, name, member="places along a stroke"))
+
+
 @node_group(bpy.types.GeometryNodeTree)
 def _strokes(source: Annotated[Expr, bpy.types.NodeSocketObject]) -> Annotated[Expr, bpy.types.NodeSocketGeometry]:
     """Every curve and Grease Pencil stroke of an object as the points Blender draws it through, in the world."""
@@ -191,30 +237,6 @@ def _curves(group: NodeGroup, inputs: Mapping[str, bpy.types.ID | str], namespac
             .bind(lambda graph: Geometry.of(holder, graph, attributes=("position", "radius", "opacity", "cyclic", _OUTWARD), components=("CURVE",)))
             .map(lambda held: option.of_optional(held.components.get("CURVE")).filter(lambda drawn: "position" in drawn.attributes).to_optional())
         )
-
-
-def read_strokes(source: Drawn, receiver: Receiver, namespace: str, /) -> Outcome[tuple[Mapping[str, object], ...] | None]:
-    """States what is drawn on an object, or along edges marked on the one a design is formed over, as places along strokes, in meters in the space the design is formed in.
-
-    Curves, Bézier and NURBS paths and Grease Pencil are read as Blender evaluates them, modifiers included, and a mesh as it renders.
-    Half the width of a curve is its radius, times its bevel depth where it has one, and the pressure is the opacity.
-
-    Returns:
-        One record per place, `None` for edges nobody marked there, or a fault for an object that draws no curve.
-    """
-
-    def marked(item: bpy.types.Object, edges: MarkedEdges, /) -> Outcome[GeometryComponent | None]:
-        with ExitStack() as scope:
-            evaluate_as_rendered(scope, bpy.context, item)
-            return _curves(_marked.group, {"source": item, "name": edges.name}, namespace)
-
-    match source:
-        case MarkedEdges() as edges:
-            held = Ok(None) if receiver.item is None else bpy_call(receiver.item, marked, receiver.item, edges).bind(identity)
-            return held.map(lambda curves: None if curves is None else _along(edges, receiver, curves))
-        case DrawnObject(item, relative):
-            drawn = _curves(_strokes.group, {"source": item}, namespace).bind(partial(present, item, "drawn curves"))
-            return drawn.map(lambda curves: _drawn(item, receiver, curves, relative=relative))
 
 
 def _drawn(source: bpy.types.Object, receiver: Receiver, curves: GeometryComponent, /, *, relative: bool) -> tuple[Mapping[str, object], ...]:
@@ -293,29 +315,6 @@ def _facing(receiver: Receiver, places: NDArray[numpy.float64], /) -> NDArray[nu
     local = (numpy.c_[places, numpy.ones(len(places))] @ (inverse @ numpy.linalg.inv(receiver.frame)).T)[:, :3]
     normals = numpy.array([item.closest_point_on_mesh(point, depsgraph=graph)[2][:] for point in local.tolist()], dtype=numpy.float64)
     return unit_vectors(normals @ inverse[:3, :3] @ receiver.frame[:3, :3].T, minimum=float(numpy.finfo(numpy.float32).tiny))
-
-
-def draw_strokes(rows: object, name: str, unit: float, scope: ExitStack, /) -> Outcome[bpy.types.Object]:
-    """Builds a curve object from the places a design states, `unit` the meters of one length, with its width as radius."""
-    held = msgspec.convert(rows, tuple[_Place, ...])
-    starts = [index for index, place in enumerate(held) if place.before != index - 1]
-
-    def filled(curve: bpy.types.Curve, /) -> Outcome[bpy.types.Object]:
-        curve.dimensions = "3D"
-        for first, last in pairwise((*starts, len(held))):
-            root = (held[held[first].before],) if held[first].before < len(held) else ()
-            path = (*root, *held[first:last])
-            curved = any(place.smoothness > 0.0 for place in path)
-            spline = curve.splines.new("BEZIER" if curved else "POLY")
-            (spline.bezier_points if curved else spline.points).add(len(path) - 1)
-            for bend, place in zip(spline.bezier_points, path):
-                bend.co, bend.radius = tuple(lane / unit for lane in place.position), place.width / unit
-                bend.handle_left_type = bend.handle_right_type = "AUTO" if place.smoothness > 0.0 else "VECTOR"
-            for corner, place in zip(spline.points, path):
-                corner.co, corner.radius = (*(lane / unit for lane in place.position), 1.0), place.width / unit
-        return build_id(bpy_call(name, bpy.data.objects.new, label(name), curve), Ok, scope)
-
-    return build_id(bpy_call(name, bpy.data.curves.new, label(name), "CURVE"), filled, scope) if held else Error(Fault.of(Reason.ABSENT, name, member="places along a stroke"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

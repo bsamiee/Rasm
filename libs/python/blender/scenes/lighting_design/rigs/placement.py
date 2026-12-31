@@ -32,8 +32,6 @@ LUMENS_PER_WATT: Final = 683.0
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [PLACED]
-
 
 class PlacedLight(msgspec.Struct, frozen=True, kw_only=True):
     """Lamp at meters from the target with the watts per square meter it puts on a card facing it."""
@@ -78,9 +76,6 @@ class PlacedRig(msgspec.Struct, frozen=True, kw_only=True):
     cards: tuple[Card, ...] = ()
     sky: Sky | None = None
     strength: NonNegative = 0.0
-
-
-# --- [RIGS]
 
 
 class Rig(Case, frozen=True, kw_only=True):
@@ -336,9 +331,6 @@ def _finite(subject: object, unit: str, value: Callable[[], float], /) -> Outcom
     """Returns a number float64 holds, or a fault over the subject that asks for more."""
     refused = partial(Fault.of, Reason.OUTSIDE, subject, member=f"finite {unit}")
     return catch(numpy.errstate(divide="raise", over="raise", invalid="raise")(value), exception=ArithmeticError)().map_error(refused).filter_with(math.isfinite, refused)
-
-
-# --- [STATED]
 
 
 def _level_color(temperature: float, gel: ArrayLike, /, *, separate: bool = False) -> Rgb:

@@ -24,17 +24,6 @@ def _canonical[V, K: Hashable, N: Hashable](tree: Tree[V, K, N]) -> tuple[tuple[
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
-@strategies.composite
-def _trees(draw: strategies.DrawFn) -> Tree[int, str, str]:
-    active = draw(strategies.lists(_KEYS, unique=True))
-    parents = tuple((key, draw(strategies.sampled_from((None, *active[:index])))) for index, key in enumerate(active))
-    values = strategies.dictionaries(_FIELDS, strategies.integers(min_value=-5, max_value=5))
-    return Tree(
-        roots=tuple(key for key, parent in parents if parent is None),
-        rows=tuple((key, Node(rows=tuple(draw(values).items()), children=tuple(child for child, parent in parents if parent == key))) for key in active),
-    )
-
-
 @pytest.fixture
 def edited_trees() -> tuple[Tree[int, str, str], Tree[int, str, str], tuple[tuple[str, ...], dict[str, tuple[dict[str, int], tuple[str, ...]]]]]:
     """Builds the 1,000-node trees and the expected projection, warming `diff` and `patched` before tracing."""
@@ -45,6 +34,17 @@ def edited_trees() -> tuple[Tree[int, str, str], Tree[int, str, str], tuple[tupl
     after = Tree(roots=keys[:1], rows=tuple((key, Node(rows=(("a", index + 1),), children=node.children[::-1]) if index % fanout == 0 else node) for index, (key, node) in enumerate(rows)))
     before.patched(before.diff(after))
     return before, after, _canonical(after)
+
+
+@strategies.composite
+def _trees(draw: strategies.DrawFn) -> Tree[int, str, str]:
+    active = draw(strategies.lists(_KEYS, unique=True))
+    parents = tuple((key, draw(strategies.sampled_from((None, *active[:index])))) for index, key in enumerate(active))
+    values = strategies.dictionaries(_FIELDS, strategies.integers(min_value=-5, max_value=5))
+    return Tree(
+        roots=tuple(key for key, parent in parents if parent is None),
+        rows=tuple((key, Node(rows=tuple(draw(values).items()), children=tuple(child for child, parent in parents if parent == key))) for key in active),
+    )
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -146,7 +146,7 @@ def test_tree_joined_and_merged_enforce_asymmetric_precedence() -> None:
     assert _canonical(right.merged(left)) == (("b", "d", "a"), {"a": ({"x": 1, "keep": 10, "added": 20}, ("c",)), **leaves})
 
 
-# --- [VALUES]
+# --- [UPDATES]
 
 
 @given(target=_trees(), source=_trees())

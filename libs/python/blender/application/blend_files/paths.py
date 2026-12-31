@@ -57,21 +57,27 @@ class PathEdits(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [RESOLVING]
+
 
 def absolute_path(owner: bpy.types.ID, path: str, /, *, data: bpy.types.BlendData | None = None) -> Path:
     """Resolves a data-block's path against the file holding it, a linked data-block's against its library."""
     return Path(os.path.abspath(bpy.path.abspath(path, start=_folder(owner, bpy.data if data is None else data))))
 
 
+def export_path(
+    filepath: str, folder: Path, /, *, mode: Literal["AUTO", "ABSOLUTE", "RELATIVE", "MATCH", "STRIP", "COPY"] = "AUTO", copy_subdir: str = "", library: bpy.types.Library | None = None
+) -> Outcome[str]:
+    """Returns the text a file exported into `folder` stores for one of Blender's paths, under Blender's exporter path modes. `COPY` copies the file there first."""
+    copies: set[tuple[str, str]] = set()
+    path = path_reference(filepath, bpy.path.abspath("//"), str(folder), mode=mode, copy_subdir=copy_subdir, copy_set=copies, library=library)
+    return copy_files((Path(source), Path(target)) for source, target in copies).map(lambda _: path)
+
+
 def _folder(owner: bpy.types.ID, data: bpy.types.BlendData, /) -> str:
     """Returns the folder a data-block's relative paths start from."""
     start, library = str(Path(data.filepath).parent), owner.library
     return start if library is None else str(Path(bpy.path.abspath(library.filepath, start=start)).parent)
-
-
-def visible_files(folder: Path, pattern: str = "*", /) -> Iterator[Path]:
-    """Yields what lies below a folder, without the hidden files a write in progress holds."""
-    return (path for path in folder.rglob(pattern) if not any(part.startswith(".") for part in path.relative_to(folder).parts) and path.is_file())
 
 
 # --- [READING]
@@ -106,14 +112,6 @@ def external_files(*, data: bpy.types.BlendData | None = None, caches: bool = Fa
     return (*held, *(msgspec.structs.replace(file, path=path) for file, path in paths if not path.is_file()))
 
 
-def _tile_files(owner: bpy.types.ID, path: Path, /) -> tuple[Path, ...]:
-    """Names the file of each tile where the path of an image holds a placeholder for it, else the file itself."""
-    if not isinstance(owner, bpy.types.Image) or owner.source != "TILED":
-        return (path,)
-    tiles = ((tile.number, *divmod(tile.number - 1001, 10)) for tile in owner.tiles)
-    return tuple(path.with_name(path.name.replace("<UDIM>", str(number)).replace("<UVTILE>", f"u{column + 1}_v{row + 1}")) for number, row, column in tiles)
-
-
 def missing_data(*, data: bpy.types.BlendData | None = None, optional: Callable[[Path], bool] = lambda _: False) -> tuple[Fault, ...]:
     """Names what the open file refers to and does not have. `optional` says which missing files may stay missing, as in `pack`.
 
@@ -133,6 +131,19 @@ def missing_data(*, data: bpy.types.BlendData | None = None, optional: Callable[
         return Fault.of(Reason.UNMET, path, "A newer Blender saved it", member=f"Blender {'.'.join(map(str, version))}") if version > bpy.app.version_file else ()
 
     return tuple(chain.from_iterable(chain(files, map(unread, database.libraries), blocks)))
+
+
+def visible_files(folder: Path, pattern: str = "*", /) -> Iterator[Path]:
+    """Yields what lies below a folder, without the hidden files a write in progress holds."""
+    return (path for path in folder.rglob(pattern) if not any(part.startswith(".") for part in path.relative_to(folder).parts) and path.is_file())
+
+
+def _tile_files(owner: bpy.types.ID, path: Path, /) -> tuple[Path, ...]:
+    """Names the file of each tile where the path of an image holds a placeholder for it, else the file itself."""
+    if not isinstance(owner, bpy.types.Image) or owner.source != "TILED":
+        return (path,)
+    tiles = ((tile.number, *divmod(tile.number - 1001, 10)) for tile in owner.tiles)
+    return tuple(path.with_name(path.name.replace("<UDIM>", str(number)).replace("<UVTILE>", f"u{column + 1}_v{row + 1}")) for number, row, column in tiles)
 
 
 # --- [EDITING]
@@ -184,12 +195,6 @@ def relocate_paths(source: Path, target: Path, /, *, data: bpy.types.BlendData |
         return after / held.relative_to(before) if held.is_relative_to(before) else None
 
     return rewrite_paths(moved, data=data, reload=reload, linked=linked, **selection)
-
-
-def _respelled(owner: bpy.types.ID, path: str, location: Path, data: bpy.types.BlendData, /) -> str:
-    """Names a file as a path of its owner does, blend-relative where that one is and both share a drive."""
-    shared = path.startswith("//") and location.anchor == absolute_path(owner, path, data=data).anchor
-    return bpy.path.relpath(str(location), start=_folder(owner, data)) if shared else str(location)
 
 
 def rewrite_paths(
@@ -271,16 +276,10 @@ def reload_library(library: bpy.types.Library, path: Path | str | None = None, /
         return commit(found.bind(lambda held: present(text, bpy.types.Library, held)), undo)
 
 
-# --- [EXPORTING]
-
-
-def export_path(
-    filepath: str, folder: Path, /, *, mode: Literal["AUTO", "ABSOLUTE", "RELATIVE", "MATCH", "STRIP", "COPY"] = "AUTO", copy_subdir: str = "", library: bpy.types.Library | None = None
-) -> Outcome[str]:
-    """Returns the text a file exported into `folder` stores for one of Blender's paths, under Blender's exporter path modes. `COPY` copies the file there first."""
-    copies: set[tuple[str, str]] = set()
-    path = path_reference(filepath, bpy.path.abspath("//"), str(folder), mode=mode, copy_subdir=copy_subdir, copy_set=copies, library=library)
-    return copy_files((Path(source), Path(target)) for source, target in copies).map(lambda _: path)
+def _respelled(owner: bpy.types.ID, path: str, location: Path, data: bpy.types.BlendData, /) -> str:
+    """Names a file as a path of its owner does, blend-relative where that one is and both share a drive."""
+    shared = path.startswith("//") and location.anchor == absolute_path(owner, path, data=data).anchor
+    return bpy.path.relpath(str(location), start=_folder(owner, data)) if shared else str(location)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

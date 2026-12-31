@@ -244,9 +244,6 @@ def raised(glyphs: MarkGlyphs, /, *, second: bool) -> Iterator[Context[Applied]]
     yield from (ruled(everyone, meeting, (glyphs.settled,), first=prefix) for prefix in first)
 
 
-# --- [ROOM]
-
-
 def _rounded(rooms: Mapping[tuple[int, int], float], count: int, most: float, /) -> dict[tuple[int, int], int]:
     """Room between each two letters as the least of the letters that leave as much to within one, first those whose room is alike beside every other, then the other way round. Rooms of the most any two runs take make no difference."""
 

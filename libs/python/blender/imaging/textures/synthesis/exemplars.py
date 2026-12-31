@@ -315,6 +315,20 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
             middles, len(searched), tuple(raster.shape for raster in rasters), tuple(scan.usable.shape for scan in scans), (rows, columns), texels, flat, shown, moments, relief, strength, pitch
         )
 
+    @cached_property
+    def spectra(self) -> Callable[[int, int], NDArray[numpy.complex64]]:
+        """Transforms of what a window is compared with, of one orientation at a fraction of its size, those used last kept."""
+
+        @lru_cache(self.searched + 4 * _SEARCHED)
+        def formed(number: int, times: int, /) -> NDArray[numpy.complex64]:
+            index = self.window(number, 0, 0, self.shape)
+            features, held = self.look(index)
+            features, guides, held = averaged(features, times), averaged(self.guides(index), times), averaged(held[..., None], times) == 1.0
+            lanes = numpy.concatenate((features, numpy.square(features).sum(axis=2, keepdims=True), ~held, guides, numpy.square(guides)), axis=2, dtype=numpy.float32)
+            return numpy.asarray(rfft2(numpy.moveaxis(lanes, -1, 0), workers=-1), numpy.complex64)
+
+        return formed
+
     def look(self, index: NDArray[numpy.intp], /) -> tuple[Plane, NDArray[numpy.bool]]:
         """Features of oriented texels, and which of them a patch may show."""
         texel = self.texels[index]
@@ -346,20 +360,6 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
         under = placement.located(rows, columns, self.pitch, period) - numpy.asarray(way.of)[:, None]
         across, down = numpy.rint((numpy.linalg.solve(way.jacobian, under) + numpy.asarray(way.at)[:, None]) / self.pitch - 0.5).astype(numpy.intp)
         return numpy.where((down >= 0) & (down < extent[0]) & (across >= 0) & (across < extent[1]), (number * self.shape[0] + down) * self.shape[1] + across, -1)
-
-    @cached_property
-    def spectra(self) -> Callable[[int, int], NDArray[numpy.complex64]]:
-        """Transforms of what a window is compared with, of one orientation at a fraction of its size, those used last kept."""
-
-        @lru_cache(self.searched + 4 * _SEARCHED)
-        def formed(number: int, times: int, /) -> NDArray[numpy.complex64]:
-            index = self.window(number, 0, 0, self.shape)
-            features, held = self.look(index)
-            features, guides, held = averaged(features, times), averaged(self.guides(index), times), averaged(held[..., None], times) == 1.0
-            lanes = numpy.concatenate((features, numpy.square(features).sum(axis=2, keepdims=True), ~held, guides, numpy.square(guides)), axis=2, dtype=numpy.float32)
-            return numpy.asarray(rfft2(numpy.moveaxis(lanes, -1, 0), workers=-1), numpy.complex64)
-
-        return formed
 
     def costs(self, known: Plane, shared: Plane, wanted: Plane, painted: Plane, needed: Plane, /) -> dict[int, Plane]:
         """Compares a window with every place of the likeliest orientations, which a copy at a fraction of the size tells where there are many.
@@ -396,18 +396,6 @@ class Candidates(msgspec.Struct, frozen=True, eq=False, dict=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _splined(plane: Plane, at: NDArray[numpy.float64], periodic: tuple[bool, bool], order: int, /) -> Plane:
-    """Values between texels, never past those around them. Above the first order the texels near them alone are filtered."""
-    if order == 1:
-        return numpy.stack([map_coordinates(lane, at, numpy.float32, order=order, mode="nearest") for lane in numpy.moveaxis(plane, -1, 0)], axis=1)
-    low, high = numpy.floor(at.min(axis=1)).astype(numpy.intp) - 8, numpy.ceil(at.max(axis=1)).astype(numpy.intp) + 9
-    spans = starmap(numpy.arange, zip(low, high, strict=True))
-    near = plane[numpy.ix_(*(span % size if wraps else span.clip(0, size - 1) for span, size, wraps in zip(spans, plane.shape, periodic, strict=False)))]
-    local = at - low[:, None]
-    values = numpy.stack([map_coordinates(lane, local, numpy.float32, order=order, mode="mirror") for lane in numpy.moveaxis(near, -1, 0)], axis=1)
-    return values.clip(near.min(axis=(0, 1)), near.max(axis=(0, 1)))
 
 
 def stretched[V: (numpy.bool, numpy.float32, numpy.int32)](plane: NDArray[V], shape: tuple[int, int], rows: "slice[int, int, None] | None" = None, /) -> NDArray[V]:
@@ -465,6 +453,18 @@ def compared(channel: Channel, values: Plane, /) -> Plane:
     if channel.color:
         return numpy.concatenate((xyz_to_oklab(values[..., :3] @ BT709_RGB_TO_XYZ.T), values[..., 3:]), axis=-1, dtype=numpy.float32)
     return values[..., 2:] if channel.transform is Transform.DIRECTION_UP else numpy.linalg.norm(values, axis=-1, keepdims=True) if channel.transform is Transform.GRADIENT else values
+
+
+def _splined(plane: Plane, at: NDArray[numpy.float64], periodic: tuple[bool, bool], order: int, /) -> Plane:
+    """Values between texels, never past those around them. Above the first order the texels near them alone are filtered."""
+    if order == 1:
+        return numpy.stack([map_coordinates(lane, at, numpy.float32, order=order, mode="nearest") for lane in numpy.moveaxis(plane, -1, 0)], axis=1)
+    low, high = numpy.floor(at.min(axis=1)).astype(numpy.intp) - 8, numpy.ceil(at.max(axis=1)).astype(numpy.intp) + 9
+    spans = starmap(numpy.arange, zip(low, high, strict=True))
+    near = plane[numpy.ix_(*(span % size if wraps else span.clip(0, size - 1) for span, size, wraps in zip(spans, plane.shape, periodic, strict=False)))]
+    local = at - low[:, None]
+    values = numpy.stack([map_coordinates(lane, local, numpy.float32, order=order, mode="mirror") for lane in numpy.moveaxis(near, -1, 0)], axis=1)
+    return values.clip(near.min(axis=(0, 1)), near.max(axis=(0, 1)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

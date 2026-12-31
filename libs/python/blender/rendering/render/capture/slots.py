@@ -28,11 +28,6 @@ from rasm.render.paths.images import path_suffix
 # --- [SLOTS]
 
 
-def slots_of(scene: bpy.types.Scene, /) -> tuple[bpy.types.RenderSlot, ...]:
-    """Returns the slots of a scene's Render Result, none before anything made it."""
-    return option.of_optional(scene.render_image).map(lambda image: tuple(image.render_slots)).default_value(())
-
-
 def active_slot(scene: bpy.types.Scene, /) -> Option[bpy.types.RenderSlot]:
     """Returns the slot a scene's Render Result shows, which a render that starts makes its own."""
     return option.of_optional(scene.render_image).bind(lambda image: option.of_optional(image.render_slots.active))
@@ -46,6 +41,24 @@ def shown_slot(scene: bpy.types.Scene | None, space: bpy.types.SpaceImageEditor,
             return slot.map(lambda held: (owner, held))
         case _:
             return NOTHING
+
+
+def private_slot(scope: ExitStack, scene: bpy.types.Scene, /) -> Outcome[None]:
+    """Gives renders inside the scope a slot that goes with it, so they replace no picture someone made.
+
+    Blender drops the last render when another starts and the scene keeps no previous ones, so the scene keeps one for the scope.
+
+    Returns:
+        Nothing, or the fault of a slot Blender would not add.
+    """
+    if scene.is_runtime_data or not any(slot.has_result for slot in slots_of(scene) if not slot.is_animation):
+        return Ok(None)
+    return write(scene, {"render_keep_previous": max(1, scene.render_keep_previous)}, scope=scope).bind(lambda _: added_slot(scope, scene))
+
+
+def slots_of(scene: bpy.types.Scene, /) -> tuple[bpy.types.RenderSlot, ...]:
+    """Returns the slots of a scene's Render Result, none before anything made it."""
+    return option.of_optional(scene.render_image).map(lambda image: tuple(image.render_slots)).default_value(())
 
 
 @contextmanager
@@ -75,33 +88,25 @@ def added_slot(scope: ExitStack, scene: bpy.types.Scene, name: str = "", /) -> O
     return present(scene, "render_image", scene.render_image).bind(opened)
 
 
-def private_slot(scope: ExitStack, scene: bpy.types.Scene, /) -> Outcome[None]:
-    """Gives renders inside the scope a slot that goes with it, so they replace no picture someone made.
-
-    Blender drops the last render when another starts and the scene keeps no previous ones, so the scene keeps one for the scope.
-
-    Returns:
-        Nothing, or the fault of a slot Blender would not add.
-    """
-    if scene.is_runtime_data or not any(slot.has_result for slot in slots_of(scene) if not slot.is_animation):
-        return Ok(None)
-    return write(scene, {"render_keep_previous": max(1, scene.render_keep_previous)}, scope=scope).bind(lambda _: added_slot(scope, scene))
-
-
 # --- [PICTURES]
 
 
-def capture_folder(scope: ExitStack, parent: Path | None = None, /) -> Outcome[Path]:
-    """Keeps captured files until the reader finishes, beside their destination when they will be moved."""
-    root = Ok(Path(bpy.app.tempdir)) if parent is None else make_folder(parent)
-    return root.bind(
-        lambda folder: catch(lambda: scope.enter_context(TemporaryDirectory(dir=folder, prefix=".")), exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, folder)).map(Path)
-    )
+def holds_picture(scene: bpy.types.Scene, slot: bpy.types.RenderSlot, picture: ContentHash, /) -> Outcome[bool]:
+    """Answers whether a slot holds this picture, reading the slot's own pixels."""
+    return slot_picture(scene, slot.as_pointer()).map(picture.__eq__)
 
 
-def save_render(scene: bpy.types.Scene, path: Path, /) -> Outcome[Path]:
-    """Writes the picture in the slot a scene shows, in the scene's output format."""
-    return present(scene, "render_image", scene.render_image).bind(lambda image: bpy_call(image, image.save_render, str(path), scene=scene)).map(lambda _: path)
+def slot_picture(scene: bpy.types.Scene, address: int, /) -> Outcome[ContentHash]:
+    """Hashes the finished picture in a slot, as `CompletedRender.picture` states it."""
+    with ExitStack() as scope:
+        return saved_slot(scope, scene, address, layered=scene.render.use_multiview).bind(picture_hash)
+
+
+def saved_slot(scope: ExitStack, scene: bpy.types.Scene, address: int, /, *, layered: bool = True) -> Outcome[Multilayer]:
+    """Restores the visible slot after saving and keeps the saved picture for the scope."""
+    with selected(scene, address) as shown:
+        saved = shown.bind(lambda _: capture_folder(scope)).bind(lambda folder: save_lossless(scene, folder / "render.exr", layered=layered))
+    return saved.bind(Multilayer.read)
 
 
 def save_lossless(scene: bpy.types.Scene, path: Path, /, *, layered: bool = True) -> Outcome[Path]:
@@ -115,22 +120,17 @@ def save_lossless(scene: bpy.types.Scene, path: Path, /, *, layered: bool = True
         return write(scene.render.image_settings, OutputFormat.lossless(layered=layered).values, scope=scope).bind(lambda _: save_render(scene, path)).bind(joined)
 
 
-def saved_slot(scope: ExitStack, scene: bpy.types.Scene, address: int, /, *, layered: bool = True) -> Outcome[Multilayer]:
-    """Restores the visible slot after saving and keeps the saved picture for the scope."""
-    with selected(scene, address) as shown:
-        saved = shown.bind(lambda _: capture_folder(scope)).bind(lambda folder: save_lossless(scene, folder / "render.exr", layered=layered))
-    return saved.bind(Multilayer.read)
+def save_render(scene: bpy.types.Scene, path: Path, /) -> Outcome[Path]:
+    """Writes the picture in the slot a scene shows, in the scene's output format."""
+    return present(scene, "render_image", scene.render_image).bind(lambda image: bpy_call(image, image.save_render, str(path), scene=scene)).map(lambda _: path)
 
 
-def slot_picture(scene: bpy.types.Scene, address: int, /) -> Outcome[ContentHash]:
-    """Hashes the finished picture in a slot, as `CompletedRender.picture` states it."""
-    with ExitStack() as scope:
-        return saved_slot(scope, scene, address, layered=scene.render.use_multiview).bind(picture_hash)
-
-
-def holds_picture(scene: bpy.types.Scene, slot: bpy.types.RenderSlot, picture: ContentHash, /) -> Outcome[bool]:
-    """Answers whether a slot holds this picture, reading the slot's own pixels."""
-    return slot_picture(scene, slot.as_pointer()).map(picture.__eq__)
+def capture_folder(scope: ExitStack, parent: Path | None = None, /) -> Outcome[Path]:
+    """Keeps captured files until the reader finishes, beside their destination when they will be moved."""
+    root = Ok(Path(bpy.app.tempdir)) if parent is None else make_folder(parent)
+    return root.bind(
+        lambda folder: catch(lambda: scope.enter_context(TemporaryDirectory(dir=folder, prefix=".")), exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, folder)).map(Path)
+    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

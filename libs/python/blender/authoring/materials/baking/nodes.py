@@ -51,7 +51,6 @@ _CHUNK: Final = 2**17
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-
 type _Lanes = tuple[float | int, ...]
 """Constants as floats and sampled channels as integer indices."""
 
@@ -130,8 +129,6 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         yield 1.0
         return Ok({name: maps[name] for name in properties})
 
-    # --- [CYCLES]
-
     def _rendered(self, window: Window, reduction: int, image: bpy.types.Image, /) -> Outcome[bpy.types.Image]:
         """Bake every slot into one image and restore the scene. Faces beyond the last slot also use that image."""
         receiver, (rows, columns), (across, up), (scene, seen) = self.domain.receiver, self.domain.shape, self.domain.corner, scene_of(self.context)
@@ -146,8 +143,6 @@ class _Bake(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                 lend_name(state, receiver, self.copy)
             prepare_cycles(state, self.context, scene, seen if traces else _layer_of(state, scene, self.copy), self.copy, samples=32 if draws else max(1, min(reduction**2, 16)))
             return render_image(image, self.targets, {"type": "EMIT", "margin": 0, "use_clear": True, "use_selected_to_active": False, "uv_layer": _WINDOW})
-
-    # --- [TEXELS]
 
     def _joined(self, texels: Mapping[_Worn, tuple[NDArray[numpy.intp], ...]], samples: Mapping[_Worn, Plane], covered: NDArray[numpy.bool_], pitch: float, /) -> Mapping[str, Plane]:
         """Joins the closures of every texel into listed properties, and leaves out those of an untouched surface."""

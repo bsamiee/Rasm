@@ -29,8 +29,6 @@ SEAT_ANCHOR = "seat"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [GLYPHS]
-
 
 class Side(StrEnum):
     """Side of its base a mark attaches to, each value its base anchor name, its mark anchor prefixed by `_`."""
@@ -136,6 +134,16 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case _:
                 return Role.LIGATURE
 
+    @property
+    def joints(self) -> tuple[Anchor, ...]:
+        """Points the glyph joins its neighbors at, `entry` toward the letter before it and `exit` toward the one after, none for one that joins at the edges of its advance."""
+        return tuple(anchor for anchor in self.anchors if anchor.name in {"entry", "exit"})
+
+    @property
+    def seats(self) -> tuple[Anchor, ...]:
+        """Points for the classes of marks of the original that `top` and `bottom` do not hold, those of parts among them."""
+        return tuple(anchor for anchor in self.anchors if anchor.name.startswith(SEAT_ANCHOR))
+
     def draw(self, pen: AbstractPen, /) -> None:
         """Draws the outline and the component references on a segment pen."""
         self.outline.draw(pen)
@@ -148,19 +156,6 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def anchor(self, name: str, /) -> Option[Anchor]:
         """Returns the anchor with a name."""
         return option.of_optional(next((anchor for anchor in self.anchors if anchor.name == name), None))
-
-    @property
-    def joints(self) -> tuple[Anchor, ...]:
-        """Points the glyph joins its neighbors at, `entry` toward the letter before it and `exit` toward the one after, none for one that joins at the edges of its advance."""
-        return tuple(anchor for anchor in self.anchors if anchor.name in {"entry", "exit"})
-
-    @property
-    def seats(self) -> tuple[Anchor, ...]:
-        """Points for the classes of marks of the original that `top` and `bottom` do not hold, those of parts among them."""
-        return tuple(anchor for anchor in self.anchors if anchor.name.startswith(SEAT_ANCHOR))
-
-
-# --- [SOURCES]
 
 
 class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -194,11 +189,6 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Glyph names by the code point each is mapped at."""
         return frozendict({code: glyph.name.text for glyph in self.glyphs for code in glyph.codes})
 
-    def key(self, code: int, form: Form | None = None, /) -> str:
-        """Returns the name a code point is mapped at, in a form where one is given, or the name its glyph would take."""
-        name = self.named[held].name if (held := self.encoded.get(code)) is not None else GlyphName(stem=(code,))
-        return (name if form is None else copy.replace(name, form=form)).text
-
     @cached_property
     def scripts(self) -> tuple[str, ...]:
         """ISO 15924 scripts of the mapped code points, apart from common, inherited and unknown ones."""
@@ -215,13 +205,18 @@ class Source(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return decomposed
 
-    def bounds(self, name: str, /) -> Box | None:
-        """Returns the extent of a glyph's drawing, `None` for a blank or missing one."""
-        return self.drawn(name).outline.bounds if name in self.named else None
-
     @cached_property
     def _roles(self) -> frozendict[Role, tuple[Glyph, ...]]:
         return frozendict(grouped((glyph.role, glyph) for glyph in self.glyphs))
+
+    def key(self, code: int, form: Form | None = None, /) -> str:
+        """Returns the name a code point is mapped at, in a form where one is given, or the name its glyph would take."""
+        name = self.named[held].name if (held := self.encoded.get(code)) is not None else GlyphName(stem=(code,))
+        return (name if form is None else copy.replace(name, form=form)).text
+
+    def bounds(self, name: str, /) -> Box | None:
+        """Returns the extent of a glyph's drawing, `None` for a blank or missing one."""
+        return self.drawn(name).outline.bounds if name in self.named else None
 
     def by_role(self, role: Role, /) -> tuple[Glyph, ...]:
         """Returns the glyphs of a role in glyph order."""

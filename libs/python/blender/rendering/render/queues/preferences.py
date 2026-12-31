@@ -27,8 +27,8 @@ from rasm.render_jobs.workers.targets import JobFile, Machine, MachinePool, Rend
 # --- [VALUES] ---------------------------------------------------------------------------
 
 TARGET_CHOICES: Final = enum_items(Target)
-
 DEFAULT_TARGET: Final = TARGET_CHOICES[0][4]
+
 DEFAULTS: Final = RunSettings()
 
 # --- [TYPES] ----------------------------------------------------------------------------

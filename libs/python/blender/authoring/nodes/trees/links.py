@@ -92,19 +92,6 @@ def new_link(tree: bpy.types.NodeTree, source: bpy.types.NodeSocket, target: bpy
     return _joined(tree, source, target, verify_limits=verify_limits, handle_dynamic_sockets=handle_dynamic_sockets).bind(judged)
 
 
-def _joined(tree: bpy.types.NodeTree, source: bpy.types.NodeSocket, target: bpy.types.NodeSocket, /, *, verify_limits: bool, handle_dynamic_sockets: bool) -> Outcome[bpy.types.NodeLink]:
-    """Creates a link whatever Blender makes of it, a fault for sockets it cannot join."""
-    ports = (source.identifier, target.identifier)
-    made: Outcome[bpy.types.NodeLink | None] = bpy_call(tree.links, tree.links.new, source, target, verify_limits=verify_limits, handle_dynamic_sockets=handle_dynamic_sockets)
-    return made.bind(lambda link: present(tree.links, ports, link))
-
-
-def _invalid(tree: bpy.types.NodeTree, links: Iterable[bpy.types.NodeLink], /) -> Iterator[Faults]:
-    """Faults of the links Blender marks invalid in the tree as it stands."""
-    ends = (endpoints(link) for link in links if not link.is_valid)
-    return (Fault.of(BlenderReason.REFUSED, tree.links, ValueError(f"Invalid link from {source.name} {outlet.name!r} to {target.name} {inlet.name!r}")) for source, outlet, target, inlet in ends)
-
-
 def endpoints(link: bpy.types.NodeLink, /) -> tuple[bpy.types.Node, bpy.types.NodeSocket, bpy.types.Node, bpy.types.NodeSocket]:
     """Returns the nodes and sockets at both ends of a link, source node and socket first."""
     match link:
@@ -139,22 +126,20 @@ def rerouted(tree: bpy.types.NodeTree, /) -> Callable[[bpy.types.NodeLink], tupl
     return traced
 
 
+def _joined(tree: bpy.types.NodeTree, source: bpy.types.NodeSocket, target: bpy.types.NodeSocket, /, *, verify_limits: bool, handle_dynamic_sockets: bool) -> Outcome[bpy.types.NodeLink]:
+    """Creates a link whatever Blender makes of it, a fault for sockets it cannot join."""
+    ports = (source.identifier, target.identifier)
+    made: Outcome[bpy.types.NodeLink | None] = bpy_call(tree.links, tree.links.new, source, target, verify_limits=verify_limits, handle_dynamic_sockets=handle_dynamic_sockets)
+    return made.bind(lambda link: present(tree.links, ports, link))
+
+
+def _invalid(tree: bpy.types.NodeTree, links: Iterable[bpy.types.NodeLink], /) -> Iterator[Faults]:
+    """Faults of the links Blender marks invalid in the tree as it stands."""
+    ends = (endpoints(link) for link in links if not link.is_valid)
+    return (Fault.of(BlenderReason.REFUSED, tree.links, ValueError(f"Invalid link from {source.name} {outlet.name!r} to {target.name} {inlet.name!r}")) for source, outlet, target, inlet in ends)
+
+
 # --- [RECONCILIATION]
-
-
-def ordered(desired: tuple[bpy.types.NodeLink, ...]) -> Outcome[bool]:
-    """Orders multi-input links top to bottom within their slots by sort ID swaps."""
-    live = list(top_first(desired))
-    positions = {link: index for index, link in enumerate(live)}
-
-    def swap(index: int, wanted: bpy.types.NodeLink, /) -> tuple[bpy.types.NodeLink, bpy.types.NodeLink]:
-        held, position = live[index], positions[wanted]
-        live[index], live[position] = wanted, held
-        positions[held], positions[wanted] = position, index
-        return held, wanted
-
-    swaps = (swap(index, wanted) for index, wanted in enumerate(desired) if live[index] != wanted)
-    return completed(bpy_call(held, held.swap_multi_input_sort_id, wanted) for held, wanted in swaps).map(bool)
 
 
 def preserve_links(tree: bpy.types.NodeTree, rollback: ExitStack, /) -> None:
@@ -166,6 +151,23 @@ def preserve_links(tree: bpy.types.NodeTree, rollback: ExitStack, /) -> None:
         socket = cache(SocketAddress.socket)
         rows = completed(combined(socket(out), socket(inlet), Ok(muted)).outcome for out, inlet, muted in before)
         unwrap(rows.bind(lambda links: reconcile_links(tree, links, top_first(tree.links), restore=True)))
+
+
+def set_links(tree: bpy.types.NodeTree, rows: Iterable[LinkRow], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
+    """Gives a tree exactly these links, leaving each that is already there as it is.
+
+    Args:
+        tree: Tree whose links are set.
+        rows: Every link, those into one multi-input socket top first, as `link_rows` reads them.
+        scope: Puts every link back in its place when it unwinds.
+
+    Returns:
+        Whether any link changed.
+    """
+    with ExitStack() as rollback:
+        preserve_links(tree, rollback)
+        edit = reconcile_links(tree, tuple(rows), top_first(tree.links), direct=True, handle_dynamic_sockets=True)
+        return commit(edit.map(lambda done: done[1]), rollback, scope)
 
 
 def reconcile_links(
@@ -214,21 +216,19 @@ def reconcile_links(
     return completed(remove_item(tree, link) for link in obsolete).bind(lambda _: completed(map(connect, reversed(rows)))).bind(sort)
 
 
-def set_links(tree: bpy.types.NodeTree, rows: Iterable[LinkRow], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
-    """Gives a tree exactly these links, leaving each that is already there as it is.
+def ordered(desired: tuple[bpy.types.NodeLink, ...]) -> Outcome[bool]:
+    """Orders multi-input links top to bottom within their slots by sort ID swaps."""
+    live = list(top_first(desired))
+    positions = {link: index for index, link in enumerate(live)}
 
-    Args:
-        tree: Tree whose links are set.
-        rows: Every link, those into one multi-input socket top first, as `link_rows` reads them.
-        scope: Puts every link back in its place when it unwinds.
+    def swap(index: int, wanted: bpy.types.NodeLink, /) -> tuple[bpy.types.NodeLink, bpy.types.NodeLink]:
+        held, position = live[index], positions[wanted]
+        live[index], live[position] = wanted, held
+        positions[held], positions[wanted] = position, index
+        return held, wanted
 
-    Returns:
-        Whether any link changed.
-    """
-    with ExitStack() as rollback:
-        preserve_links(tree, rollback)
-        edit = reconcile_links(tree, tuple(rows), top_first(tree.links), direct=True, handle_dynamic_sockets=True)
-        return commit(edit.map(lambda done: done[1]), rollback, scope)
+    swaps = (swap(index, wanted) for index, wanted in enumerate(desired) if live[index] != wanted)
+    return completed(bpy_call(held, held.swap_multi_input_sort_id, wanted) for held, wanted in swaps).map(bool)
 
 
 # --- [SOCKETS]
@@ -322,10 +322,6 @@ def predecessors(tree: bpy.types.NodeTree, /) -> Mapping[bpy.types.Node, tuple[b
     return _adjacent(tree, ((target, source) for source, _, target, _ in map(endpoints, tree.links)))
 
 
-def _adjacent(tree: bpy.types.NodeTree, edges: Iterable[tuple[bpy.types.Node, bpy.types.Node]], /) -> Mapping[bpy.types.Node, tuple[bpy.types.Node, ...]]:
-    return MappingProxyType({**dict.fromkeys(tree.nodes, ()), **grouped(dict.fromkeys(edges))})
-
-
 def successors(tree: bpy.types.NodeTree, /, *, accepts: Callable[[bpy.types.NodeLink], bool] = lambda _link: True) -> Mapping[bpy.types.Node, tuple[bpy.types.Node, ...]]:
     """Index distinct outgoing nodes in native order for links accepted by the caller."""
     return _adjacent(tree, ((source, target) for source, _, target, _ in map(endpoints, filter(accepts, tree.links))))
@@ -336,6 +332,10 @@ def dependent_trees[T: bpy.types.NodeTree](changed: Iterable[bpy.types.ID], kind
     roots = tuple(dict.fromkeys(changed))
     users = bpy.data.user_map(key_types={"NODETREE", *(block.id_type for block in roots)}, value_types={"NODETREE"}) if roots else {}
     return tuple(tree for tree in reachable(roots, lambda block: users.get(block, ())) if isinstance(tree, kind))
+
+
+def _adjacent(tree: bpy.types.NodeTree, edges: Iterable[tuple[bpy.types.Node, bpy.types.Node]], /) -> Mapping[bpy.types.Node, tuple[bpy.types.Node, ...]]:
+    return MappingProxyType({**dict.fromkeys(tree.nodes, ()), **grouped(dict.fromkeys(edges))})
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

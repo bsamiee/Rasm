@@ -223,18 +223,6 @@ def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -
     return {"resident_peak_bytes": float(printed) * (1 if sys.platform == "darwin" else 1024)}
 
 
-# --- [REPORTS]
-
-
-def _refused[R: (pytest.TestReport, pytest.CollectReport)](config: pytest.Config, report: R, /, *, measured: bool) -> R:
-    match report.longrepr:
-        case (_, _, str(reason)) if measured and report.skipped and not config.getoption("benchmark_skip", default=False):
-            report.outcome, report.longrepr = "failed", f"Benchmark not measured. {reason}"
-        case _:
-            pass
-    return report
-
-
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
@@ -270,6 +258,15 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
 def pytest_make_collect_report(collector: pytest.Collector) -> Generator[None, pytest.CollectReport, pytest.CollectReport]:
     """Fails a file of benchmarks that skipped itself while it was imported."""
     return _refused(collector.config, (yield), measured=isinstance(collector, pytest.Module) and collector.path.match("bench_*.py"))
+
+
+def _refused[R: (pytest.TestReport, pytest.CollectReport)](config: pytest.Config, report: R, /, *, measured: bool) -> R:
+    match report.longrepr:
+        case (_, _, str(reason)) if measured and report.skipped and not config.getoption("benchmark_skip", default=False):
+            report.outcome, report.longrepr = "failed", f"Benchmark not measured. {reason}"
+        case _:
+            pass
+    return report
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

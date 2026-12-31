@@ -17,23 +17,14 @@ from rasm.records.iterables import grouped
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Node[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Named values of one node, each name any hashable a JSON array encodes, and the keys of its children in order."""
-
-    rows: tuple[tuple[N, V], ...] = ()
-    children: tuple[K, ...] = ()
-
-    @cached_property
-    def values(self) -> Mapping[N, V]:
-        """Values by name."""
-        return MappingProxyType(dict(self.rows))
-
-
 class Position[K: Hashable](msgspec.Struct, frozen=True, kw_only=True):
     """Index of a node among the children of its parent, or among the roots."""
 
     parent: Option[K]
     index: int
+
+
+# --- [EDITS]
 
 
 class _Placed[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=True):
@@ -74,12 +65,31 @@ class Changed[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=
 
 type Edit[V, K: Hashable, N: Hashable] = Inserted[V, K, N] | Deleted[V, K, N] | Moved[K] | Changed[V, K, N]
 
+# --- [STRUCTURE]
+
+
+class Node[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=True):
+    """Named values of one node, each name any hashable a JSON array encodes, and the keys of its children in order."""
+
+    rows: tuple[tuple[N, V], ...] = ()
+    children: tuple[K, ...] = ()
+
+    @cached_property
+    def values(self) -> Mapping[N, V]:
+        """Values by name."""
+        return MappingProxyType(dict(self.rows))
+
 
 class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Nodes by stable key, ordered under their parents."""
 
     roots: tuple[K, ...]
     rows: tuple[tuple[K, Node[V, K, N]], ...]
+
+    @classmethod
+    def joined(cls, trees: Collection[Self], /) -> Self:
+        """Concatenates trees in order, the last node winning where keys repeat."""
+        return cls(roots=tuple(key for tree in trees for key in tree.roots), rows=tuple(dict(row for tree in trees for row in tree.rows).items()))
 
     @cached_property
     def nodes(self) -> Mapping[K, Node[V, K, N]]:
@@ -90,24 +100,11 @@ class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=Tru
         """Returns the position of each node."""
         return {key: Position(parent=parent, index=index) for parent, children in self._siblings() for index, key in enumerate(children)}
 
-    def _siblings(self) -> Iterator[tuple[Option[K], tuple[K, ...]]]:
-        yield NOTHING, self.roots
-        yield from ((Some(key), node.children) for key, node in self.nodes.items())
-
-    # --- [COMPOSITION]
-
-    @classmethod
-    def joined(cls, trees: Collection[Self], /) -> Self:
-        """Concatenates trees in order, the last node winning where keys repeat."""
-        return cls(roots=tuple(key for tree in trees for key in tree.roots), rows=tuple(dict(row for tree in trees for row in tree.rows).items()))
-
     def merged(self, other: Self, /) -> Self:
         """Returns the nodes of both trees, a node both hold taking other's children and other's values over this tree's, and this tree's roots before the ones other adds."""
         held = self.nodes
         entering = {key: msgspec.structs.replace(node, rows=tuple(({**held[key].values, **node.values}).items())) if key in held else node for key, node in other.nodes.items()}
         return msgspec.structs.replace(self, roots=tuple(dict.fromkeys((*self.roots, *other.roots))), rows=tuple({**held, **entering}.items()))
-
-    # --- [EDITS]
 
     def diff(self, after: Self, /, *, equal: Callable[[V, V], bool] = eq) -> tuple[Edit[V, K, N], ...]:
         """Returns the edits turning this tree into `after`: deletions, changed values, then the fewest moves with the insertions in the order of `after`."""
@@ -159,6 +156,10 @@ class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=Tru
             return node if rows is node.rows and children == node.children else msgspec.structs.replace(node, rows=rows, children=children)
 
         return msgspec.structs.replace(self, roots=tuple(order[NOTHING]), rows=tuple((key, updated(key, node)) for key, node in nodes.items()))
+
+    def _siblings(self) -> Iterator[tuple[Option[K], tuple[K, ...]]]:
+        yield NOTHING, self.roots
+        yield from ((Some(key), node.children) for key, node in self.nodes.items())
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

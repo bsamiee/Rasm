@@ -35,7 +35,7 @@ from rasm.records.fields import NonNegative, Unit
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-# --- [TWIRL]
+# --- [DEFORMATIONS]
 
 
 class Twirl(Warp, frozen=True, kw_only=True):
@@ -57,6 +57,45 @@ class Twirl(Warp, frozen=True, kw_only=True):
         sector = math("COSINE", (math("ARCTAN2", arm["Y"], arm["X"]) - self.rotation) * self.arms) * 0.5 + 0.5
         turn = smoothstep(math("SUBTRACT", 1.0, reach, clamp=True)) * sector * self.angle
         return Ok(frame.shifted(arm - vector_rotate(arm, -turn)))
+
+
+class TurbulentDisplace(Warp, frozen=True, kw_only=True):
+    """Pushes the picture about by a drifting texture, as heat haze or water does."""
+
+    amplitude: Annotated[Input[NonNegative], msgspec.Meta(description="Farthest shift over greater frame side", extra={"usual": (0.002, 0.05)})] = 0.02
+    axes: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Strength of the shift sideways and upward")] = (1.0, 1.0)
+    texture: Annotated[TextureBasis, msgspec.Meta(description="Texture that pushes the picture")] = TextureBasis(
+        perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=2.0)), clock=Clock(speed=0.4992)
+    )
+
+    @override
+    def read_from(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Reads one pattern for each axis, its middle leaving the picture where it is."""
+        frame = inputs.space
+        streams = (stream(TurbulentDisplace, 0), stream(TurbulentDisplace, 1))
+        (across, _), (up, _) = self.texture.patterns(frame.point, streams=streams)
+        shift = vector_math("MULTIPLY", combine_xyz(across * 2.0 - 1.0, up * 2.0 - 1.0), self.axes)
+        return Ok(frame.shifted(vector_math("SCALE", shift, self.amplitude)))
+
+
+class Bulge(Warp, frozen=True, kw_only=True):
+    """Swells or pinches a round part of the picture."""
+
+    amount: Annotated[Input[float], msgspec.Meta(ge=-1.0, le=1.0, description="Swelling above zero, pinching below")] = 0.5
+    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Radius of the part over greater frame side")] = 0.25
+    center: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Middle in frame fractions")] = (0.5, 0.5)
+    axes: Annotated[Input[tuple[Unit, Unit]], msgspec.Meta(description="Strength sideways and upward, one of them at 0 making a cylinder")] = (1.0, 1.0)
+
+    @override
+    def read_from(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Moves each distance from the middle toward its place on a sphere."""
+        frame = inputs.space
+        arm = vector_math("MULTIPLY", frame.about(self.center), self.axes)
+        distance = vector_math("LENGTH", arm) / self.radius
+        inside = math("MINIMUM", distance, 1.0)
+        target = switch(math("LESS_THAN", self.amount, 0.0), math("ARCSINE", inside) * (2.0 / pi), math("SINE", inside * (pi / 2.0)))
+        share = (target - inside) / inside * (distance < 1.0) * math("ABSOLUTE", self.amount)
+        return Ok(frame.shifted(vector_math("SCALE", arm, -share)))
 
 
 # --- [WAVES]
@@ -121,52 +160,7 @@ class WaveWarp(Warp, frozen=True, kw_only=True):
         return Ok(frame.shifted(vector_math("MULTIPLY", shift, self.axes)))
 
 
-# --- [TURBULENCE]
-
-
-class TurbulentDisplace(Warp, frozen=True, kw_only=True):
-    """Pushes the picture about by a drifting texture, as heat haze or water does."""
-
-    amplitude: Annotated[Input[NonNegative], msgspec.Meta(description="Farthest shift over greater frame side", extra={"usual": (0.002, 0.05)})] = 0.02
-    axes: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Strength of the shift sideways and upward")] = (1.0, 1.0)
-    texture: Annotated[TextureBasis, msgspec.Meta(description="Texture that pushes the picture")] = TextureBasis(
-        perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=2.0)), clock=Clock(speed=0.4992)
-    )
-
-    @override
-    def read_from(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Reads one pattern for each axis, its middle leaving the picture where it is."""
-        frame = inputs.space
-        streams = (stream(TurbulentDisplace, 0), stream(TurbulentDisplace, 1))
-        (across, _), (up, _) = self.texture.patterns(frame.point, streams=streams)
-        shift = vector_math("MULTIPLY", combine_xyz(across * 2.0 - 1.0, up * 2.0 - 1.0), self.axes)
-        return Ok(frame.shifted(vector_math("SCALE", shift, self.amplitude)))
-
-
-# --- [BULGE]
-
-
-class Bulge(Warp, frozen=True, kw_only=True):
-    """Swells or pinches a round part of the picture."""
-
-    amount: Annotated[Input[float], msgspec.Meta(ge=-1.0, le=1.0, description="Swelling above zero, pinching below")] = 0.5
-    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Radius of the part over greater frame side")] = 0.25
-    center: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Middle in frame fractions")] = (0.5, 0.5)
-    axes: Annotated[Input[tuple[Unit, Unit]], msgspec.Meta(description="Strength sideways and upward, one of them at 0 making a cylinder")] = (1.0, 1.0)
-
-    @override
-    def read_from(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Moves each distance from the middle toward its place on a sphere."""
-        frame = inputs.space
-        arm = vector_math("MULTIPLY", frame.about(self.center), self.axes)
-        distance = vector_math("LENGTH", arm) / self.radius
-        inside = math("MINIMUM", distance, 1.0)
-        target = switch(math("LESS_THAN", self.amount, 0.0), math("ARCSINE", inside) * (2.0 / pi), math("SINE", inside * (pi / 2.0)))
-        share = (target - inside) / inside * (distance < 1.0) * math("ABSOLUTE", self.amount)
-        return Ok(frame.shifted(vector_math("SCALE", arm, -share)))
-
-
-# --- [MAP]
+# --- [MAPS]
 
 
 class MapReading(DescribedEnum):

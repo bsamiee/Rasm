@@ -43,6 +43,7 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
     """
 
     suffixes: ClassVar[frozenset[str]] = frozenset({".apng", ".avi", ".gif", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".mxf", ".webm", ".wmv"})
+
     path: pathlib.Path
     size: tuple[int, int]
     rate: float | None
@@ -50,12 +51,6 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
     camera: Camera
     times: tuple[float, ...]
     durations: tuple[float, ...]
-
-    @classmethod
-    def plays(cls, path: pathlib.Path, /) -> bool:
-        """Whether a file is a clip: by its suffix, and by its header for a PNG or a WebP, which names a still and an animation alike."""
-        suffix = path.suffix.lower()
-        return suffix in cls.suffixes or (suffix in {".png", ".webp"} and catch(_animated, exception=OSError)(path).default_value(value=False))
 
     @classmethod
     def read(cls, path: pathlib.Path, /) -> Outcome[Self]:
@@ -88,6 +83,12 @@ class Clip(msgspec.Struct, frozen=True, kw_only=True):
             )
 
         return _decoded(path, measured)
+
+    @classmethod
+    def plays(cls, path: pathlib.Path, /) -> bool:
+        """Whether a file is a clip: by its suffix, and by its header for a PNG or a WebP, which names a still and an animation alike."""
+        suffix = path.suffix.lower()
+        return suffix in cls.suffixes or (suffix in {".png", ".webp"} and catch(_animated, exception=OSError)(path).default_value(value=False))
 
     @property
     def profile(self) -> str:
@@ -170,48 +171,6 @@ class Crop(msgspec.Struct, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [WRITING]
-
-
-def write_clips(
-    paths: Sequence[pathlib.Path], size: tuple[int, int], rate: float, pictures: Iterable[Outcome[Sequence[NDArray[numpy.uint8]]]], /, *, pixel_shape: float = 1.0
-) -> Outcome[tuple[pathlib.Path, ...]]:
-    """Writes clips of one size and rate side by side, each picture at once, so nothing but the last is held.
-
-    Pictures are eight-bit RGB codes for an sRGB display, upright rows of columns and channels, and come in the order
-    of the paths. Every code is kept as it is, by FFV1 in a Matroska file tagged as sRGB, so `Clip.frames` gives back
-    the same. `rate` is in pictures a second, kept as the nearest fraction over 1001 or less, as broadcast states
-    30000 / 1001. A player widens or narrows pictures until their pixels stand `pixel_shape` wide over high, kept alike.
-
-    Returns:
-        The paths, the first fault among the pictures, `ABSENT` without a picture, or an `UNWRITABLE` fault. Clips begun before a fault stay cut short.
-    """
-    width, height = size
-    exact, shape = (Fraction(value).limit_denominator(1001) for value in (rate, pixel_shape))
-    primaries, transfer, matrix = int(Colorspace.ITU709), 13, 0
-
-    def opened(path: pathlib.Path, files: ExitStack, /) -> tuple[av.container.OutputContainer, av.VideoStream]:
-        container = files.enter_context(av.open(path, "w", format="matroska"))
-        stream = container.add_stream("ffv1", rate=exact, options={"level": "3", "coder": "range_tab", "context": "1", "slices": "24", "slicecrc": "1"})
-        codec = stream.cctx
-        codec.width, codec.height, codec.pix_fmt, codec.gop_size, codec.thread_type, codec.sample_aspect_ratio = width, height, "bgr0", 1, "AUTO", shape
-        codec.color_primaries, codec.color_trc, codec.colorspace, codec.color_range = primaries, transfer, matrix, ColorRange.JPEG
-        return container, stream
-
-    def appended(clip: tuple[av.container.OutputContainer, av.VideoStream], codes: NDArray[numpy.uint8], /) -> None:
-        container, stream = clip
-        container.mux(stream.encode(av.VideoFrame.from_ndarray(numpy.ascontiguousarray(codes), format="rgb24")))
-
-    try:
-        with ExitStack() as files:
-            clips = tuple(opened(path, files) for path in paths)
-            written = completed(picture.map(lambda planes: seq.iter(lambda pair: appended(*pair))(zip(clips, planes, strict=True))) for picture in pictures)
-            seq.iter(lambda clip: clip[0].mux(clip[1].encode()))(clips)
-            return written.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, tuple(paths), member="picture")).map(lambda _: tuple(paths))
-    except (av.FFmpegError, OSError) as error:
-        return Error(Fault.of(Reason.UNWRITABLE, tuple(paths), error))
-
 
 # --- [READING]
 
@@ -318,6 +277,48 @@ def _over_gray(codes: NDArray[numpy.uint8], alpha: NDArray[numpy.uint8], /) -> N
     """Blends straight color over middle gray as light. An opaque picture keeps its codes."""
     coverage, ground = alpha / 255.0, srgb_eotf(numpy.full(1, 0.5))
     return codes if alpha.min() == 255 else numpy.rint(255.0 * srgb_oetf(srgb_eotf(codes / 255.0) * coverage + ground * (1.0 - coverage))).astype(numpy.uint8)
+
+
+# --- [WRITING]
+
+
+def write_clips(
+    paths: Sequence[pathlib.Path], size: tuple[int, int], rate: float, pictures: Iterable[Outcome[Sequence[NDArray[numpy.uint8]]]], /, *, pixel_shape: float = 1.0
+) -> Outcome[tuple[pathlib.Path, ...]]:
+    """Writes clips of one size and rate side by side, each picture at once, so nothing but the last is held.
+
+    Pictures are eight-bit RGB codes for an sRGB display, upright rows of columns and channels, and come in the order
+    of the paths. Every code is kept as it is, by FFV1 in a Matroska file tagged as sRGB, so `Clip.frames` gives back
+    the same. `rate` is in pictures a second, kept as the nearest fraction over 1001 or less, as broadcast states
+    30000 / 1001. A player widens or narrows pictures until their pixels stand `pixel_shape` wide over high, kept alike.
+
+    Returns:
+        The paths, the first fault among the pictures, `ABSENT` without a picture, or an `UNWRITABLE` fault. Clips begun before a fault stay cut short.
+    """
+    width, height = size
+    exact, shape = (Fraction(value).limit_denominator(1001) for value in (rate, pixel_shape))
+    primaries, transfer, matrix = int(Colorspace.ITU709), 13, 0
+
+    def opened(path: pathlib.Path, files: ExitStack, /) -> tuple[av.container.OutputContainer, av.VideoStream]:
+        container = files.enter_context(av.open(path, "w", format="matroska"))
+        stream = container.add_stream("ffv1", rate=exact, options={"level": "3", "coder": "range_tab", "context": "1", "slices": "24", "slicecrc": "1"})
+        codec = stream.cctx
+        codec.width, codec.height, codec.pix_fmt, codec.gop_size, codec.thread_type, codec.sample_aspect_ratio = width, height, "bgr0", 1, "AUTO", shape
+        codec.color_primaries, codec.color_trc, codec.colorspace, codec.color_range = primaries, transfer, matrix, ColorRange.JPEG
+        return container, stream
+
+    def appended(clip: tuple[av.container.OutputContainer, av.VideoStream], codes: NDArray[numpy.uint8], /) -> None:
+        container, stream = clip
+        container.mux(stream.encode(av.VideoFrame.from_ndarray(numpy.ascontiguousarray(codes), format="rgb24")))
+
+    try:
+        with ExitStack() as files:
+            clips = tuple(opened(path, files) for path in paths)
+            written = completed(picture.map(lambda planes: seq.iter(lambda pair: appended(*pair))(zip(clips, planes, strict=True))) for picture in pictures)
+            seq.iter(lambda clip: clip[0].mux(clip[1].encode()))(clips)
+            return written.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, tuple(paths), member="picture")).map(lambda _: tuple(paths))
+    except (av.FFmpegError, OSError) as error:
+        return Error(Fault.of(Reason.UNWRITABLE, tuple(paths), error))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
