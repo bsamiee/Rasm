@@ -1,7 +1,9 @@
 import { Workload } from '@rasm/bench/workload';
 import { switcherPanel } from '@rasm/varaq/switcher/panel';
-import { Array, Effect, Fiber, Function, MutableRef, Option, Predicate, Record } from 'effect';
+import theme from '@rasm/varaq/theme.config';
+import { Array, Effect, Fiber, Function, MutableRef, Option, Predicate, Record, Result } from 'effect';
 import { assert, describe, it, vi } from 'vitest';
+import '@rasm/varaq/switcher/page.css';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -96,6 +98,10 @@ const installChrome = () => {
 
 describe('@rasm/varaq', () => {
     it('opening the switcher and typing into it', async ({ bench, signal, onTestFinished }) => {
+        const style = document.createElement('style');
+        style.textContent = Result.getOrThrow(theme.toCss({ declarations: 'unregistered' }));
+        document.head.prepend(style);
+        onTestFinished(() => style.remove());
         const open = installChrome();
         const switcherFiber = MutableRef.make(Effect.runFork(Effect.void));
         const close = () => switcherFiber.pipe(MutableRef.get, Fiber.interrupt, Effect.runPromise);

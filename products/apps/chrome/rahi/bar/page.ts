@@ -1,12 +1,11 @@
 import addGlyph from '@material-symbols/svg-400/rounded/add.svg';
 import searchGlyph from '@material-symbols/svg-400/rounded/search.svg';
 import { ExtensionError } from '@rasm/web-extension/errors';
-import { ExtensionFrame } from '@rasm/web-extension/frame';
-import { runPage } from '@rasm/web-extension/run-page';
+import { ExtensionPage } from '@rasm/web-extension/page';
 import { CommandPalette } from '@rasm/web-ui/commands/palette';
 import { CommandRegistry } from '@rasm/web-ui/commands/registry';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { Effect, Layer, Schema, Struct, UndefinedOr } from 'effect';
+import { Effect, Schema, Struct, UndefinedOr } from 'effect';
 import { AsyncResult, AtomRegistry } from 'effect/reactivity';
 import { Command, Component, Head, UiSchema } from 'effect/ui';
 import { Html, HtmlSubscription } from 'effect/ui/html';
@@ -115,8 +114,8 @@ const Bar = Html.component({ name: 'Bar', props: Schema.Struct({ originId: Schem
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 Effect.gen(function* () {
-    const frame = yield* ExtensionFrame;
-    const origin = yield* Effect.fromOption(Navigation.origin(frame.tab));
-    const dismiss = frame.isEmbedded ? frame.close : Navigation.dismiss(origin.id, location.href);
-    yield* ExtensionFrame.run(Bar, { originId: origin.id }, { onReveal: (typed) => Msg.Revealed({ typed }), onEmit: (event) => (event._tag === 'Dismissed' ? dismiss : Navigation.open(origin, event, { isEmbedded: frame.isEmbedded, dismiss })).pipe(Effect.ignoreCause({ log: 'Warn' })) });
-}).pipe(Effect.provide(Layer.merge(AtomRegistry.layer, ExtensionFrame.layer)), runPage);
+    const page = yield* ExtensionPage.current;
+    const origin = yield* Effect.fromOption(Navigation.origin(page.tab));
+    const dismiss = page.isEmbedded ? page.close : Navigation.dismiss(origin.id, location.href);
+    yield* page.mount(Bar, { originId: origin.id }, { onReveal: (typed) => Msg.Revealed({ typed }), onEmit: (event) => (event._tag === 'Dismissed' ? dismiss : Navigation.open(origin, event, { isEmbedded: page.isEmbedded, dismiss })).pipe(Effect.ignoreCause({ log: 'Warn' })) });
+}).pipe(Effect.provide(AtomRegistry.layer), ExtensionPage.run);

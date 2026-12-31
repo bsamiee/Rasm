@@ -8,10 +8,18 @@
         --shadow-color: light-dark(oklch(36.88% 0.0074 240.02deg), oklch(0% 0 0deg));
         --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
         --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
-        --height: 48px;
-        --icon-mask: none;
+        --toast-block-size: 48px;
+        --action-inset: 10px;
+        --action-gap: 2px;
         --icon-size: 20px;
         --ring-width: 2px;
+        --move: 150ms var(--ease-exit);
+        --color-timing: 100ms linear;
+        --opacity-timing: 50ms linear 100ms;
+        --timeout: 4s;
+        --shadow: 0 2px 4px oklch(from var(--shadow-color) l c h / 0.2), 0 2px 6px oklch(from var(--shadow-color) l c h / 0.1);
+
+        &:popover-open { --move: 300ms var(--ease-enter); --color-timing: 150ms linear 50ms; --opacity-timing: 50ms linear; }
     }
 }
 
@@ -20,15 +28,11 @@
 @layer components {
     :host > [popover] {
         --open: 0;
-        --move: 150ms var(--ease-exit);
-        --color-timing: 100ms linear;
-        --opacity-timing: 50ms linear 100ms;
-        --timeout: 4s;
 
         inset-block: 6px auto;
         box-sizing: border-box;
         max-inline-size: calc(100vi - 8px);
-        block-size: var(--height);
+        block-size: var(--toast-block-size);
         padding-inline: 14px 16px;
         overflow: hidden;
         font: 400 13px / 24px system-ui;
@@ -38,14 +42,14 @@
         user-select: none;
         background: if(media(prefers-contrast: more): CanvasText; else: var(--fill));
         border: if(media(forced-colors: active): 1px solid CanvasText; else: none);
-        border-radius: 48px;
-        box-shadow: 0 2px 4px oklch(from var(--shadow-color) l c h / 0.2), 0 2px 6px oklch(from var(--shadow-color) l c h / 0.1);
+        border-radius: calc(var(--toast-block-size) / 2);
+        box-shadow: var(--shadow);
         opacity: var(--open);
         scale: 1 calc((1 + var(--open)) / 2);
-        translate: 0 calc(50px * (var(--open) - 1));
+        translate: 0 calc(100% * (var(--open) - 1));
         transition: if(media(prefers-reduced-motion: reduce): none; else: translate var(--move), scale var(--move), color var(--color-timing), opacity var(--opacity-timing), display var(--move) allow-discrete, overlay var(--move) allow-discrete);
 
-        &::before { flex: none; inline-size: var(--icon-size); block-size: var(--icon-size); margin-inline-end: 6px; forced-color-adjust: preserve-parent-color; content: ''; background: currentcolor; mask: url('@material-symbols/svg-400/outlined/link.svg') center / contain no-repeat; }
+        &::before { flex: none; inline-size: var(--icon-size); aspect-ratio: 1; margin-inline-end: 6px; forced-color-adjust: preserve-parent-color; content: ''; background: currentcolor; mask: url('@material-symbols/svg-400/outlined/link.svg') center / contain no-repeat; }
 
         &:has(button) {
             --timeout: 8s;
@@ -59,16 +63,16 @@
             all: unset;
             position: relative;
             flex: none;
-            inline-size: 50px;
-            block-size: var(--height);
+            inline-size: calc(var(--toast-block-size) + var(--action-gap));
+            block-size: var(--toast-block-size);
             pointer-events: auto;
             cursor: default;
 
-            &::before, &::after { position: absolute; inset-block: 10px; inset-inline: 12px 10px; content: ''; }
+            &::before, &::after { position: absolute; inset: var(--action-inset); inset-inline-start: calc(var(--action-inset) + var(--action-gap)); content: ''; }
 
-            &::before { border-radius: 14px; transition: if(media(prefers-reduced-motion: reduce): none; else: background-color 250ms ease-in-out); }
+            &::before { border-radius: 50%; transition: if(media(prefers-reduced-motion: reduce): none; else: background-color 250ms ease-in-out); }
 
-            &::after { forced-color-adjust: preserve-parent-color; background: currentcolor; mask: var(--icon-mask) center / var(--icon-size) no-repeat; }
+            &::after { forced-color-adjust: preserve-parent-color; background: currentcolor; mask: var(--icon-mask, none) center / var(--icon-size) no-repeat; }
 
             &:focus-visible::before { outline: var(--ring-width) solid if(media(forced-colors: active): ButtonText; else: var(--ring)); }
 
@@ -77,9 +81,6 @@
 
         &:popover-open {
             --open: 1;
-            --move: 300ms var(--ease-enter);
-            --color-timing: 150ms linear 50ms;
-            --opacity-timing: 50ms linear;
 
             display: flex;
             align-items: center;

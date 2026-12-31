@@ -1,10 +1,10 @@
-import { runPage } from '@rasm/web-extension/run-page';
+import { ExtensionPage } from '@rasm/web-extension/page';
 import { ExtensionShortcut } from '@rasm/web-extension/shortcut';
 import { DisplayShortcut } from '@rasm/web-ui/display/shortcut';
 import { InputChoice } from '@rasm/web-ui/input/choice';
 import { Localized } from '@rasm/web-ui/localized';
 import { Part } from '@rasm/web-ui/part';
-import { Effect, Option, Schema, Stream } from 'effect';
+import { Effect, Layer, Option, Schema, Stream } from 'effect';
 import { Command, Component, Subscription, UiSchema } from 'effect/ui';
 import { BrowserHost, Html, HtmlHead, HtmlSubscription } from 'effect/ui/html';
 import type messages from '#/_locales/en/messages.json';
@@ -87,7 +87,6 @@ const Options = Html.component({ name: 'Options', props: Navigation.options.sche
 });
 
 Navigation.options.get.pipe(
-    Effect.flatMap((options) => BrowserHost.mountEffect(Options, options, document.body)),
-    Effect.andThen(Effect.never),
-    runPage,
+    Effect.flatMap((options) => Layer.launch(BrowserHost.mount(Options, options, document.body))),
+    ExtensionPage.run,
 );

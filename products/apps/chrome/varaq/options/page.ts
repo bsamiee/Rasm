@@ -1,16 +1,13 @@
-import { runPage } from '@rasm/web-extension/run-page';
+import { ExtensionPage } from '@rasm/web-extension/page';
 import { InputField } from '@rasm/web-ui/input/field';
 import { Part } from '@rasm/web-ui/part';
-import { Effect, Schema, Stream, Struct } from 'effect';
+import { Effect, Layer, Schema, Stream, Struct } from 'effect';
 import { Command, Component, Subscription, UiSchema } from 'effect/ui';
 import { BrowserHost, Html, HtmlHead } from 'effect/ui/html';
 import type messages from '#/_locales/en/messages.json';
 import { optionColors } from '#/options/colors';
 import 'virtual:@rasm/web-ui/theme.css';
-import '@rasm/web-ui/styles/reset.css';
-import '@rasm/web-ui/styles/base.css';
-import '@rasm/web-ui/styles/parts.css';
-import '@rasm/web-ui/styles/input.css';
+import '@rasm/web-ui/styles/ui.css';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -72,7 +69,6 @@ const Options = Html.component({ name: 'Options', props: optionColors.schema, mo
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 optionColors.get.pipe(
-    Effect.flatMap((colors) => BrowserHost.mountEffect(Options, colors, document.body)),
-    Effect.andThen(Effect.never),
-    runPage,
+    Effect.flatMap((colors) => Layer.launch(BrowserHost.mount(Options, colors, document.body))),
+    ExtensionPage.run,
 );

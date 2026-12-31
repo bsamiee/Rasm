@@ -1,13 +1,13 @@
-import { Function, MutableRef, Option, Predicate, UndefinedOr } from 'effect';
-import type { ExtensionFrame } from '#/frame';
+import { Function, Match, MutableRef, Option, Predicate, UndefinedOr } from 'effect';
 import { localize } from '#/localize';
+import type { ExtensionPage } from '#/page';
 import reset from '#/overlay.css?inline';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const EMBEDDED = 'embed';
 const REMOVED = 'disconnect';
-const ZOOM_PORT = 'page-zoom';
+const ZOOM_REQUEST = 'page-zoom';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -15,14 +15,7 @@ const ZOOM_PORT = 'page-zoom';
 
 const isPageZoom = Predicate.compose(Predicate.hasProperty('pageZoom'), Predicate.Struct({ pageZoom: Predicate.isNumber }));
 
-const requestZoom = (apply: (zoom: number) => void, signal: AbortSignal): void => {
-    const { promise, resolve } = Promise.withResolvers<number>();
-    const port = browser.runtime.connect({ name: ZOOM_PORT });
-    port.onMessage.addListener(resolve);
-    port.onDisconnect.addListener(() => resolve(1));
-    signal.addEventListener('abort', () => port.disconnect(), { once: true });
-    promise.then((zoom) => (signal.aborted ? undefined : apply(zoom))).catch(reportError);
-};
+const setZoom = (popover: HTMLElement, zoom: unknown): void => popover.style.setProperty('--page-zoom', Predicate.isNumber(zoom) ? String(zoom) : null);
 
 // --- [PAGE]
 
@@ -96,7 +89,7 @@ const connect = (host: HTMLElement, root: ShadowRoot, popover: HTMLElement, sign
         }
     };
 
-    const updateZoom = (message: unknown): void => (isPageZoom(message) ? popover.style.setProperty('--page-zoom', `${message.pageZoom}`) : undefined);
+    const updateZoom = (message: unknown): void => (isPageZoom(message) ? setZoom(popover, message.pageZoom) : undefined);
     const release = (): void => {
         observer.disconnect();
         browser.runtime.onMessage.removeListener(updateZoom);
@@ -121,6 +114,8 @@ const connect = (host: HTMLElement, root: ShadowRoot, popover: HTMLElement, sign
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type EmbeddedPage = Pick<HTMLIFrameElement, 'src' | 'title'> & Partial<Pick<HTMLIFrameElement, 'allow'>>;
+
 class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposable {
     readonly popover: HTMLElementTagNameMap[K];
     readonly signal: AbortSignal;
@@ -141,17 +136,19 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
         mode = 'closed',
         css,
         zoom,
-        deferred = false,
+        frame,
+        deferred = frame !== undefined,
     }: {
         readonly tag: `${string}-${string}`;
         readonly popover: K;
         readonly mode?: ShadowRootMode;
         readonly css: string;
         readonly zoom?: number;
+        readonly frame?: EmbeddedPage;
         readonly deferred?: boolean;
     }): Option.Option<ExtensionOverlay<K>> {
         return Option.flatMap(
-            Option.liftPredicate(document, (page) => page instanceof HTMLDocument),
+            Option.liftPredicate(document, (page) => page.contentType === 'text/html' && (frame === undefined || page.hasFocus())),
             () => {
                 const host = findHost(tag) ?? document.createElement(tag);
                 const root = shadowOf(host) ?? host.attachShadow({ mode });
@@ -161,19 +158,23 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
                 const show = existing === null ? connect(host, root, popover, signal) : () => popover.togglePopover(true);
                 const isHidden = !popover.matches(':popover-open') || popover.inert;
                 const needsZoom = zoom === undefined;
-                const applyZoom = (factor: number): void => {
-                    popover.style.setProperty('--page-zoom', `${factor}`);
+                const applyZoom = (factor: unknown): void => {
+                    setZoom(popover, factor);
                     MutableRef.update(overlay.#pending, (state) => ({ ...state, zoom: false }));
                     overlay.#flush();
                 };
                 MutableRef.set(overlay.#pending, { zoom: isHidden && needsZoom, reveal: isHidden && deferred, onReveal: undefined });
                 overlay.style(css);
                 popover.inert = isHidden && (deferred || needsZoom);
-                (zoom === undefined ? undefined : () => popover.style.setProperty('--page-zoom', `${zoom}`))?.();
+                setZoom(popover, zoom);
                 show();
                 const isDrawn = popover.checkVisibility();
                 (isDrawn ? undefined : host)?.remove();
-                (isDrawn && needsZoom ? requestZoom : undefined)?.(applyZoom, signal);
+                (isDrawn && needsZoom ? browser.runtime.sendMessage<typeof ZOOM_REQUEST, unknown>(ZOOM_REQUEST) : undefined)
+                    ?.catch(Function.constUndefined)
+                    .then((factor) => (signal.aborted ? undefined : applyZoom(factor)))
+                    .catch(reportError);
+                (isDrawn && frame !== undefined ? () => overlay.embed(frame) : undefined)?.();
                 return isDrawn ? Option.some(overlay) : Option.none();
             },
         );
@@ -189,12 +190,7 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
         browser.tabs.onZoomChange.addListener(({ tabId, newZoomFactor }) => {
             browser.tabs.sendMessage(tabId, { pageZoom: newZoomFactor }).catch(Function.constVoid);
         });
-        browser.runtime.onConnect.addListener((port) => {
-            (port.name === ZOOM_PORT ? browser.tabs.getZoom(port.sender?.tab?.id) : undefined)
-                ?.then((zoom) => port.postMessage(zoom))
-                .then(() => port.disconnect())
-                .catch(reportError);
-        });
+        browser.runtime.onMessage.addListener((message: unknown, sender) => (message === ZOOM_REQUEST ? browser.tabs.getZoom(sender.tab?.id) : undefined));
     }
 
     style(css: string): void {
@@ -203,13 +199,13 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
         this.#root.adoptedStyleSheets = [sheet];
     }
 
-    embed(page: Pick<HTMLIFrameElement, 'src' | 'title'> & Partial<Pick<HTMLIFrameElement, 'allow'>>): HTMLIFrameElement {
+    embed(page: EmbeddedPage): HTMLIFrameElement {
         const { signal } = this;
         const popover: HTMLElement = this.popover;
         popover.dispatchEvent(new Event(EMBEDDED));
         const embedController = new AbortController();
         const embedSignal = AbortSignal.any([signal, embedController.signal]);
-        const name = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+        const name = crypto.getRandomValues(new Uint8Array(16)).toHex();
         const frame = Object.assign(document.createElement('iframe'), { ...page, name });
         const keystrokes = MutableRef.make('');
         const typingController = new AbortController();
@@ -230,20 +226,18 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
         const serve = (port: chrome.runtime.Port): void => {
             if (port.name === name) {
                 browser.runtime.onConnect.removeListener(serve);
-                const receive = (message: typeof ExtensionFrame.Message.Type): void => {
-                    if (message._tag === 'Painted') {
-                        const finishReveal = (): void => {
+                const receive = Match.typeTags<typeof ExtensionPage.Message.Type, void>()({
+                    Painted: () => {
+                        const onReveal = (): void => {
                             typingController.abort();
                             frame.contentWindow?.focus();
-                            port.postMessage({ typed: MutableRef.getAndSet(keystrokes, '') } satisfies typeof ExtensionFrame.Reply.Type);
+                            port.postMessage({ typed: MutableRef.getAndSet(keystrokes, '') } satisfies typeof ExtensionPage.Reply.Type);
                         };
-                        MutableRef.update(this.#pending, (state) => ({ ...state, onReveal: finishReveal }));
+                        MutableRef.update(this.#pending, (state) => ({ ...state, onReveal }));
                         this.reveal();
-                    }
-                    if (message._tag === 'Resized') {
-                        popover.style.setProperty('--frame-block-size', `${message.blockSize}px`);
-                    }
-                };
+                    },
+                    Resized: ({ blockSize }) => popover.style.setProperty('--frame-block-size', `${blockSize}px`),
+                });
                 port.onMessage.addListener(receive);
                 port.onDisconnect.addListener(() => (embedSignal.aborted ? undefined : this)?.close());
                 embedSignal.addEventListener('abort', () => port.disconnect(), { once: true });

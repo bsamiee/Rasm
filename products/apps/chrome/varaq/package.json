@@ -12,7 +12,9 @@
     "exports": {
         "./recent-tabs": "./recent-tabs.ts",
         "./switcher/entry": "./switcher/entry.ts",
+        "./switcher/page.css": "./switcher/page.css",
         "./switcher/panel": "./switcher/panel.ts",
+        "./theme.config": "./theme.config.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -22,6 +24,7 @@
         "@rasm/web-extension": "workspace:*",
         "@rasm/web-interaction": "workspace:*",
         "@rasm/web-media": "workspace:*",
+        "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@tanstack/hotkeys": "catalog:",
         "effect": "catalog:",
@@ -29,7 +32,6 @@
     },
     "devDependencies": {
         "@types/chrome": "catalog:",
-        "@types/node": "catalog:",
         "vite": "catalog:"
     },
     "config": {

@@ -1026,9 +1026,6 @@ catalogs:
     stylelint-config-standard:
       specifier: 41.1.0
       version: 41.1.0
-    stylelint-declaration-block-no-ignored-properties:
-      specifier: 3.1.0
-      version: 3.1.0
     stylelint-order:
       specifier: 9.0.0
       version: 9.0.0
@@ -1186,6 +1183,7 @@ patchedDependencies:
   '@grpc/proto-loader@0.8.1': 23d0a999c659608088cb342a741625aaf8ddbb6cf6e4c6e0475f2ce733f4757c
   '@libpdf/core@0.5.4': e95a65c57e13050d91b92427b9aa046d71673b5b5504584ca18799b59b3e371c
   '@projectwallace/stylelint-plugin@1.1.1': 124def8d931bb38774d77496c7aa9e4f3b52643384bc13f5b8dd504abe35e90e
+  '@types/chrome@0.3.10': a8b2f5758ee5e5abd7e2b3f9925fecdc4bbe3b664b07aa15c2e5685b03be5777
   '@types/node@26.6.12': e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854
   '@types/opentype.js@1.3.10': d395f22cf6e2a0400b4c6812cf0cc9b1438c73874d2ccc1ac4c008dc27cd8e1a
   '@types/whatwg-mimetype@5.0.0': 35945d7c881ada2e94a5b0523902bd4f25f6a7be6d8e7919c8b85d9e5d061b4b
@@ -1356,7 +1354,7 @@ importers:
         version: link:libs/typescript/web/ui
       '@types/chrome':
         specifier: 'catalog:'
-        version: 0.3.10
+        version: 0.3.10(patch_hash=a8b2f5758ee5e5abd7e2b3f9925fecdc4bbe3b664b07aa15c2e5685b03be5777)
       '@types/css-tree':
         specifier: 'catalog:'
         version: 3.2.0
@@ -1432,9 +1430,6 @@ importers:
       stylelint-config-standard:
         specifier: 'catalog:'
         version: 41.1.0(stylelint@18.3.0)
-      stylelint-declaration-block-no-ignored-properties:
-        specifier: 'catalog:'
-        version: 3.1.0(stylelint@18.3.0)
       stylelint-order:
         specifier: 'catalog:'
         version: 9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.3.0)
@@ -3088,7 +3083,7 @@ importers:
         version: 1.1.0
       '@types/chrome':
         specifier: catalog:peers
-        version: 0.3.10
+        version: 0.3.10(patch_hash=a8b2f5758ee5e5abd7e2b3f9925fecdc4bbe3b664b07aa15c2e5685b03be5777)
     devDependencies:
       '@effect/platform-node':
         specifier: 'catalog:'
@@ -3135,6 +3130,9 @@ importers:
       '@rasm/http':
         specifier: workspace:*
         version: link:../../network/http
+      '@rasm/vite':
+        specifier: workspace:*
+        version: link:../../developer/vite
       '@rolldown/pluginutils':
         specifier: 'catalog:'
         version: 1.1.2
@@ -3759,7 +3757,7 @@ importers:
     devDependencies:
       '@types/chrome':
         specifier: 'catalog:'
-        version: 0.3.10
+        version: 0.3.10(patch_hash=a8b2f5758ee5e5abd7e2b3f9925fecdc4bbe3b664b07aa15c2e5685b03be5777)
       vite:
         specifier: 'catalog:'
         version: 8.5.0-beta.0(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -3790,7 +3788,7 @@ importers:
     devDependencies:
       '@types/chrome':
         specifier: 'catalog:'
-        version: 0.3.10
+        version: 0.3.10(patch_hash=a8b2f5758ee5e5abd7e2b3f9925fecdc4bbe3b664b07aa15c2e5685b03be5777)
       vite:
         specifier: 'catalog:'
         version: 8.5.0-beta.0(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -3815,6 +3813,9 @@ importers:
       '@rasm/web-media':
         specifier: workspace:*
         version: link:../../../../libs/typescript/web/media
+      '@rasm/web-motion':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/web/motion
       '@rasm/web-ui':
         specifier: workspace:*
         version: link:../../../../libs/typescript/web/ui
@@ -3830,10 +3831,7 @@ importers:
     devDependencies:
       '@types/chrome':
         specifier: 'catalog:'
-        version: 0.3.10
-      '@types/node':
-        specifier: 26.6.12
-        version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+        version: 0.3.10(patch_hash=a8b2f5758ee5e5abd7e2b3f9925fecdc4bbe3b664b07aa15c2e5685b03be5777)
       vite:
         specifier: 'catalog:'
         version: 8.5.0-beta.0(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitejs/devtools@0.9.2)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -4527,6 +4525,9 @@ importers:
       '@csstools/selector-resolve-nested':
         specifier: 'catalog:'
         version: 4.0.2(postcss-selector-parser@7.2.1)
+      css-tree:
+        specifier: 'catalog:'
+        version: 3.2.1
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=3eeea8df103cc01156484318a5ada70b416e73259398a1d4817c5d4f8464db24)
@@ -6846,7 +6847,7 @@ importers:
         version: link:../../../../../libs/typescript/web/extension
       '@types/chrome':
         specifier: 'catalog:'
-        version: 0.3.10
+        version: 0.3.10(patch_hash=a8b2f5758ee5e5abd7e2b3f9925fecdc4bbe3b664b07aa15c2e5685b03be5777)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -17129,12 +17130,6 @@ packages:
     peerDependencies:
       stylelint: ^18.0.0
 
-  stylelint-declaration-block-no-ignored-properties@3.1.0:
-    resolution: {integrity: sha512-zz87S/umlmsLvD12JeQ8i8YzqZfNdGzC631ArELO0pOC5LCV5DdxnLYd9r12BsHBArXFisYWUKagGOOaDfed+w==}
-    engines: {node: '>=20.19.0'}
-    peerDependencies:
-      stylelint: ^17.0.0 || ^18.0.0
-
   stylelint-order@9.0.0:
     resolution: {integrity: sha512-zcDFbwWU6yDpjkhsiZiv3T27nLYqleYZJS/pSe0pdwp3lHLeR8eXFjRUHyr0D/iEVkZ4yFSGoAS3nesPeggzTg==}
     engines: {node: '>=20.19.0'}
@@ -22987,7 +22982,7 @@ snapshots:
       '@types/deep-eql': 4.0.2
       assertion-error: 2.0.1
 
-  '@types/chrome@0.3.10':
+  '@types/chrome@0.3.10(patch_hash=a8b2f5758ee5e5abd7e2b3f9925fecdc4bbe3b664b07aa15c2e5685b03be5777)':
     dependencies:
       '@types/har-format': 1.2.16
 
@@ -26824,10 +26819,6 @@ snapshots:
     dependencies:
       stylelint: 18.3.0
       stylelint-config-recommended: 19.1.0(stylelint@18.3.0)
-
-  stylelint-declaration-block-no-ignored-properties@3.1.0(stylelint@18.3.0):
-    dependencies:
-      stylelint: 18.3.0
 
   stylelint-order@9.0.0(patch_hash=c657d5597ada597d7379bfc32505d3454bae3da93f3170f130ad854c2baa2769)(stylelint@18.3.0):
     dependencies:

@@ -1,6 +1,22 @@
-import { type HotkeyChord, normalizeHotkey } from '@tanstack/hotkeys';
-import { Data, Effect, Option, Predicate } from 'effect';
+import { detectPlatform, type HotkeyChord, normalizeHotkey, type ResolvableModifier, resolvePlatformHotkey } from '@tanstack/hotkeys';
+import { Data, Effect, Option, Predicate, type Record } from 'effect';
 import { ExtensionError } from '#/errors';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const manifestKeys: Record.ReadonlyRecord<string, HotkeyChord | ResolvableModifier> = {
+    Ctrl: 'Mod',
+    MacCtrl: 'Control',
+    Search: 'Meta',
+    Up: 'ArrowUp',
+    Down: 'ArrowDown',
+    Left: 'ArrowLeft',
+    Right: 'ArrowRight',
+    Comma: '[Comma]',
+    Period: '[Period]',
+    MediaNextTrack: 'MediaTrackNext',
+    MediaPrevTrack: 'MediaTrackPrevious',
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,8 +43,17 @@ class ExtensionShortcut extends Data.Class<{ readonly name: string; readonly des
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const suggestion = (suggested: NonNullable<chrome.runtime.ManifestV3['commands']>[string]['suggested_key'], os: chrome.runtime.PlatformInfo['os']) => {
-    const keys: Partial<Record<chrome.runtime.PlatformInfo['os'] | 'default', string | undefined>> = Predicate.isObject(suggested) ? { ...suggested, cros: suggested.chromeos, win: suggested.windows } : { default: suggested };
-    return Option.map(Option.fromNullishOr(keys[os] ?? keys.default), (key) => normalizeHotkey(key.replaceAll(/\bCtrl\b/gv, 'Mod').replaceAll('MacCtrl', 'Control')));
+    const platform = detectPlatform(os);
+    const keys = Predicate.isObject(suggested) ? resolvePlatformHotkey({ default: suggested.default, mac: suggested.mac, windows: suggested.windows, linux: os === 'cros' ? suggested.chromeos : suggested.linux }, platform) : suggested;
+    return Option.map(Option.fromNullishOr(keys), (key) =>
+        normalizeHotkey(
+            key
+                .split('+')
+                .map((part) => manifestKeys[part] ?? part)
+                .join('+'),
+            platform,
+        ),
+    );
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

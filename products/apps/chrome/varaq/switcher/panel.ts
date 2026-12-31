@@ -1,6 +1,6 @@
 import { SearchMatcher } from '@rasm/search/matcher';
-import { ExtensionFrame } from '@rasm/web-extension/frame';
 import { listen } from '@rasm/web-extension/listen';
+import { ExtensionPage } from '@rasm/web-extension/page';
 import { ExtensionPort } from '@rasm/web-extension/port';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { SwitcherSession } from '@rasm/web-interaction/keyboard/switcher-session';
@@ -17,7 +17,6 @@ import type messages from '#/_locales/en/messages.json';
 import { Message } from '#/message';
 import { RecentTabs } from '#/recent-tabs';
 import { SwitcherEntry } from '#/switcher/entry';
-import '#/switcher/page.css';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -450,17 +449,17 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const switcherPanel = Effect.gen(function* () {
-    const { tab, isEmbedded, close } = yield* ExtensionFrame;
+    const page = yield* ExtensionPage.current;
     const port = yield* ExtensionPort.open(browser.runtime.connect({ name: location.hash.slice(1) }), { incoming: Message.ToSwitcher, outgoing: Message.FromSwitcher });
     const [[init, messages], snapshot] = yield* Effect.all([port.messages.pipe(Stream.peel(Sink.head())), SwitcherEntry.query], { concurrency: 'unbounded' });
     const { css, recent, isHeld, delta } = yield* Effect.fromOption(Option.filter(init, Message.ToSwitcher.guards.Init));
-    const hostTabId = Option.getOrUndefined(tab)?.id ?? browser.tabs.TAB_ID_NONE;
-    yield* ExtensionFrame.run(
+    const hostTabId = Option.getOrUndefined(page.tab)?.id ?? browser.tabs.TAB_ID_NONE;
+    yield* page.mount(
         Switcher,
-        { isOverlay: isEmbedded, css, width: innerWidth, recent, isHeld, delta, hostTabId, isRtl: document.documentElement.matches(':dir(rtl)'), list: SwitcherEntry.list(snapshot, hostTabId, recent) },
-        { onReveal: (typed) => Msg.Revealed({ typed }), onEmit: (event) => Effect.andThen(Effect.ignoreCause(port.send(event)), Message.FromSwitcher.guards.Closed(event) ? close : Effect.void), messages: Stream.map(messages, (message) => Msg.Received({ message })) },
+        { isOverlay: page.isEmbedded, css, width: innerWidth, recent, isHeld, delta, hostTabId, isRtl: document.documentElement.matches(':dir(rtl)'), list: SwitcherEntry.list(snapshot, hostTabId, recent) },
+        { onReveal: (typed) => Msg.Revealed({ typed }), onEmit: (event) => Effect.andThen(Effect.ignoreCause(port.send(event)), Message.FromSwitcher.guards.Closed(event) ? page.close : Effect.void), messages: Stream.map(messages, (message) => Msg.Received({ message })) },
     );
-}).pipe(Effect.catchNoSuchElement, Effect.provide(ExtensionFrame.layer));
+}).pipe(Effect.catchNoSuchElement);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

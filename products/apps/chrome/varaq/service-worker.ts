@@ -18,6 +18,7 @@ import { observeModifierRelease } from '#/overlay/observe-modifier-release?funct
 import { openPanel } from '#/overlay/open-panel?function';
 import { RecentTabs } from '#/recent-tabs';
 import panelCss from '#/overlay/open-panel.css?inline';
+import themeCss from 'virtual:@rasm/web-ui/theme.css?inline';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -42,9 +43,10 @@ const deriveThemeCss = ({ seed, accent }: Effect.Success<typeof optionColors.get
         const {
             fills: [veil],
         } = yield* material(scheme, { backdrops: BACKDROPS, mixRatios: [0], legible: ['neutral-text', 'muted'] });
-        const colors = { ...Struct.pick(scheme.colors, ['accent-tint-pressed', 'muted', 'neutral-text', 'neutral-tint', 'shadow-key', 'surface']), 'glass-opaque': scheme.colors.canvas, hairline, ring: scheme.colors['accent-text'], 'scrim-background': veil, specular };
+        const colors = Struct.pick(scheme.colors, ['accent-text', 'accent-tint-pressed', 'muted', 'neutral-text', 'neutral-tint', 'shadow-key', 'surface', 'canvas', 'elevated']);
         const glass = `linear-gradient(in oklab, ${fills.map((fill) => fill.toCss()).join(', ')})`;
-        return `@layer tokens { :root, :host > [popover] { --accent: ${accent}; --glass-fill: ${glass}; ${Record.collect(colors, (name, color) => `--${name}: ${color.toCss()};`).join(' ')} } }`;
+        const tokens = { ...Record.mapEntries(colors, (color, name) => [`color-${name}`, color.toCss()]), accent, 'glass-gradient': glass, 'glass-hairline': hairline.toCss(), 'glass-specular': specular.toCss(), 'glass-veil': veil.toCss() };
+        return `@layer tokens { :root, :host > [popover] { ${Record.collect(tokens, (name, value) => `--${name}: ${value};`).join(' ')} } }`;
     });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -97,7 +99,7 @@ Effect.gen(function* () {
         Effect.all([ExtensionError.call('page zoom', () => browser.tabs.getZoom(hostTabId)), theme], { concurrency: 'unbounded' }).pipe(
             Effect.flatMap(([zoom, css]) =>
                 ExtensionError.call('panel', () =>
-                    browser.scripting.executeScript({ target: { tabId: hostTabId, frameIds: [0] }, injectImmediately: true, func: openPanel, args: [{ key, zoom, css: `${panelCss}\n${css}`, src: browser.runtime.getURL(`${PAGE}#${key}`), title: browser.i18n.getMessage('switcher'), isRevealed: !isHeld }] }),
+                    browser.scripting.executeScript({ target: { tabId: hostTabId, frameIds: [0] }, injectImmediately: true, func: openPanel, args: [{ key, zoom, css: `${themeCss}\n${panelCss}\n${css}`, src: browser.runtime.getURL(`${PAGE}#${key}`), title: browser.i18n.getMessage('switcher'), isRevealed: !isHeld }] }),
                 ),
             ),
             Effect.matchEffect({

@@ -10,42 +10,21 @@
 
 @layer app {
     :root {
-        --command-palette-block-size: min(28rem, 100dvb - 2 * var(--frame-gutter, 0px));
-        --command-palette-field-size: var(--text-2);
-        --command-palette-field-gap: var(--space-xs);
-        --command-palette-field-padding: var(--space-s) var(--space-m);
-        --command-palette-caret-color: var(--color-accent-fill);
-        --command-palette-icon-color: var(--color-secondary);
-        --command-palette-list-padding: var(--space-xs);
-        --command-palette-label-padding: var(--space-2xs);
-        --command-palette-footer-padding: var(--space-2xs) var(--space-xs);
+        --command-palette-block-size: min(var(--frame-max-block-size), 100dvb - 2 * var(--frame-gutter));
 
-        &[data-incognito] { color-scheme: dark; }
+        &[data-embedded] { --frame-gutter: 0px; background: transparent; }
 
-        &[data-embedded] { background: transparent; }
+        &:not([data-embedded]) body {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+            place-items: center;
+            min-block-size: 100dvb;
+            background:
+                radial-gradient(ellipse at 12% 5%, color-mix(in oklab, var(--color-accent-fill) var(--glow-start), transparent), transparent 60%),
+                radial-gradient(ellipse at 90% 90%, color-mix(in oklab, var(--color-accent-text) var(--glow-end), transparent), transparent 56%),
+                var(--color-canvas);
 
-        &:not([data-embedded]) {
-            body {
-                display: grid;
-                grid-template-columns: minmax(0, 1fr);
-                place-items: center;
-                min-block-size: 100dvb;
-                background:
-                    radial-gradient(ellipse at 12% 5%, color-mix(in oklab, var(--color-accent-fill) 24%, transparent), transparent 60%),
-                    radial-gradient(ellipse at 90% 90%, color-mix(in oklab, var(--color-accent-text) 17%, transparent), transparent 56%),
-                    var(--color-canvas);
-
-                @media (prefers-contrast: more), (forced-colors: active) { background: Canvas; }
-            }
-
-            .bar {
-                inline-size: var(--frame-inline-size);
-                overflow: clip;
-                border-radius: var(--frame-radius);
-                transition: opacity var(--reveal), translate var(--reveal);
-
-                @starting-style { @media (prefers-reduced-motion: no-preference) { opacity: 0; translate: 0 -4px; } }
-            }
+            @media (prefers-contrast: more), (forced-colors: active) { background: Canvas; }
         }
     }
 

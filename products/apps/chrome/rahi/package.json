@@ -10,6 +10,7 @@
         "#/*.json": "./*.json"
     },
     "exports": {
+        "./theme.config": "./theme.config.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

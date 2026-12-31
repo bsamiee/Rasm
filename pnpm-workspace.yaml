@@ -271,7 +271,6 @@ catalog:
     stylelint: 18.3.0
     stylelint-config-recess-order: 7.10.2
     stylelint-config-standard: 41.1.0
-    stylelint-declaration-block-no-ignored-properties: 3.1.0
     stylelint-order: 9.0.0
     stylelint-plugin-defensive-css: 3.0.0-rc.3
     tsrs: 7.1.0 # Type-aware oxlint backend, pinned to the newest release `@effect/tsgo` patches
@@ -594,6 +593,7 @@ patchedDependencies:
     '@grpc/proto-loader@0.8.1': .config/patches/pnpm/@grpc__proto-loader@0.8.1.patch # `build/src/index.d.ts` without its reference to Node's types, which gave every importer Node globals, until the package drops the directive
     '@libpdf/core@0.5.4': .config/patches/pnpm/@libpdf__core@0.5.4.patch # `SignOptions.certification` writing the DocMDP signature reference (ISO 32000-2 Table 257) and the catalog `/Perms /DocMDP` entry, refusing a document already signed, until `sign()` certifies upstream; `ContentStreamParser` exported with its token and operation types and the `Op` type, its tokenizer position marking each operation's end, until the package exports the parser its text extraction and flattening read
     '@projectwallace/stylelint-plugin@1.1.1': .config/patches/pnpm/@projectwallace__stylelint-plugin@1.1.1.patch # `no-unused-custom-properties` counts `style()` queries (values and `@container` preludes), names `transition` and `will-change` list, and `@property` shorthand/list names, and `no-unused-layers` resolves nested `@layer` paths and caches reference roots, until a release handles style queries, listed names, `@property` syntax, and nested layers upstream
+    '@types/chrome@0.3.10': .config/patches/pnpm/@types__chrome@0.3.10.patch # A `runtime.onMessage` listener returning `true` or a promise to answer later, as Chrome documents from 148, where the declarations take `void` alone
     '@types/node@26.6.12': .config/patches/pnpm/@types__node@26.6.12.patch # `ListenOptions.fd`, number arguments for 64-bit FFI types, and `ZipFile` disposal, until the declarations reach Node 27
     '@types/opentype.js@1.3.10': .config/patches/pnpm/@types__opentype.js@1.3.10.patch # Members of opentype.js 2.0 the icon font writer and its suites read (`Font.palettes`, `Font.layers`, `Path.fromSVG`, ligature substitution), without the reference to the DOM library, until the declarations reach the 2.0 sources
     '@types/whatwg-mimetype@5.0.0': .config/patches/pnpm/@types__whatwg-mimetype@5.0.0.patch # `MIMEType.toString` and the `MIMETypeParameters` passed to `forEach`, until the declarations cover version 7
