@@ -322,6 +322,7 @@ catalog:
     magic-string: 1.5.3 # Edits of a source by position
     oxc-parser: 0.164.0
     sh-syntax: 0.8.7 # mvdan/sh shell parser compiled to WebAssembly, typed syntax trees of POSIX, Bash, mksh, Bats, and Zsh
+    tldts-icann: 7.6.10 # ICANN section of the public suffix list, which says whether a host name ends in a registered top-level domain
     whatwg-mimetype: 7.0.0 # WHATWG MIME type parser, the algorithm Node MIMEType implements, for runtimes with no node:util
     yaml: 3.0.0-2
 

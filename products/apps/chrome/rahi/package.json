@@ -1,0 +1,31 @@
+{
+    "name": "@rasm/rahi",
+    "private": true,
+    "description": "Chrome extension opening a command bar over the page, where an address, a search, an open tab, a bookmark or a visited page becomes the next tab",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts",
+        "#/*?function": "./*.ts",
+        "#/*.css": "./*.css",
+        "#/*.json": "./*.json"
+    },
+    "exports": {
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@material-symbols/svg-400": "catalog:",
+        "@rasm/search": "workspace:*",
+        "@rasm/web-extension": "workspace:*",
+        "@rasm/web-motion": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
+        "effect": "catalog:",
+        "tldts-icann": "catalog:"
+    },
+    "devDependencies": {
+        "@types/chrome": "catalog:",
+        "vite": "catalog:"
+    },
+    "config": {
+        "brand": "#3B82F6"
+    }
+}

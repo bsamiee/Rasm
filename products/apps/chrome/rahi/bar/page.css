@@ -1,0 +1,48 @@
+@import '@rasm/web-ui/styles/reset.css';
+@import '@rasm/web-ui/styles/base.css';
+@import '@rasm/web-ui/styles/parts.css';
+@import '@rasm/web-motion/styles/motion.css';
+@import '@rasm/web-ui/styles/commands.css';
+@import '@rasm/web-ui/styles/display.css';
+
+/* --- [APP] -------------------------------------------------------------------------- */
+
+@layer app {
+    :root {
+        &[data-incognito] { color-scheme: dark; }
+
+        &[data-embedded] { --command-palette-block-size: min(26rem, 100dvb); background: transparent; }
+
+        &:not([data-embedded]) .bar { inline-size: 40rem; }
+    }
+
+    body { overflow: hidden; }
+
+    .part-CommandPalette-header {
+        gap: var(--space-xs);
+        padding-block: var(--space-s);
+        padding-inline: var(--space-m);
+
+        &::before { flex: none; inline-size: 1.25rem; block-size: 1.25rem; color: var(--color-muted); forced-color-adjust: preserve-parent-color; content: ''; background: currentcolor; mask: url('@material-symbols/svg-400/rounded/search.svg') center / contain no-repeat; }
+    }
+
+    .part-CommandPalette-field { caret-color: var(--color-accent-fill); }
+
+    .part-CommandPalette-option {
+        > .part-leading { align-self: center; color: if(media(forced-colors: active): inherit; else: var(--color-muted)); }
+
+        > .part-text {
+            display: flex;
+            gap: var(--space-xs);
+            align-items: baseline;
+
+            > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+            > :first-child { unicode-bidi: plaintext; }
+
+            > .part-description { flex: 1; text-align: match-parent; direction: ltr; unicode-bidi: isolate; }
+        }
+    }
+
+    .favicon { border-radius: calc(var(--radius-control) / 2); }
+}
