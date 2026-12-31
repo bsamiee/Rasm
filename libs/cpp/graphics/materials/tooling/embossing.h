@@ -10,6 +10,23 @@
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/layouts/units.h"
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_most_sides = 12, material_most_bars = 16, material_most_facets = 8 };
@@ -114,20 +131,6 @@ typedef struct ROLE(join, 0.1F) SUBJECT(relief) material_pressing {
 } material_pressing;
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/layouts/units.h"
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/color/pigment.h"
-#include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/properties.h"
-#include "graphics/shading/surfaces/sheets.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,10 +1,11 @@
 #pragma once
 
-#include "damage.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "frame.h"
 #include "graphics/shading/primitives.h"
+
+#include "damage.h"
+#include "frame.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"

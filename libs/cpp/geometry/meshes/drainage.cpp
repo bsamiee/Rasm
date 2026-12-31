@@ -1,9 +1,5 @@
 #include "drainage.h"
 
-#include <oneapi/tbb/enumerable_thread_specific.h>
-
-#include <Eigen/Core>
-#include <Eigen/Geometry>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -24,11 +20,16 @@
 #include <utility>
 #include <vector>
 
-#include "atlas.hxx"
+#include <Eigen/Core>
+#include <Eigen/Geometry>
+#include <oneapi/tbb/enumerable_thread_specific.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
+
+#include "atlas.hxx"
 #include "lines.hxx"
 #include "scene.hxx"
 

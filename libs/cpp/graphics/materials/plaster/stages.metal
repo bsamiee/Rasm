@@ -1,5 +1,6 @@
-#include "coats.h"
 #include "graphics/materials/forming.h"
+
+#include "coats.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "frame.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
@@ -11,6 +10,8 @@
 #include "graphics/shading/value_scale.h"
 #include "graphics/vector/chains.hxx"
 #include "graphics/vector/ribbons.h"
+
+#include "frame.h"
 #include "series.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

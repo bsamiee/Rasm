@@ -1,11 +1,5 @@
 #include "lettering.hxx"
 
-#include <Accelerate/Accelerate.h>
-#include <CoreGraphics/CoreGraphics.h>
-#include <CoreText/CoreText.h>
-#import <Metal/Metal.h>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -24,6 +18,12 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <Accelerate/Accelerate.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <CoreText/CoreText.h>
+#import <Metal/Metal.h>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"

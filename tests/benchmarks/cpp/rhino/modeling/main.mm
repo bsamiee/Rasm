@@ -1,6 +1,3 @@
-#include <benchmark/benchmark_api.h>
-#include <benchmark/state.h>
-
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -19,6 +16,9 @@
 #include <utility>
 #include <vector>
 
+#include <benchmark/benchmark_api.h>
+#include <benchmark/state.h>
+
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
 #include "data/outcomes/requirements.hxx"
@@ -34,11 +34,11 @@
 #include "rhino_host/geometry_kernel.hxx"
 #include "rhino_host/runtime.hxx"
 
-using data::outcomes::require;
-
 namespace bench {
 
 namespace {
+
+using data::outcomes::require;
 
 // --- [VALUES] --------------------------------------------------------------------------
 

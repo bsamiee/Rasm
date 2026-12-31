@@ -11,6 +11,7 @@
 #include "graphics/imaging/warping/pixel_sort.h"
 #include "graphics/imaging/warping/strokes.h"
 #include "metal/runner.hxx"
+
 #include "workloads.hxx"
 
 namespace bench::imaging {

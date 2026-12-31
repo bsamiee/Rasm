@@ -1,10 +1,10 @@
-#include <catch2/catch_test_macros.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
 #include <ranges>
+
+#include <catch2/catch_test_macros.hpp>
 
 #include "data/parameters/vectors.h"
 #include "geometry/meshes/body.h"

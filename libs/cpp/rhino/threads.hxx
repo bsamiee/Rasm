@@ -1,9 +1,5 @@
 #pragma once
 
-#include <dispatch/dispatch.h>
-#include <os/lock.h>
-#include <pthread.h>
-
 #include <concepts>
 #include <expected>
 #include <functional>
@@ -12,8 +8,13 @@
 #include <type_traits>
 #include <utility>
 
-#include "boundary.hxx"
+#include <dispatch/dispatch.h>
+#include <os/lock.h>
+#include <pthread.h>
+
 #include "data/outcomes/requirements.hxx"
+
+#include "boundary.hxx"
 #include "errors.hxx"
 
 namespace rhino::values {

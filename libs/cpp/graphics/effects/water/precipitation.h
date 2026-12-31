@@ -8,6 +8,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/weather.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>

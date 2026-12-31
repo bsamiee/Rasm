@@ -1,9 +1,3 @@
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <simd/simd.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -25,6 +19,12 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <simd/simd.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"

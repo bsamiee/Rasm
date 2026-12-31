@@ -2,6 +2,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
+
 #include "reaction.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

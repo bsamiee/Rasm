@@ -11,13 +11,14 @@
 #include <utility>
 #include <vector>
 
-#include "domain.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/distance_transform.hxx"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/textures.h"
+
+#include "domain.h"
 
 namespace graphics::imaging {
 

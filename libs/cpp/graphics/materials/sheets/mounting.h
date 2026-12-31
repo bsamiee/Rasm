@@ -8,6 +8,18 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/composition.h"
+#include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 ROWS(material_patches);
@@ -43,15 +55,6 @@ typedef struct ROLE(join, 0.3F) SUBJECT(joints) material_mounting {
 } material_mounting;
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/composition.h"
-#include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/properties.h"
-#include "graphics/shading/surfaces/sheets.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

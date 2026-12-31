@@ -1,14 +1,17 @@
+#include "graphics/materials/forming.h"
+
 #include "fired_clay.h"
 #include "glazing.h"
 
-#ifdef __METAL_VERSION__
-template <auto Part>
-static inline auto clear_absent_part(thread material_fired_clay& own) -> decltype(void(own.kiln.*Part = {})) {
-    own.kiln.*Part = {};
-}
-#endif
+// --- [TYPES] ---------------------------------------------------------------------------
 
-#include "graphics/materials/forming.h"
+template <>
+struct Absent_part<material_fired_clay, material_kiln> {
+    template <auto Part>
+    static inline auto clear(thread material_fired_clay& own) -> void {
+        own.kiln.*Part = {};
+    }
+};
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

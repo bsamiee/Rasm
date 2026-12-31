@@ -2,8 +2,9 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "displays.h"
 #include "graphics/shading/primitives.h"
+
+#include "displays.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

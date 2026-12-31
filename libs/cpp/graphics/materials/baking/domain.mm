@@ -16,20 +16,21 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
-#include "delivery.h"
 #include "graphics/materials/layouts/drawn.h"
 #include "graphics/materials/layouts/unit_list.h"
 #include "graphics/materials/library.hxx"
 #include "graphics/materials/sampling/pages.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/vector/paths.h"
-#include "steps.hxx"
 
-using graphics::scheduling::Range;
+#include "delivery.h"
+#include "steps.hxx"
 
 namespace graphics::materials {
 
 namespace {
+
+using graphics::scheduling::Range;
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -3,7 +3,9 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
+
 #include "stripes.h"
+
 #ifndef __METAL_VERSION__
 #include <algorithm>
 #include <array>
@@ -20,6 +22,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/textures.h"
+
 #include "pyramids.hxx"
 #include "structure_tensor.h"
 #include "structure_tensor.hxx"

@@ -4,13 +4,15 @@
 #include "data/parameters/vectors.h"
 
 #ifndef __METAL_VERSION__
-
 #include <stddef.h>
 #include <stdint.h>
+#endif
 
-#ifdef __cplusplus
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+#ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
 
@@ -297,8 +299,8 @@ scheduling_first_frame(uint64_t frame, uint64_t held, scheduling_frame_reader ea
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
-}
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif

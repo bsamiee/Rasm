@@ -7,6 +7,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
+
 #include "stage.h"
 #endif
 

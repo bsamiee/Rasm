@@ -1,3 +1,8 @@
+#include <errno.h>
+#include <stdatomic.h>
+#include <stdint.h>
+#include <stdio.h>
+
 #import <AppKit/NSAlert.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDocument.h>
@@ -28,19 +33,15 @@
 #import <Foundation/NSThread.h>
 #import <Foundation/NSUserDefaults.h>
 #include <dispatch/dispatch.h>
-#include <errno.h>
 #include <fcntl.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <os/lock.h>
 #include <os/log.h>
-#include <stdatomic.h>
-#include <stdint.h>
-#include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#import "modal_window_ordering.h"
+#include "modal_window_ordering.h"
 
 #ifdef BACKGROUND_EMBEDDED
 #include "background.h"

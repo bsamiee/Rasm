@@ -1,14 +1,14 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
-#include "exposure.h"
-#include "fronts.h"
 #include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
+
+#include "exposure.h"
+#include "fronts.h"
 #include "scene.h"
 #include "wipe.h"
 

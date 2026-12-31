@@ -1,10 +1,5 @@
 #include "entries.hxx"
 
-#import <AppKit/NSApplication.h>
-#import <AppKit/NSEvent.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -19,10 +14,14 @@
 #include <utility>
 #include <vector>
 
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSEvent.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
-#include "overlay.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
@@ -44,6 +43,8 @@
 #include "rhino/widgets/text/formats.hxx"
 #include "rhino/widgets/text/labels.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "overlay.hxx"
 #include "scenes.hxx"
 
 using data::outcomes::borrowed;

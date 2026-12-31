@@ -1,5 +1,6 @@
-#include "fur.h"
 #include "graphics/materials/forming.h"
+
+#include "fur.h"
 #include "hide.h"
 #include "leaf.h"
 #include "scales.h"

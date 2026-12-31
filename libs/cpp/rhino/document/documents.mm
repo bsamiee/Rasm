@@ -1,9 +1,5 @@
 #include "documents.h"
 
-#include <ankerl/unordered_dense.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -22,10 +18,13 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "documents.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -38,6 +37,8 @@
 #include "rhino/registrations.hxx"
 #include "rhino/text.hxx"
 #include "rhino/threads.hxx"
+
+#include "documents.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;

@@ -2,8 +2,6 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "fire.h"
-#include "froxels.h"
 #include "graphics/effects/billows.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/field.h"
@@ -15,7 +13,11 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/visibility.h"
+
+#include "fire.h"
+#include "froxels.h"
 #include "steam.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 

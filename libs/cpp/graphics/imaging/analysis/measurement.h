@@ -7,14 +7,15 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/pixel_format.h"
 #include "graphics/shading/primitives.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
-
-#ifdef __cplusplus
-extern "C" {
 #endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

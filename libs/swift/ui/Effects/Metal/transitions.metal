@@ -1,6 +1,6 @@
-#include <SwiftUI/SwiftUI_Metal.h>
-
 #include <metal_stdlib>
+
+#include <SwiftUI/SwiftUI_Metal.h>
 
 #include "data/parameters/parameter.h"
 #include "graphics/effects/effect.h"
@@ -14,6 +14,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "graphics/vector/glyphs.h"
+
 #include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

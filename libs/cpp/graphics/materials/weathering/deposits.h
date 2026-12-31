@@ -2,11 +2,12 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "fronts.h"
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+
+#include "fronts.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/constituents.h"

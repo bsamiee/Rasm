@@ -1,13 +1,11 @@
 #pragma once
 
-#ifndef __METAL_VERSION__
-#include <stdint.h>
-#endif
-
 #include "data/parameters/parameter.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/primitives.h"
+#else
+#include <stdint.h>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

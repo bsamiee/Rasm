@@ -1,14 +1,17 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
-#include "field.h"
 #include "graphics/shading/primitives.h"
+
+#include "field.h"
+
 #ifdef __METAL_VERSION__
-#include "control.h"
 #include "graphics/shading/fields/ornament.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/fields/shapes.h"
+
+#include "control.h"
 #include "noise.h"
 #include "scatter.h"
 #include "section.h"

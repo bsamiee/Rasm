@@ -1,12 +1,5 @@
 #include "captures.h"
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <RhRdkPlugIn.h>
-#include <RhinoSdkRenderOverlays.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -24,13 +17,18 @@
 #include <utility>
 #include <vector>
 
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <RhRdkPlugIn.h>
+#include <RhinoSdkRenderOverlays.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "displays.hxx"
 #include "graphics/scheduling/transients.hxx"
-#include "passes.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -44,6 +42,9 @@
 #include "rhino/pixels.hxx"
 #include "rhino/render/sessions.hxx"
 #include "rhino/threads.hxx"
+
+#include "displays.hxx"
+#include "passes.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

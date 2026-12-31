@@ -6,6 +6,7 @@
 #include "graphics/scheduling/queue.h"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/world.h"
+
 #include "solver.h"
 
 #ifdef __cplusplus

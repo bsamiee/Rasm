@@ -14,6 +14,7 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/vectors.hxx"
+
 #include "sources.h"
 
 #pragma clang assume_nonnull begin

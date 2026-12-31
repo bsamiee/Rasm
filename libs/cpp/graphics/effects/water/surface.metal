@@ -9,6 +9,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/lit_surface.h"
 #include "graphics/shading/textures.h"
+
 #include "surface.h"
 
 using graphics::shading::backed;

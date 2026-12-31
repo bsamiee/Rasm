@@ -1,8 +1,5 @@
 #include "flow.hxx"
 
-#import <Metal/Metal.h>
-#include <objc/objc.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,10 +14,11 @@
 #include <utility>
 #include <vector>
 
-#include "combustion.h"
+#import <Metal/Metal.h>
+#include <objc/objc.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
-#include "flow.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.hxx"
@@ -33,6 +31,9 @@
 #include "graphics/simulation/domain.hxx"
 #include "graphics/simulation/world.h"
 #include "graphics/simulation/world.hxx"
+
+#include "combustion.h"
+#include "flow.h"
 #include "matter.h"
 
 namespace {

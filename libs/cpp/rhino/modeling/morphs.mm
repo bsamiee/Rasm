@@ -1,7 +1,5 @@
 #include "morphs.h"
 
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -18,6 +16,8 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <magic_enum/magic_enum.hpp>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"

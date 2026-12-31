@@ -5,6 +5,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/random/sequences.h"
+
 #include "spaces.h"
 #endif
 

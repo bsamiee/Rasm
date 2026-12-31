@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "data/outcomes/lookup.hxx"
+
 #include "image.hxx"
 
 namespace graphics::emulation {

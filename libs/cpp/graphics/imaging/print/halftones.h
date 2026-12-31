@@ -6,6 +6,7 @@
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"

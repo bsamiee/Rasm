@@ -1,6 +1,3 @@
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -22,6 +19,9 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
@@ -38,13 +38,14 @@
 #include "materials/answers.hxx"
 
 using material::compiled;
-using material::design_of;
-using material::finished;
 using material::library;
-using material::made_by;
 using test::material::listed;
 
 namespace {
+
+using material::design_of;
+using material::finished;
+using material::made_by;
 
 // --- [VALUES] --------------------------------------------------------------------------
 

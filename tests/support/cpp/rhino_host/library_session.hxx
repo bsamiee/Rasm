@@ -1,10 +1,5 @@
 #pragma once
 
-#include <CoreFoundation/CFBase.h>
-#include <CoreFoundation/CFRunLoop.h>
-#include <dispatch/dispatch.h>
-#include <opennurbs.h>
-
 #include <array>
 #include <atomic>
 #include <bit>
@@ -21,6 +16,11 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <CoreFoundation/CFBase.h>
+#include <CoreFoundation/CFRunLoop.h>
+#include <dispatch/dispatch.h>
+#include <opennurbs.h>
 
 #include "rhino/buffers.h"
 #include "rhino/errors.h"

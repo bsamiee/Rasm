@@ -7,8 +7,10 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/random/hash.h"
+
 #include "sheet_light.h"
 #include "variation.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>

@@ -1,9 +1,10 @@
+#include "graphics/materials/forming.h"
+
 #include "damp.h"
 #include "deposits.h"
 #include "exposure.h"
 #include "fading.h"
 #include "frost.h"
-#include "graphics/materials/forming.h"
 #include "growth.h"
 #include "liquids.h"
 

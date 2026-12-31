@@ -32,6 +32,7 @@
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/shading/pixel_format.h"
+
 #include "layouts.hxx"
 
 #pragma clang assume_nonnull begin

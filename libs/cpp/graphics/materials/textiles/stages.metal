@@ -1,5 +1,6 @@
-#include "cordage.h"
 #include "graphics/materials/forming.h"
+
+#include "cordage.h"
 #include "hairs.h"
 #include "knit.h"
 #include "pile.h"

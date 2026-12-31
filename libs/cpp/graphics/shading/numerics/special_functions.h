@@ -1,14 +1,17 @@
 #pragma once
 
+#ifdef __METAL_VERSION__
+#include "data/parameters/parameter.h"
+#include "graphics/shading/primitives.h"
+
+#include "iteration.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { shading_gamma_terms = 64U };
 
 #ifdef __METAL_VERSION__
-
-#include "data/parameters/parameter.h"
-#include "graphics/shading/primitives.h"
-#include "iteration.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

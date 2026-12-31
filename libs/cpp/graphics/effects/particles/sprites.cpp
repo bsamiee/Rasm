@@ -17,6 +17,7 @@
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
 #include "sprites.hxx"
 
 namespace graphics::effects {

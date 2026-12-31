@@ -8,14 +8,15 @@
 #include <span>
 #include <utility>
 
-#include "drags.hxx"
-#include "events.hxx"
-#include "pointers.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hxx"
 #include "rhino/widgets/lists/rows.hxx"
+
+#include "drags.hxx"
+#include "events.hxx"
+#include "pointers.hxx"
 
 namespace rhino::widgets {
 

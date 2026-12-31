@@ -1,7 +1,5 @@
 #include "atlas.h"
 
-#include <Eigen/Core>
-#include <Eigen/Geometry>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -18,11 +16,15 @@
 #include <utility>
 #include <vector>
 
-#include "atlas.hxx"
-#include "continuations.hxx"
+#include <Eigen/Core>
+#include <Eigen/Geometry>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/parameters/vectors.h"
+
+#include "atlas.hxx"
+#include "continuations.hxx"
 #include "scene.hxx"
 
 namespace geometry::meshes {

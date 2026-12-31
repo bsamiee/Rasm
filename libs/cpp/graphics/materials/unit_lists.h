@@ -5,9 +5,10 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "design.h"
 #include "graphics/materials/layouts/unit_list.h"
 #include "graphics/scheduling/queue.h"
+
+#include "design.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -1,13 +1,14 @@
+#include <cmath>
+
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-
-#include <cmath>
 
 #include "graphics/shading/camera.h"
 #include "graphics/viewport/plans.h"
 #include "graphics/viewport/terrain.h"
 #include "graphics/viewport/visibility.h"
+
 #include "scene.hxx"
 
 namespace graphics::viewport {

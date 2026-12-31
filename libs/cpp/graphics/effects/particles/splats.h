@@ -1,15 +1,19 @@
 #pragma once
 
-#ifndef __METAL_VERSION__
-#include <stddef.h>
-#include <stdint.h>
-#endif
-
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/camera.h"
 #include "graphics/viewport/view.h"
+
+#ifndef __METAL_VERSION__
+#include <stddef.h>
+#include <stdint.h>
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,10 +53,6 @@ PRESET(effect_splats, whole) = {.degree = 3U, .variance = 0.3F, .lower = {-INFIN
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #pragma clang assume_nonnull begin
 
 [[gnu::nothrow]] MEANING("Turns Gaussian splats into sprites for effect_sprites_plan, each the ellipse a lens shows of it") RECORD(effect_splats_role) size_t
@@ -60,8 +60,8 @@ extern "C" {
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
-}
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif

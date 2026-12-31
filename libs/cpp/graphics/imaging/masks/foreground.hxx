@@ -1,7 +1,8 @@
 #pragma once
 
-#include "foreground.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "foreground.h"
 
 namespace graphics::imaging {
 

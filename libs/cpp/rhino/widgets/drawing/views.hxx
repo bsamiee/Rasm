@@ -15,6 +15,7 @@
 #include "rhino/errors.hxx"
 #include "rhino/viewport/passes.hxx"
 #include "rhino/widgets/lists/display_lists.h"
+
 #include "styles.hxx"
 
 namespace rhino::widgets {

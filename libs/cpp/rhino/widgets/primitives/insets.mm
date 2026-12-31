@@ -1,10 +1,5 @@
 #include "insets.hxx"
 
-#import <Metal/Metal.h>
-#include <ankerl/unordered_dense.h>
-#include <boost/scope/scope_exit.hpp>
-#include <simd/vector_types.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -24,12 +19,16 @@
 #include <utility>
 #include <vector>
 
+#import <Metal/Metal.h>
+#include <ankerl/unordered_dense.h>
+#include <boost/scope/scope_exit.hpp>
+#include <simd/vector_types.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/shading/color/spaces.h"
-#include "paints.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/errors.hxx"
@@ -54,6 +53,8 @@
 #include "rhino/widgets/text/formats.hxx"
 #include "rhino/widgets/text/labels.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "paints.hxx"
 #include "shapes.hxx"
 
 using data::outcomes::all;

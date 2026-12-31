@@ -38,6 +38,7 @@
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/textures.h"
 #include "metal/objects.hxx"
+
 #include "plans.hxx"
 
 #pragma clang assume_nonnull begin

@@ -2,10 +2,10 @@
 
 #include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
+
 #include "layering.h"
 
 #ifdef __METAL_VERSION__
-#include "constituents.h"
 #include "data/parameters/vectors.h"
 #include "graphics/materials/breakage/fractures.h"
 #include "graphics/shading/fields/filtered.h"
@@ -16,6 +16,8 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+
+#include "constituents.h"
 #include "roughness.h"
 #endif
 

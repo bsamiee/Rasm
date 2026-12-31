@@ -1,21 +1,25 @@
 #pragma once
 
 #ifndef __METAL_VERSION__
-
-#ifdef __OBJC__
-#import <Metal/Metal.h>
-#include <stdint.h>
-#endif
-
 #include "data/parameters/parameter.h"
-#include "flow.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/world.h"
 
-#ifdef __cplusplus
+#include "flow.h"
+#endif
+
+#ifdef __OBJC__
+#include <stdint.h>
+
+#import <Metal/Metal.h>
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+#ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
 
@@ -48,8 +52,8 @@ typedef __typeof__(&simulation_recording_transfer) simulation_recording_transfer
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
-}
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif

@@ -6,6 +6,7 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+
 #include "region.h"
 
 namespace {

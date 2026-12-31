@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "accumulation.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/transport.h"
@@ -8,6 +7,8 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "accumulation.h"
 #include "history.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

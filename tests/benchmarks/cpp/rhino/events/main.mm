@@ -1,12 +1,12 @@
-#include <benchmark/benchmark_api.h>
-#include <benchmark/state.h>
-#include <rhinoSdkDoc.h>
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
 #include <vector>
+
+#include <benchmark/benchmark_api.h>
+#include <benchmark/state.h>
+#include <rhinoSdkDoc.h>
 
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
@@ -18,11 +18,11 @@
 #include "rhino_host/library_session.hxx"
 #include "rhino_host/runtime.hxx"
 
-using data::outcomes::borrowed;
-
 namespace bench {
 
 namespace {
+
+using data::outcomes::borrowed;
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -1,10 +1,5 @@
 #include "contents.h"
 
-#include <RhRdkContent.h>
-#include <RhRdkMaterial.h>
-#include <RhRdkObjectDataAccess.h>
-#include <RhRdkPlugIn.h>
-
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -15,6 +10,11 @@
 #include <ranges>
 #include <span>
 #include <utility>
+
+#include <RhRdkContent.h>
+#include <RhRdkMaterial.h>
+#include <RhRdkObjectDataAccess.h>
+#include <RhRdkPlugIn.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
@@ -31,6 +31,7 @@
 #include "rhino/registrations.hxx"
 #include "rhino/text.hxx"
 #include "rhino/threads.hxx"
+
 #include "sessions.hxx"
 
 using data::outcomes::all;

@@ -12,6 +12,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
 #include "pyramids.hxx"
 
 namespace graphics::imaging {

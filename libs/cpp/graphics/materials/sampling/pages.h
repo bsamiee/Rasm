@@ -1,13 +1,18 @@
 #pragma once
 
-#ifndef __METAL_VERSION__
-#include <stdint.h>
-#endif
-
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/imaging/relief/domain.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/surfaces/location.h"
+#else
+#include <stdint.h>
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -98,10 +103,6 @@ static_assert(sizeof(material_page) == 32U && sizeof(material_listed) == 24U && 
 static_assert(sizeof(material_pages) == 552U && __builtin_offsetof(material_pages, level) == 72U);
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/relief/domain.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/surfaces/location.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

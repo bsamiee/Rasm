@@ -1,9 +1,5 @@
 #include "getters.h"
 
-#import <AppKit/NSEvent.h>
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -12,6 +8,10 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+
+#import <AppKit/NSEvent.h>
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"

@@ -8,6 +8,7 @@
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/analysis/sorting.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -17,10 +18,10 @@
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
-
-#ifdef __cplusplus
-extern "C" {
 #endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

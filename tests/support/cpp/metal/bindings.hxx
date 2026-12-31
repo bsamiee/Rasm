@@ -1,8 +1,5 @@
 #pragma once
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
@@ -14,10 +11,14 @@
 #include <utility>
 #include <vector>
 
-#include "buffer.hxx"
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
+
+#include "buffer.hxx"
 
 namespace test::metal {
 

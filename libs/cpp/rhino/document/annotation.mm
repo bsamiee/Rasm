@@ -1,12 +1,5 @@
 #include "annotation.h"
 
-#include <CoreFoundation/CoreFoundation.h>
-#include <CoreGraphics/CoreGraphics.h>
-#include <CoreText/CoreText.h>
-#import <Foundation/NSDictionary.h>
-#import <Foundation/NSString.h>
-#import <Foundation/NSValue.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -30,7 +23,13 @@
 #include <utility>
 #include <vector>
 
-#include "annotation.hxx"
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <CoreText/CoreText.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSString.h>
+#import <Foundation/NSValue.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
@@ -47,6 +46,8 @@
 #include "rhino/pixels.h"
 #include "rhino/pixels.hxx"
 #include "rhino/text.hxx"
+
+#include "annotation.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

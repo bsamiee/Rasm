@@ -2,9 +2,24 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "deposits.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+
+#include "deposits.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+
+#include "fronts.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -77,16 +92,6 @@ MEANING("Height water stands at after that time, for a wet year above 0 and a dr
 }
 
 #ifdef __METAL_VERSION__
-#include "fronts.h"
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/properties.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

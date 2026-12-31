@@ -14,6 +14,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/weather.h"
+
 #include "storm.h"
 
 namespace graphics::effects {

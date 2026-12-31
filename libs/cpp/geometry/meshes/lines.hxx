@@ -1,9 +1,5 @@
 #pragma once
 
-#include <embree4/rtcore_device.h>
-#include <embree4/rtcore_scene.h>
-
-#include <Eigen/Core>
 #include <array>
 #include <concepts>
 #include <cstdint>
@@ -13,6 +9,10 @@
 #include <memory>
 #include <span>
 #include <vector>
+
+#include <Eigen/Core>
+#include <embree4/rtcore_device.h>
+#include <embree4/rtcore_scene.h>
 
 #include "lines.h" // IWYU pragma: export
 #include "scene.hxx"

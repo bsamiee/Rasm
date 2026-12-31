@@ -12,10 +12,12 @@ ObjCBlockIndentWidth: 4
 
 IncludeBlocks: Regroup
 IncludeCategories:
-    - { Regex: '\.generated\.h"$', Priority: 4 }
-    - { Regex: '^<.*\.h(pp)?>$', Priority: 1 }
-    - { Regex: '^<.*>$', Priority: 2 }
-    - { Regex: '.*', Priority: 3 }
+    - { Regex: '^<(assert|complex|ctype|errno|fenv|float|inttypes|iso646|limits|locale|math|setjmp|signal|stdalign|stdarg|stdatomic|stdbit|stdbool|stdckdint|stddef|stdint|stdio|stdlib|stdnoreturn|string|tgmath|threads|time|uchar|wchar|wctype)\.h>$', Priority: 1 }
+    - { Regex: '^<[^/.]+>$', Priority: 2 }
+    - { Regex: '^<.*>$', Priority: 3 }
+    - { Regex: '\.generated\.h"$', Priority: 6 }
+    - { Regex: '^"[^/]+"$', Priority: 5 }
+    - { Regex: '^".*"$', Priority: 4 }
 
 # --- [MACROS]
 

@@ -1,10 +1,27 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
-#include "deposits.h"
-#include "fronts.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+
+#include "deposits.h"
+#include "fronts.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/materials/breakage/chipping.h"
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/section.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -62,19 +79,6 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
 } material_frost_damage;
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/breakage/chipping.h"
-#include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/section.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/properties.h"
-#include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

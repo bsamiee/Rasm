@@ -1,12 +1,3 @@
-#include <dlfcn.h>
-#include <execinfo.h>
-#include <mach-o/getsect.h>
-#include <mach-o/loader.h>
-#include <malloc/_malloc_type.h>
-#include <malloc/malloc.h>
-#include <os/lock.h>
-#include <pthread.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -20,6 +11,15 @@
 #include <span>
 #include <tuple>
 #include <utility>
+
+#include <dlfcn.h>
+#include <execinfo.h>
+#include <mach-o/getsect.h>
+#include <mach-o/loader.h>
+#include <malloc/_malloc_type.h>
+#include <malloc/malloc.h>
+#include <os/lock.h>
+#include <pthread.h>
 
 #include "counters.hxx"
 #include "heap.hxx"

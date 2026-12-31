@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"

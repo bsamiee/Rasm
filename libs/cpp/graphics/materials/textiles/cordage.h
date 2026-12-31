@@ -2,12 +2,13 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "fibers.h"
 #include "graphics/materials/fibers/interlacing.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
+
+#include "fibers.h"
 #include "yarn.h"
 
 #ifdef __METAL_VERSION__

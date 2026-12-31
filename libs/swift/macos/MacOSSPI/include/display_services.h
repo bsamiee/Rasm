@@ -1,9 +1,10 @@
 #pragma once
 
+#include <stdint.h>
+
 #include <CoreFoundation/CFBase.h>
 #include <CoreGraphics/CGDirectDisplay.h>
 #include <CoreGraphics/CGError.h>
-#include <stdint.h>
 
 #ifdef __OBJC__
 #import <Foundation/NSArray.h>

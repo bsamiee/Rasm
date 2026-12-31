@@ -13,10 +13,11 @@
 #include <utility>
 #include <vector>
 
-#include "displays.h"
 #include "graphics/imaging/filters/resizing.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "displays.h"
 #include "signals.h"
 
 namespace graphics::imaging {

@@ -1,9 +1,10 @@
 #pragma once
 
-#include "blur.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/color/spaces.h"
+
+#include "blur.h"
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>

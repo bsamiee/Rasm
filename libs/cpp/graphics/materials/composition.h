@@ -5,8 +5,18 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/values.h"
 #include "graphics/shading/primitives.h"
+
 #include "stage.h"
 #include "texel.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/materials/fields/reading.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/surfaces/properties.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -97,12 +107,6 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_displacement {
 static_assert(sizeof(material_contribution) == 12U && sizeof(material_adjustment) == 28U && sizeof(material_mixture) == 32U && sizeof(material_layer) == 48U);
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/fields/reading.h"
-#include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/surfaces/properties.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

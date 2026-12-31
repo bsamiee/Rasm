@@ -30,6 +30,7 @@
 #include "rhino/widgets/lists/display_lists.hxx"
 #include "rhino/widgets/lists/rows.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
 #include "scenes.h"
 #include "scenes.hxx"
 

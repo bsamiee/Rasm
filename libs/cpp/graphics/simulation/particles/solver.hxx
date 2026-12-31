@@ -6,12 +6,13 @@
 #include <expected>
 #include <vector>
 
-#include "forces.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/fields.hxx"
+
+#include "forces.h"
 #include "solver.h"
 
 #pragma clang assume_nonnull begin

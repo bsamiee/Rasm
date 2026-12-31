@@ -19,17 +19,18 @@
 #include <utility>
 #include <vector>
 
-#include "control.h"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "evaluation.h"
-#include "field.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
+
+#include "control.h"
+#include "evaluation.h"
+#include "field.h"
 #include "members.hxx"
 #include "noise.h"
 #include "ornament.h"

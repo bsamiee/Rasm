@@ -1,7 +1,5 @@
 #pragma once
 
-#include <ankerl/unordered_dense.h>
-
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -11,10 +9,13 @@
 #include <stop_token>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
+
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
 #include "rhino/threads.hxx"
 #include "rhino/widgets/drawing/styles.hxx"
+
 #include "scenes.hxx"
 
 namespace rhino::widgets {

@@ -17,7 +17,6 @@
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
-#include "design.hxx"
 #include "graphics/materials/fields/reading.h"
 #include "graphics/materials/weathering/exposure.h"
 #include "graphics/scheduling/errors.hxx"
@@ -25,6 +24,8 @@
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
+
+#include "design.hxx"
 #include "records.hxx"
 
 using data::outcomes::each;

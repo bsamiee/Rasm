@@ -19,6 +19,7 @@
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/fields.hxx"
+
 #include "solver.h"
 #include "solver.hxx"
 #include "state.h"

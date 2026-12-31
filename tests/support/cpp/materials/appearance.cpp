@@ -1,7 +1,5 @@
 #include "appearance.hxx"
 
-#include <vecLib/vDSP.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -19,6 +17,8 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <vecLib/vDSP.h>
 
 namespace test::appearance {
 

@@ -1,5 +1,3 @@
-#include "flow.h"
-#include "frame.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -9,6 +7,9 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "graphics/simulation/domain.h"
+
+#include "flow.h"
+#include "frame.h"
 #include "matter.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

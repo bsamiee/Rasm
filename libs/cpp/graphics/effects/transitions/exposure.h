@@ -1,12 +1,22 @@
 #pragma once
 
-#ifdef __cplusplus
-
-#ifndef __METAL_VERSION__
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 #include <stdint.h>
 #endif
 
+#ifdef __cplusplus
 #include "scene.h"
+#endif
+
+#ifdef __METAL_VERSION__
+#include "data/parameters/vectors.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/sequences.h"
+#include "graphics/shading/surfaces/lobes.h"
+#endif
+
+#ifdef __cplusplus
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,12 +39,6 @@ static inline auto transition_taps(uint32_t asked, uint32_t channels, uint32_t v
 #endif
 
 #ifdef __METAL_VERSION__
-
-#include "data/parameters/vectors.h"
-#include "graphics/shading/light/optics.h"
-#include "graphics/shading/primitives.h"
-#include "graphics/shading/random/sequences.h"
-#include "graphics/shading/surfaces/lobes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

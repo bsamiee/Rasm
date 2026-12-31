@@ -1,7 +1,5 @@
 #include "rhino/widgets/text/labels.hxx"
 
-#include <benchmark/state.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -12,11 +10,14 @@
 #include <span>
 #include <vector>
 
+#include <benchmark/state.h>
+
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
 #include "rhino/widgets/drawing/views.hxx"
 #include "rhino/widgets/lists/rows.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
 #include "scene.hxx"
 
 namespace bench::widgets {

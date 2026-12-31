@@ -5,7 +5,9 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/paper.h"
 #include "graphics/shading/primitives.h"
+
 #include "outlines.h"
+
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 

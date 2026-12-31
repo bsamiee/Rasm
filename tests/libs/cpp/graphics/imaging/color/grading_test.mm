@@ -1,3 +1,6 @@
+#include <array>
+#include <cstdint>
+
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -5,9 +8,6 @@
 #include <simd/common.h>
 #include <simd/geometry.h>
 #include <simd/vector_types.h>
-
-#include <array>
-#include <cstdint>
 
 #include "graphics/imaging/color/grading.h"
 #include "graphics/imaging/color/measures.h"

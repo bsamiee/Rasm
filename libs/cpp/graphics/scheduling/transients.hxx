@@ -18,15 +18,16 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
+
 #include "errors.hxx"
 #include "objects.hxx"
 #include "queue.h"
 
 #ifdef __OBJC__
-#import <IOSurface/IOSurfaceObjC.h>
-
 #include <bit>
 #include <string_view>
+
+#import <IOSurface/IOSurfaceObjC.h>
 
 #include "data/outcomes/traversal.hxx"
 #else

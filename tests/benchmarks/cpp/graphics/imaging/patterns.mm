@@ -4,6 +4,7 @@
 #include "graphics/imaging/patterns/density.h"
 #include "graphics/shading/fields/noise.h"
 #include "metal/runner.hxx"
+
 #include "workloads.hxx"
 
 namespace bench::imaging {

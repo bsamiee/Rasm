@@ -5,7 +5,6 @@
 #include <memory>
 #include <optional>
 
-#include "overlay.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/threads.hxx"
 #include "rhino/widgets/drawing/styles.hxx"
@@ -18,6 +17,8 @@
 #include "rhino/widgets/text/formats.hxx"
 #include "rhino/widgets/text/labels.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "overlay.hxx"
 
 namespace rhino::widgets {
 

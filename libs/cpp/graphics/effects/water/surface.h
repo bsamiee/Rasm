@@ -6,6 +6,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
@@ -13,6 +14,10 @@
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -29,10 +34,6 @@ enum {
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-#if defined(__cplusplus) && !defined(__METAL_VERSION__)
-extern "C" {
-#endif
 
 // --- [WAVES]
 

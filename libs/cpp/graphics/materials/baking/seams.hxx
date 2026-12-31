@@ -6,9 +6,10 @@
 #include <cstdint>
 #include <optional>
 
-#include "domain.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/shading/kernel.h"
+
+#include "domain.hxx"
 #include "stages.hxx"
 #include "steps.hxx"
 // IWYU pragma: end_exports

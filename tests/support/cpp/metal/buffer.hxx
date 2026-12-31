@@ -1,7 +1,5 @@
 #pragma once
 
-#import <Metal/Metal.h>
-
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -13,6 +11,8 @@
 #include <span>
 #include <type_traits>
 #include <vector>
+
+#import <Metal/Metal.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"

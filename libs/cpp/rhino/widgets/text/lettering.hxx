@@ -1,7 +1,5 @@
 #pragma once
 
-#include <CoreText/CoreText.h>
-
 #include <array>
 #include <compare>
 #include <cstddef>
@@ -12,9 +10,12 @@
 #include <span>
 #include <vector>
 
-#include "formats.hxx"
+#include <CoreText/CoreText.h>
+
 #include "rhino/identities.h"
 #include "rhino/widgets/lists/display_lists.h"
+
+#include "formats.hxx"
 
 namespace rhino::widgets {
 

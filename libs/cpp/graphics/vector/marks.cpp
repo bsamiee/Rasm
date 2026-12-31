@@ -17,6 +17,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/numerics/iteration.h"
+
 #include "paths.h"
 #include "paths.hxx"
 

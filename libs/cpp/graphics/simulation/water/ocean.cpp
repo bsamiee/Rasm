@@ -22,6 +22,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.hxx"
 #include "graphics/simulation/particles/state.h"
+
 #include "spectra.h"
 
 namespace graphics::simulation {

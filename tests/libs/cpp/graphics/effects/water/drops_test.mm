@@ -1,12 +1,12 @@
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <ranges>
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "graphics/effects/water/drops.h"
 #include "graphics/session/session.h"

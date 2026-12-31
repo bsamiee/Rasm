@@ -1,10 +1,18 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
 #include <metal_stdlib>
 
 #include "data/parameters/parameter.h"
+#elifdef __cplusplus
+#include <algorithm>
+#include <concepts>
+#include <cstdint>
+#include <numeric>
+#include <ranges>
+#endif
+
+#ifdef __METAL_VERSION__
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -204,12 +212,6 @@ struct Ranking {
 };
 
 #elifdef __cplusplus
-
-#include <algorithm>
-#include <concepts>
-#include <cstdint>
-#include <numeric>
-#include <ranges>
 
 namespace graphics::shading {
 

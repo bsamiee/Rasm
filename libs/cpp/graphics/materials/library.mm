@@ -1,7 +1,5 @@
 #include "library.hxx"
 
-#include <glaze/core/meta.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -21,16 +19,13 @@
 #include <utility>
 #include <vector>
 
-#include "catalog.hxx"
-#include "composition.h"
+#include <glaze/core/meta.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "design.h"
-#include "design.hxx"
-#include "following.hxx"
 #include "graphics/materials/interface_digest.h"
 #include "graphics/materials/weathering/exposure.h"
 #include "graphics/scheduling/errors.hxx"
@@ -43,6 +38,12 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
+
+#include "catalog.hxx"
+#include "composition.h"
+#include "design.h"
+#include "design.hxx"
+#include "following.hxx"
 #include "interface.h"
 #include "library.h"
 #include "loss.h"

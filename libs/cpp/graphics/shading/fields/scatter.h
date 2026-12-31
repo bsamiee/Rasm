@@ -2,16 +2,19 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "field.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
+
+#include "field.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+
 #include "noise.h"
 #include "repeats.h"
 #include "shapes.h"

@@ -6,17 +6,19 @@
 #include <ranges>
 #include <vector>
 
-#include "flow.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/domain.hxx"
-#include "recording.h"
-#ifdef __OBJC__
-#import <Metal/Metal.h>
 
+#include "flow.h"
+#include "recording.h"
+
+#ifdef __OBJC__
 #include <cstdint>
 #include <memory>
+
+#import <Metal/Metal.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"

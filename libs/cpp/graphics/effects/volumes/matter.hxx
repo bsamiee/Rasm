@@ -2,12 +2,14 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "fire.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/primitives.h"
+
+#include "fire.h"
 #include "lit_scene.h"
 #include "steam.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/effects/billows.h"
 #include "graphics/shading/fields/field.h"

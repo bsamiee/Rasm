@@ -12,16 +12,15 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
-#include "fields.h"
 #include "graphics/imaging/filters/blur.h"
-#include "graphics/shading/color/blending.h"
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
+
+#include "fields.h"
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)

@@ -1,21 +1,22 @@
 #pragma once
 
-#import <AppKit/NSEvent.h>
-#include <boost/scope/scope_exit.hpp>
-#include <boost/scope/unique_resource.hpp>
-
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <optional>
 
-#include "events.hxx"
-#include "holds.hxx"
+#import <AppKit/NSEvent.h>
+#include <boost/scope/scope_exit.hpp>
+#include <boost/scope/unique_resource.hpp>
+
 #include "rhino/errors.hxx"
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/hosts/scenes.hxx"
 #include "rhino/widgets/lists/display_lists.hxx"
+
+#include "events.hxx"
+#include "holds.hxx"
 
 namespace rhino::widgets {
 

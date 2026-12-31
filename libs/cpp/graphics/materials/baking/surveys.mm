@@ -1,7 +1,5 @@
 #include "surveys.hxx"
 
-#include <glaze/core/meta.hpp>
-
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -11,6 +9,8 @@
 #include <limits>
 #include <numbers>
 #include <utility>
+
+#include <glaze/core/meta.hpp>
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/relief/heights.h"

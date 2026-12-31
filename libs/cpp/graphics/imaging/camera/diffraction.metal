@@ -1,7 +1,5 @@
 #include <metal_stdlib>
 
-#include "aperture.h"
-#include "diffraction.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
@@ -12,6 +10,9 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+
+#include "aperture.h"
+#include "diffraction.h"
 #include "lens.h"
 
 namespace {

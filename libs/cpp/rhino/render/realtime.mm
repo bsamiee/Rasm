@@ -1,13 +1,5 @@
 #include "realtime.h"
 
-#include <IRhRdkRenderWindow.h>
-#include <RhRdkPlugIn.h>
-#include <RhRdk_RDP_DisplayPipeline.h>
-#include <boost/scope/scope_exit.hpp>
-#include <boost/scope/unique_resource.hpp>
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -24,6 +16,14 @@
 #include <string_view>
 #include <utility>
 
+#include <IRhRdkRenderWindow.h>
+#include <RhRdkPlugIn.h>
+#include <RhRdk_RDP_DisplayPipeline.h>
+#include <boost/scope/scope_exit.hpp>
+#include <boost/scope/unique_resource.hpp>
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
@@ -39,6 +39,7 @@
 #include "rhino/text.hxx"
 #include "rhino/threads.hxx"
 #include "rhino/views.h"
+
 #include "sessions.hxx"
 
 using data::outcomes::borrowed;

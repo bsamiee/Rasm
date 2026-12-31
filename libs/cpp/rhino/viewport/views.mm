@@ -1,8 +1,5 @@
 #include "views.h"
 
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -17,10 +14,12 @@
 #include <utility>
 #include <vector>
 
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "displays.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/enumerations.hxx"
@@ -32,6 +31,8 @@
 #include "rhino/identities.hxx"
 #include "rhino/pixels.h"
 #include "rhino/threads.hxx"
+
+#include "displays.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

@@ -1,19 +1,20 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
-#include "frame.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/value_scale.h"
 #include "graphics/vector/ribbons.h"
+
+#include "frame.h"
 
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
-
-#ifdef __cplusplus
-extern "C" {
 #endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

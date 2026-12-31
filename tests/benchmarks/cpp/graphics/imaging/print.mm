@@ -11,6 +11,7 @@
 #include "graphics/imaging/print/proof.h"
 #include "graphics/shading/surfaces/folding.h"
 #include "metal/runner.hxx"
+
 #include "workloads.hxx"
 
 namespace bench::imaging {

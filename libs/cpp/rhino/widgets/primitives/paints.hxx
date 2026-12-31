@@ -1,7 +1,5 @@
 #pragma once
 
-#include <boost/scope/scope_exit.hpp>
-
 #include <array>
 #include <concepts>
 #include <functional>
@@ -9,6 +7,8 @@
 #include <optional>
 #include <span>
 #include <vector>
+
+#include <boost/scope/scope_exit.hpp>
 
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/lists/display_lists.h"

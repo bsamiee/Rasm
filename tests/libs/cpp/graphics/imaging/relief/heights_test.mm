@@ -1,9 +1,3 @@
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -13,6 +7,12 @@
 #include <numbers>
 #include <ranges>
 #include <span>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/shading/textures.h"

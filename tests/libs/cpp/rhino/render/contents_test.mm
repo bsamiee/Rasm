@@ -1,10 +1,10 @@
+#include <array>
+#include <utility>
+
 #include <RhRdkBasicMaterial.h>
 #include <RhRdkPlugIn.h>
 #include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
-
-#include <array>
-#include <utility>
 
 #include "rhino/buffers.h"
 #include "rhino/errors.h"

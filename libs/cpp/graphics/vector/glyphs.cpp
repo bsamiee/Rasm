@@ -15,11 +15,12 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
-#include "drawings.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/paths.h"
+
+#include "drawings.hxx"
 #include "outlines.h"
 #include "paths.h"
 #include "paths.hxx"

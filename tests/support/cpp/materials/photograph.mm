@@ -1,9 +1,5 @@
 #include "photograph.hxx"
 
-#include <CoreGraphics/CoreGraphics.h>
-#import <Foundation/Foundation.h>
-#include <ImageIO/ImageIO.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -13,6 +9,10 @@
 #include <optional>
 #include <ranges>
 #include <string_view>
+
+#include <CoreGraphics/CoreGraphics.h>
+#import <Foundation/Foundation.h>
+#include <ImageIO/ImageIO.h>
 
 #include "metal/compute.hxx"
 

@@ -12,7 +12,6 @@
 #include <utility>
 #include <vector>
 
-#include "domain.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/imaging/filters/distance_transform.hxx"
 #include "graphics/imaging/filters/downsampling.hxx"
@@ -24,6 +23,8 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "domain.h"
 #include "padding.h"
 #include "sky_view.h"
 

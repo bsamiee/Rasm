@@ -5,6 +5,7 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/visibility.h"
+
 #include "view.h"
 
 #ifdef __METAL_VERSION__

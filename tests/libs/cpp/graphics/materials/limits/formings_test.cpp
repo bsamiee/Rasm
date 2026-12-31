@@ -1,10 +1,10 @@
-#include <catch2/catch_test_macros.hpp>
-
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
 #include <ranges>
 #include <vector>
+
+#include <catch2/catch_test_macros.hpp>
 
 #include "graphics/materials/baking/formings.hxx"
 #include "graphics/materials/loss.h"

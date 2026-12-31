@@ -8,6 +8,7 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
+
 #include "view.h"
 #include "visibility.h"
 

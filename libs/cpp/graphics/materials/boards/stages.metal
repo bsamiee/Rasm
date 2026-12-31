@@ -1,6 +1,7 @@
+#include "graphics/materials/forming.h"
+
 #include "acoustic.h"
 #include "drywall.h"
-#include "graphics/materials/forming.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

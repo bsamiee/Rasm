@@ -19,6 +19,7 @@
 #include "graphics/simulation/fluids/flow.h"
 #include "graphics/simulation/fluids/poisson.hxx"
 #include "graphics/simulation/particles/state.h"
+
 #include "liquid.h"
 
 namespace graphics::simulation {

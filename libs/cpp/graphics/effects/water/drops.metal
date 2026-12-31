@@ -1,4 +1,3 @@
-#include "drops.h"
 #include "graphics/effects/seen_scene.h"
 #include "graphics/effects/storm.h"
 #include "graphics/shading/fields/shapes.h"
@@ -9,6 +8,8 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+
+#include "drops.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

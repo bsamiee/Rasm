@@ -7,10 +7,11 @@
 #include <expected>
 #include <ranges>
 
-#include "domain.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "domain.hxx"
 
 namespace graphics::simulation {
 

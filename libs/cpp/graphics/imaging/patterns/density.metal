@@ -1,11 +1,12 @@
 #include <metal_stdlib>
 
-#include "density.h"
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "density.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

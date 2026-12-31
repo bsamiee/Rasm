@@ -27,6 +27,7 @@
 #include "graphics/shading/textures.h"
 #include "graphics/viewport/view.h"
 #include "graphics/viewport/visibility.h"
+
 #include "scene.hxx"
 #include "texel.h"
 

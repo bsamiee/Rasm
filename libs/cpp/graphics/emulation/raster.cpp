@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+
 #include "image.hxx"
 
 namespace graphics::emulation {

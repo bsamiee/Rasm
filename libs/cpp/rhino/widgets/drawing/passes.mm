@@ -1,13 +1,5 @@
 #include "passes.hxx"
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-#include <simd/packed.h>
-#include <simd/vector_types.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -25,6 +17,14 @@
 #include <utility>
 #include <vector>
 
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+#include <simd/packed.h>
+#include <simd/vector_types.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "graphics/scheduling/transients.hxx"
@@ -41,6 +41,7 @@
 #include "rhino/widgets/lists/rows.hxx"
 #include "rhino/widgets/primitives/shapes.hxx"
 #include "rhino/widgets/text/labels.hxx"
+
 #include "styles.hxx"
 #include "uniforms.hxx"
 #include "views.hxx"

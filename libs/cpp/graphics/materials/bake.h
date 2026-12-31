@@ -8,7 +8,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "design.h"
 #include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/padding.h"
@@ -20,6 +19,8 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/textures.h"
+
+#include "design.h"
 #include "texel.h"
 #endif
 

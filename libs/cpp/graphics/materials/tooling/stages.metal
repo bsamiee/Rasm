@@ -1,8 +1,9 @@
+#include "graphics/materials/forming.h"
+
 #include "application.h"
 #include "embossing.h"
 #include "engraving.h"
 #include "filling.h"
-#include "graphics/materials/forming.h"
 #include "impressions.h"
 #include "tool_marks.h"
 

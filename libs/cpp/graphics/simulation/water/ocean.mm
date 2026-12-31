@@ -1,7 +1,5 @@
 #include "ocean.h"
 
-#import <Metal/Metal.h>
-
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -11,6 +9,8 @@
 #include <utility>
 #include <variant>
 #include <vector>
+
+#import <Metal/Metal.h>
 
 #include "data/outcomes/overloaded.hxx"
 #include "data/parameters/parameter.h"
@@ -26,9 +26,13 @@
 #include "graphics/simulation/fields.hxx"
 #include "graphics/simulation/world.h"
 #include "graphics/simulation/world.hxx"
+
 #include "liquid.h"
 #include "liquid.hxx"
 #include "shallow_water.h"
+
+using graphics::scheduling::reported;
+using graphics::simulation::created;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -205,11 +209,6 @@ extern "C" struct simulation_foams {
     graphics::simulation::Handle<graphics::simulation::Foam> held;
 };
 
-using graphics::scheduling::reported;
-using graphics::simulation::created;
-using graphics::simulation::Foam;
-using graphics::simulation::Ocean;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [OCEAN]
@@ -224,7 +223,7 @@ auto simulation_ocean_edit(simulation_ocean* ocean, const simulation_ocean_sea* 
 
 auto simulation_ocean_planes_read(const simulation_ocean* ocean, const simulation_frame* frame, simulation_ocean_planes* planes, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {
-        return ocean->held.state(*frame).transform([&](const Ocean::State& state) {
+        return ocean->held.state(*frame).transform([&](const graphics::simulation::Ocean::State& state) {
             *planes = {.waves = state.made.at(simulation_ocean_role_waves), .motion = state.made.at(simulation_ocean_role_motion), .bands = state.bands, .time = frame->held->seconds};
         });
     });
@@ -244,7 +243,7 @@ auto simulation_foams_edit(simulation_foams* foams, const simulation_foam_scene*
 
 auto simulation_foams_planes_read(const simulation_foams* foams, const simulation_frame* frame, simulation_foam_planes* planes, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {
-        return foams->held.state(*frame).transform([&](const Foam::State& state) {
+        return foams->held.state(*frame).transform([&](const graphics::simulation::Foam::State& state) {
             *planes = {
                 .age = state.made.at(simulation_foam_role_age),
                 .window = state.window,

@@ -1,9 +1,5 @@
 #include "graphics/scheduling/ordering.h"
 
-#include <benchmark/benchmark_api.h>
-#include <benchmark/state.h>
-#include <benchmark/types.h>
-
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -17,6 +13,10 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <benchmark/benchmark_api.h>
+#include <benchmark/state.h>
+#include <benchmark/types.h>
 
 #include "bench/runner.hxx"
 #include "metal/runner.hxx"

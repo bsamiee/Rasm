@@ -1,16 +1,22 @@
 #pragma once
 
-#ifndef __METAL_VERSION__
-
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/primitives.h"
+#else
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <ranges>
 
-#include "downsampling.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "downsampling.h"
+#endif
+
+#ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
 
@@ -88,9 +94,6 @@ inline auto downsampled(
 #pragma clang assume_nonnull end
 
 #else
-
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

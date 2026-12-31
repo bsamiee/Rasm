@@ -1,8 +1,5 @@
 #include "encoding.hxx"
 
-#include <mach/vm_page_size.h>
-#import <objc/runtime.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,9 +12,13 @@
 #include <type_traits>
 #include <utility>
 
+#include <mach/vm_page_size.h>
+#import <objc/runtime.h>
+
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/shading/kernel.h"
+
 #include "plan.hxx"
 #include "queue.h"
 #include "transients.hxx"

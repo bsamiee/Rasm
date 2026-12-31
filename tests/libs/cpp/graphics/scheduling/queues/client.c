@@ -4,12 +4,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "client_host.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/session/interface_digest.h"
 #include "graphics/session/session.h"
+
+#include "client_host.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

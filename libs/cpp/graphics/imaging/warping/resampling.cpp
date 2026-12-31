@@ -27,6 +27,7 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/textures.h"
+
 #include "maps.h"
 #include "strokes.h"
 

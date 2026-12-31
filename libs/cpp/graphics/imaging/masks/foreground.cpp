@@ -12,7 +12,6 @@
 #include <utility>
 #include <vector>
 
-#include "foreground.hxx"
 #include "graphics/imaging/filters/downsampling.h"
 #include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/imaging/filters/guided.h"
@@ -21,6 +20,8 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
+
+#include "foreground.hxx"
 
 namespace graphics::imaging {
 

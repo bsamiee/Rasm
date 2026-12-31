@@ -1,5 +1,3 @@
-#include <simd/simd.h>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -9,6 +7,8 @@
 #include <ranges>
 #include <span>
 #include <vector>
+
+#include <simd/simd.h>
 
 #include "bench/runner.hxx"
 #include "graphics/effects/layers/drawing.h"

@@ -1,12 +1,12 @@
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <ranges>
 #include <string_view>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "materials/library.hxx"
 #include "metal/compute_harness.hxx"

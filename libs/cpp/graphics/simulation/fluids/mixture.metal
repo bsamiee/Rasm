@@ -1,11 +1,12 @@
-#include "flow.h"
-#include "frame.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/grid.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "graphics/simulation/domain.h"
+
+#include "flow.h"
+#include "frame.h"
 #include "transport.hxx"
 
 // --- [VALUES] --------------------------------------------------------------------------

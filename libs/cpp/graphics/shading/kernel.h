@@ -1,12 +1,12 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
 #include <stdint.h>
 #endif
-
-#include "data/parameters/parameter.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

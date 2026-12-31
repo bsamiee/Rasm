@@ -15,6 +15,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
+
 #include "spaces.h"
 
 using data::outcomes::borrowed;

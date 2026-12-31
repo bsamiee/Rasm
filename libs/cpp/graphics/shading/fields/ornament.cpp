@@ -22,8 +22,9 @@
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
-#include "field.h"
 #include "graphics/shading/vectors.hxx"
+
+#include "field.h"
 #include "symmetry.h"
 
 #pragma clang assume_nonnull begin

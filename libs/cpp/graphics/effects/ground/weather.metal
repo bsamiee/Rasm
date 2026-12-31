@@ -6,6 +6,7 @@
 #include "graphics/shading/surfaces/sheets.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
+
 #include "weather.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

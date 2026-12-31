@@ -3,11 +3,11 @@
 #include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+
 #include "hairs.h"
 #include "yarn.h"
 
 #ifdef __METAL_VERSION__
-#include "fibers.h"
 #include "graphics/materials/fibers/interlacing.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/shading/fields/field.h"
@@ -23,6 +23,8 @@
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/textures.h"
+
+#include "fibers.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

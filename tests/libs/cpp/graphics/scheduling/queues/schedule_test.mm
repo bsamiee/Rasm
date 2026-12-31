@@ -1,10 +1,3 @@
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/generators/catch_generators_range.hpp>
-
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -17,6 +10,13 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/pace.h"

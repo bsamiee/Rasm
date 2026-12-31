@@ -1,7 +1,5 @@
 #include "styles.hxx"
 
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -18,6 +16,8 @@
 #include <span>
 #include <utility>
 
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "rhino/enumerations.hxx"
@@ -32,6 +32,7 @@
 #include "rhino/widgets/lists/motions.hxx"
 #include "rhino/widgets/lists/rows.hxx"
 #include "rhino/widgets/lists/scalars.hxx"
+
 #include "views.hxx"
 
 using data::outcomes::Overloaded;

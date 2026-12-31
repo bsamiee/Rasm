@@ -1,9 +1,9 @@
-#include <boost/scope/scope_exit.hpp>
-#include <catch2/catch_test_macros.hpp>
-
 #include <array>
 #include <cstdint>
 #include <memory>
+
+#include <boost/scope/scope_exit.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include "data/outcomes/borrowed.hxx"
 #include "rhino/errors.h"

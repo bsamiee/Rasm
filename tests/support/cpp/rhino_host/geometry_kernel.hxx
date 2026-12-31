@@ -1,15 +1,15 @@
 #pragma once
 
-#include <boost/scope/scope_exit.hpp>
-#include <opennurbs.h>
-#include <rhinoSdkMeshObject.h>
-
 #include <array>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <ranges>
 #include <utility>
+
+#include <boost/scope/scope_exit.hpp>
+#include <opennurbs.h>
+#include <rhinoSdkMeshObject.h>
 
 namespace test {
 

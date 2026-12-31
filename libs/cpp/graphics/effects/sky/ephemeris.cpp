@@ -9,9 +9,10 @@
 #include <numeric>
 #include <span>
 
-#include "air.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/vectors.hxx"
+
+#include "air.h"
 
 namespace graphics::effects {
 

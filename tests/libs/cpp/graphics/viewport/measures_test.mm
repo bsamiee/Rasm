@@ -1,12 +1,13 @@
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-
 #include <algorithm>
 #include <cmath>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "graphics/viewport/measures.h"
 #include "graphics/viewport/plans.h"
 #include "graphics/viewport/view.h"
+
 #include "scene.hxx"
 
 namespace graphics::viewport {

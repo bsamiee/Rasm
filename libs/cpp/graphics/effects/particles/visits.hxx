@@ -13,6 +13,7 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/visits.hxx"
+
 #include "populations.h"
 
 #pragma clang assume_nonnull begin

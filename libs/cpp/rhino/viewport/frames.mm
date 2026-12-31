@@ -1,11 +1,5 @@
 #include "frames.h"
 
-#import <Metal/Metal.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-#include <rhinoSdkChannelAttributes.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -23,12 +17,16 @@
 #include <utility>
 #include <vector>
 
+#import <Metal/Metal.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+#include <rhinoSdkChannelAttributes.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "displays.hxx"
-#include "passes.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -42,6 +40,9 @@
 #include "rhino/pixels.hxx"
 #include "rhino/threads.hxx"
 #include "rhino/views.h"
+
+#include "displays.hxx"
+#include "passes.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

@@ -1,12 +1,12 @@
 #pragma once
 
-#import <Metal/MTLTexture.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
+
+#import <Metal/MTLTexture.h>
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"

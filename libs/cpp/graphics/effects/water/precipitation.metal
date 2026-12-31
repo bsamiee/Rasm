@@ -7,6 +7,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
+
 #include "precipitation.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

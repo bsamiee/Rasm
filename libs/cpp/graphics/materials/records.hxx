@@ -1,7 +1,5 @@
 #pragma once
 
-#include <glaze/json/generic_fwd.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -22,17 +20,20 @@
 #include <variant>
 #include <vector>
 
-#include "catalog.hxx"
+#include <glaze/json/generic_fwd.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "design.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/vector/scrolls.h"
+
+#include "catalog.hxx"
+#include "design.h"
 #include "library.h"
 
 #pragma clang assume_nonnull begin

@@ -1,3 +1,11 @@
+#include <array>
+#include <bit>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
 #import <AppKit/NSAlert.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSTextField.h>
@@ -20,16 +28,8 @@
 #include <dispatch/dispatch.h>
 #include <objc/message.h>
 
-#include <array>
-#include <bit>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <thread>
-#include <vector>
-
 #include "background.h"
-#import "modal_window_ordering.h"
+#include "modal_window_ordering.h"
 
 using Catch::Matchers::IsEmpty;
 using Catch::Matchers::RangeEquals;

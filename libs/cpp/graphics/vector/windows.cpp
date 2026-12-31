@@ -21,8 +21,6 @@
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "drawings.h"
-#include "drawings.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/ordering.hxx"
@@ -30,6 +28,9 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/vectors.hxx"
+
+#include "drawings.h"
+#include "drawings.hxx"
 #include "paints.h"
 #include "paths.h"
 #include "paths.hxx"

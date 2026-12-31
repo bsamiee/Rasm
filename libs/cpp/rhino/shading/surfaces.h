@@ -11,12 +11,10 @@
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
 #include "rhino/sdk.h"
-
-#ifdef __cplusplus
-extern "C" {
 #endif
 
-#pragma clang assume_nonnull begin
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -28,6 +26,8 @@ enum : uint32_t { rhino_shading_no_slot = 0xFFFFFFFFU };
 enum : uint8_t { rhino_shading_unused_lane = 0xFFU };
 
 #ifndef __METAL_VERSION__
+
+#pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -161,8 +161,8 @@ typedef struct rhino_shading_material {
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
-}
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif

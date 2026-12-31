@@ -2,11 +2,12 @@ project(rasm-rhino VERSION 0.1.0 DESCRIPTION "Reach what the C++ SDK of Rhino of
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-include(metallib)
 find_package(boost_scope CONFIG REQUIRED GLOBAL)
 find_package(magic_enum CONFIG REQUIRED GLOBAL)
 find_package(rhino_sdk_cpp REQUIRED GLOBAL)
 find_package(unordered_dense CONFIG REQUIRED GLOBAL)
+
+include(metallib)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

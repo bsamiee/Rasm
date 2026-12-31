@@ -4,6 +4,7 @@
 #include "graphics/imaging/camera/defocus.h"
 #include "graphics/imaging/camera/flares.h"
 #include "graphics/imaging/camera/glare.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/imaging/camera/diffraction.h"

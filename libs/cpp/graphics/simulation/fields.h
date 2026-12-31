@@ -1,14 +1,16 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
+
 #ifdef __METAL_VERSION__
-#include "domain.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/numerics/grid.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
+
+#include "domain.h"
 #else
 #include <stddef.h>
 #include <stdint.h>

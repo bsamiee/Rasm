@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "flow.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -8,6 +7,8 @@
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/ribbons.h"
+
+#include "flow.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

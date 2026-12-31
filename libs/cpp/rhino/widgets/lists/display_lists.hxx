@@ -1,8 +1,5 @@
 #pragma once
 
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -21,9 +18,10 @@
 #include <utility>
 #include <vector>
 
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/borrowed.hxx"
-#include "display_lists.h"
-#include "evaluations.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
@@ -32,6 +30,9 @@
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/text/labels.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "display_lists.h"
+#include "evaluations.hxx"
 #include "rows.hxx"
 
 namespace rhino::widgets {

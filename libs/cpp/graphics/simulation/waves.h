@@ -1,15 +1,18 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
+
 #include "domain.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
 
-#include "fields.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/fields/pictures.h"
+
+#include "fields.h"
 #include "world.h"
 #endif
 

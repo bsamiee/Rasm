@@ -1,7 +1,5 @@
 #include "motions.hxx"
 
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -17,13 +15,16 @@
 #include <utility>
 #include <vector>
 
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/overloaded.hxx"
-#include "display_lists.h"
-#include "display_lists.hxx"
-#include "evaluations.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/geometry.h"
 #include "rhino/widgets/drawing/views.hxx"
+
+#include "display_lists.h"
+#include "display_lists.hxx"
+#include "evaluations.hxx"
 #include "rows.hxx"
 #include "scalars.hxx"
 

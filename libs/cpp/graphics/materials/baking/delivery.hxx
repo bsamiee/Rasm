@@ -9,10 +9,11 @@
 #include <span>
 #include <vector>
 
-#include "delivery.h"
-#include "domain.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/shading/color/spectra.h"
+
+#include "delivery.h"
+#include "domain.hxx"
 #include "stages.hxx"
 #include "surveys.hxx"
 // IWYU pragma: end_exports

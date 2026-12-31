@@ -12,13 +12,14 @@
 #include <span>
 
 #include "data/outcomes/borrowed.hxx"
-#include "domain.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "domain.h"
 
 namespace graphics::simulation {
 

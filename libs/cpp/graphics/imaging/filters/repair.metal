@@ -1,10 +1,11 @@
-#include "downsampling.hxx"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+
+#include "downsampling.hxx"
 #include "repair.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

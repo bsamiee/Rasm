@@ -1,13 +1,13 @@
 #pragma once
 
-#include <opennurbs.h>
-#include <rhinoSdkViewport.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
+
+#include <opennurbs.h>
+#include <rhinoSdkViewport.h>
 
 #include "rhino/buffers.h"
 #include "rhino/viewport/depth.h"

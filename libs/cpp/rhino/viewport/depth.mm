@@ -1,9 +1,5 @@
 #include "depth.h"
 
-#include <boost/scope/scope_exit.hpp>
-#include <dispatch/dispatch.h>
-#include <opennurbs_plus_idimage.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -24,11 +20,14 @@
 #include <variant>
 #include <vector>
 
+#include <boost/scope/scope_exit.hpp>
+#include <dispatch/dispatch.h>
+#include <opennurbs_plus_idimage.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "displays.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -41,6 +40,8 @@
 #include "rhino/pixels.hxx"
 #include "rhino/threads.hxx"
 #include "rhino/views.h"
+
+#include "displays.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;

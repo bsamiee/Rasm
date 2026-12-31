@@ -2,9 +2,10 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "frame.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
+
+#include "frame.h"
 
 #ifndef __METAL_VERSION__
 #include <stddef.h>
@@ -12,10 +13,10 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/ribbons.h"
-
-#ifdef __cplusplus
-extern "C" {
 #endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

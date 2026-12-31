@@ -2,9 +2,10 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+#include "graphics/shading/primitives.h"
+
 #include "emulsions.h"
 #include "frame.h"
-#include "graphics/shading/primitives.h"
 #include "stocks.h"
 
 #ifdef __METAL_VERSION__

@@ -22,15 +22,16 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
+
 #include "plan.h"
 #include "queue.h"
 
 #ifdef __OBJC__
+#include <array>
+
 #import <Foundation/Foundation.h>
 #include <MacTypes.h>
 #import <Metal/Metal.h>
-
-#include <array>
 
 #include "data/outcomes/overloaded.hxx"
 #endif

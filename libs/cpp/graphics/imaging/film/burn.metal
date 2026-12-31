@@ -1,7 +1,5 @@
 #include <metal_stdlib>
 
-#include "burn.h"
-#include "emulsions.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
@@ -11,6 +9,9 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+
+#include "burn.h"
+#include "emulsions.h"
 
 namespace {
 

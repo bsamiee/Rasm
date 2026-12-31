@@ -1,11 +1,5 @@
 #pragma once
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <benchmark/benchmark_api.h>
-#include <benchmark/state.h>
-#include <benchmark/types.h>
-
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -25,11 +19,18 @@
 #include <variant>
 #include <vector>
 
-#include "bindings.hxx"
-#include "buffer.hxx"
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <benchmark/benchmark_api.h>
+#include <benchmark/state.h>
+#include <benchmark/types.h>
+
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
+
+#include "bindings.hxx"
+#include "buffer.hxx"
 
 #pragma clang assume_nonnull begin
 

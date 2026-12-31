@@ -19,6 +19,7 @@
 #include "graphics/shading/surfaces/flakes.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
+
 #include "paint.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

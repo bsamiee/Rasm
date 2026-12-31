@@ -1,11 +1,5 @@
 #include "pipelines.hxx"
 
-#include <dispatch/dispatch.h>
-#include <dlfcn.h>
-#include <mach-o/fat.h>
-#include <os/log.h>
-#include <uuid/uuid.h>
-
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -20,10 +14,17 @@
 #include <utility>
 #include <variant>
 
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
+#include <mach-o/fat.h>
+#include <os/log.h>
+#include <uuid/uuid.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
+
 #include "pace.h"
 
 #pragma clang assume_nonnull begin

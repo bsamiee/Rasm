@@ -1,7 +1,7 @@
-#include <windows.h>
-
 #include <cstdint>
 #include <limits>
+
+#include <windows.h>
 
 #include "bytes.hxx"
 

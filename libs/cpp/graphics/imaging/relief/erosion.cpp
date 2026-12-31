@@ -13,9 +13,10 @@
 #include <utility>
 #include <vector>
 
-#include "domain.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "domain.h"
 #include "padding.h"
 
 namespace {

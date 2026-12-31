@@ -1,6 +1,5 @@
 #include "picks.h"
 
-#include <ankerl/unordered_dense.h>
 #include <stdckdint.h>
 
 #include <algorithm>
@@ -20,10 +19,11 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "displays.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -36,6 +36,8 @@
 #include "rhino/registrations.hxx"
 #include "rhino/slot_map.hxx"
 #include "rhino/threads.hxx"
+
+#include "displays.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

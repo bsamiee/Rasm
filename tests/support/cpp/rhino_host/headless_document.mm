@@ -1,10 +1,10 @@
 #include "headless_document.hxx"
 
+#include <cstdlib>
+
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSUUID.h>
-
-#include <cstdlib>
 
 #include "background.h"
 #include "geometry_kernel.hxx"

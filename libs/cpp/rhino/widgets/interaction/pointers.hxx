@@ -1,11 +1,11 @@
 #pragma once
 
-#import <AppKit/NSEvent.h>
-
 #include <bit>
 #include <cstdint>
 #include <expected>
 #include <optional>
+
+#import <AppKit/NSEvent.h>
 
 #include "rhino/errors.hxx"
 #include "rhino/widgets/drawing/styles.hxx"

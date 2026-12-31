@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "copying.h"
 #include "graphics/imaging/camera/lens.h"
 #include "graphics/imaging/filters/blur.h"
 #include "graphics/shading/camera.h"
@@ -13,6 +12,8 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+
+#include "copying.h"
 #include "paper.h"
 #include "variation.h"
 

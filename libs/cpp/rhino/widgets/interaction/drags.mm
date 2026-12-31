@@ -1,8 +1,5 @@
 #include "drags.hxx"
 
-#import <AppKit/NSEvent.h>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -21,6 +18,9 @@
 #include <span>
 #include <utility>
 #include <vector>
+
+#import <AppKit/NSEvent.h>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"

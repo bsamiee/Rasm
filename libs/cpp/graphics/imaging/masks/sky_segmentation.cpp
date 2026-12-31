@@ -7,13 +7,14 @@
 #include <expected>
 #include <ranges>
 
-#include "foreground.h"
-#include "foreground.hxx"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "foreground.h"
+#include "foreground.hxx"
 
 namespace graphics::imaging {
 

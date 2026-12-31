@@ -11,11 +11,12 @@
 #include <vector>
 
 #include "data/parameters/vectors.h"
-#include "dither.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "dither.h"
 
 #pragma clang assume_nonnull begin
 

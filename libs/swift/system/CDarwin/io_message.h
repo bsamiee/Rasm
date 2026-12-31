@@ -1,7 +1,8 @@
 #pragma once
 
-#include <IOKit/IOMessage.h>
 #include <stdint.h>
+
+#include <IOKit/IOMessage.h>
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

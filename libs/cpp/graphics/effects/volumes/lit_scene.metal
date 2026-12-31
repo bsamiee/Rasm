@@ -13,13 +13,14 @@
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
+
 #include "lit_scene.h"
 #include "matter.hxx"
 #include "steam.h"
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Volume_lighting {
     Volumes volumes;

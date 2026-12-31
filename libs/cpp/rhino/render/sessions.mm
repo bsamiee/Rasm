@@ -1,13 +1,5 @@
 #include "sessions.h"
 
-#include <IRhRdkRenderWindow.h>
-#include <RhRdkNewPostEffectPlugIn.h>
-#include <RhRdkPlugIn.h>
-#include <RhRdkSdkRender.h>
-#include <RhinoSdkRenderFrame.h>
-#include <boost/scope/unique_resource.hpp>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -22,6 +14,14 @@
 #include <span>
 #include <utility>
 #include <vector>
+
+#include <IRhRdkRenderWindow.h>
+#include <RhRdkNewPostEffectPlugIn.h>
+#include <RhRdkPlugIn.h>
+#include <RhRdkSdkRender.h>
+#include <RhinoSdkRenderFrame.h>
+#include <boost/scope/unique_resource.hpp>
+#include <magic_enum/magic_enum.hpp>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
@@ -40,6 +40,7 @@
 #include "rhino/text.hxx"
 #include "rhino/threads.hxx"
 #include "rhino/views.h"
+
 #include "sessions.hxx"
 
 using data::outcomes::all;

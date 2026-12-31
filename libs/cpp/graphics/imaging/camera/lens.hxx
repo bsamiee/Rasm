@@ -5,6 +5,7 @@
 #include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
 #include "lens.h"
 
 #pragma clang assume_nonnull begin

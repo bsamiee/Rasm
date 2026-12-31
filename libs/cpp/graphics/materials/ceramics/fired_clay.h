@@ -1,6 +1,5 @@
 #pragma once
 
-#include "clay_forming.h"
 #include "data/parameters/vectors.h"
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/layouts/fixings.h"
@@ -11,6 +10,8 @@
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
+
+#include "clay_forming.h"
 #include "motif.h"
 
 #ifdef __METAL_VERSION__

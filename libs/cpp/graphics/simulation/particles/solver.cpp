@@ -19,7 +19,6 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "forces.h"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hxx"
@@ -30,6 +29,8 @@
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/domain.hxx"
 #include "graphics/simulation/fields.hxx"
+
+#include "forces.h"
 #include "neighbors.h"
 #include "solver.h"
 #include "sources.h"

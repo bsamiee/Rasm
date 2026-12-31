@@ -2,9 +2,10 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "domain.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
+
+#include "domain.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"

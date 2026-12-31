@@ -1,11 +1,12 @@
 #pragma once
 
-#include "aperture.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/primitives.h"
+
+#include "aperture.h"
 #include "lens.h"
 
 #ifdef __METAL_VERSION__

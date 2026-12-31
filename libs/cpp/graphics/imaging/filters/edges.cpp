@@ -17,12 +17,13 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
-#include "distance_transform.h"
-#include "distance_transform.hxx"
 #include "graphics/imaging/analysis/structure_tensor.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/camera.h"
+
+#include "distance_transform.h"
+#include "distance_transform.hxx"
 
 namespace graphics::imaging {
 

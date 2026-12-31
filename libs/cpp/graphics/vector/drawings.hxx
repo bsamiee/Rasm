@@ -2,10 +2,11 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "drawings.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
+
+#include "drawings.h"
 #include "paints.h"
 #include "paths.h"
 

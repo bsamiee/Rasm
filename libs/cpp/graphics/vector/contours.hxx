@@ -1,9 +1,11 @@
 #pragma once
 
-#include "contours.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
+
+#include "contours.h"
+
 #ifndef __METAL_VERSION__
 #include <cstdint>
 #endif

@@ -1,11 +1,12 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+
+#include "domain.h"
+
 #ifndef __METAL_VERSION__
 #include <stdint.h>
 #endif
-
-#include "data/parameters/parameter.h"
-#include "domain.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

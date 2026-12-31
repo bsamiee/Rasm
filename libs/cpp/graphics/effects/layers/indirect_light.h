@@ -1,18 +1,21 @@
 #pragma once
 
-#ifndef __METAL_VERSION__
-#include <stddef.h>
-#endif
-
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#else
+#include <stddef.h>
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -76,18 +79,16 @@ static_assert(sizeof(effect_indirect_light_level) == 20U && alignof(effect_indir
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 [[gnu::nothrow]] size_t effect_indirect_light_plan(
     const effect_indirect_light* _Nonnull light, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-#ifdef __cplusplus
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif
 
-#else
+#ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

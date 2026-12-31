@@ -1,9 +1,5 @@
 #pragma once
 
-#include <ankerl/unordered_dense.h>
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -26,15 +22,20 @@
 #include <variant>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"
-#include "display_lists.h"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
 #include "rhino/slot_map.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "display_lists.h"
 
 namespace rhino::viewport {
 

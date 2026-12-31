@@ -1,5 +1,6 @@
-#include "bed.h"
 #include "graphics/materials/forming.h"
+
+#include "bed.h"
 #include "lava.h"
 #include "litter.h"
 #include "snow.h"

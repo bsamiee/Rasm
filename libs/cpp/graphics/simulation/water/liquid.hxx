@@ -5,6 +5,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/simulation/fields.hxx"
+
 #include "liquid.h"
 
 namespace graphics::simulation {

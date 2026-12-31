@@ -1,8 +1,3 @@
-#import <Foundation/NSArray.h>
-#import <Foundation/NSRange.h>
-#import <Foundation/NSString.h>
-#import <Metal/Metal.h>
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -14,13 +9,19 @@
 #include <string>
 #include <vector>
 
-#include "catalog.hxx"
+#import <Foundation/NSArray.h>
+#import <Foundation/NSRange.h>
+#import <Foundation/NSString.h>
+#import <Metal/Metal.h>
+
 #include "data/outcomes/traversal.hxx"
 #include "graphics/materials/processor/layouts.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/pixel_format.h"
+
+#include "catalog.hxx"
 #include "library.h"
 #include "library.hxx"
 #include "stage.h"

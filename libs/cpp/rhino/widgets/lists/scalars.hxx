@@ -1,7 +1,5 @@
 #pragma once
 
-#include <ankerl/unordered_dense.h>
-
 #include <algorithm>
 #include <bit>
 #include <concepts>
@@ -13,11 +11,14 @@
 #include <span>
 #include <utility>
 
+#include <ankerl/unordered_dense.h>
+
 #include "data/outcomes/overloaded.hxx"
+#include "rhino/identities.h"
+
 #include "display_lists.h"
 #include "display_lists.hxx"
 #include "motions.hxx"
-#include "rhino/identities.h"
 #include "rows.hxx"
 
 namespace rhino::widgets {

@@ -4,9 +4,9 @@
 #include "graphics/shading/primitives.h"
 
 #ifndef __METAL_VERSION__
-
 #include <stddef.h>
 #include <stdint.h>
+#endif
 
 #ifdef __OBJC__
 #import <Metal/MTLBlitCommandEncoder.h>
@@ -14,11 +14,6 @@
 #import <Metal/MTLDevice.h>
 #import <Metal/MTLPixelFormat.h>
 #import <Metal/MTLTexture.h>
-#define METAL_ENUM(Name) Name
-#else
-#define METAL_ENUM(Name) uint64_t
-#endif
-
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -30,6 +25,12 @@ extern "C" {
 CONSTANT int imaging_pixel_maximum_texture_side = 32768;
 
 #ifndef __METAL_VERSION__
+
+#ifdef __OBJC__
+#define METAL_ENUM(Name) Name
+#else
+#define METAL_ENUM(Name) uint64_t
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

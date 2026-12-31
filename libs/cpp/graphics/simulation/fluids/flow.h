@@ -1,14 +1,18 @@
 #pragma once
 
-#include "combustion.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/effects/volumes/steam.h"
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/fields.h"
+
+#include "combustion.h"
 #include "matter.h"
 #include "mixture.h"
-#ifndef __METAL_VERSION__
+
+#ifdef __METAL_VERSION__
+#include "graphics/shading/textures.h"
+#else
 #include <stddef.h>
 #include <stdint.h>
 
@@ -261,8 +265,6 @@ typedef struct REFERENCE simulation_fluid simulation_fluid;
 #pragma clang assume_nonnull end
 
 #else
-
-#include "graphics/shading/textures.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

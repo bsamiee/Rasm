@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "defocus.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
@@ -10,6 +9,8 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
+
+#include "defocus.h"
 #include "lens.h"
 
 namespace {

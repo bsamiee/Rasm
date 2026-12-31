@@ -9,10 +9,10 @@
 #include <stdint.h>
 
 #include "graphics/scheduling/plan.h"
-
-#ifdef __cplusplus
-extern "C" {
 #endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

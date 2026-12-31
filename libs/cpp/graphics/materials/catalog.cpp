@@ -1,14 +1,5 @@
 #include "catalog.hxx"
 
-#include <glaze/core/context.hpp>
-#include <glaze/core/meta.hpp>
-#include <glaze/core/opts.hpp>
-#include <glaze/core/read.hpp>
-#include <glaze/core/reflect.hpp>
-#include <glaze/file/file_ops.hpp>
-#include <glaze/json/generic_fwd.hpp>
-#include <glaze/json/write.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -31,15 +22,25 @@
 #include <utility>
 #include <vector>
 
-#include "composition.h"
+#include <glaze/core/context.hpp>
+#include <glaze/core/meta.hpp>
+#include <glaze/core/opts.hpp>
+#include <glaze/core/read.hpp>
+#include <glaze/core/reflect.hpp>
+#include <glaze/file/file_ops.hpp>
+#include <glaze/json/generic_fwd.hpp>
+#include <glaze/json/write.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/parameter.h"
-#include "design.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/pictures.h"
+
+#include "composition.h"
+#include "design.h"
 #include "library.h"
 #include "records.hxx"
 #include "stage.h"

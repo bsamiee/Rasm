@@ -8,6 +8,7 @@
 #include "graphics/shading/fields/preparation.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/kernel.h"
+
 #include "place.h"
 #include "reading.h"
 #include "surface_readings.h"

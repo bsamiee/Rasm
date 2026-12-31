@@ -1,18 +1,18 @@
 #pragma once
 
-#ifdef __METAL_VERSION__
-#include <metal_stdlib>
-#else
-#include <stdint.h>
-#endif
-
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/primitives.h"
+
 #include "view.h"
+
 #ifdef __METAL_VERSION__
+#include <metal_stdlib>
+
 #include "graphics/shading/numerics/iteration.h"
+#else
+#include <stdint.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

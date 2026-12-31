@@ -7,6 +7,7 @@
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/motion.h"
+
 #include "history.h"
 
 #ifdef __OBJC__

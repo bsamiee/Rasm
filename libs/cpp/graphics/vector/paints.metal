@@ -1,9 +1,10 @@
 #include <metal_stdlib>
 
-#include "drawings.hxx"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+
+#include "drawings.hxx"
 #include "paints.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

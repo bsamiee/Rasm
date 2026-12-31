@@ -5,12 +5,13 @@
 #include <limits>
 #include <utility>
 
-#include "domain.h"
-#include "domain.hxx"
-#include "fields.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "domain.h"
+#include "domain.hxx"
+#include "fields.hxx"
 #include "grids.h"
 
 namespace graphics::simulation {

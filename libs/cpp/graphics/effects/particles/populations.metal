@@ -11,6 +11,7 @@
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "graphics/vector/drawings.h"
+
 #include "populations.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

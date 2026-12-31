@@ -13,12 +13,13 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "domain.h"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/numerics/fourier.h"
+
+#include "domain.h"
 
 namespace graphics::simulation {
 

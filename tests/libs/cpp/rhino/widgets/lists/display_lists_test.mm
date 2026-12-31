@@ -1,10 +1,3 @@
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/generators/catch_generators_range.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -18,7 +11,13 @@
 #include <utility>
 #include <vector>
 
-#include "display_lists_fuzzer.hxx"
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/geometry.hxx"
@@ -34,6 +33,8 @@
 #include "rhino_host/library_session.hxx"
 #include "testing/corpus.hxx"
 #include "testing/string_makers.hxx"
+
+#include "display_lists_fuzzer.hxx"
 
 namespace {
 

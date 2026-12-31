@@ -1,9 +1,10 @@
 #include <metal_stdlib>
 
-#include "cells.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/textures.h"
+
+#include "cells.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

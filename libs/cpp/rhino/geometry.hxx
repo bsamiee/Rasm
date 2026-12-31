@@ -15,12 +15,13 @@
 #include <utility>
 #include <vector>
 
-#include "arguments.hxx"
-#include "boundary.hxx"
-#include "buffers.h"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
+
+#include "arguments.hxx"
+#include "boundary.hxx"
+#include "buffers.h"
 #include "errors.hxx"
 #include "geometry.h"
 

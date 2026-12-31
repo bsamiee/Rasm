@@ -1,7 +1,5 @@
 #include "display_lists.hxx"
 
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,12 +18,11 @@
 #include <utility>
 #include <vector>
 
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "display_lists.h"
-#include "evaluations.hxx"
-#include "motions.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/enumerations.hxx"
@@ -37,6 +34,10 @@
 #include "rhino/widgets/hosts/scenes.hxx"
 #include "rhino/widgets/interaction/events.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "display_lists.h"
+#include "evaluations.hxx"
+#include "motions.hxx"
 #include "rows.hxx"
 #include "scalars.hxx"
 

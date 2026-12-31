@@ -1,9 +1,10 @@
 #include "client_host.h"
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
 #include <stdint.h>
 #include <stdlib.h>
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

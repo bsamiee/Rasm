@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+
 #include "primitives.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)

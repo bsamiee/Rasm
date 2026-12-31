@@ -1,12 +1,12 @@
 #pragma once
 
+#include <optional>
+
 #include <boost/scope/unique_resource.hpp>
 #include <opennurbs.h>
 #include <pthread.h>
 #include <rhinoSdkApp.h>
 #include <rhinoSdkDoc.h>
-
-#include <optional>
 
 namespace test {
 

@@ -23,6 +23,7 @@
 #include "graphics/shading/motion.h"
 #include "graphics/shading/random/hash.h"
 #include "metal/runner.hxx"
+
 #include "workloads.hxx"
 
 namespace bench::imaging {

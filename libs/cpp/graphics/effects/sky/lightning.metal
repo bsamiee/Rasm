@@ -6,6 +6,7 @@
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
 #include "lightning.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

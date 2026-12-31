@@ -5,6 +5,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/primitives.h"
+
 #include "hairs.h"
 #include "yarn.h"
 

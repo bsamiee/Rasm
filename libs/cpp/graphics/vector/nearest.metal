@@ -1,15 +1,16 @@
 #include <metal_stdlib>
 
-#include "coverage.hxx"
-#include "distances.hxx"
-#include "drawings.h"
-#include "drawings.hxx"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
+
+#include "coverage.hxx"
+#include "distances.hxx"
+#include "drawings.h"
+#include "drawings.hxx"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -1,7 +1,5 @@
 #include "grips.hxx"
 
-#include <boost/scope/scope_exit.hpp>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -25,11 +23,12 @@
 #include <utility>
 #include <vector>
 
+#include <boost/scope/scope_exit.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "overlay.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
@@ -49,6 +48,8 @@
 #include "rhino/widgets/lists/motions.hxx"
 #include "rhino/widgets/lists/rows.hxx"
 #include "rhino/widgets/primitives/picking.hxx"
+
+#include "overlay.hxx"
 #include "scenes.hxx"
 
 using data::outcomes::all;

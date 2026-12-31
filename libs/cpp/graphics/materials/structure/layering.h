@@ -1,11 +1,12 @@
 #pragma once
 
-#include "constituents.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
+
+#include "constituents.h"
 #include "roughness.h"
 
 #ifdef __METAL_VERSION__

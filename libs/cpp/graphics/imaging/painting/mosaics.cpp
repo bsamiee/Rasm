@@ -13,6 +13,7 @@
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
+
 #include "sites.hxx"
 
 namespace graphics::imaging {

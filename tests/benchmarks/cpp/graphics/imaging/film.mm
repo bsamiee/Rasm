@@ -11,6 +11,7 @@
 #include "graphics/imaging/film/photograph.h"
 #include "graphics/imaging/presets.h"
 #include "metal/runner.hxx"
+
 #include "workloads.hxx"
 
 namespace bench::imaging {

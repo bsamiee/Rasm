@@ -1,7 +1,3 @@
-#import <Metal/Metal.h>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,6 +6,10 @@
 #include <span>
 #include <utility>
 #include <vector>
+
+#import <Metal/Metal.h>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/imaging/presets.h"

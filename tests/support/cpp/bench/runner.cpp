@@ -1,18 +1,5 @@
 #include "runner.hxx"
 
-#include <benchmark/benchmark_api.h>
-#include <benchmark/counter.h>
-#include <benchmark/state.h>
-#include <benchmark/sysinfo.h>
-#include <benchmark/utils.h>
-#include <cpptrace/basic.hpp>
-#include <cpptrace/forward.hpp>
-#include <cpptrace/utils.hpp>
-#include <glaze/core/common.hpp>
-#include <glaze/exceptions/json_exceptions.hpp>
-#include <glaze/forward.hpp>
-#include <xxhash.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -36,6 +23,19 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <benchmark/benchmark_api.h>
+#include <benchmark/counter.h>
+#include <benchmark/state.h>
+#include <benchmark/sysinfo.h>
+#include <benchmark/utils.h>
+#include <cpptrace/basic.hpp>
+#include <cpptrace/forward.hpp>
+#include <cpptrace/utils.hpp>
+#include <glaze/core/common.hpp>
+#include <glaze/exceptions/json_exceptions.hpp>
+#include <glaze/forward.hpp>
+#include <xxhash.h>
 
 #include "counters.hxx"
 #include "heap.hxx"

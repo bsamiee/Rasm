@@ -1,7 +1,5 @@
 #include <metal_stdlib>
 
-#include "distances.hxx"
-#include "glyphs.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
@@ -9,6 +7,9 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+
+#include "distances.hxx"
+#include "glyphs.h"
 #include "paths.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

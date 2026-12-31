@@ -12,6 +12,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+
 #include "pages.h"
 
 namespace {

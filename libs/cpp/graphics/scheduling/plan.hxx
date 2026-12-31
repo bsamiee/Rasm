@@ -29,6 +29,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/kernel.h"
+
 #include "limits.hxx" // IWYU pragma: export
 #include "plan.h"
 

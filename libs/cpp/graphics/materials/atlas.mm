@@ -11,7 +11,6 @@
 #include <utility>
 #include <vector>
 
-#include "bake.h"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
@@ -25,15 +24,11 @@
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/textures.h"
+
+#include "bake.h"
 #include "library.h"
 #include "library.hxx"
 #include "records.hxx"
-
-using data::outcomes::each;
-using data::outcomes::require;
-using graphics::scheduling::Cause;
-using graphics::scheduling::failure;
-using graphics::scheduling::Failure;
 
 #pragma clang assume_nonnull begin
 
@@ -49,6 +44,12 @@ struct material_atlas {
 
 namespace graphics::materials {
 namespace {
+
+using data::outcomes::each;
+using data::outcomes::require;
+using graphics::scheduling::Cause;
+using graphics::scheduling::failure;
+using graphics::scheduling::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

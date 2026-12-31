@@ -1,15 +1,15 @@
 #pragma once
 
-#include "air.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 
-#ifndef __METAL_VERSION__
+#include "air.h"
 
-#ifdef __cplusplus
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
 
+#ifndef __METAL_VERSION__
 #pragma clang assume_nonnull begin
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -42,8 +42,8 @@ static_assert(sizeof(effect_sky_place) == 40U && alignof(effect_sky_place) == 8U
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
-}
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif

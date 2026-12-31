@@ -9,6 +9,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
+
 #include "maps.h"
 #include "resampling.h"
 

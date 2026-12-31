@@ -9,6 +9,7 @@
 #include "graphics/vector/chains.hxx"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/ribbons.h"
+
 #include "lines.h"
 #include "measures.h"
 #include "model.h"

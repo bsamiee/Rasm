@@ -17,6 +17,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/motion.h"
+
 #include "pyramids.h"
 #include "pyramids.hxx"
 

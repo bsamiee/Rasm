@@ -10,6 +10,23 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/folding.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(relief) material_broken_face {
@@ -129,20 +146,6 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_tearing {
 } material_tearing;
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/color/pigment.h"
-#include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/properties.h"
-#include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

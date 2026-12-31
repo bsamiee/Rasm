@@ -1,11 +1,12 @@
 #include <metal_stdlib>
 
-#include "flares.h"
 #include "graphics/imaging/filters/downsampling.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/textures.h"
+
+#include "flares.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

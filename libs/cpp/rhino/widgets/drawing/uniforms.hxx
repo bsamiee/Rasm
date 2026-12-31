@@ -1,16 +1,16 @@
 #pragma once
 
-#ifndef __METAL_VERSION__
-#include <array>
-#include <cstdint>
-#endif
-
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "graphics/vector/paints.h"
+
+#ifndef __METAL_VERSION__
+#include <array>
+#include <cstdint>
+#endif
 
 namespace rhino::widgets {
 

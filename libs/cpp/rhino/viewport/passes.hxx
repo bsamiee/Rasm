@@ -1,8 +1,5 @@
 #pragma once
 
-#import <Metal/Metal.h>
-#include <magic_enum/magic_enum.hpp>
-
 #include <array>
 #include <concepts>
 #include <cstddef>
@@ -14,6 +11,9 @@
 #include <span>
 #include <type_traits>
 #include <vector>
+
+#import <Metal/Metal.h>
+#include <magic_enum/magic_enum.hpp>
 
 #include "data/parameters/vectors.h"
 #include "rhino/errors.hxx"

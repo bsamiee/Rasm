@@ -1,7 +1,6 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"

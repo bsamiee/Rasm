@@ -1,12 +1,5 @@
 #pragma once
 
-#include <IRhRdkRenderWindow.h>
-#include <RhRdkContent.h>
-#include <RhRdkPlugIn.h>
-#include <boost/scope/unique_resource.hpp>
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -16,8 +9,14 @@
 #include <type_traits>
 #include <utility>
 
+#include <IRhRdkRenderWindow.h>
+#include <RhRdkContent.h>
+#include <RhRdkPlugIn.h>
+#include <boost/scope/unique_resource.hpp>
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/requirements.hxx"
-#include "realtime.h"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
@@ -25,6 +24,8 @@
 #include "rhino/registrations.hxx"
 #include "rhino/slot_map.hxx"
 #include "rhino/views.h"
+
+#include "realtime.h"
 
 namespace rhino::render {
 

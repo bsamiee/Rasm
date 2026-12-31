@@ -3,6 +3,7 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
+
 #include "marks.h"
 #include "series.h"
 

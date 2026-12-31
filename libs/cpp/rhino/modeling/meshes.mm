@@ -1,10 +1,5 @@
 #include "meshes.h"
 
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-#include <opennurbs_plus_meshbooleans_impl.h>
-#include <rhinoSdkMeshUtilities.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -25,11 +20,15 @@
 #include <variant>
 #include <vector>
 
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+#include <opennurbs_plus_meshbooleans_impl.h>
+#include <rhinoSdkMeshUtilities.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "results.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -42,6 +41,8 @@
 #include "rhino/pixels.hxx"
 #include "rhino/text.hxx"
 #include "rhino/threads.hxx"
+
+#include "results.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

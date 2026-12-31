@@ -1,10 +1,5 @@
 #pragma once
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -21,11 +16,17 @@
 #include <utility>
 #include <vector>
 
-#include "bindings.hxx"
-#include "buffer.hxx"
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/session/session.h"
+
+#include "bindings.hxx"
+#include "buffer.hxx"
 
 namespace test::metal {
 

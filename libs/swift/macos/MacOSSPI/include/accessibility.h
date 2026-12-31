@@ -1,12 +1,13 @@
 #pragma once
 
+#include <stdbool.h>
+
 #include <ApplicationServices/ApplicationServices.h> // IWYU pragma: export
 #include <CoreFoundation/CFArray.h>
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFData.h>
 #include <CoreFoundation/CFDictionary.h>
 #include <CoreGraphics/CGWindow.h>
-#include <stdbool.h>
 
 #ifdef __OBJC__
 #import <AppKit/NSAccessibilityConstants.h>

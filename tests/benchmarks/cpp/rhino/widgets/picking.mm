@@ -1,9 +1,5 @@
 #include "rhino/widgets/primitives/picking.hxx"
 
-#include <benchmark/state.h>
-#include <benchmark/types.h>
-#include <boost/scope/scope_exit.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -14,6 +10,10 @@
 #include <ranges>
 #include <utility>
 
+#include <benchmark/state.h>
+#include <benchmark/types.h>
+#include <boost/scope/scope_exit.hpp>
+
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
 #include "rhino/identities.h"
@@ -23,6 +23,7 @@
 #include "rhino/widgets/lists/display_lists.hxx"
 #include "rhino/widgets/lists/evaluations.hxx"
 #include "rhino_host/evaluated_list.hxx"
+
 #include "scene.hxx"
 
 namespace bench::widgets {

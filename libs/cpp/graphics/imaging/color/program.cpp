@@ -12,11 +12,9 @@
 #include <utility>
 #include <vector>
 
-#include "aces.h"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/parameter.h"
-#include "grading.h"
 #include "graphics/imaging/presentation.h"
 #include "graphics/imaging/records.hxx"
 #include "graphics/scheduling/plan.h"
@@ -24,6 +22,9 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
+
+#include "aces.h"
+#include "grading.h"
 #include "step_arguments.h"
 
 #pragma clang assume_nonnull begin

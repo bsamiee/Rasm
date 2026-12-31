@@ -1,9 +1,5 @@
 #include "recording.h"
 
-#import <Metal/Metal.h>
-#include <openvdb/io/File.h>
-#include <openvdb/openvdb.h>
-
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -16,17 +12,22 @@
 #include <string>
 #include <utility>
 
+#import <Metal/Metal.h>
+#include <openvdb/io/File.h>
+#include <openvdb/openvdb.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
-#include "flow.h"
-#include "flow.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/pixel_format.h"
 #include "graphics/simulation/world.h"
 #include "graphics/simulation/world.hxx"
+
+#include "flow.h"
+#include "flow.hxx"
 
 namespace {
 

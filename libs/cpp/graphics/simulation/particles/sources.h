@@ -4,9 +4,11 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
+
 #include "state.h"
 #endif
 

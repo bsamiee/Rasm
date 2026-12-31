@@ -1,15 +1,15 @@
-#import <Metal/MTLTexture.h>
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
 #include <span>
+
+#import <Metal/MTLTexture.h>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/chains.hxx"

@@ -1,8 +1,5 @@
 #include "picture.h"
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -19,18 +16,22 @@
 #include <utility>
 #include <vector>
 
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/parameter.h"
-#include "drawings.h"
-#include "drawings.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
+
+#include "drawings.h"
+#include "drawings.hxx"
 
 #pragma clang assume_nonnull begin
 

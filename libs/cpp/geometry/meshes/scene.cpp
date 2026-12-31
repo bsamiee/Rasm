@@ -1,15 +1,5 @@
 #include "scene.h"
 
-#include <embree4/rtcore_buffer.h>
-#include <embree4/rtcore_common.h>
-#include <embree4/rtcore_device.h>
-#include <embree4/rtcore_geometry.h>
-#include <embree4/rtcore_ray.h>
-#include <embree4/rtcore_scene.h>
-#include <xxhash.h>
-
-#include <Eigen/Core>
-#include <Eigen/Geometry>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -30,13 +20,24 @@
 #include <utility>
 #include <vector>
 
-#include "atlas.hxx"
+#include <Eigen/Core>
+#include <Eigen/Geometry>
+#include <embree4/rtcore_buffer.h>
+#include <embree4/rtcore_common.h>
+#include <embree4/rtcore_device.h>
+#include <embree4/rtcore_geometry.h>
+#include <embree4/rtcore_ray.h>
+#include <embree4/rtcore_scene.h>
+#include <xxhash.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
 #include "geometry/meshes/interface_digest.h"
+
+#include "atlas.hxx"
 #include "scene.hxx"
 
 namespace geometry::meshes {

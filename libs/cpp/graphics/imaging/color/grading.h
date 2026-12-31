@@ -5,12 +5,15 @@
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/color/transfers.h"
 #include "graphics/shading/primitives.h"
+
 #include "measures.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/textures.h"
+
 #include "step_arguments.h"
 #include "tone.h"
 #endif
@@ -312,10 +315,6 @@ imaging_tone_zones_table(imaging_tone_zones zones, imaging_grading_style style, 
 #endif
 
 #ifdef __METAL_VERSION__
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { imaging_tone_table_width = 8, imaging_tone_table_rows = 24 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

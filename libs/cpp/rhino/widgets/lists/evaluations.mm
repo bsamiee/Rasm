@@ -1,8 +1,5 @@
 #include "evaluations.hxx"
 
-#include <boost/scope/scope_exit.hpp>
-#include <boost/scope/scope_fail.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -18,10 +15,10 @@
 #include <utility>
 #include <vector>
 
+#include <boost/scope/scope_exit.hpp>
+#include <boost/scope/scope_fail.hpp>
+
 #include "data/outcomes/borrowed.hxx"
-#include "display_lists.h"
-#include "display_lists.hxx"
-#include "motions.hxx"
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hxx"
 #include "rhino/widgets/drawing/styles.hxx"
@@ -29,6 +26,10 @@
 #include "rhino/widgets/primitives/shapes.hxx"
 #include "rhino/widgets/text/formats.hxx"
 #include "rhino/widgets/text/labels.hxx"
+
+#include "display_lists.h"
+#include "display_lists.hxx"
+#include "motions.hxx"
 #include "rows.hxx"
 #include "scalars.hxx"
 

@@ -1,9 +1,10 @@
 #include <metal_stdlib>
 
-#include "aperture.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
+
+#include "aperture.h"
 #include "lens.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

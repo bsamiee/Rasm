@@ -1,10 +1,5 @@
 #include "pointers.hxx"
 
-#import <AppKit/NSApplication.h>
-#import <AppKit/NSEvent.h>
-#import <AppKit/NSView.h>
-#import <Foundation/NSGeometry.h>
-
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -12,6 +7,11 @@
 #include <limits>
 #include <optional>
 #include <utility>
+
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSEvent.h>
+#import <AppKit/NSView.h>
+#import <Foundation/NSGeometry.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"

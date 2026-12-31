@@ -15,12 +15,13 @@
 #include <variant>
 #include <vector>
 
-#include "guides.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hxx"
 #include "rhino/widgets/lists/motions.hxx"
 #include "rhino/widgets/lists/rows.hxx"
+
+#include "guides.hxx"
 
 namespace rhino::widgets {
 

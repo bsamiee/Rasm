@@ -1,13 +1,14 @@
 #include <metal_stdlib>
 
-#include "backgrounds.h"
-#include "body.h"
 #include "data/parameters/parameter.h"
-#include "drawing.h"
-#include "finishes.h"
 #include "graphics/effects/effect.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
+
+#include "backgrounds.h"
+#include "body.h"
+#include "drawing.h"
+#include "finishes.h"
 #include "indicators.h"
 #include "lines.h"
 

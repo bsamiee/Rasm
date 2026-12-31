@@ -1,16 +1,26 @@
 #pragma once
 
 #include "data/parameters/vectors.h"
-#include "deposits.h"
-#include "fronts.h"
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/fibers/strands.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/primitives.h"
 
+#include "deposits.h"
+#include "fronts.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/materials/aggregates/heap.h"
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/fields/field.h"
+#include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -250,15 +260,6 @@ typedef struct ROLE(wear, 2.0F) SUBJECT(pattern) material_vines {
 static_assert(sizeof(material_vine_paths) == 200U && sizeof(material_vine_reading) == 200U && __builtin_offsetof(material_vine_reading, paths.path) == 0U);
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/field.h"
-#include "graphics/shading/fields/filtered.h"
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/distributions.h"
-#include "graphics/shading/random/hash.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

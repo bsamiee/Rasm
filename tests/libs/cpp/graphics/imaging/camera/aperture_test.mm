@@ -1,6 +1,3 @@
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -9,6 +6,9 @@
 #include <numbers>
 #include <ranges>
 #include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "graphics/imaging/camera/aperture.h"
 #include "metal/image.hxx"

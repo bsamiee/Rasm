@@ -1,6 +1,7 @@
+#include "graphics/materials/forming.h"
+
 #include "aging.h"
 #include "corrugation.h"
-#include "graphics/materials/forming.h"
 #include "impression.h"
 #include "marbling.h"
 #include "sheet.h"

@@ -1,11 +1,5 @@
 #include "gestures.hxx"
 
-#import <AppKit/NSEvent.h>
-#import <Foundation/NSProcessInfo.h>
-#include <boost/scope/scope_exit.hpp>
-#include <boost/scope/unique_resource.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -25,15 +19,16 @@
 #include <utility>
 #include <vector>
 
+#import <AppKit/NSEvent.h>
+#import <Foundation/NSProcessInfo.h>
+#include <boost/scope/scope_exit.hpp>
+#include <boost/scope/unique_resource.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "drags.hxx"
-#include "events.hxx"
-#include "guides.hxx"
-#include "holds.hxx"
-#include "pointers.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/errors.hxx"
@@ -54,6 +49,12 @@
 #include "rhino/widgets/text/formats.hxx"
 #include "rhino/widgets/text/labels.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "drags.hxx"
+#include "events.hxx"
+#include "guides.hxx"
+#include "holds.hxx"
+#include "pointers.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;

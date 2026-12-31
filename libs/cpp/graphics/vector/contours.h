@@ -3,7 +3,9 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
+
 #include "paths.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/primitives.h"
 #else

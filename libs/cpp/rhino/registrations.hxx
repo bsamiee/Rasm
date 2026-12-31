@@ -1,7 +1,5 @@
 #pragma once
 
-#include <boost/scope/scope_exit.hpp>
-
 #include <algorithm>
 #include <atomic>
 #include <concepts>
@@ -16,8 +14,11 @@
 #include <unordered_map>
 #include <utility>
 
-#include "boundary.hxx"
+#include <boost/scope/scope_exit.hpp>
+
 #include "data/outcomes/requirements.hxx"
+
+#include "boundary.hxx"
 #include "errors.h"
 #include "errors.hxx"
 #include "threads.hxx"

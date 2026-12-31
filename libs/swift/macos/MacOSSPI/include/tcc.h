@@ -1,12 +1,13 @@
 #pragma once
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFDictionary.h>
 #include <MacTypes.h>
 #include <mach/message.h>
 #include <ptrcheck.h>
-#include <stddef.h>
-#include <stdint.h>
 
 #include "weak_symbol.h"
 

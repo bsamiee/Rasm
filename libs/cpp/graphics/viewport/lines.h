@@ -1,16 +1,17 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
+#include "graphics/shading/primitives.h"
+
+#include "model.h"
+#include "view.h"
+
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
 #include <stdint.h>
 #endif
-
-#include "data/parameters/parameter.h"
-#include "data/parameters/vectors.h"
-#include "graphics/shading/primitives.h"
-#include "model.h"
-#include "view.h"
 
 #ifdef __cplusplus
 extern "C" {

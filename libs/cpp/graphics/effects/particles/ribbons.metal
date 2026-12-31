@@ -10,6 +10,7 @@
 #include "graphics/shading/textures.h"
 #include "graphics/vector/paths.h"
 #include "graphics/vector/ribbons.h"
+
 #include "ribbons.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -1,7 +1,3 @@
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,6 +6,10 @@
 #include <ranges>
 #include <span>
 #include <vector>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "graphics/shading/dispatch.hxx"
 #include "graphics/shading/fields/paths.h"

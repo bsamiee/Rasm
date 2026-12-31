@@ -1,13 +1,13 @@
 #pragma once
 
-#include <benchmark/state.h>
-#include <magic_enum/magic_enum.hpp>
-#include <rhinoSdkDoc.h>
-
 #include <concepts>
 #include <format>
 #include <functional>
 #include <utility>
+
+#include <benchmark/state.h>
+#include <magic_enum/magic_enum.hpp>
+#include <rhinoSdkDoc.h>
 
 #include "rhino/errors.h"
 #include "rhino_host/geometry_kernel.hxx"

@@ -1,9 +1,5 @@
 #pragma once
 
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-#include <magic_enum/magic_enum_switch.hpp>
-
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -14,8 +10,13 @@
 #include <type_traits>
 #include <utility>
 
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+#include <magic_enum/magic_enum_switch.hpp>
+
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
+
 #include "errors.hxx"
 
 namespace rhino::values {

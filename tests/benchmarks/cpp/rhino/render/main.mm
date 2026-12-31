@@ -1,8 +1,3 @@
-#include <IRhRdkRenderWindow.h>
-#include <benchmark/benchmark_api.h>
-#include <benchmark/state.h>
-#include <rhinoSdkDoc.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -15,6 +10,11 @@
 #include <span>
 #include <utility>
 #include <vector>
+
+#include <IRhRdkRenderWindow.h>
+#include <benchmark/benchmark_api.h>
+#include <benchmark/state.h>
+#include <rhinoSdkDoc.h>
 
 #include "bench/results.hxx"
 #include "bench/runner.hxx"

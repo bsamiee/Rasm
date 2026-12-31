@@ -1,9 +1,10 @@
 #include <metal_stdlib>
 
-#include "chains.hxx"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+
+#include "chains.hxx"
 #include "paths.h"
 #include "ribbons.h"
 

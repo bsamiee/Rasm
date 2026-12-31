@@ -1,6 +1,7 @@
+#include "graphics/materials/forming.h"
+
 #include "composites.h"
 #include "compounds.h"
-#include "graphics/materials/forming.h"
 #include "molding.h"
 #include "printing.h"
 #include "sheeting.h"

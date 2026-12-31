@@ -1,7 +1,3 @@
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <simd/simd.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,6 +6,10 @@
 #include <ranges>
 #include <span>
 #include <vector>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <simd/simd.h>
 
 #include "graphics/materials/interface.h"
 #include "graphics/materials/layouts/drawn.h"

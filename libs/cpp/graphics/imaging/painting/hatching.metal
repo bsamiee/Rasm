@@ -7,6 +7,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+
 #include "hatching.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

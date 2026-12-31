@@ -1,8 +1,5 @@
 #pragma once
 
-#import <Metal/Metal.h>
-#include <objc/objc.h>
-
 #include <algorithm>
 #include <array>
 #include <compare>
@@ -24,6 +21,9 @@
 #include <utility>
 #include <vector>
 
+#import <Metal/Metal.h>
+#include <objc/objc.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "graphics/scheduling/errors.hxx"
@@ -32,6 +32,7 @@
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
+
 #include "world.h"
 
 #pragma clang assume_nonnull begin

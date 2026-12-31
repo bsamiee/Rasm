@@ -7,6 +7,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
+
 #include "step_arguments.h"
 #endif
 

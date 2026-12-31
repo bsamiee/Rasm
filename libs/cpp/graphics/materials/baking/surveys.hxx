@@ -13,14 +13,15 @@
 #include <utility>
 #include <vector>
 
-#include "domain.hxx"
-#include "evaluations.hxx"
-#include "formings.hxx"
 #include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/heights.h"
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/weathering/exposure.h"
 #include "graphics/scheduling/objects.hxx"
+
+#include "domain.hxx"
+#include "evaluations.hxx"
+#include "formings.hxx"
 #include "steps.hxx"
 // IWYU pragma: end_exports
 

@@ -1,12 +1,12 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
+
 #include "properties.h"
 
 namespace graphics::shading {

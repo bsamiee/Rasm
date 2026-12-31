@@ -1,10 +1,5 @@
 #include "frames.h"
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#import <MetalFX/MetalFX.h>
-#include <simd/simd.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -24,6 +19,11 @@
 #include <utility>
 #include <variant>
 #include <vector>
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#import <MetalFX/MetalFX.h>
+#include <simd/simd.h>
 
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"

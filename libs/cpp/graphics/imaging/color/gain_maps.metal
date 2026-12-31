@@ -1,6 +1,7 @@
-#include "gain_maps.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
+
+#include "gain_maps.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

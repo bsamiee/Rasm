@@ -1,9 +1,5 @@
 #include "design.hxx"
 
-#include <glaze/core/meta.hpp>
-#include <glaze/json/generic_fwd.hpp>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -27,13 +23,14 @@
 #include <utility>
 #include <vector>
 
-#include "catalog.hxx"
+#include <glaze/core/meta.hpp>
+#include <glaze/json/generic_fwd.hpp>
+#include <magic_enum/magic_enum.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "design.h"
-#include "following.hxx"
 #include "graphics/materials/textiles/weave.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
@@ -41,6 +38,10 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/fields/values.h"
+
+#include "catalog.hxx"
+#include "design.h"
+#include "following.hxx"
 #include "library.h"
 #include "records.hxx"
 #include "stage.h"

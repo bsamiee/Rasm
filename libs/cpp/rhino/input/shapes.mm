@@ -1,8 +1,5 @@
 #include "shapes.h"
 
-#include <magic_enum/magic_enum.hpp>
-#include <rhinoSdkGetCircle.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -12,6 +9,9 @@
 #include <functional>
 #include <optional>
 #include <utility>
+
+#include <magic_enum/magic_enum.hpp>
+#include <rhinoSdkGetCircle.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"

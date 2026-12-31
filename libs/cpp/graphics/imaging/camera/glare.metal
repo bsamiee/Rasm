@@ -1,9 +1,10 @@
 #include <metal_stdlib>
 
-#include "glare.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
+
+#include "glare.h"
 
 namespace {
 

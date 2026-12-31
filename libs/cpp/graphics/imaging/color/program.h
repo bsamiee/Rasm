@@ -1,21 +1,23 @@
 #pragma once
 
-#include "aces.h"
 #include "data/parameters/parameter.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 
+#include "aces.h"
+
 #ifdef __METAL_VERSION__
-#include "channels.h"
-#include "dither.h"
-#include "gamuts.h"
-#include "grading.h"
 #include "graphics/imaging/camera/vignetting.h"
 #include "graphics/imaging/film/emulsions.h"
 #include "graphics/imaging/masks/keying.h"
 #include "graphics/shading/color/transfers.h"
 #include "graphics/shading/numerics/iteration.h"
+
+#include "channels.h"
+#include "dither.h"
+#include "gamuts.h"
+#include "grading.h"
 #include "layers.h"
 #include "luts.h"
 #include "step_arguments.h"

@@ -1,11 +1,3 @@
-#include <boost/scope/scope_exit.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/generators/catch_generators_range.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -22,6 +14,14 @@
 #include <span>
 #include <utility>
 #include <vector>
+
+#include <boost/scope/scope_exit.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include "rhino/errors.hxx"
 #include "rhino/registrations.hxx"

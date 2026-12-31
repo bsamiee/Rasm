@@ -7,7 +7,6 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "clay_forming.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/noise.h"
@@ -16,6 +15,8 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+
+#include "clay_forming.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -10,6 +10,7 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
+
 #include "halftones.h"
 #include "paper.h"
 #include "processes.h"

@@ -2,6 +2,7 @@
 
 #include "graphics/effects/effect.h"
 #include "graphics/shading/fields/values.h"
+
 #include "view.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

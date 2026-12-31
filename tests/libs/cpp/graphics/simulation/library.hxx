@@ -1,10 +1,5 @@
 #pragma once
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -15,6 +10,11 @@
 #include <ranges>
 #include <utility>
 #include <vector>
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include "graphics/simulation/fluids/flow.h"
 #include "graphics/simulation/world.h"

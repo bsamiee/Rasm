@@ -7,9 +7,10 @@
 #include <ranges>
 #include <vector>
 
-#include "dither.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "dither.hxx"
 
 namespace graphics::imaging {
 

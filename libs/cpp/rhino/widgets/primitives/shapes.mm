@@ -1,11 +1,5 @@
 #include "shapes.hxx"
 
-#import <Metal/Metal.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-#include <simd/packed.h>
-#include <simd/vector_types.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -24,6 +18,12 @@
 #include <utility>
 #include <vector>
 
+#import <Metal/Metal.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+#include <simd/packed.h>
+#include <simd/vector_types.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
@@ -32,8 +32,6 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/pixel_format.h"
-#include "insets.hxx"
-#include "paints.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
@@ -57,6 +55,9 @@
 #include "rhino/widgets/lists/scalars.hxx"
 #include "rhino/widgets/text/labels.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "insets.hxx"
+#include "paints.hxx"
 #include "rulers.hxx"
 
 using data::outcomes::all;

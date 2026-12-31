@@ -3,6 +3,12 @@
 #include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "data/parameters/vectors.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct imaging_step_table {
@@ -15,9 +21,6 @@ typedef struct imaging_step_table {
 static_assert(sizeof(imaging_step_table) == sizeof(parameter_step) && alignof(imaging_step_table) == alignof(parameter_step));
 
 #ifdef __METAL_VERSION__
-#include "data/parameters/vectors.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

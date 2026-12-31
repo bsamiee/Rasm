@@ -1,24 +1,25 @@
 #pragma once
 
-#ifndef __METAL_VERSION__
-#include <stdint.h>
-#endif
-
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "flow.h"
 #include "graphics/effects/volumes/steam.h"
 #include "graphics/simulation/domain.h"
+
+#include "flow.h"
 #include "matter.h"
 #include "mixture.h"
+
 #ifdef __METAL_VERSION__
-#include "combustion.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/numerics/grid.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/fields.h"
+
+#include "combustion.h"
+#else
+#include <stdint.h>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

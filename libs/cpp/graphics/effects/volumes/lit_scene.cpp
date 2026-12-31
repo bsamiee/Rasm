@@ -31,6 +31,7 @@
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/sources.h"
+
 #include "matter.hxx"
 
 namespace graphics::effects {

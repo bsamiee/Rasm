@@ -5,6 +5,7 @@
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+
 #include "log.h"
 
 #ifdef __METAL_VERSION__

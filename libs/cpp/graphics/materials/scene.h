@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+
 #include "texel.h"
 
 #ifdef __METAL_VERSION__
@@ -11,8 +12,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "bake.h"
-#include "design.h"
 #include "geometry/meshes/body.h"
 #include "graphics/imaging/camera/lens.h"
 #include "graphics/scheduling/pace.h"
@@ -22,6 +21,9 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/surfaces/fiber.h"
+
+#include "bake.h"
+#include "design.h"
 #include "library.h"
 #endif
 

@@ -7,6 +7,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+
 #include "sky_segmentation.h"
 
 namespace {

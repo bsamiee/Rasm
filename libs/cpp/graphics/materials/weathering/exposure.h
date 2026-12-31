@@ -4,6 +4,11 @@
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/stage.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/properties.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_weathering {
@@ -25,8 +30,6 @@ typedef struct ROLE(wear, 3.0F) SUBJECT(age) material_eaves {
 static_assert(sizeof(material_eaves) == 12U);
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

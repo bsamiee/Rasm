@@ -1,10 +1,10 @@
 #pragma once
 
-#include <catch2/catch_test_macros.hpp>
-
 #include <cstddef>
 #include <span>
 #include <vector>
+
+#include <catch2/catch_test_macros.hpp>
 
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"

@@ -1,10 +1,11 @@
 #include <metal_stdlib>
 
-#include "gradients.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/grid.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "gradients.h"
 
 namespace {
 

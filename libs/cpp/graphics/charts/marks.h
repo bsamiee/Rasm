@@ -1,21 +1,22 @@
 #pragma once
 
-#include "cells.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "frame.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/value_scale.h"
+
+#include "cells.h"
+#include "frame.h"
 
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
 
 #include "graphics/scheduling/plan.h"
-
-#ifdef __cplusplus
-extern "C" {
 #endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

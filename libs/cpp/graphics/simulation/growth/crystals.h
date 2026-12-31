@@ -3,6 +3,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/simulation/domain.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
@@ -12,6 +13,7 @@
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/fields.h"
 #include "graphics/simulation/world.h"
+
 #include "reaction.h"
 #endif
 

@@ -7,6 +7,7 @@
 #include "graphics/imaging/film/grain.h"
 #include "graphics/imaging/film/light_leaks.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/shading/numerics/iteration.h"

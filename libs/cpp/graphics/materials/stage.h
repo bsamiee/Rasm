@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h" // IWYU pragma: export
 #include "graphics/shading/primitives.h"
+
 #include "slots.h" // IWYU pragma: export
 
 #ifdef __METAL_VERSION__
@@ -18,6 +19,7 @@
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/surfaces/sheets.h"
+
 #include "texel.h"
 #endif
 

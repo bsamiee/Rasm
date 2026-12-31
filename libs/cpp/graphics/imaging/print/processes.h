@@ -4,10 +4,12 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+
 #include "halftones.h"
 #include "inks.h"
 #include "paper.h"
 #include "variation.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/shapes.h"

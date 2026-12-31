@@ -1,7 +1,5 @@
 #include "pixels.hxx"
 
-#include <Accelerate/Accelerate.h>
-
 #include <array>
 #include <climits>
 #include <cstddef>
@@ -16,11 +14,14 @@
 #include <span>
 #include <utility>
 
-#include "arguments.hxx"
-#include "boundary.hxx"
+#include <Accelerate/Accelerate.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
+
+#include "arguments.hxx"
+#include "boundary.hxx"
 #include "errors.hxx"
 #include "pixels.h"
 

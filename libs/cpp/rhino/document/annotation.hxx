@@ -1,10 +1,10 @@
 #pragma once
 
-#include <CoreText/CTLine.h>
-
 #include <expected>
 #include <memory>
 #include <string_view>
+
+#include <CoreText/CTLine.h>
 
 #include "rhino/errors.hxx"
 

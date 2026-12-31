@@ -1,7 +1,8 @@
+#include "graphics/materials/forming.h"
+
 #include "chipping.h"
 #include "detachment.h"
 #include "fractures.h"
-#include "graphics/materials/forming.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -1,14 +1,5 @@
 #pragma once
 
-#ifdef __METAL_VERSION__
-#include <metal_stdlib>
-#else
-#include <stddef.h>
-#include <stdint.h>
-
-#include "graphics/scheduling/plan.h"
-#endif
-
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/effects/effect.h"
@@ -16,7 +7,10 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/ornament.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
+#include <metal_stdlib>
+
 #include "graphics/imaging/color/step_arguments.h"
 #include "graphics/imaging/patterns/density.h"
 #include "graphics/shading/color/blending.h"
@@ -29,6 +23,15 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/layers.h"
 #include "graphics/shading/surfaces/lobes.h"
+#else
+#include <stddef.h>
+#include <stdint.h>
+
+#include "graphics/scheduling/plan.h"
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -202,17 +205,13 @@ static_assert(sizeof(effect_background_silk) == 116U && sizeof(effect_background
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 [[gnu::nothrow]] MEANING("Pass that fills a picture with colors that run together from points") size_t effect_background_points_plan(
     const effect_background_points_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-#ifdef __cplusplus
-}
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif
 
 #ifdef __METAL_VERSION__

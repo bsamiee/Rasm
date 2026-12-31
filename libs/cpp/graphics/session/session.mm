@@ -1,11 +1,5 @@
 #include "session.h"
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <mach-o/getsect.h>
-#include <mach-o/ldsyms.h>
-#include <mach-o/loader.h>
-
 #include <algorithm>
 #include <concepts>
 #include <expected>
@@ -16,6 +10,12 @@
 #include <span>
 #include <utility>
 #include <vector>
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <mach-o/getsect.h>
+#include <mach-o/ldsyms.h>
+#include <mach-o/loader.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/scheduling/errors.hxx"

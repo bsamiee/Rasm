@@ -10,11 +10,12 @@
 #include <vector>
 
 #include "data/parameters/parameter.h"
-#include "distance_transform.h"
 #include "graphics/imaging/relief/padding.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/textures.h"
+
+#include "distance_transform.h"
 
 #pragma clang assume_nonnull begin
 

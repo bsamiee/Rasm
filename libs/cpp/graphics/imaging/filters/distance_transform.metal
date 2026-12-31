@@ -1,12 +1,13 @@
 #include <metal_stdlib>
 
-#include "distance_transform.h"
 #include "graphics/imaging/relief/padding.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
+
+#include "distance_transform.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

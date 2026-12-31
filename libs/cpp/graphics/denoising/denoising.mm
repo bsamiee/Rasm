@@ -1,11 +1,5 @@
 #include "denoising.h"
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#import <MetalPerformanceShaders/MetalPerformanceShaders.h>
-#include <OpenImageDenoise/oidn.hpp>
-#include <dispatch/dispatch.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -24,6 +18,12 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#import <MetalPerformanceShaders/MetalPerformanceShaders.h>
+#include <OpenImageDenoise/oidn.hpp>
+#include <dispatch/dispatch.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"

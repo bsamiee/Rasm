@@ -1,7 +1,5 @@
 #include "queue.hxx"
 
-#include <dispatch/dispatch.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -19,11 +17,14 @@
 #include <utility>
 #include <vector>
 
-#include "associations.hxx"
+#include <dispatch/dispatch.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
+
+#include "associations.hxx"
 #include "encoding.hxx"
 #include "pace.h"
 #include "pace.hxx"

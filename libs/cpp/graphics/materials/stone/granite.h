@@ -6,6 +6,7 @@
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/layering.h"
+
 #include "rock.h"
 
 #ifdef __METAL_VERSION__

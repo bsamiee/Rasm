@@ -1,4 +1,3 @@
-#include "air.h"
 #include "graphics/effects/effect.h"
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/shading/camera.h"
@@ -6,6 +5,8 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "air.h"
 #include "picture.h"
 #include "stars.h"
 

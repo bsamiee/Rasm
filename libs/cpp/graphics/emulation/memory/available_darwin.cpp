@@ -1,3 +1,9 @@
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <limits>
+#include <type_traits>
+
 #include <mach/host_info.h>
 #include <mach/kern_return.h>
 #include <mach/mach_host.h>
@@ -5,12 +11,6 @@
 #include <mach/message.h>
 #include <mach/vm_page_size.h>
 #include <mach/vm_statistics.h>
-
-#include <array>
-#include <bit>
-#include <cstdint>
-#include <limits>
-#include <type_traits>
 
 #include "bytes.hxx"
 

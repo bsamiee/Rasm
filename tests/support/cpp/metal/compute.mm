@@ -1,8 +1,5 @@
 #include "compute.hxx"
 
-#include <mach-o/getsect.h>
-#include <mach-o/ldsyms.h>
-
 #include <chrono>
 #include <cstdint>
 #include <format>
@@ -15,6 +12,9 @@
 #include <set>
 #include <utility>
 #include <variant>
+
+#include <mach-o/getsect.h>
+#include <mach-o/ldsyms.h>
 
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"

@@ -1,8 +1,3 @@
-#import <Foundation/Foundation.h>
-#import <Metal/MTLCommandQueue.h>
-#import <Metal/MTLDevice.h>
-#include <os/log.h>
-
 #include <concepts>
 #include <cstdint>
 #include <cstdio>
@@ -16,6 +11,11 @@
 #include <string>
 #include <string_view>
 #include <utility>
+
+#import <Foundation/Foundation.h>
+#import <Metal/MTLCommandQueue.h>
+#import <Metal/MTLDevice.h>
+#include <os/log.h>
 
 #include "graphics/denoising/denoising.h"
 #include "graphics/denoising/interface_digest.h"

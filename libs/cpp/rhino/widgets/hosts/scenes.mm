@@ -1,12 +1,5 @@
 #include "scenes.hxx"
 
-#include <RhinoSdkUiDockbarTab.h>
-#include <ankerl/unordered_dense.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-#include <os/log.h>
-
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -25,12 +18,17 @@
 #include <variant>
 #include <vector>
 
+#include <RhinoSdkUiDockbarTab.h>
+#include <ankerl/unordered_dense.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+#include <os/log.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "grips.hxx"
-#include "overlay.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/enumerations.hxx"
@@ -51,6 +49,9 @@
 #include "rhino/widgets/lists/evaluations.hxx"
 #include "rhino/widgets/lists/rows.hxx"
 #include "rhino/widgets/primitives/shapes.hxx"
+
+#include "grips.hxx"
+#include "overlay.hxx"
 #include "scenes.h"
 #include "widgets.hxx"
 

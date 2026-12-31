@@ -1,10 +1,3 @@
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <simd/simd.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -13,14 +6,22 @@
 #include <ranges>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <simd/simd.h>
+
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/strokes.h"
 #include "graphics/viewport/marks.h"
 #include "graphics/viewport/plans.h"
 #include "graphics/viewport/view.h"
 #include "metal/bindings.hxx"
-#include "scene.hxx"
 #include "testing/tolerance.hxx"
+
+#include "scene.hxx"
 
 namespace graphics::viewport {
 

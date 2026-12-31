@@ -1,7 +1,5 @@
 #include "widgets.hxx"
 
-#include <boost/scope/scope_exit.hpp>
-
 #include <algorithm>
 #include <bit>
 #include <concepts>
@@ -22,13 +20,12 @@
 #include <utility>
 #include <vector>
 
+#include <boost/scope/scope_exit.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "entries.hxx"
-#include "grips.hxx"
-#include "overlay.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -52,6 +49,10 @@
 #include "rhino/widgets/primitives/picking.hxx"
 #include "rhino/widgets/primitives/shapes.hxx"
 #include "rhino/widgets/text/formats.hxx"
+
+#include "entries.hxx"
+#include "grips.hxx"
+#include "overlay.hxx"
 #include "scenes.h"
 #include "scenes.hxx"
 

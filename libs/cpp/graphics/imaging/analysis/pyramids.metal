@@ -5,6 +5,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/pixel_format.h"
 #include "graphics/shading/textures.h"
+
 #include "pyramids.h"
 
 namespace {

@@ -1,10 +1,5 @@
 #pragma once
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <catch2/catch_test_macros.hpp>
-#include <simd/simd.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -24,12 +19,18 @@
 #include <variant>
 #include <vector>
 
-#include "buffer.hxx"
-#include "compute.hxx"
-#include "compute_harness.hxx"
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <catch2/catch_test_macros.hpp>
+#include <simd/simd.h>
+
 #include "data/outcomes/overloaded.hxx"
 #include "data/parameters/parameter.h"
 #include "graphics/shading/primitives.h"
+
+#include "buffer.hxx"
+#include "compute.hxx"
+#include "compute_harness.hxx"
 
 namespace imaging {
 

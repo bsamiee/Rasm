@@ -1,8 +1,5 @@
 #pragma once
 
-#import <Metal/Metal.h>
-#import <objc/objc.h>
-
 #include <array>
 #include <bitset>
 #include <chrono>
@@ -18,7 +15,11 @@
 #include <variant>
 #include <vector>
 
+#import <Metal/Metal.h>
+#import <objc/objc.h>
+
 #include "data/outcomes/overloaded.hxx"
+
 #include "errors.hxx"
 #include "pace.hxx"
 #include "queue.h"

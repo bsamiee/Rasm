@@ -1,12 +1,12 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
-#include "drawings.h"
-#include "drawings.hxx"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+
+#include "drawings.h"
+#include "drawings.hxx"
 #include "paths.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

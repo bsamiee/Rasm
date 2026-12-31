@@ -25,6 +25,7 @@
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/fields/visits.hxx"
 #include "graphics/vector/drawings.h"
+
 #include "visits.hxx"
 
 namespace graphics::effects {

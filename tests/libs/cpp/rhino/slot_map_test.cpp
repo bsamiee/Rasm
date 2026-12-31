@@ -1,8 +1,3 @@
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/generators/catch_generators_range.hpp>
-
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -17,12 +12,18 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
 #include "rhino/slot_map.hxx"
-#include "slot_map_fuzzer.hxx"
 #include "testing/corpus.hxx"
 #include "testing/string_makers.hxx"
+
+#include "slot_map_fuzzer.hxx"
 
 namespace rhino::values {
 

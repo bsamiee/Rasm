@@ -13,6 +13,7 @@
 #include "graphics/shading/surfaces/properties.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
+
 #include "relighting.h"
 
 #pragma METAL fp math_mode(safe)

@@ -10,12 +10,13 @@
 #include <span>
 #include <vector>
 
-#include "domain.hxx"
-#include "evaluations.hxx"
-#include "formings.hxx"
 #include "graphics/materials/library.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
+
+#include "domain.hxx"
+#include "evaluations.hxx"
+#include "formings.hxx"
 #include "steps.hxx"
 #include "surveys.hxx"
 // IWYU pragma: end_exports

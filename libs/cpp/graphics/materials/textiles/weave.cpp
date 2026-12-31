@@ -1,7 +1,5 @@
 #include "weave.hxx"
 
-#include <glaze/json/generic_fwd.hpp>
-
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -26,6 +24,8 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+
+#include <glaze/json/generic_fwd.hpp>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"

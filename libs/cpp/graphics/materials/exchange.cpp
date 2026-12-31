@@ -6,11 +6,12 @@
 #include <cstdint>
 #include <span>
 
-#include "bake.h"
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/surfaces/properties.h"
+
+#include "bake.h"
 #include "library.h"
 #include "texel.h"
 

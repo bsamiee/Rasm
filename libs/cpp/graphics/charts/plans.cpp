@@ -15,11 +15,8 @@
 #include <utility>
 #include <vector>
 
-#include "cells.h"
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/parameter.h"
-#include "flow.h"
-#include "frame.h"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
@@ -27,6 +24,10 @@
 #include "graphics/shading/value_scale.h"
 #include "graphics/vector/ribbons.h"
 #include "graphics/vector/rows.hxx"
+
+#include "cells.h"
+#include "flow.h"
+#include "frame.h"
 #include "marks.h"
 #include "series.h"
 

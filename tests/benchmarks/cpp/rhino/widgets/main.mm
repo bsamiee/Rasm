@@ -1,6 +1,7 @@
 #include <benchmark/benchmark_api.h>
 
 #include "bench/runner.hxx"
+
 #include "scene.hxx"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

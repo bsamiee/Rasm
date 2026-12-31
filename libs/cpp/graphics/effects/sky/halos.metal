@@ -5,6 +5,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+
 #include "halos.h"
 
 namespace {

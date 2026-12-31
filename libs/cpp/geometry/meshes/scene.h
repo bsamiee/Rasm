@@ -3,9 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "body.h" // IWYU pragma: export
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+
+#include "body.h" // IWYU pragma: export
 
 #ifdef __cplusplus
 extern "C" {

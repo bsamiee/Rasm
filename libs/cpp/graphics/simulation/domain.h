@@ -4,6 +4,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"

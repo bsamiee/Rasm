@@ -5,6 +5,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+
 #include "halftones.h"
 #include "processes.h"
 

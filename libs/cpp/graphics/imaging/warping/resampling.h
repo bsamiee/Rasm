@@ -12,16 +12,18 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
+
 #include "maps.h"
 #else
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
-#include "strokes.h"
 
-#ifdef __cplusplus
-extern "C" {
+#include "strokes.h"
 #endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -8,12 +8,14 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/patterns/noise.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/location.h"
+
 #include "meshes.h"
 #include "strokes.h"
 #endif

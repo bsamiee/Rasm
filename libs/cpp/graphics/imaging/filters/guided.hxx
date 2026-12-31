@@ -4,6 +4,7 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
 #include "guided.h"
 
 namespace graphics::imaging {

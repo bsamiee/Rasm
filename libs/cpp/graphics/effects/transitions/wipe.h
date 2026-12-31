@@ -1,14 +1,14 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
-#include "exposure.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
+
+#include "exposure.h"
 #include "scene.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

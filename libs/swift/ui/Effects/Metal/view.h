@@ -2,9 +2,9 @@
 
 #ifdef __METAL_VERSION__
 
-#include <SwiftUI/SwiftUI_Metal.h>
-
 #include <metal_stdlib>
+
+#include <SwiftUI/SwiftUI_Metal.h>
 
 #include "data/parameters/parameter.h"
 #include "graphics/effects/effect.h"

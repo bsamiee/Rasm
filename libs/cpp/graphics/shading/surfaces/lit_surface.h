@@ -1,14 +1,14 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
 #include "data/parameters/parameter.h"
-#include "flakes.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
+
+#include "flakes.h"
 #include "layers.h"
 #include "lobes.h"
 #include "properties.h"

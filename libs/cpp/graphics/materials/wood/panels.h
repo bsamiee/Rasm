@@ -7,6 +7,7 @@
 #include "graphics/materials/structure/layering.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/field.h"
+
 #include "log.h"
 #include "sawing.h"
 

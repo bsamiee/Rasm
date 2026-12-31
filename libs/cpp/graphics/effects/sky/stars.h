@@ -7,8 +7,8 @@
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+
 #ifdef __METAL_VERSION__
-#include "air.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/noise.h"
@@ -16,11 +16,17 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+
+#include "air.h"
 #else
 #include <stddef.h>
 #include <stdint.h>
 
 #include "graphics/scheduling/plan.h"
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -203,10 +209,6 @@ MEANING("Farthest a star shows from its middle before its light falls to the flo
 
 #ifndef __METAL_VERSION__
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #pragma clang assume_nonnull begin
 
 [[gnu::nothrow]] MEANING("Whether a pixel of a layer of this extent can visit every place the field asks for, both in points and the texel being one pixel. Past that the picture would miss stars. "
@@ -219,10 +221,10 @@ effect_star_field_fits(const effect_star_field* field, packed_float2 extent, pac
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
-}
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif
 
 #ifdef __METAL_VERSION__

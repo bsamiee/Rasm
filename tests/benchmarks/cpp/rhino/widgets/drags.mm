@@ -1,8 +1,5 @@
 #include "rhino/widgets/interaction/drags.hxx"
 
-#include <benchmark/state.h>
-#include <benchmark/types.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -11,6 +8,9 @@
 #include <random>
 #include <ranges>
 #include <span>
+
+#include <benchmark/state.h>
+#include <benchmark/types.h>
 
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
@@ -21,6 +21,7 @@
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hxx"
 #include "rhino/widgets/lists/evaluations.hxx"
+
 #include "scene.hxx"
 
 namespace bench::widgets {

@@ -1,4 +1,7 @@
 project(rasm-parameters VERSION 0.1.0 DESCRIPTION "State the unit, range and meaning of each member of a C record, and list them for the programs that edit it")
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
 include(listing/listing.cmake)
 
 # --- [TARGETS] --------------------------------------------------------------------------

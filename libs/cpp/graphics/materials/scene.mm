@@ -1,10 +1,5 @@
 #include "scene.h"
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#import <objc/objc.h>
-#include <simd/simd.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -34,8 +29,11 @@
 #include <utility>
 #include <vector>
 
-#include "bake.hxx"
-#include "catalog.hxx"
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#import <objc/objc.h>
+#include <simd/simd.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"
@@ -55,6 +53,9 @@
 #include "graphics/shading/presets.h"
 #include "graphics/shading/vectors.hxx"
 #include "graphics/vector/outlines.h"
+
+#include "bake.hxx"
+#include "catalog.hxx"
 #include "library.hxx"
 #include "records.hxx"
 #include "sampler.hxx"

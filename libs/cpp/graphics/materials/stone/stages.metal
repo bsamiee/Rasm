@@ -1,5 +1,6 @@
-#include "dressing.h"
 #include "graphics/materials/forming.h"
+
+#include "dressing.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

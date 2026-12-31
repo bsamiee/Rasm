@@ -42,6 +42,7 @@
 #include "graphics/vector/chains.hxx"
 #include "graphics/vector/ribbons.h"
 #include "graphics/vector/rows.hxx"
+
 #include "lines.h"
 #include "marks.h"
 #include "measures.h"

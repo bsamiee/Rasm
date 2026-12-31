@@ -1,9 +1,5 @@
 #include "objects.h"
 
-#include <ankerl/unordered_dense.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -21,11 +17,14 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "documents.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -39,6 +38,8 @@
 #include "rhino/modeling/morphs.h"
 #include "rhino/threads.hxx"
 #include "rhino/viewport/displays.hxx"
+
+#include "documents.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

@@ -5,6 +5,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
 #include "resizing.h"
 
 #ifndef __METAL_VERSION__

@@ -2,14 +2,16 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+
 #include "primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "camera.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/location.h"
+
+#include "camera.h"
 #include "textures.h"
 #endif
 

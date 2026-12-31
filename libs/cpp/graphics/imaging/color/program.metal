@@ -1,11 +1,12 @@
-#include "aces.h"
-#include "channels.h"
 #include "data/parameters/parameter.h"
 #include "graphics/imaging/print/processes.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "aces.h"
+#include "channels.h"
 #include "program.h"
 #include "tone.h"
 

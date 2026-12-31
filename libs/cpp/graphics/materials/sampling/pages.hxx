@@ -18,6 +18,7 @@
 #include "graphics/materials/baking/surveys.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.hxx"
+
 #include "pages.h"
 // IWYU pragma: end_exports
 

@@ -29,6 +29,7 @@
 #include "graphics/materials/sampling/pages.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/transients.hxx"
+
 #include "records.hxx"
 
 #pragma clang assume_nonnull begin

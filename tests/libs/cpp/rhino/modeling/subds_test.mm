@@ -1,7 +1,3 @@
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -11,8 +7,11 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
 #include "data/outcomes/borrowed.hxx"
-#include "geometry.hxx"
 #include "rhino/errors.h"
 #include "rhino/geometry.h"
 #include "rhino/identities.h"
@@ -20,6 +19,8 @@
 #include "rhino_host/geometry_kernel.hxx"
 #include "rhino_host/library_session.hxx"
 #include "testing/string_makers.hxx"
+
+#include "geometry.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

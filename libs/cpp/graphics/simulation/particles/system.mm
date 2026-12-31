@@ -1,7 +1,5 @@
 #include "system.h"
 
-#import <Metal/Metal.h>
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +8,8 @@
 #include <optional>
 #include <utility>
 #include <vector>
+
+#import <Metal/Metal.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "graphics/scheduling/errors.hxx"
@@ -25,8 +25,12 @@
 #include "graphics/simulation/fluids/flow.hxx"
 #include "graphics/simulation/world.h"
 #include "graphics/simulation/world.hxx"
+
 #include "solver.h"
 #include "solver.hxx"
+
+using graphics::scheduling::reported;
+using graphics::simulation::created;
 
 namespace graphics::simulation {
 
@@ -103,10 +107,6 @@ struct simulation_particles {
     graphics::simulation::Handle<graphics::simulation::Particles> held;
 };
 
-using graphics::scheduling::reported;
-using graphics::simulation::created;
-using graphics::simulation::Particles;
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto simulation_particles_create(
@@ -121,7 +121,7 @@ auto simulation_particles_edit(simulation_particles* particles, const simulation
 
 auto simulation_particles_buffers_read(const simulation_particles* particles, const simulation_frame* frame, simulation_particle_buffers* buffers, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {
-        return particles->held.state(*frame).transform([&](const Particles::State& state) {
+        return particles->held.state(*frame).transform([&](const graphics::simulation::Particles::State& state) {
             const auto buffer = [&](simulation_particles_role role) { return state.made.at<id<MTLBuffer>>(role); };
             *buffers = {
                 .particles = buffer(simulation_particles_role_particles),

@@ -1,11 +1,3 @@
-#import <Metal/Metal.h>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/generators/catch_generators_range.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -20,12 +12,21 @@
 #include <utility>
 #include <vector>
 
+#import <Metal/Metal.h>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <magic_enum/magic_enum.hpp>
+
 #include "data/parameters/vectors.h"
 #include "graphics/shading/dispatch.hxx"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/probes.h"
-#include "noise_inputs.h"
 #include "testing/tolerance.hxx"
+
+#include "noise_inputs.h"
 
 namespace {
 

@@ -4,9 +4,10 @@
 #include <cstdint>
 #include <expected>
 
-#include "gradients.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "gradients.h"
 
 #pragma clang assume_nonnull begin
 

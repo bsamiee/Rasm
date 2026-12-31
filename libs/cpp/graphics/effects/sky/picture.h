@@ -1,23 +1,25 @@
 #pragma once
 
-#include "air.h"
-#include "clouds.h"
 #include "data/parameters/parameter.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
-#ifdef __METAL_VERSION__
 #include "graphics/shading/light/sources.h"
+
+#include "air.h"
+#include "clouds.h"
+
+#ifdef __METAL_VERSION__
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/textures.h"
 #else
 #include <stddef.h>
 #include <stdint.h>
 
-#include "ephemeris.h"
-#include "fog.h"
 #include "graphics/effects/volumes/lit_scene.h"
 #include "graphics/scheduling/plan.h"
-#include "graphics/shading/light/sources.h"
+
+#include "ephemeris.h"
+#include "fog.h"
 #include "stars.h"
 #endif
 

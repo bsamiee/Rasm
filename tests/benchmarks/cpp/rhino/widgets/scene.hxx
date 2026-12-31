@@ -1,8 +1,5 @@
 #pragma once
 
-#include <benchmark/state.h>
-#include <boost/scope/scope_fail.hpp>
-
 #include <algorithm>
 #include <bit>
 #include <concepts>
@@ -18,6 +15,9 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <benchmark/state.h>
+#include <boost/scope/scope_fail.hpp>
 
 #include "bench/results.hxx"
 #include "rhino/errors.h"

@@ -1,17 +1,15 @@
 #pragma once
 
-#ifdef __METAL_VERSION__
-#include <metal_stdlib>
-#else
-#include <stdint.h>
-#endif
-
-#include "body.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/scatter.h"
+
+#include "body.h"
+
 #ifdef __METAL_VERSION__
+#include <metal_stdlib>
+
 #include "graphics/effects/effect.h"
 #include "graphics/effects/fields.h"
 #include "graphics/shading/color/blending.h"
@@ -26,6 +24,8 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/lobes.h"
 #include "graphics/shading/textures.h"
+#else
+#include <stdint.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

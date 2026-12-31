@@ -1,15 +1,5 @@
 #include "overlay.hxx"
 
-#import <AppKit/NSAccessibility.h>
-#import <AppKit/NSApplication.h>
-#import <AppKit/NSCursor.h>
-#import <AppKit/NSEvent.h>
-#import <AppKit/NSWindow.h>
-#import <Foundation/NSString.h>
-#include <ankerl/unordered_dense.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -30,10 +20,19 @@
 #include <variant>
 #include <vector>
 
+#import <AppKit/NSAccessibility.h>
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSCursor.h>
+#import <AppKit/NSEvent.h>
+#import <AppKit/NSWindow.h>
+#import <Foundation/NSString.h>
+#include <ankerl/unordered_dense.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
-#include "entries.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/errors.hxx"
@@ -59,6 +58,8 @@
 #include "rhino/widgets/text/formats.hxx"
 #include "rhino/widgets/text/labels.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "entries.hxx"
 #include "scenes.h"
 #include "scenes.hxx"
 

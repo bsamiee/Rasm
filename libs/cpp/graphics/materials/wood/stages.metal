@@ -1,7 +1,8 @@
+#include "graphics/materials/forming.h"
+
 #include "bark.h"
 #include "culm.h"
 #include "finishing.h"
-#include "graphics/materials/forming.h"
 #include "log.h"
 #include "panels.h"
 #include "sawing.h"

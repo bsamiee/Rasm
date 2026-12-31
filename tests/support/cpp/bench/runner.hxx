@@ -1,9 +1,5 @@
 #pragma once
 
-#include <benchmark/state.h>
-#include <benchmark/types.h>
-#include <benchmark/utils.h>
-
 #include <concepts>
 #include <cstddef>
 #include <filesystem>
@@ -13,6 +9,10 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <benchmark/state.h>
+#include <benchmark/types.h>
+#include <benchmark/utils.h>
 
 namespace bench {
 

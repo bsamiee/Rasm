@@ -1,17 +1,5 @@
 #pragma once
 
-#include <embree4/rtcore_common.h>
-#include <embree4/rtcore_device.h>
-#include <embree4/rtcore_geometry.h>
-#include <embree4/rtcore_scene.h>
-#include <oneapi/tbb/blocked_range.h>
-#include <oneapi/tbb/parallel_for.h>
-#include <oneapi/tbb/parallel_sort.h>
-#include <oneapi/tbb/task_arena.h>
-#include <oneapi/tbb/task_group.h>
-
-#include <Eigen/Core>
-#include <Eigen/Geometry>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -35,10 +23,23 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/Core>
+#include <Eigen/Geometry>
+#include <embree4/rtcore_common.h>
+#include <embree4/rtcore_device.h>
+#include <embree4/rtcore_geometry.h>
+#include <embree4/rtcore_scene.h>
+#include <oneapi/tbb/blocked_range.h>
+#include <oneapi/tbb/parallel_for.h>
+#include <oneapi/tbb/parallel_sort.h>
+#include <oneapi/tbb/task_arena.h>
+#include <oneapi/tbb/task_group.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
+
 #include "scene.h" // IWYU pragma: export
 
 namespace geometry::meshes {

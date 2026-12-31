@@ -1,10 +1,11 @@
 #include <metal_mesh>
 
-#include "cover.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+
+#include "cover.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

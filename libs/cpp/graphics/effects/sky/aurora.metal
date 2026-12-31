@@ -1,7 +1,5 @@
 #include <metal_stdlib>
 
-#include "air.h"
-#include "aurora.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
@@ -14,6 +12,9 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "air.h"
+#include "aurora.h"
 
 namespace {
 

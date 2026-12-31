@@ -16,6 +16,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
+
 #include "sites.hxx"
 
 namespace graphics::imaging {

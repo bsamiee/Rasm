@@ -1,12 +1,13 @@
-#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
-
 #include <metal_stdlib>
 #include <metal_tensor>
+
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
 
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
 #include "neural_network.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

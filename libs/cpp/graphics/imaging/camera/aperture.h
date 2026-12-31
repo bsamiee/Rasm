@@ -5,6 +5,10 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { imaging_iris_most_blades = 256, imaging_iris_stop_limit = 12 };
@@ -211,8 +215,6 @@ MEANING("The rim of an opening, ready to be measured in any direction") static i
 #endif
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/shading/numerics/iteration.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,7 +1,6 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/primitives.h"

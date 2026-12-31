@@ -7,7 +7,9 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/simulation/domain.h"
+
 #include "state.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>

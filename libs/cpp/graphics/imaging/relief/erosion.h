@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+
 #include "domain.h"
 
 #ifndef __METAL_VERSION__

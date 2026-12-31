@@ -1,7 +1,8 @@
 #include <metal_stdlib>
 
-#include "client.h"
 #include "graphics/effects/effect.h"
+
+#include "client.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

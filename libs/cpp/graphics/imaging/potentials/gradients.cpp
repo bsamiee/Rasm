@@ -7,11 +7,12 @@
 #include <ranges>
 #include <utility>
 
-#include "gradients.h"
 #include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
+
+#include "gradients.h"
 #include "multigrid.hxx"
 
 namespace graphics::imaging {

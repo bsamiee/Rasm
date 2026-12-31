@@ -26,6 +26,7 @@
 #include "graphics/shading/fields/strokes.hxx"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/vectors.hxx"
+
 #include "paths.h"
 #include "paths.hxx"
 

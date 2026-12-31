@@ -9,6 +9,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/textures.h"
 #include "metal/runner.hxx"
+
 #include "workloads.hxx"
 
 namespace bench::imaging {

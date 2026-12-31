@@ -27,6 +27,7 @@
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
+
 #include "region.h"
 // IWYU pragma: end_exports
 

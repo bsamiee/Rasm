@@ -1,7 +1,5 @@
 #include "heap.hxx"
 
-#include <xxhash.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -13,6 +11,8 @@
 #include <optional>
 #include <ranges>
 #include <span>
+
+#include <xxhash.h>
 
 #include "counters.hxx"
 

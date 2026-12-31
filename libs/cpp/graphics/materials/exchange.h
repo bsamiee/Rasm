@@ -3,6 +3,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/surfaces/properties.h"
+
 #include "texel.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

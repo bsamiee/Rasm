@@ -14,6 +14,7 @@
 
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
+
 #include "scatter.h"
 
 namespace graphics::shading {

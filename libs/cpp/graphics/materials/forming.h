@@ -15,6 +15,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+
 #include "loss.h"
 #include "stage.h"
 #include "texel.h"
@@ -52,15 +53,26 @@ constant uint material_absent [[function_constant(material_absent_constant)]];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-template <auto Part, typename Stage>
-static inline auto clear_absent_part(thread Stage& own) -> decltype(void(own.*Part = {})) {
-    own.*Part = {};
-}
+template <typename Member>
+struct Member_owner;
+
+template <typename Field, typename Owner>
+struct Member_owner<Field Owner::*> {
+    using type = Owner;
+};
+
+template <typename Stage, typename Owner>
+struct Absent_part {
+    template <auto Part>
+    static inline auto clear(thread Stage& own) -> void {
+        own.*Part = {};
+    }
+};
 
 MEANING("Pairs each part with its specialization bit so the compiler drops it where the design leaves it out") template <auto... Part, typename Stage, uint... Bit>
 static inline auto clear_absent_parts([[maybe_unused]] thread Stage& own, metal::integer_sequence<uint, Bit...>) -> void {
     [[maybe_unused]] const uint absent = is_function_constant_defined(material_absent) ? material_absent : 0U;
-    (((absent & (1U << Bit)) != 0U ? clear_absent_part<Part>(own) : void()), ...);
+    (((absent & (1U << Bit)) != 0U ? Absent_part<Stage, typename Member_owner<decltype(Part)>::type>::template clear<Part>(own) : void()), ...);
 }
 
 template <typename Stage, auto... Part>

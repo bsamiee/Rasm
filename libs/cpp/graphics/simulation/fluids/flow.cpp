@@ -16,13 +16,10 @@
 #include <utility>
 #include <vector>
 
-#include "combustion.h"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "flow.h"
-#include "frame.h"
 #include "graphics/effects/volumes/steam.h"
 #include "graphics/imaging/potentials/multigrid.hxx"
 #include "graphics/scheduling/errors.hxx"
@@ -39,6 +36,10 @@
 #include "graphics/simulation/domain.hxx"
 #include "graphics/simulation/fields.h"
 #include "graphics/simulation/fields.hxx"
+
+#include "combustion.h"
+#include "flow.h"
+#include "frame.h"
 #include "matter.h"
 #include "poisson.hxx"
 #include "recording.h"

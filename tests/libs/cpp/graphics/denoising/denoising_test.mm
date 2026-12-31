@@ -1,10 +1,3 @@
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <OpenImageDenoise/oidn.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -25,6 +18,13 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <OpenImageDenoise/oidn.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include "graphics/denoising/denoising.h"
 #include "graphics/scheduling/errors.hxx"

@@ -1,8 +1,5 @@
 #pragma once
 
-#include <Metal/MTLPixelFormat.h>
-#include <simd/vector_types.h>
-
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -12,8 +9,12 @@
 #include <ranges>
 #include <span>
 
-#include "arguments.hxx"
+#import <Metal/MTLPixelFormat.h>
+#include <simd/vector_types.h>
+
 #include "data/outcomes/requirements.hxx"
+
+#include "arguments.hxx"
 #include "errors.hxx"
 #include "pixels.h"
 

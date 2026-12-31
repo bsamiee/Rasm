@@ -1,6 +1,3 @@
-#include "combustion.h"
-#include "flow.h"
-#include "frame.h"
 #include "graphics/effects/volumes/steam.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -9,6 +6,10 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "graphics/simulation/domain.h"
+
+#include "combustion.h"
+#include "flow.h"
+#include "frame.h"
 #include "matter.h"
 #include "transport.hxx"
 

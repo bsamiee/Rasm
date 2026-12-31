@@ -7,6 +7,10 @@ find_package(glaze CONFIG REQUIRED GLOBAL)
 find_package(magic_enum CONFIG REQUIRED GLOBAL)
 find_package(utf8proc CONFIG REQUIRED GLOBAL)
 
+if(TARGET rasm-scheduling)
+    include(metallib)
+endif()
+
 # --- [PATHS] ----------------------------------------------------------------------------
 
 file(GLOB_RECURSE portable CONFIGURE_DEPENDS "*.cpp")
@@ -76,7 +80,6 @@ set_source_files_properties(processor/opening.cpp PROPERTIES OBJECT_DEPENDS "${l
 # --- [METAL]
 
 if(TARGET rasm-scheduling)
-    include(metallib)
     target_sources(${PROJECT_NAME} PRIVATE ${metal_host})
     target_link_libraries(${PROJECT_NAME} PRIVATE rasm-reconstruction-frames rasm-scheduling)
     target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)

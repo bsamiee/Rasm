@@ -1,6 +1,3 @@
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -9,6 +6,9 @@
 #include <initializer_list>
 #include <limits>
 #include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "graphics/effects/ground/weather.h"
 #include "graphics/shading/camera.h"

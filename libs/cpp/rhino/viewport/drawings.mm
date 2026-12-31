@@ -1,7 +1,5 @@
 #include "drawings.h"
 
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -20,11 +18,12 @@
 #include <variant>
 #include <vector>
 
+#include <magic_enum/magic_enum.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "displays.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/enumerations.hxx"
@@ -37,6 +36,8 @@
 #include "rhino/pixels.h"
 #include "rhino/pixels.hxx"
 #include "rhino/threads.hxx"
+
+#include "displays.hxx"
 
 extern "C" {
 

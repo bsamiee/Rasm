@@ -3,15 +3,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __OBJC__
-#import <Metal/Metal.h>
-#endif
-
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/queue.h"
+
 #include "stage.h"
 #include "texel.h"
+
+#ifdef __OBJC__
+#import <Metal/Metal.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {

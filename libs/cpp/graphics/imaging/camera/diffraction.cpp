@@ -14,13 +14,14 @@
 #include <span>
 #include <utility>
 
-#include "aperture.h"
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/vectors.hxx"
+
+#include "aperture.h"
 #include "lens.h"
 
 namespace graphics::imaging {

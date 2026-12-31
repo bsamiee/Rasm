@@ -1,6 +1,7 @@
 #include "graphics/scheduling/ordering.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
+
 #include "neighbors.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

@@ -1,7 +1,5 @@
 #pragma once
 
-#import <Metal/Metal.h>
-
 #include <array>
 #include <bitset>
 #include <cstddef>
@@ -15,13 +13,16 @@
 #include <utility>
 #include <vector>
 
-#include "answers.hxx"
-#include "appearance.hxx"
+#import <Metal/Metal.h>
+
 #include "graphics/materials/interface.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/kernel.h"
 #include "metal/compute.hxx"
+
+#include "answers.hxx"
+#include "appearance.hxx"
 
 namespace test::material {
 

@@ -1,3 +1,8 @@
+#include <expected>
+#include <format>
+#include <optional>
+#include <utility>
+
 #include <catch2/catch_test_spec.hpp>
 #include <catch2/interfaces/catch_interfaces_tag_alias_registry.hpp>
 #include <catch2/internal/catch_enforce.hpp>
@@ -5,11 +10,6 @@
 #include <catch2/internal/catch_test_spec_parser.hpp>
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
-
-#include <expected>
-#include <format>
-#include <optional>
-#include <utility>
 
 #include "rhino_host/geometry_kernel.hxx"
 #include "rhino_host/headless_document.hxx"

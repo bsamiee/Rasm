@@ -1,7 +1,5 @@
 #include "stages.hxx"
 
-#include <glaze/core/meta.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -17,12 +15,15 @@
 #include <tuple>
 #include <utility>
 
+#include <glaze/core/meta.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "graphics/materials/loss.h"
 #include "graphics/materials/weathering/exposure.h"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/plan.hxx"
+
 #include "region.h"
 
 using graphics::scheduling::bytes;

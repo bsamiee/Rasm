@@ -1,7 +1,5 @@
 #pragma once
 
-#include <boost/scope/defer.hpp>
-#include <boost/scope/scope_exit.hpp>
 #include <stdckdint.h>
 
 #include <algorithm>
@@ -16,6 +14,9 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include <boost/scope/defer.hpp>
+#include <boost/scope/scope_exit.hpp>
 
 #include "errors.hxx"
 #include "identities.h"

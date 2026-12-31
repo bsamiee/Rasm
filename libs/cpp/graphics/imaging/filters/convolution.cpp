@@ -20,6 +20,7 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/textures.h"
+
 #include "morphology.hxx"
 
 namespace graphics::imaging {

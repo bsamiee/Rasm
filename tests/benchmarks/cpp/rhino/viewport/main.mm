@@ -1,7 +1,3 @@
-#include <benchmark/benchmark_api.h>
-#include <benchmark/state.h>
-#include <rhinoSdkMeshObject.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -15,6 +11,10 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <benchmark/benchmark_api.h>
+#include <benchmark/state.h>
+#include <rhinoSdkMeshObject.h>
 
 #include "bench/results.hxx"
 #include "bench/runner.hxx"

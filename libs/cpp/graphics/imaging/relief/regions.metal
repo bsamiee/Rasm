@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "domain.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -9,6 +8,8 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
+
+#include "domain.h"
 #include "padding.h"
 #include "regions.h"
 

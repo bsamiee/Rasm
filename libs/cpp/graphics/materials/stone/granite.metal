@@ -1,5 +1,6 @@
-#include "granite.h"
 #include "graphics/materials/forming.h"
+
+#include "granite.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

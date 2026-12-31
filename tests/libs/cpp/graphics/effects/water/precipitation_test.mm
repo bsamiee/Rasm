@@ -1,6 +1,3 @@
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -8,6 +5,9 @@
 #include <initializer_list>
 #include <limits>
 #include <ranges>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "graphics/effects/water/precipitation.h"
 #include "graphics/shading/camera.h"

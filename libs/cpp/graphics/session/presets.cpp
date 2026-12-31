@@ -10,6 +10,7 @@
 #include "graphics/imaging/presets.h"
 #include "graphics/shading/presets.h"
 #include "graphics/vector/presets.h"
+
 #include "session.h"
 
 #pragma clang assume_nonnull begin

@@ -1,9 +1,5 @@
 #pragma once
 
-#include <boost/scope/scope_exit.hpp>
-#include <boost/scope/unique_resource.hpp>
-#include <dispatch/dispatch.h>
-
 #include <algorithm>
 #include <bit>
 #include <concepts>
@@ -16,6 +12,10 @@
 #include <optional>
 #include <span>
 #include <vector>
+
+#include <boost/scope/scope_exit.hpp>
+#include <boost/scope/unique_resource.hpp>
+#include <dispatch/dispatch.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "rhino/errors.hxx"

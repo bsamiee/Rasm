@@ -7,6 +7,7 @@
 #include "graphics/shading/light/rigs.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 

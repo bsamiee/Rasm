@@ -11,6 +11,7 @@
 #include "rhino/identities.h"
 #include "rhino/registrations.hxx"
 #include "rhino/slot_map.hxx"
+
 #include "watchers.h"
 
 namespace rhino::events {

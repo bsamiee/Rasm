@@ -1,10 +1,6 @@
 #include <metal_stdlib>
 
-#include "chains.hxx"
-#include "coverage.hxx"
 #include "data/parameters/vectors.h"
-#include "drawings.h"
-#include "drawings.hxx"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/kernel.h"
@@ -13,6 +9,11 @@
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+
+#include "chains.hxx"
+#include "coverage.hxx"
+#include "drawings.h"
+#include "drawings.hxx"
 #include "paints.h"
 #include "paths.h"
 #include "strokes.hxx"

@@ -2,16 +2,19 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "field.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 
+#include "field.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/bezier.h"
+
 #include "repeats.h"
 #else
 #include <stddef.h>
 #include <stdint.h>
+
 #if __STDC_HOSTED__
 #include <math.h>
 #endif

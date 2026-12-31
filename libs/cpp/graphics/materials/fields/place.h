@@ -10,6 +10,7 @@
 #ifdef __cplusplus
 #include "graphics/shading/weather.h"
 #endif
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/location.h"

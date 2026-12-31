@@ -1,9 +1,3 @@
-#include <benchmark/benchmark_api.h>
-#include <linux/perf_event.h>
-#include <sys/resource.h>
-#include <sys/syscall.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -22,6 +16,12 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#include <benchmark/benchmark_api.h>
+#include <linux/perf_event.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 #include "counters.hxx"
 #include "heap.hxx"

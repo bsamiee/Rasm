@@ -1,14 +1,15 @@
 #include <metal_stdlib>
 
-#include "chains.hxx"
-#include "contours.h"
-#include "contours.hxx"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+
+#include "chains.hxx"
+#include "contours.h"
+#include "contours.hxx"
 #include "paths.h"
 
 namespace {

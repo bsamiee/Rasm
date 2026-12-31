@@ -1,13 +1,13 @@
 #pragma once
 
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-
 #include <concepts>
 #include <memory>
 #include <span>
 #include <string_view>
 #include <utility>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include "graphics/materials/design.h"
 #include "graphics/materials/library.h"

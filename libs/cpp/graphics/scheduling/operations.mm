@@ -27,6 +27,7 @@
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
+
 #include "errors.hxx"
 #include "objects.hxx"
 #include "pace.h"

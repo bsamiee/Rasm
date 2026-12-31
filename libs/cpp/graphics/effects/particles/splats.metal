@@ -4,6 +4,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+
 #include "splats.h"
 #include "sprites.h"
 

@@ -11,9 +11,10 @@
 #include <span>
 
 #include "data/outcomes/borrowed.hxx"
-#include "grading.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "grading.h"
 
 #pragma clang assume_nonnull begin
 

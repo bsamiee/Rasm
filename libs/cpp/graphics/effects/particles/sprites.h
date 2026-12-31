@@ -1,10 +1,5 @@
 #pragma once
 
-#ifndef __METAL_VERSION__
-#include <stddef.h>
-#include <stdint.h>
-#endif
-
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/effects/exposure.h"
@@ -12,6 +7,15 @@
 #include "graphics/imaging/camera/lens.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/camera.h"
+
+#ifndef __METAL_VERSION__
+#include <stddef.h>
+#include <stdint.h>
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -129,20 +133,16 @@ MEANING("Pixels a sprite covers in full where it is sharp") static inline float 
 
 #ifndef __METAL_VERSION__
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #pragma clang assume_nonnull begin
 
 [[gnu::nothrow]] size_t effect_sprites_plan(const effect_sprites* sprites, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
-}
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif
 
 #ifdef __METAL_VERSION__

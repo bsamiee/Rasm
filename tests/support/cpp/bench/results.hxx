@@ -1,8 +1,5 @@
 #pragma once
 
-#include <benchmark/counter.h>
-#include <benchmark/state.h>
-
 #include <cmath>
 #include <concepts>
 #include <cstddef>
@@ -15,6 +12,9 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+
+#include <benchmark/counter.h>
+#include <benchmark/state.h>
 
 namespace bench {
 

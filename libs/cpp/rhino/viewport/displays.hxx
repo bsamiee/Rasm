@@ -1,8 +1,5 @@
 #pragma once
 
-#include <boost/scope/scope_exit.hpp>
-#include <rhinoSdkChannelAttributes.h>
-
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -19,13 +16,11 @@
 #include <variant>
 #include <vector>
 
-#include "captures.h"
+#include <boost/scope/scope_exit.hpp>
+#include <rhinoSdkChannelAttributes.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
-#include "drawings.h"
-#include "frames.h"
-#include "modes.h"
-#include "picks.h"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
 #include "rhino/errors.hxx"
@@ -34,6 +29,12 @@
 #include "rhino/pixels.hxx"
 #include "rhino/slot_map.hxx"
 #include "rhino/views.h"
+
+#include "captures.h"
+#include "drawings.h"
+#include "frames.h"
+#include "modes.h"
+#include "picks.h"
 #include "views.h"
 
 extern "C" auto CRhinoDisplayPen_Delete(CRhinoDisplayPen* _Nonnull pen) noexcept -> void;

@@ -1,5 +1,3 @@
-#include <unistd.h>
-
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -12,6 +10,8 @@
 #include <span>
 #include <string_view>
 #include <system_error>
+
+#include <unistd.h>
 
 #include "bytes.hxx"
 

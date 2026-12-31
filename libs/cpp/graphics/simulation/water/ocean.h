@@ -7,12 +7,14 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/weather.h"
 #include "graphics/simulation/domain.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/simulation/world.h"
+
 #include "liquid.h"
 #include "shallow_water.h"
 #endif

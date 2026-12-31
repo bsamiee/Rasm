@@ -13,6 +13,7 @@
 #include "rhino/viewport/displays.hxx"
 #include "rhino/widgets/lists/display_lists.hxx"
 #include "rhino/widgets/lists/rows.hxx"
+
 #include "styles.hxx"
 
 using data::outcomes::borrowed;

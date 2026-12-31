@@ -1,10 +1,3 @@
-#import <Metal/Metal.h>
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <simd/simd.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -13,12 +6,20 @@
 #include <string_view>
 #include <vector>
 
+#import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <simd/simd.h>
+
 #include "graphics/viewport/model.h"
 #include "graphics/viewport/plans.h"
 #include "graphics/viewport/view.h"
 #include "meshes/solids.hxx"
 #include "metal/bindings.hxx"
 #include "metal/buffer.hxx"
+
 #include "scene.hxx"
 
 namespace graphics::viewport {

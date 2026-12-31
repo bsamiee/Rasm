@@ -16,6 +16,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/errors.hxx"
+
 #include "model.h"
 
 namespace graphics::viewport {

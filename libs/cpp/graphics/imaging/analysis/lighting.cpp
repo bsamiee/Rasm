@@ -28,6 +28,7 @@
 #include "graphics/shading/light/rigs.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/vectors.hxx"
+
 #include "measurement.h"
 #include "measurement.hxx"
 #include "pyramids.h"

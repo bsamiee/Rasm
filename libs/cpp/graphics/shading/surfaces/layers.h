@@ -1,14 +1,14 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
-#include "flakes.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
+
+#include "flakes.h"
 #include "lobes.h"
 #include "properties.h"
 #include "sheets.h"

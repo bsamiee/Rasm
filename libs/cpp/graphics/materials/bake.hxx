@@ -14,8 +14,6 @@
 #include <utility>
 #include <vector>
 
-#include "bake.h"
-#include "design.hxx"
 #include "graphics/materials/baking/delivery.hxx"
 #include "graphics/materials/baking/domain.hxx"
 #include "graphics/materials/baking/seams.hxx"
@@ -26,6 +24,9 @@
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.h"
+
+#include "bake.h"
+#include "design.hxx"
 #include "library.hxx"
 // IWYU pragma: end_exports
 

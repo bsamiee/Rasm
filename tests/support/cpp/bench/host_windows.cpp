@@ -1,14 +1,14 @@
 #define PSAPI_VERSION 2
-#include <benchmark/benchmark_api.h>
-#include <psapi.h>
-#include <windows.h>
-
 #include <cstdio>
 #include <functional>
 #include <optional>
 #include <print>
 #include <ranges>
 #include <string_view>
+
+#include <benchmark/benchmark_api.h>
+#include <psapi.h>
+#include <windows.h>
 
 #include "counters.hxx"
 #include "heap.hxx"

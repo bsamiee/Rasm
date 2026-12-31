@@ -1,7 +1,5 @@
 #include "picking.hxx"
 
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -18,10 +16,10 @@
 #include <utility>
 #include <vector>
 
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
-#include "insets.hxx"
-#include "paints.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hxx"
@@ -36,6 +34,9 @@
 #include "rhino/widgets/lists/rows.hxx"
 #include "rhino/widgets/text/labels.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "insets.hxx"
+#include "paints.hxx"
 #include "shapes.hxx"
 
 using data::outcomes::borrowed;

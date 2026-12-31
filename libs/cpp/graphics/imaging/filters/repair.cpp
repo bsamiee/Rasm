@@ -8,11 +8,12 @@
 #include <ranges>
 #include <span>
 
-#include "downsampling.hxx"
 #include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/motion.h"
+
+#include "downsampling.hxx"
 #include "restoration.h"
 #include "restoration.hxx"
 

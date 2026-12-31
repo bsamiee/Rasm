@@ -1,12 +1,13 @@
 #include "waves.h"
 
-#import <Metal/Metal.h>
-
 #include <array>
 #include <cstdint>
 
-#include "bodies.hxx"
+#import <Metal/Metal.h>
+
 #include "data/parameters/parameter.h"
+
+#include "bodies.hxx"
 #include "domain.h"
 #include "domain.hxx"
 #include "fields.hxx"

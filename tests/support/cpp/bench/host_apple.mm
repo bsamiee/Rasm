@@ -1,18 +1,3 @@
-#include <CoreFoundation/CFBase.h>
-#include <CoreFoundation/CFString.h>
-#import <Foundation/NSDictionary.h>
-#import <Foundation/NSPathUtilities.h>
-#import <Foundation/NSProcessInfo.h>
-#import <Foundation/NSString.h>
-#include <IOKit/ps/IOPSKeys.h>
-#include <IOKit/ps/IOPowerSources.h>
-#include <benchmark/benchmark_api.h>
-#include <libproc.h>
-#include <pthread/qos.h>
-#include <sys/resource.h>
-#include <sys/sysctl.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -30,6 +15,21 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <CoreFoundation/CFBase.h>
+#include <CoreFoundation/CFString.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSPathUtilities.h>
+#import <Foundation/NSProcessInfo.h>
+#import <Foundation/NSString.h>
+#include <IOKit/ps/IOPSKeys.h>
+#include <IOKit/ps/IOPowerSources.h>
+#include <benchmark/benchmark_api.h>
+#include <libproc.h>
+#include <pthread/qos.h>
+#include <sys/resource.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
 
 #include "counters.hxx"
 #include "heap.hxx"

@@ -2,6 +2,7 @@
 
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+
 #include "light_leaks.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

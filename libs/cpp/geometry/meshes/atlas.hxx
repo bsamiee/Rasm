@@ -1,7 +1,5 @@
 #pragma once
 
-#include <Eigen/Core>
-#include <Eigen/Geometry>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -18,8 +16,12 @@
 #include <variant>
 #include <vector>
 
+#include <Eigen/Core>
+#include <Eigen/Geometry>
+
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
+
 #include "scene.hxx"
 
 namespace geometry::meshes {

@@ -1,4 +1,3 @@
-#include "foreground.h"
 #include "graphics/imaging/filters/guided.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
@@ -6,6 +5,8 @@
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "foreground.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

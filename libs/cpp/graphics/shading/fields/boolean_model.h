@@ -1,12 +1,12 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
+
 #include "noise.h"
 #include "repeats.h"
 #include "shapes.h"

@@ -2,14 +2,17 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "field.h"
 #include "graphics/shading/primitives.h"
+
+#include "field.h"
+
 #ifdef __METAL_VERSION__
-#include "filtered.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/location.h"
+
+#include "filtered.h"
 #include "repeats.h"
 #endif
 

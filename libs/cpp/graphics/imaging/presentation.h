@@ -1,13 +1,13 @@
 #pragma once
 
-#ifndef __METAL_VERSION__
-#include <stdint.h>
-#endif
-
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
+
+#ifndef __METAL_VERSION__
+#include <stdint.h>
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -1,8 +1,3 @@
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/generators/catch_generators_range.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -17,11 +12,17 @@
 #include <span>
 #include <string_view>
 
-#include "functions.hxx"
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+
 #include "graphics/materials/aggregates/marks.h"
 #include "graphics/materials/weathering/damp.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/surfaces/properties.h"
+
+#include "functions.hxx"
 
 using functions::mixed;
 

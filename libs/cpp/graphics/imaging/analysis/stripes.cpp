@@ -7,6 +7,7 @@
 #include "graphics/imaging/motion.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
 #include "stripes.hxx"
 #include "structure_tensor.h"
 

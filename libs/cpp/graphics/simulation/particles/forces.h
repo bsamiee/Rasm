@@ -4,6 +4,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/grid.h"
@@ -12,6 +13,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/simulation/fluids/combustion.h"
 #include "graphics/simulation/fluids/flow.h"
+
 #include "neighbors.h"
 #include "state.h"
 #endif

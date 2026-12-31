@@ -1,10 +1,9 @@
-#import <Metal/Metal.h>
-
 #include <array>
 #include <cstdint>
 #include <memory>
 
-#include "crystals.h"
+#import <Metal/Metal.h>
+
 #include "data/parameters/parameter.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
@@ -15,6 +14,8 @@
 #include "graphics/simulation/fields.hxx"
 #include "graphics/simulation/world.h"
 #include "graphics/simulation/world.hxx"
+
+#include "crystals.h"
 #include "reaction.h"
 
 namespace graphics::simulation {

@@ -6,6 +6,7 @@
 #include "graphics/shading/fields/section.h"
 #include "graphics/shading/fields/symmetry.h"
 #include "graphics/shading/primitives.h"
+
 #include "unit_list.h"
 #include "zones.h"
 

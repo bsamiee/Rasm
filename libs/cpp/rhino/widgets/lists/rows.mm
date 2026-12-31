@@ -1,9 +1,5 @@
 #include "rows.hxx"
 
-#import <Metal/Metal.h>
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -25,12 +21,14 @@
 #include <variant>
 #include <vector>
 
+#import <Metal/Metal.h>
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "display_lists.h"
-#include "motions.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
@@ -41,6 +39,9 @@
 #include "rhino/viewport/displays.hxx"
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "display_lists.h"
+#include "motions.hxx"
 #include "scalars.hxx"
 
 using data::outcomes::all;

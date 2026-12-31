@@ -3,20 +3,22 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/color/blending.h"
+
 #include "paths.h"
 
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __OBJC__
-#import <Metal/Metal.h>
-#endif
-
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/color/spaces.h"
+
 #include "paints.h"
+#endif
+
+#ifdef __OBJC__
+#import <Metal/Metal.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

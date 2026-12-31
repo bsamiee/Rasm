@@ -8,6 +8,7 @@
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/fiber.h"
+
 #include "scene.h"
 #include "texel.h"
 

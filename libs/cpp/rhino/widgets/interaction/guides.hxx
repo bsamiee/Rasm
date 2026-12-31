@@ -1,10 +1,5 @@
 #pragma once
 
-#include <ankerl/unordered_dense.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <array>
 #include <bit>
 #include <concepts>
@@ -19,10 +14,13 @@
 #include <variant>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
-#include "events.hxx"
-#include "pointers.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/geometry.h"
@@ -33,6 +31,9 @@
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hxx"
 #include "rhino/widgets/lists/rows.hxx"
+
+#include "events.hxx"
+#include "pointers.hxx"
 
 namespace rhino::widgets {
 

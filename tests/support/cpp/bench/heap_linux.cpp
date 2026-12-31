@@ -1,7 +1,3 @@
-#include <malloc.h>
-#include <pthread.h>
-#include <unwind.h>
-
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -9,6 +5,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+
+#include <malloc.h>
+#include <pthread.h>
+#include <unwind.h>
 
 #include "counters.hxx"
 #include "heap.hxx"

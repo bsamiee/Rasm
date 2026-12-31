@@ -1,5 +1,3 @@
-#include <benchmark/state.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -13,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include <benchmark/state.h>
+
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
 #include "rhino/errors.h"
@@ -21,6 +21,7 @@
 #include "rhino/session.h"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino_host/evaluated_list.hxx"
+
 #include "scene.hxx"
 
 namespace bench::widgets {

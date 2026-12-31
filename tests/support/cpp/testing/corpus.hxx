@@ -1,7 +1,5 @@
 #pragma once
 
-#include <catch2/catch_test_macros.hpp>
-
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -10,6 +8,8 @@
 #include <ranges>
 #include <utility>
 #include <vector>
+
+#include <catch2/catch_test_macros.hpp>
 
 namespace test {
 

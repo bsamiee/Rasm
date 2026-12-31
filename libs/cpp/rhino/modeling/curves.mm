@@ -1,8 +1,5 @@
 #include "curves.h"
 
-#include <opennurbs_plus.h>
-#include <rhinoSdkOverlap.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -18,10 +15,12 @@
 #include <utility>
 #include <vector>
 
+#include <opennurbs_plus.h>
+#include <rhinoSdkOverlap.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "results.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -30,6 +29,8 @@
 #include "rhino/errors.hxx"
 #include "rhino/geometry.hxx"
 #include "rhino/identities.h"
+
+#include "results.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;

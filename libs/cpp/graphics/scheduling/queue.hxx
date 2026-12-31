@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "data/parameters/vectors.h"
+
 #include "errors.hxx"
 #include "objects.hxx"
 #include "pace.h"

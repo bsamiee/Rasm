@@ -7,6 +7,7 @@
 #include "graphics/shading/pixel_format.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
 #include "resizing.hxx"
 
 // --- [VALUES] --------------------------------------------------------------------------

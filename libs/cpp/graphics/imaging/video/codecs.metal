@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "codecs.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
@@ -13,6 +12,8 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+
+#include "codecs.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

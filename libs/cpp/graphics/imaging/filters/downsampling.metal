@@ -1,6 +1,7 @@
-#include "downsampling.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
+
+#include "downsampling.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

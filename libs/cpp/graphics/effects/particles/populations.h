@@ -8,6 +8,7 @@
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
@@ -23,6 +24,10 @@
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -227,10 +232,6 @@ MEANING("Farthest an element shows from its place, by its size and the scale of 
 
 #ifndef __METAL_VERSION__
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 #pragma clang assume_nonnull begin
 
 [[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t effect_population_plan(
@@ -253,10 +254,10 @@ effect_population_layer_reach(const effect_population_layer* layer, uint32_t wid
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
-}
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif
 
 #ifdef __METAL_VERSION__

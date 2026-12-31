@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "controls.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
@@ -18,6 +17,8 @@
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/sheets.h"
 #include "graphics/shading/textures.h"
+
+#include "controls.h"
 #include "halftones.h"
 #include "inks.h"
 #include "paper.h"

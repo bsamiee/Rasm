@@ -19,6 +19,7 @@
 #include <utility>
 
 #include "data/outcomes/traversal.hxx"
+
 #include "errors.hxx"
 #include "pace.h"
 

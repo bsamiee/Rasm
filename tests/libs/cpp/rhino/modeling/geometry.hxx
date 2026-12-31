@@ -1,8 +1,5 @@
 #pragma once
 
-#include <catch2/catch_test_macros.hpp>
-#include <opennurbs.h>
-
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
@@ -11,6 +8,9 @@
 #include <ranges>
 #include <utility>
 #include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+#include <opennurbs.h>
 
 #include "rhino/buffers.h"
 #include "rhino/errors.h"

@@ -7,6 +7,17 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/surfaces/location.h"
+#include "graphics/shading/surfaces/properties.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_fading {
@@ -47,14 +58,6 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(age) material_fading {
 static inline float material_fading_dose(const float lightfastness, const float filtered) { return __builtin_expf(0.310F * filtered - 1.514F + (0.900F + 0.259F * filtered) * (lightfastness - 1.0F)); }
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/light/optics.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/surfaces/location.h"
-#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

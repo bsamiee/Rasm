@@ -4,7 +4,12 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
+
 #include "lens.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/imaging/color/step_arguments.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,8 +33,6 @@ static_assert(sizeof(imaging_vignette) == 448U && alignof(imaging_vignette) == 8
               && __builtin_offsetof(imaging_vignette, window) == 428U);
 
 #ifdef __METAL_VERSION__
-
-#include "graphics/imaging/color/step_arguments.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

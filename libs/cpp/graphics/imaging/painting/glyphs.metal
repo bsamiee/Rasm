@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "glyphs.h"
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/shading/color/spaces.h"
@@ -10,6 +9,8 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+
+#include "glyphs.h"
 #include "sites.hxx"
 
 namespace {

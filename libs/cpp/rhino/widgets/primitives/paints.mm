@@ -1,10 +1,5 @@
 #include "paints.hxx"
 
-#import <Metal/Metal.h>
-#include <magic_enum/magic_enum_flags.hpp>
-#include <os/log.h>
-#include <simd/vector_types.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -24,6 +19,11 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+
+#import <Metal/Metal.h>
+#include <magic_enum/magic_enum_flags.hpp>
+#include <os/log.h>
+#include <simd/vector_types.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"

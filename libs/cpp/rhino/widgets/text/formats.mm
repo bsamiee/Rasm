@@ -1,7 +1,5 @@
 #include "formats.hxx"
 
-#import <Foundation/NSCharacterSet.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -21,7 +19,8 @@
 #include <string_view>
 #include <vector>
 
-#include "lettering.hxx"
+#import <Foundation/NSCharacterSet.h>
+
 #include "rhino/identities.h"
 #include "rhino/identities.hxx"
 #include "rhino/widgets/drawing/views.hxx"
@@ -32,6 +31,8 @@
 #include "rhino/widgets/lists/rows.hxx"
 #include "rhino/widgets/lists/scalars.hxx"
 #include "rhino/widgets/primitives/rulers.hxx"
+
+#include "lettering.hxx"
 
 namespace rhino::widgets {
 

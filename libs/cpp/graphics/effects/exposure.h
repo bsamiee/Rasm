@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "graphics/imaging/camera/aperture.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"

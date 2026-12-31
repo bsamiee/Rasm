@@ -3,14 +3,17 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
+
 #include "scene.h"
+
 #ifdef __METAL_VERSION__
-#include "exposure.h"
-#include "fronts.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/random/hash.h"
+
+#include "exposure.h"
+#include "fronts.h"
 #include "solids.h"
 #endif
 

@@ -6,16 +6,15 @@
 #include <expected>
 
 #include "data/outcomes/borrowed.hxx"
-#include "domain.h"
-#include "fields.h"
-#include "fields.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/fields/lowering.h"
-#ifdef __OBJC__
-#import <Metal/Metal.h>
-#include <objc/objc.h>
 
+#include "domain.h"
+#include "fields.h"
+#include "fields.hxx"
+
+#ifdef __OBJC__
 #include <algorithm>
 #include <iterator>
 #include <memory>
@@ -26,12 +25,16 @@
 #include <utility>
 #include <vector>
 
+#import <Metal/Metal.h>
+#include <objc/objc.h>
+
 #include "data/outcomes/overloaded.hxx"
-#include "domain.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/shading/fields/pictures.h"
+
+#include "domain.hxx"
 #include "world.hxx"
 #endif
 

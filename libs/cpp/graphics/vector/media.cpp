@@ -8,6 +8,7 @@
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
 #include "outlines.h"
 
 #pragma clang assume_nonnull begin

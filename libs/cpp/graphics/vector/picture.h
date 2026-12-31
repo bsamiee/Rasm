@@ -4,9 +4,10 @@
 #include <stdint.h>
 
 #include "data/parameters/parameter.h"
-#include "drawings.h"
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/primitives.h"
+
+#include "drawings.h"
 
 #ifdef __cplusplus
 extern "C" {

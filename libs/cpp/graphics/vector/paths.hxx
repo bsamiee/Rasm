@@ -22,13 +22,14 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "drawings.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/vectors.hxx"
+
+#include "drawings.hxx"
 #include "paths.h"
 
 #pragma clang assume_nonnull begin

@@ -1,10 +1,5 @@
 #pragma once
 
-#import <Foundation/NSException.h>
-#import <Foundation/NSString.h>
-#include <boost/scope/scope_exit.hpp>
-#include <os/log.h>
-
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
@@ -22,11 +17,17 @@
 #include <utility>
 #include <vector>
 
-#include "arguments.hxx"
-#include "buffers.h"
+#import <Foundation/NSException.h>
+#import <Foundation/NSString.h>
+#include <boost/scope/scope_exit.hpp>
+#include <os/log.h>
+
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
+
+#include "arguments.hxx"
+#include "buffers.h"
 #include "errors.h"
 #include "errors.hxx"
 #include "sdk.h"

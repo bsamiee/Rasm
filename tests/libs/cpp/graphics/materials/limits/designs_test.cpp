@@ -1,11 +1,11 @@
-#include <catch2/catch_test_macros.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <span>
 #include <string>
 #include <string_view>
+
+#include <catch2/catch_test_macros.hpp>
 
 #include "graphics/materials/design.h"
 #include "graphics/materials/limits/answers.hxx"

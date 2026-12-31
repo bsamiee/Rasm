@@ -4,6 +4,7 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+
 #include "inks.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

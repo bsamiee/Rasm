@@ -1,6 +1,7 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
@@ -8,6 +9,10 @@
 #include "data/parameters/vectors.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/scatter.h"
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -55,15 +60,11 @@ typedef struct effect_trails_scene {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 [[gnu::nothrow]] MEANING("Seed the agents on an empty trail or advance both by one step. Returns the bytes of scheduling_plan, 0 on refusal") size_t effect_trails_plan(
     const effect_trails_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-#ifdef __cplusplus
-}
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif

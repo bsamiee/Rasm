@@ -1,7 +1,6 @@
 #include <metal_stdlib>
 
 #include "data/parameters/vectors.h"
-#include "echo.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/shading/color/blending.h"
@@ -10,6 +9,8 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "echo.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

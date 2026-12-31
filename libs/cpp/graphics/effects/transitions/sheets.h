@@ -1,9 +1,6 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
-#include "exposure.h"
-#include "fronts.h"
 #include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/noise.h"
@@ -12,6 +9,9 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/lobes.h"
+
+#include "exposure.h"
+#include "fronts.h"
 #include "scene.h"
 #include "solids.h"
 

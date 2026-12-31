@@ -1,8 +1,5 @@
 #include "labels.hxx"
 
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -21,10 +18,11 @@
 #include <utility>
 #include <vector>
 
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
-#include "formats.hxx"
-#include "lettering.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hxx"
@@ -41,6 +39,9 @@
 #include "rhino/widgets/primitives/paints.hxx"
 #include "rhino/widgets/primitives/rulers.hxx"
 #include "rhino/widgets/primitives/shapes.hxx"
+
+#include "formats.hxx"
+#include "lettering.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::One_of;

@@ -1,5 +1,17 @@
 #include "window_server.h"
 
+#include <algorithm>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <functional>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
 #import <AppKit/NSCursor.h>
 #include <CoreFoundation/CFArray.h>
 #include <CoreFoundation/CFBase.h>
@@ -20,19 +32,7 @@
 #import <objc/objc.h>
 #include <os/log.h>
 
-#include <algorithm>
-#include <concepts>
-#include <cstddef>
-#include <cstdint>
-#include <exception>
-#include <functional>
-#include <optional>
-#include <span>
-#include <string_view>
-#include <type_traits>
-#include <utility>
-
-#import "layer_surface.h"
+#include "layer_surface.h"
 
 #pragma clang assume_nonnull begin
 

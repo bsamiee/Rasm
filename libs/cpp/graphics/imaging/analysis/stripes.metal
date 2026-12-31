@@ -7,6 +7,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+
 #include "stripes.h"
 #include "stripes.hxx"
 #include "structure_tensor.h"

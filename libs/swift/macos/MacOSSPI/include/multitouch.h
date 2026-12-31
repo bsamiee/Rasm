@@ -1,12 +1,13 @@
 #pragma once
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <CoreFoundation/CFArray.h>
 #include <CoreFoundation/CFBase.h>
 #include <CoreGraphics/CGEventTypes.h>
 #include <IOKit/IOTypes.h>
 #include <ptrcheck.h>
-#include <stddef.h>
-#include <stdint.h>
 
 #include "weak_symbol.h"
 

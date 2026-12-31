@@ -1,15 +1,16 @@
 #pragma once
 
-#ifndef __METAL_VERSION__
-#include <stdint.h>
-#endif
-
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/effects/water/surface.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
+
 #include "ocean.h"
+
+#ifndef __METAL_VERSION__
+#include <stdint.h>
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 

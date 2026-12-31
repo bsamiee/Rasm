@@ -9,11 +9,12 @@
 #include <span>
 #include <vector>
 
-#include "lettering.hxx"
 #include "rhino/identities.h"
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/rows.hxx"
+
+#include "lettering.hxx"
 
 namespace rhino::widgets {
 

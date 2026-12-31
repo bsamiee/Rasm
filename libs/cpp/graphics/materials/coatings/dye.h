@@ -1,9 +1,5 @@
 #pragma once
 
-#ifndef __METAL_VERSION__
-#include <stdint.h>
-#endif
-
 #include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
 
@@ -14,6 +10,8 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/random/hash.h"
+#else
+#include <stdint.h>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

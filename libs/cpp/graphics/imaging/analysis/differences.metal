@@ -1,11 +1,12 @@
 #include <metal_stdlib>
 
-#include "differences.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "differences.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

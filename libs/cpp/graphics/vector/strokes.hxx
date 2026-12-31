@@ -1,14 +1,14 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
 #include "data/parameters/vectors.h"
-#include "drawings.hxx"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+
+#include "drawings.hxx"
 #include "paths.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

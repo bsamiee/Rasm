@@ -1,15 +1,16 @@
 #pragma once
 
-#ifndef __METAL_VERSION__
-#include <stdint.h>
-#endif
-
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
+
 #include "marks.h"
 #include "view.h"
+
+#ifndef __METAL_VERSION__
+#include <stdint.h>
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

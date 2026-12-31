@@ -18,11 +18,12 @@
 
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
+#include "rhino/errors.hxx"
+#include "rhino/identities.h"
+
 #include "display_lists.h"
 #include "display_lists.hxx"
 #include "evaluations.hxx"
-#include "rhino/errors.hxx"
-#include "rhino/identities.h"
 #include "rows.hxx"
 
 using data::outcomes::all;

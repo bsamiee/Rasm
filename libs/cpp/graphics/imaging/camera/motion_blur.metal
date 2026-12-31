@@ -8,6 +8,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+
 #include "motion_blur.h"
 
 #pragma METAL fp math_mode(safe)

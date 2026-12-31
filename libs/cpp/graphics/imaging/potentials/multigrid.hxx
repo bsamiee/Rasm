@@ -2,6 +2,7 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+
 #ifndef __METAL_VERSION__
 #include <array>
 #include <cstdint>
@@ -12,7 +13,7 @@
 #include "graphics/scheduling/plan.hxx"
 #endif
 
-#ifndef __METAL_VERSION__
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
 
@@ -45,7 +46,9 @@ static_assert(multigrid_bottom_cells % multigrid_bottom_lanes == 0);
 static_assert(sizeof(multigrid_box) == 20U && sizeof(multigrid_sweep) == 24U && sizeof(multigrid_bottom) == 28U && alignof(multigrid_bottom) == 4U);
 
 #ifndef __METAL_VERSION__
+#ifdef __cplusplus
 }
+#endif
 
 #pragma clang assume_nonnull begin
 

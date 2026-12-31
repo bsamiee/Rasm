@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "forces.h"
 #include "graphics/effects/particles/sprites.h"
 #include "graphics/effects/volumes/froxels.h"
 #include "graphics/scheduling/ordering.h"
@@ -14,6 +13,8 @@
 #include "graphics/simulation/domain.h"
 #include "graphics/simulation/fields.h"
 #include "graphics/simulation/fluids/flow.h"
+
+#include "forces.h"
 #include "look.h"
 #include "solver.h"
 #include "sources.h"

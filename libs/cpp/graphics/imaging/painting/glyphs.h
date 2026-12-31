@@ -5,6 +5,7 @@
 #include "graphics/imaging/analysis/stripes.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/random/hash.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/primitives.h"
 #else
@@ -12,10 +13,10 @@
 #include <stdint.h>
 
 #include "graphics/scheduling/plan.h"
-
-#ifdef __cplusplus
-extern "C" {
 #endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

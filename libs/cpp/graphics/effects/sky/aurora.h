@@ -6,6 +6,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/random/hash.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>

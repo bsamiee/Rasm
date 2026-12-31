@@ -9,23 +9,25 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "body.h"
-#include "finishes.h"
 #include "graphics/effects/effect.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/surfaces/tile.h"
+
+#include "body.h"
+#include "finishes.h"
 #include "lines.h"
 #include "regions.h"
 #include "styles.h"
+#endif
 
-#ifdef __cplusplus
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
 
+#ifndef __METAL_VERSION__
 #pragma clang assume_nonnull begin
-
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -154,8 +156,8 @@ MEANING("Draws that place groups on a target, neighbors with the same pictures i
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
-}
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif

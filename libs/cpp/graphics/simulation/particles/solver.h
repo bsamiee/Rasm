@@ -1,11 +1,13 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
-#include "forces.h"
 #include "graphics/simulation/domain.h"
+
+#include "forces.h"
 #include "neighbors.h"
 #include "sources.h"
 #include "state.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>

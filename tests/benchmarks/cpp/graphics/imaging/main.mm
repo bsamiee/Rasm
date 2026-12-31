@@ -1,5 +1,6 @@
 #include "bench/runner.hxx"
 #include "metal/runner.hxx"
+
 #include "workloads.hxx"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -1,7 +1,6 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
 #include <metal_stdlib>
 
 #include "graphics/imaging/masks/selection.h"

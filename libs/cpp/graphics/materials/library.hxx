@@ -1,8 +1,6 @@
 #pragma once
 
 // IWYU pragma: begin_exports
-#include <glaze/core/meta.hpp>
-
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -17,11 +15,9 @@
 #include <string>
 #include <vector>
 
-#include "catalog.hxx"
+#include <glaze/core/meta.hpp>
+
 #include "data/parameters/parameter.h"
-#include "design.h"
-#include "design.hxx"
-#include "following.hxx"
 #include "graphics/materials/processor/layouts.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/objects.hxx"
@@ -29,6 +25,11 @@
 #include "graphics/scheduling/transients.hxx"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
+
+#include "catalog.hxx"
+#include "design.h"
+#include "design.hxx"
+#include "following.hxx"
 #include "library.h"
 #include "spacings.h"
 // IWYU pragma: end_exports

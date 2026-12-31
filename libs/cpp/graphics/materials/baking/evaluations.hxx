@@ -12,7 +12,6 @@
 #include <span>
 #include <vector>
 
-#include "domain.hxx"
 #include "graphics/materials/following.hxx"
 #include "graphics/materials/library.hxx"
 #include "graphics/materials/slots.h"
@@ -22,6 +21,8 @@
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/preparation.h"
+
+#include "domain.hxx"
 #include "region.h"
 #include "steps.hxx"
 // IWYU pragma: end_exports

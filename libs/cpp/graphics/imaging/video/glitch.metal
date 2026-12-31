@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "glitch.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
@@ -9,6 +8,8 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
+
+#include "glitch.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

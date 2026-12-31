@@ -1,18 +1,19 @@
 #pragma once
 
+#include "data/parameters/parameter.h"
+#include "data/parameters/vectors.h"
+#include "graphics/materials/texel.h"
+#include "graphics/shading/light/sources.h"
+#include "graphics/shading/primitives.h"
+
+#include "surfaces.h"
+
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
 #include <array>
 #include <cstdint>
 #endif
-
-#include "data/parameters/parameter.h"
-#include "data/parameters/vectors.h"
-#include "graphics/materials/texel.h"
-#include "graphics/shading/light/sources.h"
-#include "graphics/shading/primitives.h"
-#include "surfaces.h"
 
 namespace rhino::shading {
 

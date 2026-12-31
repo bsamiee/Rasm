@@ -1,7 +1,5 @@
 #pragma once
 
-#include <catch2/catch_test_macros.hpp>
-
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -9,6 +7,8 @@
 #include <span>
 #include <utility>
 #include <vector>
+
+#include <catch2/catch_test_macros.hpp>
 
 #include "graphics/vector/outlines.h"
 #include "metal/drawing.hxx"

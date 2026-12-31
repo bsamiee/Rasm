@@ -1,8 +1,20 @@
 #pragma once
 
 #ifdef __cplusplus
-
 #include "scene.h"
+#endif
+
+#ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
+
+#include "exposure.h"
+#include "wipe.h"
+#endif
+
+#ifdef __cplusplus
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,13 +36,6 @@ struct Front_span {
 #endif
 
 #ifdef __METAL_VERSION__
-
-#include "exposure.h"
-#include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/primitives.h"
-#include "graphics/shading/random/hash.h"
-#include "wipe.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "chipping.h"
 #include "data/parameters/vectors.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
@@ -9,8 +8,9 @@
 #include "graphics/shading/fields/star_crack.h"
 #include "graphics/shading/primitives.h"
 
+#include "chipping.h"
+
 #ifdef __METAL_VERSION__
-#include "detachment.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/filtered.h"
@@ -24,6 +24,8 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+
+#include "detachment.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

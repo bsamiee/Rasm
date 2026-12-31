@@ -1,21 +1,24 @@
 #pragma once
 
-#include "control.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+
+#include "control.h"
 #include "evaluation.h"
 #include "field.h"
 #include "pictures.h"
 #include "preparation.h"
 
 #ifndef __METAL_VERSION__
-
 #include <stddef.h>
 #include <stdint.h>
+#endif
 
-#ifdef __cplusplus
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+#ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
 
@@ -157,8 +160,8 @@ field_graph_lower(const field_graph* graph, const field_storage* _Nullable stora
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
-}
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <mach/arm/thread_status.h>
 #include <mach/arm/vm_param.h>
 #include <mach/kern_return.h>
@@ -11,8 +14,6 @@
 #include <os/base.h>
 #include <pthread/stack_np.h>
 #include <ptrcheck.h>
-#include <stddef.h>
-#include <stdint.h>
 #include <sys/cdefs.h>
 
 __BEGIN_DECLS

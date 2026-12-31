@@ -11,6 +11,7 @@
 #include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
 #include "structure_tensor.hxx"
 
 namespace graphics::imaging {

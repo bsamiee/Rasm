@@ -1,7 +1,3 @@
-#import <Metal/Metal.h>
-#include <benchmark/benchmark_api.h>
-#include <benchmark/state.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,6 +13,10 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#import <Metal/Metal.h>
+#include <benchmark/benchmark_api.h>
+#include <benchmark/state.h>
 
 #include "bench/results.hxx"
 #include "bench/runner.hxx"

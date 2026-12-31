@@ -21,27 +21,29 @@
 #include <utility>
 #include <vector>
 
-#include "catalog.hxx"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
-#include "following.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/shading/fields/repeats.h"
+
+#include "catalog.hxx"
+#include "following.hxx"
 #include "library.hxx"
 #include "records.hxx"
 #include "stage.h"
 
-using data::outcomes::each;
-using graphics::scheduling::Failure;
-
 #pragma clang assume_nonnull begin
+
+using graphics::scheduling::Failure;
 
 namespace graphics::materials {
 namespace {
+
+using data::outcomes::each;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

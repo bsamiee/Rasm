@@ -3,14 +3,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "burn.h"
-#include "damage.h"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "emulsions.h"
-#include "frame.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/kernel.h"
+
+#include "burn.h"
+#include "damage.h"
+#include "emulsions.h"
+#include "frame.h"
 #include "light_leaks.h"
 #include "stocks.h"
 

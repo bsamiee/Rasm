@@ -1,9 +1,9 @@
 #pragma once
 
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-
 #include <cmath>
 #include <concepts>
+
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 namespace test {
 

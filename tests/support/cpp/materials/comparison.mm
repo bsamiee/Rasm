@@ -1,5 +1,3 @@
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -16,20 +14,23 @@
 #include <string_view>
 #include <vector>
 
-#include "appearance.hxx"
+#include <magic_enum/magic_enum.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "library.hxx"
 #include "metal/compute.hxx"
+
+#include "appearance.hxx"
+#include "library.hxx"
 #include "photograph.hxx"
 #include "references.hxx"
+
+namespace {
 
 using test::appearance::Appearance;
 using test::appearance::Reference_library;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-namespace {
 
 auto remeasure(const std::filesystem::path& file, const std::filesystem::path& root) -> std::expected<void, std::string> {
     return test::appearance::read_references(file).and_then([&](Reference_library references) {

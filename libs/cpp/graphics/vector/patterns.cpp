@@ -22,6 +22,7 @@
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
 #include "paths.h"
 #include "paths.hxx"
 

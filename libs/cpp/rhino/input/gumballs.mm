@@ -1,9 +1,5 @@
 #include "gumballs.h"
 
-#import <AppKit/NSApplication.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -19,10 +15,13 @@
 #include <utility>
 #include <vector>
 
+#import <AppKit/NSApplication.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "gumballs.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -42,6 +41,8 @@
 #include "rhino/widgets/interaction/guides.hxx"
 #include "rhino/widgets/interaction/pointers.hxx"
 #include "rhino/widgets/lists/display_lists.h"
+
+#include "gumballs.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

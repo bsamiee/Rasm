@@ -1,9 +1,5 @@
 #include "events.hxx"
 
-#include <boost/scope/scope_exit.hpp>
-#include <dispatch/dispatch.h>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -17,8 +13,11 @@
 #include <utility>
 #include <vector>
 
+#include <boost/scope/scope_exit.hpp>
+#include <dispatch/dispatch.h>
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/outcomes/borrowed.hxx"
-#include "drags.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/geometry.h"
@@ -31,6 +30,8 @@
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hxx"
 #include "rhino/widgets/lists/rows.hxx"
+
+#include "drags.hxx"
 
 using data::outcomes::borrowed;
 

@@ -4,15 +4,16 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/primitives.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
 #include "graphics/imaging/masks/selection.h"
 #include "graphics/scheduling/plan.h"
-
-#ifdef __cplusplus
-extern "C" {
 #endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

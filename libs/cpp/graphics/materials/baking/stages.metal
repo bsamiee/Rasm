@@ -4,6 +4,7 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
+
 #include "region.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

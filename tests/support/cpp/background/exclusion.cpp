@@ -1,10 +1,3 @@
-#include <libproc.h>
-#include <sys/event.h>
-#include <sys/fcntl.h>
-#include <sys/proc_info.h>
-#include <sys/syslimits.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -19,8 +12,16 @@
 #include <type_traits>
 #include <vector>
 
-#include "background.h"
+#include <libproc.h>
+#include <sys/event.h>
+#include <sys/fcntl.h>
+#include <sys/proc_info.h>
+#include <sys/syslimits.h>
+#include <unistd.h>
+
 #include "data/outcomes/traversal.hxx"
+
+#include "background.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,9 +1,5 @@
 #include "subds.h"
 
-#include <ankerl/unordered_dense.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -19,11 +15,14 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "results.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -35,6 +34,8 @@
 #include "rhino/identities.h"
 #include "rhino/identities.hxx"
 #include "rhino/pixels.hxx"
+
+#include "results.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;

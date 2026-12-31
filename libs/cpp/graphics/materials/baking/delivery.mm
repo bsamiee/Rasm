@@ -14,6 +14,7 @@
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/imaging/relief/padding.h"
+
 #include "region.h"
 
 using graphics::scheduling::bytes;

@@ -1,14 +1,3 @@
-#include <glaze/core/common.hpp>
-#include <glaze/core/context.hpp>
-#include <glaze/core/read.hpp>
-#include <glaze/core/write.hpp>
-#include <glaze/file/file_ops.hpp>
-#include <glaze/json/generic_fwd.hpp>
-#include <glaze/json/read.hpp>
-#include <glaze/json/write.hpp>
-#include <webp/encode.h>
-#include <webp/types.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -32,6 +21,17 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <glaze/core/common.hpp>
+#include <glaze/core/context.hpp>
+#include <glaze/core/read.hpp>
+#include <glaze/core/write.hpp>
+#include <glaze/file/file_ops.hpp>
+#include <glaze/json/generic_fwd.hpp>
+#include <glaze/json/read.hpp>
+#include <glaze/json/write.hpp>
+#include <webp/encode.h>
+#include <webp/types.h>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"

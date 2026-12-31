@@ -1,8 +1,5 @@
 #include "display_lists_fuzzer.hxx"
 
-#include <fuzzer/FuzzedDataProvider.h>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -14,6 +11,9 @@
 #include <span>
 #include <utility>
 #include <vector>
+
+#include <fuzzer/FuzzedDataProvider.h>
+#include <magic_enum/magic_enum.hpp>
 
 #include "rhino/errors.hxx"
 #include "rhino/text.hxx"

@@ -1,9 +1,5 @@
 #include "breps.h"
 
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum.hpp>
-#include <rhinoSdkUnrollSrf.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -22,11 +18,14 @@
 #include <utility>
 #include <vector>
 
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum.hpp>
+#include <rhinoSdkUnrollSrf.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "results.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -35,6 +34,8 @@
 #include "rhino/errors.hxx"
 #include "rhino/geometry.h"
 #include "rhino/geometry.hxx"
+
+#include "results.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;

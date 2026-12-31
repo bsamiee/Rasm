@@ -1,8 +1,5 @@
 #include "slot_map_fuzzer.hxx"
 
-#include <fuzzer/FuzzedDataProvider.h>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <compare>
@@ -26,6 +23,9 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+
+#include <fuzzer/FuzzedDataProvider.h>
+#include <magic_enum/magic_enum.hpp>
 
 #include "data/outcomes/traversal.hxx"
 #include "rhino/errors.hxx"

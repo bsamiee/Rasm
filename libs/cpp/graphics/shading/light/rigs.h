@@ -6,6 +6,7 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/primitives.h"
+
 #include "sources.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)

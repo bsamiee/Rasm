@@ -17,8 +17,6 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "domain.h"
-#include "fields.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
@@ -29,6 +27,9 @@
 #include "graphics/shading/fields/members.hxx"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/pictures.h"
+
+#include "domain.h"
+#include "fields.h"
 
 #pragma clang assume_nonnull begin
 

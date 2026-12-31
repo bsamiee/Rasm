@@ -1,11 +1,12 @@
-#include <SwiftUI/SwiftUI_Metal.h>
-
 #include <metal_stdlib>
+
+#include <SwiftUI/SwiftUI_Metal.h>
 
 #include "graphics/effects/layers/body.h"
 #include "graphics/effects/layers/finishes.h"
 #include "graphics/effects/layers/indirect_light.h"
 #include "graphics/effects/layers/lines.h"
+
 #include "view.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

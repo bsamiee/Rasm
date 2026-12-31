@@ -1,7 +1,6 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/numerics/dual.h"

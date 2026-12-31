@@ -1,12 +1,5 @@
 #include "curvature.h"
 
-#include <embree4/rtcore_builder.h>
-#include <embree4/rtcore_common.h>
-
-#include <Eigen/Core>
-#include <Eigen/Eigenvalues>
-#include <Eigen/Geometry>
-#include <Eigen/QR>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -23,10 +16,18 @@
 #include <tuple>
 #include <vector>
 
-#include "atlas.hxx"
+#include <Eigen/Core>
+#include <Eigen/Eigenvalues>
+#include <Eigen/Geometry>
+#include <Eigen/QR>
+#include <embree4/rtcore_builder.h>
+#include <embree4/rtcore_common.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/parameters/vectors.h"
+
+#include "atlas.hxx"
 #include "scene.hxx"
 
 namespace geometry::meshes {

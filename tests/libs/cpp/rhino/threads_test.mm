@@ -1,9 +1,3 @@
-#include <CoreFoundation/CFRunLoop.h>
-#include <boost/scope/scope_exit.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <pthread.h>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -14,6 +8,12 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <CoreFoundation/CFRunLoop.h>
+#include <boost/scope/scope_exit.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <pthread.h>
 
 #include "rhino/threads.hxx"
 #include "rhino_host/library_session.hxx"

@@ -1,10 +1,3 @@
-#include <CommonCrypto/CommonDigest.h>
-#include <CoreGraphics/CoreGraphics.h>
-#import <Foundation/Foundation.h>
-#include <ImageIO/ImageIO.h>
-#import <Metal/Metal.h>
-#include <simd/simd.h>
-
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -29,30 +22,39 @@
 #include <utility>
 #include <vector>
 
-#include "answers.hxx"
+#include <CommonCrypto/CommonDigest.h>
+#include <CoreGraphics/CoreGraphics.h>
+#import <Foundation/Foundation.h>
+#include <ImageIO/ImageIO.h>
+#import <Metal/Metal.h>
+#include <simd/simd.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/materials/interface.h"
 #include "graphics/materials/interface_digest.h"
-#include "library.hxx"
 #include "metal/buffer.hxx"
 #include "metal/compute.hxx"
+
+#include "answers.hxx"
+#include "library.hxx"
 #include "photograph.hxx"
+
+using test::metal::Compute_error;
+using test::metal::Compute_failure;
+using test::metal::failure;
+
+namespace {
 
 using data::outcomes::each;
 using test::appearance::float_bitmap;
 using test::appearance::owned;
 using test::material::accepted;
 using test::material::answer;
-using test::metal::Compute_error;
-using test::metal::Compute_failure;
-using test::metal::failure;
 using test::metal::ns_string;
 using test::metal::require;
-
-namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 

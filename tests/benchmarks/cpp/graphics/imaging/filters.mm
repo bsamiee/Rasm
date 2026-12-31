@@ -19,6 +19,7 @@
 #include "graphics/shading/textures.h"
 #include "metal/buffer.hxx"
 #include "metal/runner.hxx"
+
 #include "workloads.hxx"
 
 namespace bench::imaging {

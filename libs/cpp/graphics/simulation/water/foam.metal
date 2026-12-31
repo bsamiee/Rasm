@@ -4,6 +4,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "graphics/simulation/particles/forces.h"
+
 #include "spectra.h"
 
 namespace {

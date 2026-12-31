@@ -1,9 +1,5 @@
 #include "watchers.h"
 
-#include <boost/scope/scope_exit.hpp>
-#include <dispatch/dispatch.h>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -26,7 +22,10 @@
 #include <utility>
 #include <vector>
 
-#include "changes.hxx"
+#include <boost/scope/scope_exit.hpp>
+#include <dispatch/dispatch.h>
+#include <magic_enum/magic_enum.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
@@ -42,6 +41,8 @@
 #include "rhino/render/sessions.hxx"
 #include "rhino/text.hxx"
 #include "rhino/threads.hxx"
+
+#include "changes.hxx"
 #include "watchers.hxx"
 
 using data::outcomes::all;

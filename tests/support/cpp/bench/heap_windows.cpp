@@ -1,7 +1,4 @@
 #define NOMINMAX 1
-#include <malloc.h>
-#include <windows.h>
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -11,6 +8,9 @@
 #include <optional>
 #include <ranges>
 #include <span>
+
+#include <malloc.h>
+#include <windows.h>
 
 #include "counters.hxx"
 #include "heap.hxx"

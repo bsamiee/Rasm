@@ -1,9 +1,5 @@
 #include "guides.hxx"
 
-#import <AppKit/NSApplication.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,12 +16,13 @@
 #include <variant>
 #include <vector>
 
+#import <AppKit/NSApplication.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
-#include "drags.hxx"
-#include "events.hxx"
-#include "pointers.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/errors.hxx"
@@ -41,6 +38,10 @@
 #include "rhino/widgets/lists/motions.hxx"
 #include "rhino/widgets/lists/rows.hxx"
 #include "rhino/widgets/lists/scalars.hxx"
+
+#include "drags.hxx"
+#include "events.hxx"
+#include "pointers.hxx"
 
 using data::outcomes::borrowed;
 using data::outcomes::build_from;

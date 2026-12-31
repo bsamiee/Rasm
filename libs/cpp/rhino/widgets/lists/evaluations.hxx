@@ -1,8 +1,5 @@
 #pragma once
 
-#include <ankerl/unordered_dense.h>
-#include <magic_enum/magic_enum.hpp>
-
 #include <array>
 #include <bit>
 #include <compare>
@@ -16,13 +13,17 @@
 #include <utility>
 #include <vector>
 
-#include "display_lists.h"
-#include "motions.hxx"
+#include <ankerl/unordered_dense.h>
+#include <magic_enum/magic_enum.hpp>
+
 #include "rhino/widgets/drawing/styles.hxx"
 #include "rhino/widgets/drawing/views.hxx"
 #include "rhino/widgets/primitives/shapes.hxx"
 #include "rhino/widgets/text/labels.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "display_lists.h"
+#include "motions.hxx"
 
 namespace rhino::widgets {
 

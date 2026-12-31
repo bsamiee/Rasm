@@ -1,9 +1,5 @@
 #include "rhino/slot_map.hxx"
 
-#include <benchmark/benchmark_api.h>
-#include <benchmark/state.h>
-#include <benchmark/types.h>
-
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -14,6 +10,10 @@
 #include <ranges>
 #include <span>
 #include <vector>
+
+#include <benchmark/benchmark_api.h>
+#include <benchmark/state.h>
+#include <benchmark/types.h>
 
 #include "bench/results.hxx"
 #include "bench/runner.hxx"

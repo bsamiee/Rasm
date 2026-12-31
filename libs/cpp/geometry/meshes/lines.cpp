@@ -1,9 +1,5 @@
 #include "lines.h"
 
-#include <embree4/rtcore_geometry.h>
-#include <oneapi/tbb/enumerable_thread_specific.h>
-
-#include <Eigen/Core>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,10 +16,15 @@
 #include <utility>
 #include <vector>
 
-#include "atlas.hxx"
+#include <Eigen/Core>
+#include <embree4/rtcore_geometry.h>
+#include <oneapi/tbb/enumerable_thread_specific.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/parameters/vectors.h"
+
+#include "atlas.hxx"
 #include "lines.hxx"
 #include "scene.hxx"
 

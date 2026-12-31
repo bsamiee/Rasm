@@ -1,4 +1,3 @@
-#include "delivery.h"
 #include "graphics/materials/sampling/pages.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/texel.h"
@@ -6,6 +5,8 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "delivery.h"
 #include "region.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

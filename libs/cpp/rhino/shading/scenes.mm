@@ -1,9 +1,5 @@
 #include "scenes.hxx"
 
-#import <Metal/Metal.h>
-#include <ankerl/unordered_dense.h>
-#include <dispatch/dispatch.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -31,6 +27,10 @@
 #include <variant>
 #include <vector>
 
+#import <Metal/Metal.h>
+#include <ankerl/unordered_dense.h>
+#include <dispatch/dispatch.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"
@@ -50,6 +50,7 @@
 #include "rhino/threads.hxx"
 #include "rhino/viewport/displays.hxx"
 #include "rhino/viewport/passes.hxx"
+
 #include "surfaces.h"
 #include "surfaces.hxx"
 

@@ -8,7 +8,6 @@
 #include <span>
 #include <vector>
 
-#include "paints.hxx"
 #include "rhino/errors.hxx"
 #include "rhino/geometry.hxx"
 #include "rhino/identities.h"
@@ -16,6 +15,8 @@
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/rows.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "paints.hxx"
 #include "rulers.hxx"
 
 namespace rhino::widgets {

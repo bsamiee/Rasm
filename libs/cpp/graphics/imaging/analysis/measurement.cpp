@@ -27,6 +27,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/pixel_format.h"
 #include "graphics/shading/primitives.h"
+
 #include "measurement.h"
 #include "pyramids.hxx"
 #include "scores.hxx"

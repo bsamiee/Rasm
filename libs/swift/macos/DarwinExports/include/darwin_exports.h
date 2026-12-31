@@ -1,11 +1,12 @@
 #pragma once
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFNumber.h>
 #include <CoreGraphics/CGImage.h>
 #include <os/log.h>
-#include <stddef.h>
-#include <stdint.h>
 
 #if __has_include(<ptrcheck.h>)
 #include <ptrcheck.h>

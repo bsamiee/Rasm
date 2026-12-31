@@ -1,7 +1,3 @@
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
-
 #include <cmath>
 #include <cstddef>
 #include <numbers>
@@ -9,7 +5,12 @@
 #include <span>
 #include <vector>
 
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+
 #include "graphics/simulation/waves.h"
+
 #include "library.hxx"
 
 namespace test::simulation {

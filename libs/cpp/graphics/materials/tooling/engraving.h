@@ -1,11 +1,20 @@
 #pragma once
 
 #include "data/parameters/parameter.h"
-#include "embossing.h"
 #include "graphics/materials/breakage/chipping.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+
+#include "embossing.h"
 #include "tool_marks.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/materials/aggregates/marks.h"
+#include "graphics/shading/fields/paths.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/location.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -39,11 +48,6 @@ public:
 } material_engraving;
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/aggregates/marks.h"
-#include "graphics/shading/fields/paths.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/surfaces/location.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

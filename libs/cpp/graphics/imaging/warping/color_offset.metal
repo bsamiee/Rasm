@@ -1,11 +1,12 @@
 #include <metal_stdlib>
 
-#include "color_offset.h"
 #include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "color_offset.h"
 
 #pragma METAL fp math_mode(safe)
 

@@ -4,6 +4,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
 #include "lighting.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

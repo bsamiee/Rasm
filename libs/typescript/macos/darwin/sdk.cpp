@@ -1,3 +1,21 @@
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <climits>
+#include <concepts>
+#include <cstddef>
+#include <cstdlib>
+#include <cstring>
+#include <format>
+#include <iterator>
+#include <print>
+#include <ranges>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
 #include <CoreFoundation/CFArray.h>
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFBundle.h>
@@ -57,24 +75,6 @@
 #include <sys/socket.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
-
-#include <algorithm>
-#include <array>
-#include <bit>
-#include <climits>
-#include <concepts>
-#include <cstddef>
-#include <cstdlib>
-#include <cstring>
-#include <format>
-#include <iterator>
-#include <print>
-#include <ranges>
-#include <string>
-#include <string_view>
-#include <tuple>
-#include <type_traits>
-#include <utility>
 
 namespace {
 

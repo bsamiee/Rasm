@@ -1,15 +1,15 @@
 // IWYU pragma: always_keep
 #pragma once
 
-#include <catch2/catch_tostring.hpp>
-#include <magic_enum/magic_enum.hpp>
-
 #include <expected>
 #include <format>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+
+#include <catch2/catch_tostring.hpp>
+#include <magic_enum/magic_enum.hpp>
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

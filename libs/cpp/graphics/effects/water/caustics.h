@@ -3,6 +3,7 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 #include "graphics/shading/color/spaces.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/shading/fields/noise.h"
@@ -14,6 +15,10 @@
 #include <stdint.h>
 
 #include "graphics/scheduling/plan.h"
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -32,10 +37,6 @@ typedef struct SUBJECT(light) effect_caustics {
 static_assert(sizeof(effect_caustics) == 80U && alignof(effect_caustics) == 16U && __builtin_offsetof(effect_caustics, focusing) == 64U);
 
 #ifndef __METAL_VERSION__
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 typedef struct SUBJECT(light) effect_light_net {
     float lines PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Bright lines across the short side of the picture") USUAL(2.0F, 16.0F);
@@ -68,11 +69,13 @@ static_assert(sizeof(effect_light_net) == 44U && alignof(effect_light_net) == 4U
 [[gnu::nothrow]] MEANING("Draws the net of light that waves throw on the ground under them, over a picture of that ground") size_t effect_light_net_plan(
     const effect_light_net_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
-#ifdef __cplusplus
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif
 
-#else
+#ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

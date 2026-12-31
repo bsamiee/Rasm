@@ -6,6 +6,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/shading/color/blending.h"

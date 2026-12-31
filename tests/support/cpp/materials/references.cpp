@@ -1,10 +1,5 @@
 #include "references.hxx"
 
-#include <glaze/core/opts.hpp>
-#include <glaze/core/reflect.hpp>
-#include <glaze/json/read.hpp>
-#include <glaze/json/write.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -24,12 +19,18 @@
 #include <utility>
 #include <vector>
 
-#include "appearance.hxx"
+#include <glaze/core/opts.hpp>
+#include <glaze/core/reflect.hpp>
+#include <glaze/json/read.hpp>
+#include <glaze/json/write.hpp>
+
 #include "data/outcomes/lookup.hxx"
 
-using data::outcomes::find;
+#include "appearance.hxx"
 
 namespace test::appearance {
+
+using data::outcomes::find;
 
 namespace {
 

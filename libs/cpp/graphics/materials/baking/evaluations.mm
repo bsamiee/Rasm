@@ -1,7 +1,5 @@
 #include "evaluations.hxx"
 
-#include <glaze/core/meta.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -11,6 +9,8 @@
 #include <optional>
 #include <ranges>
 #include <utility>
+
+#include <glaze/core/meta.hpp>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"

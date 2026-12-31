@@ -2,13 +2,14 @@
 
 #include <stdint.h>
 
-#include "frames.h"
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/sdk.h"
 #include "rhino/views.h"
+
+#include "frames.h"
 
 #ifdef __cplusplus
 extern "C" {

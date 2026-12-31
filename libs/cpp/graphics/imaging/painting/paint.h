@@ -8,16 +8,17 @@
 #include "graphics/shading/fields/paper.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/substances.h" // IWYU pragma: export
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/motion.h"
-
-#ifdef __cplusplus
-extern "C" {
 #endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

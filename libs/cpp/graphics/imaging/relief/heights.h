@@ -2,9 +2,10 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "domain.h"
 #include "graphics/imaging/potentials/gradients.h"
 #include "graphics/shading/primitives.h"
+
+#include "domain.h"
 #include "sky_view.h"
 
 #ifdef __METAL_VERSION__

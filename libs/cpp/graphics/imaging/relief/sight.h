@@ -1,9 +1,9 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/numerics/iteration.h"
+
 #include "sky_view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

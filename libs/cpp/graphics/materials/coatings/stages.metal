@@ -1,7 +1,8 @@
+#include "graphics/materials/forming.h"
+
 #include "beads.h"
 #include "dye.h"
 #include "gilding.h"
-#include "graphics/materials/forming.h"
 #include "paint.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

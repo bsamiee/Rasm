@@ -1,11 +1,5 @@
 #include "search.h"
 
-#include <glaze/core/meta.hpp>
-#include <glaze/json/generic_fwd.hpp>
-#include <glaze/json/read.hpp>
-#include <glaze/json/write.hpp>
-#include <utf8proc.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -29,7 +23,12 @@
 #include <utility>
 #include <vector>
 
-#include "catalog.hxx"
+#include <glaze/core/meta.hpp>
+#include <glaze/json/generic_fwd.hpp>
+#include <glaze/json/read.hpp>
+#include <glaze/json/write.hpp>
+#include <utf8proc.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/traversal.hxx"
@@ -38,6 +37,8 @@
 #include "graphics/materials/wood/log.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
+
+#include "catalog.hxx"
 #include "library.h"
 #include "records.hxx"
 #include "stage.h"

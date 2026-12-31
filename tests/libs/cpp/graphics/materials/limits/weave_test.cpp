@@ -1,5 +1,3 @@
-#include <catch2/catch_test_macros.hpp>
-
 #include <array>
 #include <cstddef>
 #include <format>
@@ -8,15 +6,18 @@
 #include <ranges>
 #include <string>
 
+#include <catch2/catch_test_macros.hpp>
+
 #include "graphics/materials/design.h"
 #include "graphics/materials/limits/answers.hxx"
 #include "materials/answers.hxx"
 
 using material::design_of;
-using material::finished;
 using material::made_by;
 
 namespace {
+
+using material::finished;
 
 // --- [VALUES] --------------------------------------------------------------------------
 

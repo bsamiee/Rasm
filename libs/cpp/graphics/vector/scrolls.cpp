@@ -26,6 +26,7 @@
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/vectors.hxx"
+
 #include "outlines.h"
 #include "paths.h"
 #include "paths.hxx"

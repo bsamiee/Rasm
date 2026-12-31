@@ -9,12 +9,13 @@
 #include <span>
 
 #include "data/outcomes/borrowed.hxx"
-#include "glare.h"
 #include "graphics/imaging/filters/downsampling.h"
 #include "graphics/imaging/filters/downsampling.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "glare.h"
 #include "lens.h"
 #include "lens.hxx"
 

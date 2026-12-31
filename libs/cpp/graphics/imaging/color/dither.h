@@ -5,15 +5,8 @@
 #include "graphics/shading/color/transfers.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
-#ifndef __METAL_VERSION__
-#include <stddef.h>
 
-#include "graphics/scheduling/plan.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-#else
+#ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
@@ -21,8 +14,17 @@ extern "C" {
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+
 #include "step_arguments.h"
 #include "tone.h"
+#else
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

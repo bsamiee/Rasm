@@ -1,7 +1,6 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-
 #include "data/parameters/parameter.h"
 #include "graphics/imaging/filters/blur.h"
 #include "graphics/shading/camera.h"

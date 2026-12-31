@@ -1,5 +1,3 @@
-#include "clouds.hxx"
-#include "fog.h"
 #include "graphics/effects/volumes/lit_scene.h"
 #include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/color/blending.h"
@@ -11,6 +9,9 @@
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
+
+#include "clouds.hxx"
+#include "fog.h"
 #include "picture.h"
 #include "stars.h"
 

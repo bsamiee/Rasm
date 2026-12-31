@@ -2,6 +2,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "graphics/simulation/waves.h"
+
 #include "library.hxx"
 
 namespace test::simulation {

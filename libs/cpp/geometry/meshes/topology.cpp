@@ -1,4 +1,3 @@
-#include <Eigen/Core>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,7 +13,10 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/Core>
+
 #include "data/outcomes/traversal.hxx"
+
 #include "scene.hxx"
 
 namespace geometry::meshes {

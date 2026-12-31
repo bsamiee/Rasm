@@ -4,6 +4,7 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/value_scale.h"
+
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
 #else

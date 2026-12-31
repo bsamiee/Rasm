@@ -1,7 +1,5 @@
 #pragma once
 
-#include <glaze/json/generic_fwd.hpp>
-
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -11,9 +9,12 @@
 #include <string>
 #include <vector>
 
+#include <glaze/json/generic_fwd.hpp>
+
+#include "graphics/scheduling/errors.hxx"
+
 #include "catalog.hxx"
 #include "design.h"
-#include "graphics/scheduling/errors.hxx"
 #include "library.h"
 #include "records.hxx"
 

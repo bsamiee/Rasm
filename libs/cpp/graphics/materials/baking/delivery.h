@@ -5,6 +5,10 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/iteration.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_texel_lanes = sizeof(material_texel) / sizeof(float), material_plane_lanes = 4 };
@@ -42,7 +46,6 @@ struct Reduced_area {
 static_assert(sizeof(material_delivery_lanes) == 164U && sizeof(material_texel_range) == 2U * sizeof(material_texel));
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/numerics/iteration.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

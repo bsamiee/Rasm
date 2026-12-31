@@ -18,12 +18,10 @@
 #include <utility>
 #include <vector>
 
-#include "catalog.hxx"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
-#include "forming.h"
 #include "graphics/materials/fields/place.h"
 #include "graphics/materials/fields/reading.h"
 #include "graphics/materials/fields/surface_readings.h"
@@ -37,6 +35,9 @@
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/fields/preparation.h"
 #include "graphics/shading/weather.h"
+
+#include "catalog.hxx"
+#include "forming.h"
 #include "library.h"
 #include "records.hxx"
 #include "slots.h"

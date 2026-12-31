@@ -6,10 +6,11 @@
 #include <functional>
 #include <memory>
 
-#include "bake.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/pace.h"
+
+#include "bake.hxx"
 #include "library.hxx"
 #include "sampler.h"
 // IWYU pragma: end_exports

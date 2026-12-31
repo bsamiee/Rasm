@@ -1,11 +1,3 @@
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <simd/simd.h>
-
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -18,6 +10,14 @@
 #include <span>
 #include <string_view>
 #include <vector>
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <simd/simd.h>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"

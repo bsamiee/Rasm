@@ -1,12 +1,12 @@
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-
 #include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "rhino/geometry.hxx"
 #include "rhino/widgets/interaction/drags.hxx"

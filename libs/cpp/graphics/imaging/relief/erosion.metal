@@ -1,13 +1,14 @@
 #include <metal_stdlib>
 
-#include "domain.h"
-#include "erosion.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
+
+#include "domain.h"
+#include "erosion.h"
 #include "padding.h"
 #include "sky_view.h"
 

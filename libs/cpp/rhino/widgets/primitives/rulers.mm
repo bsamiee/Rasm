@@ -1,7 +1,5 @@
 #include "rulers.hxx"
 
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -18,8 +16,9 @@
 #include <utility>
 #include <vector>
 
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include "data/parameters/parameter.h"
-#include "paints.hxx"
 #include "rhino/enumerations.hxx"
 #include "rhino/viewport/passes.hxx"
 #include "rhino/widgets/drawing/styles.hxx"
@@ -32,6 +31,8 @@
 #include "rhino/widgets/lists/scalars.hxx"
 #include "rhino/widgets/text/formats.hxx"
 #include "rhino/widgets/text/lettering.hxx"
+
+#include "paints.hxx"
 #include "shapes.hxx"
 
 namespace rhino::widgets {

@@ -73,7 +73,7 @@ Use [API design](API.md) to decide what clients can reach. Give implementation d
 
 Language rules, dependencies and observable order take precedence over layout. Preserve initialization, field layout, isolation, overload resolution, conditional compilation and side effects. Keep member order when it determines generated output such as a record’s printed representation. Keep each attribute, decorator and documentation block attached to its declaration. Keep scoped directives around the declarations they govern.
 
-Start with the preamble. Keep shebangs, file metadata, module documentation, file directives and defaults, imports, includes, C++ `using` declarations, namespace and linkage openings and file attributes in their required positions. Keep shell options and prerequisites of imports and includes with them. Files containing only a preamble need no divider.
+Start with the preamble. Keep shebangs, file metadata, module documentation, file directives and defaults, imports, includes, C++ `using` declarations, namespace and linkage openings and file attributes in their required positions. Keep shell options and prerequisites of imports and includes with them. Keep every `#include` and `#import` in the top preamble, never mid-file inside body `#ifdef`/`#else`/`#elifdef` branches or after section dividers. Order C, C++, Objective-C and Metal preambles as `#pragma once`, required pre-include macros, unconditional includes (own header, C stdlib, C++ and Metal stdlib, system/SDK/third-party, package-rooted project headers, local sibling headers), one blank line, conditional include blocks (one guard per axis, `#ifdef __METAL_VERSION__` before `#else`, never split across preamble guards or wrapping `extern "C"`), one blank line, linkage (`extern "C"`), file-scoped pragmas, namespace openings and `using` declarations (inside anonymous `namespace {` when only used internally, or at file scope in the preamble when shared with `extern "C"` definitions; never after section dividers). Use `#include "..."` for `#pragma once` headers and C headers, reserving `#import <...>` for Objective-C framework headers. Files containing only a preamble need no divider.
 
 [SECTIONS]: Use each applicable role once per file or inline module in this order. Namespace blocks in one file share its sections. The shader part of a C header (`#ifdef __METAL_VERSION__`) opens sections of its own in the same order.
 
@@ -187,7 +187,7 @@ Keep settings in the file their tool reads. Group related tables and items under
 - Combine settings with the same scope and precedence. Keep fragments with distinct conditions separate
 - Group workflow jobs by dependency and steps by purpose. Preserve YAML anchors, block scalars and the order of dependent steps
 - Group MSBuild properties, item definitions, items and targets by purpose. Keep imports, conditions and dependent updates in evaluation order
-- Keep CMake discovery before consumers, target declarations with sources and links, and installation after target definitions
+- Keep CMake `find_package()` then `include()` in `# --- [DEPENDENCIES]` unless order requires otherwise; then targets and installation
 - Order a Clang module map as `use` lines, the umbrella, exclusions and `export`
 - Keep bindings beside their consumers
 - Preserve CSS layer order, the cascade and document order in markup

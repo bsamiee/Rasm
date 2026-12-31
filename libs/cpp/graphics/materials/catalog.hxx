@@ -1,10 +1,5 @@
 #pragma once
 
-#include <glaze/core/tuple.hpp>
-#include <glaze/json/generic_fwd.hpp>
-#include <glaze/util/for_each.hpp>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -28,13 +23,19 @@
 #include <utility>
 #include <vector>
 
+#include <glaze/core/tuple.hpp>
+#include <glaze/json/generic_fwd.hpp>
+#include <glaze/util/for_each.hpp>
+#include <magic_enum/magic_enum.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/parameters/parameter.h"
-#include "design.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/shading/fields/control.h"
+
+#include "design.h"
 #include "library.h"
 #include "loss.h"
 #include "stage.h"

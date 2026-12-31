@@ -3,6 +3,8 @@
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
 
+#include "outlines.h" // IWYU pragma: export
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>
@@ -11,8 +13,6 @@
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/strokes.h"
 #endif
-
-#include "outlines.h" // IWYU pragma: export
 
 // --- [VALUES] --------------------------------------------------------------------------
 

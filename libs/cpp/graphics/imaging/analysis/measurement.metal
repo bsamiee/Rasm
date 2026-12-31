@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "differences.h"
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/color/measures.h"
 #include "graphics/shading/color/blending.h"
@@ -12,6 +11,8 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+
+#include "differences.h"
 #include "measurement.h"
 #include "measurement.hxx"
 

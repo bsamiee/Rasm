@@ -1,7 +1,3 @@
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,10 +10,15 @@
 #include <span>
 #include <vector>
 
-#include "dispatch.hxx"
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <magic_enum/magic_enum.hpp>
+
 #include "graphics/shading/textures.h"
-#include "probes.h"
 #include "testing/tolerance.hxx"
+
+#include "dispatch.hxx"
+#include "probes.h"
 
 namespace {
 

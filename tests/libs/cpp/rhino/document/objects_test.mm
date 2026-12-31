@@ -1,7 +1,3 @@
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -10,6 +6,10 @@
 #include <expected>
 #include <memory>
 #include <utility>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "rhino/buffers.h"
 #include "rhino/document/components.h"

@@ -1,11 +1,11 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/grid.h"
+#include "graphics/shading/textures.h"
 
 #include "flow.h"
 #include "frame.h"
-#include "graphics/shading/numerics/grid.h"
-#include "graphics/shading/textures.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

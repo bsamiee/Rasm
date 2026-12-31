@@ -1,10 +1,5 @@
 #pragma once
 
-#import <Metal/Metal.h>
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <simd/simd.h>
-
 #include <algorithm>
 #include <array>
 #include <concepts>
@@ -12,6 +7,11 @@
 #include <functional>
 #include <limits>
 #include <ranges>
+
+#import <Metal/Metal.h>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <simd/simd.h>
 
 #include "data/parameters/vectors.h"
 #include "graphics/shading/camera.h"

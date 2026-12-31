@@ -12,6 +12,7 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
+
 #include "errors.hxx"
 
 namespace graphics::scheduling {

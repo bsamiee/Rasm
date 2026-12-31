@@ -1,8 +1,5 @@
 #pragma once
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -27,9 +24,13 @@
 #include <variant>
 #include <vector>
 
-#include "buffer.hxx"
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
 #include "data/outcomes/overloaded.hxx"
 #include "graphics/shading/pixel_format.h"
+
+#include "buffer.hxx"
 
 namespace test::metal {
 

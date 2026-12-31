@@ -5,11 +5,12 @@
 #include <functional>
 #include <utility>
 
-#include "chains.hxx"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "chains.hxx"
 #include "paths.h"
 
 #pragma clang assume_nonnull begin

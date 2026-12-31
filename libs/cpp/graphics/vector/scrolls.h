@@ -10,11 +10,15 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/fields/paths.h"
-#include "outlines.h"
 
-#ifdef __cplusplus
+#include "outlines.h"
+#endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
 extern "C" {
 #endif
+
+#ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
 
@@ -63,8 +67,8 @@ vector_paths_scroll(const vector_scroll* scroll,
 
 #pragma clang assume_nonnull end
 
-#ifdef __cplusplus
-}
 #endif
 
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+}
 #endif

@@ -1,7 +1,8 @@
-#include "domain.h"
-#include "fields.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+
+#include "domain.h"
+#include "fields.h"
 #include "grids.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

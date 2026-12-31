@@ -1,10 +1,3 @@
-#import <Metal/Metal.h>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <simd/vector_types.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -16,7 +9,13 @@
 #include <utility>
 #include <vector>
 
-#include "client.h"
+#import <Metal/Metal.h>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <simd/vector_types.h>
+
 #include "data/parameters/parameter.h"
 #include "graphics/effects/effect.h"
 #include "graphics/effects/layers/backgrounds.h"
@@ -25,6 +24,8 @@
 #include "graphics/shading/textures.h"
 #include "metal/image.hxx"
 #include "testing/tolerance.hxx"
+
+#include "client.h"
 
 namespace effects {
 

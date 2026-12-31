@@ -1,9 +1,5 @@
 #include "modes.h"
 
-#include <boost/scope/scope_success.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-#include <rhinoSdkChannelAttributes.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -27,12 +23,15 @@
 #include <utility>
 #include <vector>
 
+#include <boost/scope/scope_success.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
+#include <rhinoSdkChannelAttributes.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
-#include "displays.hxx"
 #include "rhino/arguments.hxx"
 #include "rhino/boundary.hxx"
 #include "rhino/buffers.h"
@@ -47,6 +46,8 @@
 #include "rhino/registrations.hxx"
 #include "rhino/text.hxx"
 #include "rhino/threads.hxx"
+
+#include "displays.hxx"
 
 using data::outcomes::all;
 using data::outcomes::borrowed;

@@ -1,13 +1,5 @@
 #include "kernel.hxx"
 
-#ifdef _WIN32
-#include <windows.h>
-
-#include <type_traits>
-#else
-#include <dlfcn.h>
-#endif
-
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -25,7 +17,16 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
+
 #include "groups.h"
+
+#ifdef _WIN32
+#include <type_traits>
+
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
 
 namespace graphics::emulation {
 

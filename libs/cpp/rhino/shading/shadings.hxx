@@ -11,6 +11,7 @@
 #include "rhino/errors.hxx"
 #include "rhino/identities.h"
 #include "rhino/slot_map.hxx"
+
 #include "surfaces.h"
 
 namespace rhino::shading {

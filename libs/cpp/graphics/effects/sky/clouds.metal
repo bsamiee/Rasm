@@ -1,8 +1,5 @@
 #include <metal_stdlib>
 
-#include "air.h"
-#include "clouds.h"
-#include "clouds.hxx"
 #include "graphics/reconstruction/accumulation.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/fields/evaluation.h"
@@ -15,6 +12,10 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
+
+#include "air.h"
+#include "clouds.h"
+#include "clouds.hxx"
 #include "halos.h"
 #include "picture.h"
 

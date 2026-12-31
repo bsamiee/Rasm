@@ -1,9 +1,3 @@
-#include <catch2/catch_message.hpp>
-#include <catch2/catch_template_test_macros.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,6 +8,12 @@
 #include <ranges>
 #include <tuple>
 #include <vector>
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_template_test_macros.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include "rhino/errors.h"
 #include "rhino/geometry.h"

@@ -3,15 +3,17 @@
 #include "data/parameters/vectors.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "iteration.h"
+#include "reduction.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 CONSTANT uint32_t shading_fourier_longest = 32768U / (2U * sizeof(packed_float4));
 CONSTANT uint32_t shading_fourier_radix = 16U;
 
 #ifdef __METAL_VERSION__
-
-#include "iteration.h"
-#include "reduction.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

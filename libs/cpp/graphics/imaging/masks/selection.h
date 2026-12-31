@@ -18,10 +18,10 @@
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/fields/lowering.h"
-
-#ifdef __cplusplus
-extern "C" {
 #endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -2,12 +2,13 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
-#include "downsampling.h"
 #include "graphics/imaging/camera/exposure.h"
 #include "graphics/imaging/camera/lens.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/primitives.h"
+
+#include "downsampling.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/camera/defocus.h"
@@ -19,10 +20,10 @@
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
-
-#ifdef __cplusplus
-extern "C" {
 #endif
+
+#if defined(__cplusplus) && !defined(__METAL_VERSION__)
+extern "C" {
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

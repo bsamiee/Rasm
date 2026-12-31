@@ -17,7 +17,6 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hxx"
-#include "domain.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/objects.hxx"
 #include "graphics/scheduling/pace.h"
@@ -26,6 +25,8 @@
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/scheduling/transients.hxx"
+
+#include "domain.hxx"
 // IWYU pragma: end_exports
 
 #pragma clang assume_nonnull begin

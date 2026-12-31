@@ -20,14 +20,9 @@
 #include <utility>
 #include <vector>
 
-#include "air.h"
-#include "clouds.h"
-#include "clouds.hxx"
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
-#include "ephemeris.h"
-#include "fog.h"
 #include "graphics/effects/billows.h"
 #include "graphics/effects/effect.hxx"
 #include "graphics/effects/particles/sprites.h"
@@ -50,6 +45,12 @@
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/limits.hxx"
 #include "graphics/shading/weather.h"
+
+#include "air.h"
+#include "clouds.h"
+#include "clouds.hxx"
+#include "ephemeris.h"
+#include "fog.h"
 #include "halos.h"
 #include "stars.h"
 

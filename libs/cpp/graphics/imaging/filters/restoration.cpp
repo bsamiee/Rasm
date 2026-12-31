@@ -11,11 +11,12 @@
 #include <utility>
 #include <vector>
 
-#include "downsampling.hxx"
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "downsampling.hxx"
 #include "morphology.hxx"
 #include "restoration.hxx"
 

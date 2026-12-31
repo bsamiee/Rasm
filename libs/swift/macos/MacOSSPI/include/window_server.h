@@ -1,5 +1,8 @@
 #pragma once
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include <CoreFoundation/CFArray.h>
 #include <CoreFoundation/CFAvailability.h>
 #include <CoreFoundation/CFBase.h>
@@ -12,8 +15,6 @@
 #include <CoreGraphics/CGWindow.h>
 #include <MacTypes.h>
 #include <ptrcheck.h>
-#include <stddef.h>
-#include <stdint.h>
 
 #ifdef __OBJC__
 #import <AppKit/NSCursor.h>

@@ -5,9 +5,10 @@
 #include <limits>
 #include <utility>
 
-#include "distance_transform.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "distance_transform.h"
 
 namespace graphics::imaging {
 

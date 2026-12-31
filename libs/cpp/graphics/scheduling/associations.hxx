@@ -1,6 +1,6 @@
 #pragma once
 
-#import <CoreFoundation/CFBase.h>
+#include <CoreFoundation/CFBase.h>
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 

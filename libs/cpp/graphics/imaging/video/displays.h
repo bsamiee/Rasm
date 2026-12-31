@@ -5,6 +5,17 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum {
@@ -285,15 +296,6 @@ static inline imaging_display_viewing imaging_display_view(const imaging_display
 }
 
 #else
-
-#include "graphics/shading/fields/cellular.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/light/optics.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/random/sequences.h"
 
 namespace graphics::imaging {
 

@@ -10,10 +10,11 @@
 #include <vector>
 
 #include "data/parameters/vectors.h"
-#include "domain.h"
 #include "graphics/imaging/filters/distance_transform.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
+#include "domain.h"
 
 namespace graphics::imaging {
 

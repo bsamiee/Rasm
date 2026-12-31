@@ -9,6 +9,7 @@
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
+
 #include "sorting.h"
 
 namespace graphics::imaging {

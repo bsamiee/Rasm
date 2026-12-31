@@ -4,7 +4,9 @@
 #include "data/parameters/vectors.h"
 #include "graphics/effects/storm.h"
 #include "graphics/shading/weather.h"
+
 #include "weather.h"
+
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 #include <stdint.h>

@@ -2,11 +2,14 @@
 
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
+
 #include "field.h"
+
 #ifdef __METAL_VERSION__
-#include "evaluation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/surfaces/location.h"
+
+#include "evaluation.h"
 #else
 #include <stdint.h>
 #endif

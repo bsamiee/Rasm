@@ -1,11 +1,11 @@
-#include <boost/scope/scope_exit.hpp>
-#include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
-
 #include <algorithm>
 #include <array>
 #include <ranges>
 #include <utility>
+
+#include <boost/scope/scope_exit.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "rhino/document/documents.h"
 #include "rhino/document/history.h"

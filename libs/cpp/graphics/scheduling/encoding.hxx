@@ -1,10 +1,5 @@
 #pragma once
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#import <objc/objc.h>
-#include <simd/simd.h>
-
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -19,8 +14,14 @@
 #include <variant>
 #include <vector>
 
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#import <objc/objc.h>
+#include <simd/simd.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
+
 #include "errors.hxx"
 #include "pace.hxx"
 #include "pipelines.hxx"

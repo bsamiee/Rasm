@@ -1,3 +1,5 @@
+#include "graphics/materials/forming.h"
+
 #include "alloys.h"
 #include "corrosion.h"
 #include "fabrication.h"
@@ -6,14 +8,15 @@
 #include "pattern_welding.h"
 #include "solidification.h"
 
-#ifdef __METAL_VERSION__
-template <auto Part, typename Stage>
-static inline auto clear_absent_part(thread Stage& own) -> decltype(void(own.system.*Part = {})) {
-    own.system.*Part = {};
-}
-#endif
+// --- [TYPES] ---------------------------------------------------------------------------
 
-#include "graphics/materials/forming.h"
+template <typename Stage>
+struct Absent_part<Stage, material_corrosion_system> {
+    template <auto Part>
+    static inline auto clear(thread Stage& own) -> void {
+        own.system.*Part = {};
+    }
+};
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

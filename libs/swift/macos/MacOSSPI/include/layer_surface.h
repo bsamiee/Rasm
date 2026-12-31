@@ -2,6 +2,8 @@
 
 #ifdef __OBJC__
 
+#include <stdbool.h>
+
 #import <AppKit/NSGlassEffectView.h>
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFCGTypes.h>
@@ -18,7 +20,6 @@
 #import <Foundation/NSValue.h>
 #include <MacTypes.h>
 #import <QuartzCore/CALayer.h>
-#include <stdbool.h>
 
 #include "weak_symbol.h"
 

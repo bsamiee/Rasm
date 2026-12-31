@@ -1,7 +1,3 @@
-#include <benchmark/benchmark_api.h>
-#include <benchmark/state.h>
-#include <benchmark/types.h>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,6 +11,10 @@
 #include <span>
 #include <utility>
 #include <vector>
+
+#include <benchmark/benchmark_api.h>
+#include <benchmark/state.h>
+#include <benchmark/types.h>
 
 #include "bench/results.hxx"
 #include "bench/runner.hxx"

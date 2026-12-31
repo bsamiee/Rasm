@@ -3,6 +3,7 @@
 #include "graphics/effects/imaging/pictures.h"
 #include "graphics/effects/imaging/scaled_colors.h"
 #include "graphics/effects/imaging/warping.h"
+
 #include "view.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

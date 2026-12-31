@@ -1,11 +1,5 @@
 #include "shadings.hxx"
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <ankerl/unordered_dense.h>
-#include <boost/scope/scope_exit.hpp>
-#include <magic_enum/magic_enum_flags.hpp>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -29,6 +23,12 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <ankerl/unordered_dense.h>
+#include <boost/scope/scope_exit.hpp>
+#include <magic_enum/magic_enum_flags.hpp>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
@@ -58,6 +58,7 @@
 #include "rhino/viewport/displays.hxx"
 #include "rhino/viewport/passes.hxx"
 #include "rhino/views.h"
+
 #include "scenes.hxx"
 #include "surfaces.h"
 #include "surfaces.hxx"

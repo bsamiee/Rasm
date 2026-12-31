@@ -1,9 +1,5 @@
 #include "threads.hxx"
 
-#include <CoreFoundation/CFBase.h>
-#include <CoreFoundation/CFRunLoop.h>
-#include <pthread.h>
-
 #include <algorithm>
 #include <atomic>
 #include <concepts>
@@ -13,9 +9,14 @@
 #include <optional>
 #include <utility>
 
-#include "boundary.hxx"
+#include <CoreFoundation/CFBase.h>
+#include <CoreFoundation/CFRunLoop.h>
+#include <pthread.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
+
+#include "boundary.hxx"
 #include "errors.hxx"
 
 using data::outcomes::borrowed;

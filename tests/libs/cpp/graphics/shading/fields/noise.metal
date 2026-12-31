@@ -3,6 +3,7 @@
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
+
 #include "noise_inputs.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

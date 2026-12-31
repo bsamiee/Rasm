@@ -14,8 +14,6 @@
 #include <utility>
 #include <vector>
 
-#include "chains.hxx"
-#include "contours.hxx"
 #include "data/outcomes/borrowed.hxx"
 #include "data/parameters/parameter.h"
 #include "data/parameters/vectors.h"
@@ -24,6 +22,9 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/shading/kernel.h"
+
+#include "chains.hxx"
+#include "contours.hxx"
 #include "paths.h"
 #include "rows.hxx"
 

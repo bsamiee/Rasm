@@ -1,14 +1,5 @@
 #include "runner.hxx"
 
-#include <CoreFoundation/CoreFoundation.h>
-#import <Foundation/Foundation.h>
-#include <IOKit/IOKitLib.h>
-#import <Metal/Metal.h>
-#include <benchmark/benchmark_api.h>
-#include <benchmark/counter.h>
-#include <benchmark/state.h>
-#include <benchmark/types.h>
-
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -34,12 +25,18 @@
 #include <variant>
 #include <vector>
 
+#include <CoreFoundation/CoreFoundation.h>
+#import <Foundation/Foundation.h>
+#include <IOKit/IOKitLib.h>
+#import <Metal/Metal.h>
+#include <benchmark/benchmark_api.h>
+#include <benchmark/counter.h>
+#include <benchmark/state.h>
+#include <benchmark/types.h>
+
 #include "bench/metric.hxx"
 #include "bench/results.hxx"
 #include "bench/runner.hxx"
-#include "bindings.hxx"
-#include "buffer.hxx"
-#include "compute.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
@@ -48,6 +45,10 @@
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
 #include "graphics/session/session.h"
+
+#include "bindings.hxx"
+#include "buffer.hxx"
+#include "compute.hxx"
 
 namespace bench {
 

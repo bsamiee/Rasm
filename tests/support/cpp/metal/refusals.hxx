@@ -1,10 +1,10 @@
 #pragma once
 
-#include <catch2/catch_test_macros.hpp>
-
 #include <cstddef>
 #include <string_view>
 #include <type_traits>
+
+#include <catch2/catch_test_macros.hpp>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"

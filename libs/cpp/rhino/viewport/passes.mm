@@ -1,10 +1,5 @@
 #include "passes.hxx"
 
-#import <Foundation/Foundation.h>
-#import <Metal/Metal.h>
-#include <dispatch/dispatch.h>
-#include <os/log.h>
-
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -15,6 +10,11 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+#include <dispatch/dispatch.h>
+#include <os/log.h>
 
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"

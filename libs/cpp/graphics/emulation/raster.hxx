@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "graphics/emulation/memory/bytes.hxx"
+
 #include "image.hxx"
 
 namespace graphics::emulation {

@@ -13,7 +13,6 @@
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/requirements.hxx"
-#include "fields.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/limits.hxx"
 #include "graphics/scheduling/plan.h"
@@ -23,6 +22,8 @@
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
+
+#include "fields.h"
 
 #pragma clang assume_nonnull begin
 

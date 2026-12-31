@@ -1,10 +1,11 @@
 #pragma once
 
-#include "bonds.h"
 #include "data/parameters/vectors.h"
 #include "graphics/materials/breakage/chipping.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+
+#include "bonds.h"
 #include "matching.h"
 #include "unit_list.h"
 #include "zones.h"

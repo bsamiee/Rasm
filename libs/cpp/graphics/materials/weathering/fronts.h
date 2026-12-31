@@ -7,6 +7,18 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct SUBJECT(pattern) material_nucleation_sites {
@@ -93,15 +105,6 @@ static_assert(sizeof(material_nucleation_sites) == 40U && alignof(material_nucle
 static_assert(sizeof(material_preference) == 48U && sizeof(material_line_source) == 144U && sizeof(material_fronts) == 328U && alignof(material_fronts) == 8U);
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/shapes.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/location.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

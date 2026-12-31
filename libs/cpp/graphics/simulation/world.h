@@ -6,6 +6,7 @@
 #include "data/parameters/parameter.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/scheduling/queue.h"
+
 #ifdef __OBJC__
 #import <Metal/Metal.h>
 #endif

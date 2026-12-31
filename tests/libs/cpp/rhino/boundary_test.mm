@@ -1,15 +1,15 @@
+#include <expected>
+#include <new>
+#include <optional>
+#include <stdexcept>
+#include <variant>
+
 #import <Foundation/NSArray.h>
 #import <Foundation/NSValue.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <objc/NSObjCRuntime.h>
-
-#include <expected>
-#include <new>
-#include <optional>
-#include <stdexcept>
-#include <variant>
 
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"

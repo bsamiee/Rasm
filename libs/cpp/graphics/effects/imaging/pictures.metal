@@ -1,9 +1,10 @@
-#include "camera.h"
-#include "film.h"
 #include "graphics/effects/effect.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+
+#include "camera.h"
+#include "film.h"
 #include "pictures.h"
 #include "warping.h"
 

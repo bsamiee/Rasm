@@ -1,7 +1,5 @@
 #include "library.hxx"
 
-#import <Foundation/Foundation.h>
-
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -11,8 +9,11 @@
 #include <ranges>
 #include <string>
 
-#include "answers.hxx"
+#import <Foundation/Foundation.h>
+
 #include "data/outcomes/traversal.hxx"
+
+#include "answers.hxx"
 
 namespace test::material {
 

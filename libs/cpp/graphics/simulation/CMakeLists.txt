@@ -2,9 +2,10 @@ project(rasm-simulation VERSION 0.1.0 DESCRIPTION "Solve and draw fluids, fire, 
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-include(metallib)
 find_package(blosc CONFIG REQUIRED GLOBAL)
 find_package(OpenVDB CONFIG REQUIRED GLOBAL)
+
+include(metallib)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

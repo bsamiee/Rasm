@@ -1,11 +1,5 @@
 #include "unit_lists.h"
 
-#include <cavc/polyline.hpp>
-#include <cavc/polylinecombine.hpp>
-#include <cavc/staticspatialindex.hpp>
-#include <cavc/vector2.hpp>
-#include <glaze/core/meta.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -30,15 +24,17 @@
 #include <utility>
 #include <vector>
 
-#include "catalog.hxx"
+#include <cavc/polyline.hpp>
+#include <cavc/polylinecombine.hpp>
+#include <cavc/staticspatialindex.hpp>
+#include <cavc/vector2.hpp>
+#include <glaze/core/meta.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
-#include "design.h"
-#include "design.hxx"
-#include "following.hxx"
 #include "graphics/materials/ceramics/fired_clay.h"
 #include "graphics/materials/layouts/bonds.h"
 #include "graphics/materials/layouts/unit_list.h"
@@ -52,6 +48,11 @@
 #include "graphics/shading/fields/lowering.h"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/fields/section.h"
+
+#include "catalog.hxx"
+#include "design.h"
+#include "design.hxx"
+#include "following.hxx"
 #include "library.h"
 #include "library.hxx"
 #include "records.hxx"

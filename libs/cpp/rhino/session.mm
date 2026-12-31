@@ -1,8 +1,5 @@
 #include "session.h"
 
-#include <ankerl/unordered_dense.h>
-#include <rhinoSdkPlugInDeclare.h>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -19,19 +16,12 @@
 #include <type_traits>
 #include <utility>
 
-#include "arguments.hxx"
-#include "boundary.hxx"
-#include "buffers.h"
+#include <ankerl/unordered_dense.h>
+#include <rhinoSdkPlugInDeclare.h>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/requirements.hxx"
-#include "errors.h"
-#include "errors.hxx"
-#include "geometry.h"
-#include "identities.h"
-#include "identities.hxx"
-#include "pixels.h"
-#include "registrations.hxx"
 #include "rhino/document/documents.h"
 #include "rhino/document/documents.hxx"
 #include "rhino/document/history.h"
@@ -58,6 +48,17 @@
 #include "rhino/widgets/interaction/gestures.hxx"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hxx"
+
+#include "arguments.hxx"
+#include "boundary.hxx"
+#include "buffers.h"
+#include "errors.h"
+#include "errors.hxx"
+#include "geometry.h"
+#include "identities.h"
+#include "identities.hxx"
+#include "pixels.h"
+#include "registrations.hxx"
 #include "slot_map.hxx"
 #include "threads.hxx"
 

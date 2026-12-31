@@ -1,16 +1,5 @@
 #include "records.hxx"
 
-#include <glaze/core/context.hpp>
-#include <glaze/core/meta.hpp>
-#include <glaze/core/opts.hpp>
-#include <glaze/core/read.hpp>
-#include <glaze/core/reflect.hpp>
-#include <glaze/forward.hpp>
-#include <glaze/json/generic_fwd.hpp>
-#include <glaze/json/read.hpp>
-#include <glaze/json/write.hpp>
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -40,14 +29,22 @@
 #include <variant>
 #include <vector>
 
-#include "catalog.hxx"
+#include <glaze/core/context.hpp>
+#include <glaze/core/meta.hpp>
+#include <glaze/core/opts.hpp>
+#include <glaze/core/read.hpp>
+#include <glaze/core/reflect.hpp>
+#include <glaze/forward.hpp>
+#include <glaze/json/generic_fwd.hpp>
+#include <glaze/json/read.hpp>
+#include <glaze/json/write.hpp>
+#include <magic_enum/magic_enum.hpp>
+
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/lookup.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "data/parameters/vectors.h"
-#include "design.h"
-#include "following.hxx"
 #include "graphics/materials/layouts/unit_list.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
@@ -58,6 +55,10 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/vector/outlines.h"
 #include "graphics/vector/scrolls.h"
+
+#include "catalog.hxx"
+#include "design.h"
+#include "following.hxx"
 #include "library.h"
 #include "slots.h"
 #include "stage.h"

@@ -32,6 +32,7 @@
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/folding.h"
+
 #include "halftones.h"
 #include "inks.h"
 #include "paper.h"
