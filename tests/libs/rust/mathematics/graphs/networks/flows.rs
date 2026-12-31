@@ -18,6 +18,22 @@ use crate::Failure;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn matching_score(edges: &[(usize, usize, i16)], chosen: usize) -> Option<(u32, i128)> {
+    edges
+        .iter()
+        .enumerate()
+        .filter(|&(index, _)| chosen & (1 << index) != 0)
+        .try_fold((0_usize, 0_i128), |(used, total), (_, &(left, right, weight))| {
+            let endpoints = (1 << left) | (1 << right);
+            (left != right && used & endpoints == 0).then_some((used | endpoints, total + i128::from(weight)))
+        })
+        .map(|(_, total)| (chosen.count_ones(), total))
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const FRACTIONAL_CAPACITY: f64 = 0.1 + 0.2;
+
 fn check_flow<Ty>(edges: &[(usize, usize, u16)], supply: usize, demand: usize) -> Result<(), TestCaseError>
 where Ty: EdgeType {
     let network = graph::<_, Ty>(5, edges.iter().copied());
@@ -67,22 +83,6 @@ where Ty: EdgeType {
     prop_assert_eq!((demanded + f64::from(expected)).abs().to_bits(), 0.0_f64.to_bits());
     Ok(())
 }
-
-fn matching_score(edges: &[(usize, usize, i16)], chosen: usize) -> Option<(u32, i128)> {
-    edges
-        .iter()
-        .enumerate()
-        .filter(|&(index, _)| chosen & (1 << index) != 0)
-        .try_fold((0_usize, 0_i128), |(used, total), (_, &(left, right, weight))| {
-            let endpoints = (1 << left) | (1 << right);
-            (left != right && used & endpoints == 0).then_some((used | endpoints, total + i128::from(weight)))
-        })
-        .map(|(_, total)| (chosen.count_ones(), total))
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const FRACTIONAL_CAPACITY: f64 = 0.1 + 0.2;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

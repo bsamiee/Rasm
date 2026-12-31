@@ -33,19 +33,6 @@ pub enum Subsystem {
 }
 
 impl Subsystem {
-    fn port(&self, reference: usize, causality: Causality) -> Option<&Port> {
-        let direct = || self.as_ref().get(reference).filter(|port| port.causality == causality);
-        match self {
-            #[cfg(feature = "fmu")]
-            Self::Fmu(_) => direct(),
-            #[cfg(feature = "ode")]
-            Self::Network(instance) => match causality {
-                Causality::Output => instance.output(reference),
-                Causality::Input | Causality::Parameter => direct(),
-            },
-        }
-    }
-
     pub fn set(&mut self, values: impl IntoIterator<Item = (usize, f64)>) -> Result<(), NEVec<DynamicsError>> {
         let ports = self.as_ref();
         let (references, values) = values
@@ -61,6 +48,19 @@ impl Subsystem {
                 instance.set(&references, &values);
                 Ok(())
             }
+        }
+    }
+
+    fn port(&self, reference: usize, causality: Causality) -> Option<&Port> {
+        let direct = || self.as_ref().get(reference).filter(|port| port.causality == causality);
+        match self {
+            #[cfg(feature = "fmu")]
+            Self::Fmu(_) => direct(),
+            #[cfg(feature = "ode")]
+            Self::Network(instance) => match causality {
+                Causality::Output => instance.output(reference),
+                Causality::Input | Causality::Parameter => direct(),
+            },
         }
     }
 }

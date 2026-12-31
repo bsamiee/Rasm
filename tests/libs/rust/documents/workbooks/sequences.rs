@@ -13,8 +13,9 @@ use rasm_workbooks::{Changes, Edit, Field, FieldId, FieldKind, Link, ModelError,
 use uuid::Uuid;
 
 use crate::fixtures::{choices, multi_select};
+use crate::ids;
 
-// --- [FIXTURE] -------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 ids!(SheetId, 1, BINS, PRODUCTS, LINES);
 ids!(FieldId, 4, STOCK_BIN, SKU, SCAN, UNITS, STATUS, PACKED, MATCHED, COUNT, TOTAL, SCORE);
@@ -23,32 +24,7 @@ const BIN_IDS: core::ops::Range<u8> = 0..2;
 const ROW_IDS: core::ops::Range<u8> = 0..3;
 const LABELS: [&str; 2] = ["Pending", "Released"];
 
-fn record(sheet: SheetId, row: u8) -> RecordId { RecordId(Uuid::from_u128((sheet.0.as_u128() << 8) + u128::from(row))) }
-
-fn inventory(selected: Relation) -> Result<Workspace, ModelError> {
-    let bins = Sheet::new("Bins", [
-        (MATCHED, Field::new("Released quantities", FieldKind::Lookup { relation: selected.clone(), field: PACKED })),
-        (COUNT, Field::new("Released lines", FieldKind::Count(selected.clone()))),
-        (TOTAL, Field::new("Packed units", FieldKind::Rollup { relation: selected, formula: Formula::new("=SUM(Packed)", [("Packed", PACKED)]) })),
-        (SCORE, Field::new("Handling effort", FieldKind::Formula(Formula::new("=Total+LineCount", [("Total", TOTAL), ("LineCount", COUNT)])))),
-    ]);
-    let products = Sheet::new("Products", [(STOCK_BIN, Field::new("Bin", FieldKind::Link { sheet: BINS, many: false })), (SKU, Field::new("Item code", FieldKind::Integer))]);
-    let lines = Sheet::new("Dispatch", [
-        (SCAN, Field::new("Scanned code", FieldKind::Integer)),
-        (UNITS, Field::new("Units", FieldKind::Integer)),
-        (STATUS, multi_select("Statuses", LABELS)),
-        (PACKED, Field::new("Packed units", FieldKind::Formula(Formula::new("=2*SUM(Units)", [("Units", UNITS)])))),
-    ]);
-    let mut workbook = Workspace::new([
-        (WorkbookId(Uuid::from_u128(1)), Workbook::new("Inventory", [(BINS, bins), (PRODUCTS, products)])),
-        (WorkbookId(Uuid::from_u128(2)), Workbook::new("Fulfillment", [(LINES, lines)])),
-    ])?;
-    let mut identifiers = BIN_IDS;
-    workbook.edit(|edit| identifiers.try_for_each(|id| edit.insert(BINS, record(BINS, id), [])))?;
-    Ok(workbook)
-}
-
-// --- [MODEL] ---------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
 enum Step {
@@ -81,6 +57,20 @@ struct Ledger {
 }
 
 impl Ledger {
+    fn stocked(&self, bin: u8) -> Vec<u8> { ROW_IDS.filter(|row| self.products.get(row).is_some_and(|product| product.bin == Some(bin))).collect() }
+    fn scanned(&self, code: u8) -> impl Iterator<Item = (u8, &Line)> { ROW_IDS.filter_map(move |row| self.lines.get(&row).filter(|line| line.scan == Some(code)).map(|line| (row, line))) }
+
+    fn released(&self, products: &[u8]) -> Vec<(u8, i32)> {
+        let mut seen = BTreeSet::new();
+        products
+            .iter()
+            .filter_map(|row| self.products[row].sku)
+            .filter(|&code| seen.insert(code))
+            .flat_map(|code| self.scanned(code))
+            .filter_map(|(row, line)| line.labels.is_some_and(|labels| labels & 2 != 0).then_some((row, packed(line))))
+            .collect()
+    }
+
     fn apply(&mut self, step: Step, workbook: &mut Workspace) -> Result<Changes, ModelError> {
         let present = |sheet, row| match sheet {
             PRODUCTS => self.products.contains_key(&row).then_some(self.products.len()),
@@ -112,21 +102,47 @@ impl Ledger {
         }
         Ok(changes)
     }
+}
 
-    fn stocked(&self, bin: u8) -> Vec<u8> { ROW_IDS.filter(|row| self.products.get(row).is_some_and(|product| product.bin == Some(bin))).collect() }
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-    fn scanned(&self, code: u8) -> impl Iterator<Item = (u8, &Line)> { ROW_IDS.filter_map(move |row| self.lines.get(&row).filter(|line| line.scan == Some(code)).map(|line| (row, line))) }
+fn record(sheet: SheetId, row: u8) -> RecordId { RecordId(Uuid::from_u128((sheet.0.as_u128() << 8) + u128::from(row))) }
 
-    fn released(&self, products: &[u8]) -> Vec<(u8, i32)> {
-        let mut seen = BTreeSet::new();
-        products
-            .iter()
-            .filter_map(|row| self.products[row].sku)
-            .filter(|&code| seen.insert(code))
-            .flat_map(|code| self.scanned(code))
-            .filter_map(|(row, line)| line.labels.is_some_and(|labels| labels & 2 != 0).then_some((row, packed(line))))
-            .collect()
-    }
+fn inventory(selected: Relation) -> Result<Workspace, ModelError> {
+    let bins = Sheet::new("Bins", [
+        (MATCHED, Field::new("Released quantities", FieldKind::Lookup { relation: selected.clone(), field: PACKED })),
+        (COUNT, Field::new("Released lines", FieldKind::Count(selected.clone()))),
+        (TOTAL, Field::new("Packed units", FieldKind::Rollup { relation: selected, formula: Formula::new("=SUM(Packed)", [("Packed", PACKED)]) })),
+        (SCORE, Field::new("Handling effort", FieldKind::Formula(Formula::new("=Total+LineCount", [("Total", TOTAL), ("LineCount", COUNT)])))),
+    ]);
+    let products = Sheet::new("Products", [(STOCK_BIN, Field::new("Bin", FieldKind::Link { sheet: BINS, many: false })), (SKU, Field::new("Item code", FieldKind::Integer))]);
+    let lines = Sheet::new("Dispatch", [
+        (SCAN, Field::new("Scanned code", FieldKind::Integer)),
+        (UNITS, Field::new("Units", FieldKind::Integer)),
+        (STATUS, multi_select("Statuses", LABELS)),
+        (PACKED, Field::new("Packed units", FieldKind::Formula(Formula::new("=2*SUM(Units)", [("Units", UNITS)])))),
+    ]);
+    let mut workbook = Workspace::new([
+        (WorkbookId(Uuid::from_u128(1)), Workbook::new("Inventory", [(BINS, bins), (PRODUCTS, products)])),
+        (WorkbookId(Uuid::from_u128(2)), Workbook::new("Fulfillment", [(LINES, lines)])),
+    ])?;
+    let mut identifiers = BIN_IDS;
+    workbook.edit(|edit| identifiers.try_for_each(|id| edit.insert(BINS, record(BINS, id), [])))?;
+    Ok(workbook)
+}
+
+fn steps() -> impl proptest::strategy::Strategy<Value = Step> {
+    let table = proptest::sample::select(vec![PRODUCTS, LINES]);
+    let optional_code = || option::of(ROW_IDS);
+    prop_oneof![
+        (table.clone(), ROW_IDS).prop_map(|(table, row)| Step::Remove(table, row)),
+        (table, ROW_IDS, 0_usize..3).prop_map(|(table, row, index)| Step::Move(table, row, index)),
+        (ROW_IDS, optional_code()).prop_map(|(row, value)| Step::Code(row, value)),
+        (ROW_IDS, optional_code()).prop_map(|(row, value)| Step::Scan(row, value)),
+        (ROW_IDS, option::of(0_u8..8)).prop_map(|(row, value)| Step::Units(row, value)),
+        (ROW_IDS, option::of(0_u8..4)).prop_map(|(row, value)| Step::Membership(row, value)),
+        (ROW_IDS, option::of(BIN_IDS)).prop_map(|(row, bin)| Step::Link(row, bin)),
+    ]
 }
 
 fn move_row<T>(rows: &mut IndexMap<u8, T>, row: u8, destination: usize) { rows.get_index_of(&row).into_iter().for_each(|source| rows.move_index(source, destination % rows.len())); }
@@ -140,12 +156,8 @@ fn cell(edit: &mut Edit<'_>, sheet: SheetId, row: u8, present: Option<usize>, fi
 }
 
 fn integer(value: Option<u8>) -> LiteralValue { value.map_or(Empty, |value| Int(i64::from(value))) }
-
 fn packed(line: &Line) -> i32 { i32::from(line.units.unwrap_or_default()) * 2 }
-
 fn membership(bits: u8) -> LiteralValue { choices(LABELS.into_iter().enumerate().filter_map(|(bit, label)| (bits & (1 << bit) != 0).then_some(label))) }
-
-// --- [TESTS] ---------------------------------------------------------------------------
 
 fn compare(book: &Workspace, model: &Ledger, selected: &Relation, stage: &str) -> Result<(), TestCaseError> {
     prop_assert_eq!(book.rows(PRODUCTS)?.collect::<Vec<_>>(), model.products.keys().map(|&row| record(PRODUCTS, row)).collect::<Vec<_>>(), "{}", stage);
@@ -223,6 +235,8 @@ fn replay(initial: impl IntoIterator<Item = Step>, steps: impl IntoIterator<Item
     })
 }
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 #[test]
 fn first_and_last_matches_recalculate_across_duplicate_paths() -> Result<(), TestCaseError> {
     replay([], [
@@ -264,18 +278,4 @@ fn sparse_edits_keep_relations_and_calculations_consistent(#[strategy = 1_u8..7]
         ],
         edits,
     )
-}
-
-fn steps() -> impl proptest::strategy::Strategy<Value = Step> {
-    let table = proptest::sample::select(vec![PRODUCTS, LINES]);
-    let optional_code = || option::of(ROW_IDS);
-    prop_oneof![
-        (table.clone(), ROW_IDS).prop_map(|(table, row)| Step::Remove(table, row)),
-        (table, ROW_IDS, 0_usize..3).prop_map(|(table, row, index)| Step::Move(table, row, index)),
-        (ROW_IDS, optional_code()).prop_map(|(row, value)| Step::Code(row, value)),
-        (ROW_IDS, optional_code()).prop_map(|(row, value)| Step::Scan(row, value)),
-        (ROW_IDS, option::of(0_u8..8)).prop_map(|(row, value)| Step::Units(row, value)),
-        (ROW_IDS, option::of(0_u8..4)).prop_map(|(row, value)| Step::Membership(row, value)),
-        (ROW_IDS, option::of(BIN_IDS)).prop_map(|(row, bin)| Step::Link(row, bin)),
-    ]
 }

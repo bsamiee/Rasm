@@ -40,10 +40,6 @@ pub struct Editor<F> {
     overlay: GenericHashMap<FileId, Option<Arc<File>>, FxBuildHasher, DefaultSharedPtr>,
 }
 
-impl<F> From<F> for Editor<F> {
-    fn from(value: F) -> Self { Self { base: value, overlay: GenericHashMap::default() } }
-}
-
 impl<F> Editor<F> {
     pub fn ids(&self) -> impl ExactSizeIterator<Item = FileId> + '_ { self.overlay.keys().copied() }
 
@@ -51,118 +47,6 @@ impl<F> Editor<F> {
     pub(super) fn with_base<G>(self, base: G) -> Editor<G> { Editor { base, ..self } }
 
     fn lookup(&self, id: FileId) -> FileResult<Option<&File>> { self.overlay.get(&id).map(|file| file.as_deref().ok_or_else(|| missing(id))).transpose() }
-}
-
-impl<F: Storage> Storage for Editor<F> {
-    fn source(&self, id: FileId) -> FileResult<Source> { self.lookup(id)?.map_or_else(|| self.base.source(id), |file| file.source(id)) }
-
-    fn file(&self, id: FileId) -> FileResult<Bytes> { self.lookup(id)?.map_or_else(|| self.base.file(id), |file| Ok(file.bytes())) }
-
-    fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) {
-        match self.lookup(id) {
-            Ok(None) => self.base.source_file(id),
-            Ok(Some(file)) => (file.source(id), Ok(file.bytes())),
-            Err(error) => (Err(error.clone()), Err(error)),
-        }
-    }
-}
-
-#[cfg(feature = "ide")]
-impl<F: crate::ide::Catalog> crate::ide::Catalog for Editor<F> {
-    fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) {
-        self.base.collect_files(current, files);
-        files.retain(|id| !self.overlay.contains_key(id));
-        files.extend(self.overlay.iter().filter_map(|(&id, file)| file.as_ref().map(|_| id)));
-    }
-
-    fn packages(&self) -> &[(typst_syntax::package::PackageSpec, Option<ecow::EcoString>)] { self.base.packages() }
-}
-
-impl<F> fmt::Debug for Editor<F> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Editor").field("overlay", &format_args!("[{:?}]", self.overlay.keys().format(", "))).finish_non_exhaustive() }
-}
-
-// --- [FILE_OVERRIDES]
-
-#[derive(Debug, Clone)]
-enum File {
-    Raw { bytes: Bytes, parsed: OnceLock<FileResult<Source>> },
-    Edited { source: Source, bom: bool, encoded: OnceLock<Bytes> },
-}
-
-impl File {
-    fn raw(bytes: Bytes) -> Arc<Self> { Arc::new(Self::Raw { bytes, parsed: OnceLock::new() }) }
-
-    const fn edited(source: Source, bom: bool) -> Self { Self::Edited { source, bom, encoded: OnceLock::new() } }
-
-    fn source(&self, id: FileId) -> FileResult<Source> {
-        match self {
-            Self::Raw { bytes, parsed } => parsed.get_or_init(|| parse(id, bytes)).clone(),
-            Self::Edited { source, .. } => Ok(source.clone()),
-        }
-    }
-
-    fn bytes(&self) -> Bytes {
-        match self {
-            Self::Raw { bytes, .. } => bytes.clone(),
-            Self::Edited { source, bom, encoded } => encoded
-                .get_or_init(|| match bom {
-                    true => Bytes::from_string(format!("{UTF8_BOM}{}", source.text())),
-                    false => Bytes::from_string(source.clone()),
-                })
-                .clone(),
-        }
-    }
-
-    fn source_mut(&mut self, id: FileId) -> FileResult<&mut Source> {
-        match self {
-            Self::Raw { bytes, parsed } => {
-                let source = parsed.get_or_init(|| parse(id, bytes)).clone()?;
-                *self = Self::edited(source, bytes.starts_with(UTF8_BOM.as_bytes()));
-                self.source_mut(id)
-            }
-            Self::Edited { source, encoded, .. } => {
-                drop(encoded.take());
-                Ok(source)
-            }
-        }
-    }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [PROJECT_EDITS]
-
-impl<L: FileLoader> Project<Editor<Cache<L>>> {
-    pub fn revise_files<R>(&mut self, edit: impl FnOnce(&mut L) -> R) -> R { self.files.base.revise(edit) }
-}
-
-impl<F: Storage> Project<Editor<F>> {
-    pub fn edit<R>(&mut self, id: FileId, edit: impl FnOnce(&mut Source) -> R) -> FileResult<R> { self.files.edit(id, edit) }
-
-    pub fn revise<'text>(&mut self, changes: impl IntoIterator<Item = Change<'text>>) -> Result<(), TypstError> {
-        let mut draft = Editor { base: &self.files.base, overlay: self.files.overlay.clone() };
-        (self.main, self.files.overlay) = (draft.apply(self.main, changes)?, draft.overlay);
-        Ok(())
-    }
-
-    #[cfg(feature = "ide")]
-    pub(crate) fn revise_observed<'text>(&mut self, world: &Project<crate::Sources>, changes: impl IntoIterator<Item = Change<'text>>) -> Result<(), TypstError> {
-        use typst::World as _;
-
-        use crate::files::sources::Observations;
-
-        let invalidated = self.main != world.main || self.library() != world.library() || !Arc::ptr_eq(&self.fonts, &world.fonts) || self.now != world.now || self.now.date() != world.now.date();
-        let mut draft = Editor { base: Observations::new(&self.files.base, self.main), overlay: self.files.overlay.clone() };
-        let stale = invalidated.then_some(world.main).or_else(|| world.files.changes(&draft).next().map(|(file, _)| file));
-        match stale {
-            Some(file) => Err(TypstError::Stale { file }),
-            None => {
-                (self.main, self.files.overlay) = (draft.apply(self.main, changes)?, draft.overlay);
-                Ok(())
-            }
-        }
-    }
 }
 
 impl<F: Storage> Editor<F> {
@@ -224,7 +108,117 @@ impl<F: Storage> Editor<F> {
     }
 }
 
-// --- [SOURCE_COORDINATES]
+impl<F> From<F> for Editor<F> {
+    fn from(value: F) -> Self { Self { base: value, overlay: GenericHashMap::default() } }
+}
+
+impl<F: Storage> Storage for Editor<F> {
+    fn source(&self, id: FileId) -> FileResult<Source> { self.lookup(id)?.map_or_else(|| self.base.source(id), |file| file.source(id)) }
+    fn file(&self, id: FileId) -> FileResult<Bytes> { self.lookup(id)?.map_or_else(|| self.base.file(id), |file| Ok(file.bytes())) }
+
+    fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) {
+        match self.lookup(id) {
+            Ok(None) => self.base.source_file(id),
+            Ok(Some(file)) => (file.source(id), Ok(file.bytes())),
+            Err(error) => (Err(error.clone()), Err(error)),
+        }
+    }
+}
+
+#[cfg(feature = "ide")]
+impl<F: crate::ide::Catalog> crate::ide::Catalog for Editor<F> {
+    fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) {
+        self.base.collect_files(current, files);
+        files.retain(|id| !self.overlay.contains_key(id));
+        files.extend(self.overlay.iter().filter_map(|(&id, file)| file.as_ref().map(|_| id)));
+    }
+
+    fn packages(&self) -> &[(typst_syntax::package::PackageSpec, Option<ecow::EcoString>)] { self.base.packages() }
+}
+
+impl<F> fmt::Debug for Editor<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Editor").field("overlay", &format_args!("[{:?}]", self.overlay.keys().format(", "))).finish_non_exhaustive() }
+}
+
+// --- [FILE_OVERRIDES]
+
+#[derive(Debug, Clone)]
+enum File {
+    Raw { bytes: Bytes, parsed: OnceLock<FileResult<Source>> },
+    Edited { source: Source, bom: bool, encoded: OnceLock<Bytes> },
+}
+
+impl File {
+    fn raw(bytes: Bytes) -> Arc<Self> { Arc::new(Self::Raw { bytes, parsed: OnceLock::new() }) }
+    const fn edited(source: Source, bom: bool) -> Self { Self::Edited { source, bom, encoded: OnceLock::new() } }
+
+    fn source(&self, id: FileId) -> FileResult<Source> {
+        match self {
+            Self::Raw { bytes, parsed } => parsed.get_or_init(|| parse(id, bytes)).clone(),
+            Self::Edited { source, .. } => Ok(source.clone()),
+        }
+    }
+
+    fn bytes(&self) -> Bytes {
+        match self {
+            Self::Raw { bytes, .. } => bytes.clone(),
+            Self::Edited { source, bom, encoded } => encoded
+                .get_or_init(|| match bom {
+                    true => Bytes::from_string(format!("{UTF8_BOM}{}", source.text())),
+                    false => Bytes::from_string(source.clone()),
+                })
+                .clone(),
+        }
+    }
+
+    fn source_mut(&mut self, id: FileId) -> FileResult<&mut Source> {
+        match self {
+            Self::Raw { bytes, parsed } => {
+                let source = parsed.get_or_init(|| parse(id, bytes)).clone()?;
+                *self = Self::edited(source, bytes.starts_with(UTF8_BOM.as_bytes()));
+                self.source_mut(id)
+            }
+            Self::Edited { source, encoded, .. } => {
+                drop(encoded.take());
+                Ok(source)
+            }
+        }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl<L: FileLoader> Project<Editor<Cache<L>>> {
+    pub fn revise_files<R>(&mut self, edit: impl FnOnce(&mut L) -> R) -> R { self.files.base.revise(edit) }
+}
+
+impl<F: Storage> Project<Editor<F>> {
+    pub fn edit<R>(&mut self, id: FileId, edit: impl FnOnce(&mut Source) -> R) -> FileResult<R> { self.files.edit(id, edit) }
+
+    pub fn revise<'text>(&mut self, changes: impl IntoIterator<Item = Change<'text>>) -> Result<(), TypstError> {
+        let mut draft = Editor { base: &self.files.base, overlay: self.files.overlay.clone() };
+        (self.main, self.files.overlay) = (draft.apply(self.main, changes)?, draft.overlay);
+        Ok(())
+    }
+
+    #[cfg(feature = "ide")]
+    pub(crate) fn revise_observed<'text>(&mut self, world: &Project<crate::Sources>, changes: impl IntoIterator<Item = Change<'text>>) -> Result<(), TypstError> {
+        use typst::World as _;
+
+        use crate::files::sources::Observations;
+
+        let invalidated = self.main != world.main || self.library() != world.library() || !Arc::ptr_eq(&self.fonts, &world.fonts) || self.now != world.now || self.now.date() != world.now.date();
+        let mut draft = Editor { base: Observations::new(&self.files.base, self.main), overlay: self.files.overlay.clone() };
+        let stale = invalidated.then_some(world.main).or_else(|| world.files.changes(&draft).next().map(|(file, _)| file));
+        match stale {
+            Some(file) => Err(TypstError::Stale { file }),
+            None => {
+                (self.main, self.files.overlay) = (draft.apply(self.main, changes)?, draft.overlay);
+                Ok(())
+            }
+        }
+    }
+}
 
 pub(crate) fn byte_range(source: &Source, range: Range<usize>) -> Result<Range<usize>, TypstError> {
     let lines = source.lines();

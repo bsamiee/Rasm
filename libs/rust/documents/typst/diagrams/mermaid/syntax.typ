@@ -1,7 +1,5 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [LABELS]
-
 #let label(value) = {
   str(value)
     .replace(regex("[#%&\";:<>|]"), match => "#" + str(match.text.to-unicode()) + ";")
@@ -9,9 +7,6 @@
 }
 
 #let quoted(value) = "\"" + label(value) + "\""
-
-// --- [DIRECTIVES]
-
 #let items(value) = if type(value) == array { value } else if value == none { () } else { (value,) }
 
 #let orientation(value, prefix: "direction") = if value != auto and value != none {
@@ -25,8 +20,6 @@
   } else { str(value) }
   directive + " " + id + " " + fields.pairs().map(((key, value)) => key + ":" + css(value)).join(",")
 }
-
-// --- [DOCUMENT]
 
 #let source(declaration, lines, title: none, description: none, config: (:), accessibility: true) = {
   let options = (:

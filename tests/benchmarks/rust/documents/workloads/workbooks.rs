@@ -21,15 +21,16 @@ use umya_spreadsheet::helper::coordinate::coordinate_from_index_with_lock;
 use umya_spreadsheet::{CellRawValue, DefinedName};
 use uuid::Uuid;
 
+// --- [MODULES] -------------------------------------------------------------------------
+
 mod wide;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CELLS: [u32; 2] = [2_000, 200_000];
 const COLUMNS: usize = 10;
-const SEED: u64 = 11;
-
 const RATES: u32 = 97;
+const SEED: u64 = 11;
 const TOLERANCE: f64 = 1.0e-9;
 
 const TEMPLATE: &str = "Openings";
@@ -37,12 +38,13 @@ const TEMPLATE_HEADERS: [&str; 5] = ["Mark", "Width", "Height", "Sill", "Head"];
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [RECORDS]
+
 trait Generated: Sized {
     const KIND: &str;
     const HEADERS: [&'static str; COLUMNS];
 
     fn generated(generator: &mut ChaCha8Rng, row: u32) -> Self;
-
     fn cells(self) -> [Data; COLUMNS];
 }
 
@@ -114,35 +116,32 @@ record!(Opening, "mixed", {
     }
 );
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+struct Rows<R> {
+    digest: u64,
+    range: Range<Data>,
+    expected: Vec<R>,
+}
 
-fn serial(moment: civil::DateTime) -> Data { Data::DateTime(ExcelDateTime::new(moment.to_excel_serial_date(), ExcelDateTimeType::DateTime, false)) }
-
-fn encoded(datum: &Data) -> Cow<'_, [u8]> {
-    match datum {
-        Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => Cow::Borrowed(text.as_bytes()),
-        datum => Cow::Owned(datum.to_string().into_bytes()),
+impl<R> Rows<R>
+where R: Generated + Clone + DeserializeOwned + PartialEq + 'static
+{
+    fn cases() -> impl Iterator<Item = Case> {
+        Case::per_call(
+            CELLS,
+            |count| Id::count("workbook-records", R::KIND, count, "cells"),
+            |count| {
+                let expected = generated::<R>(count).collect::<Vec<_>>();
+                let range = tabulated(Some(R::HEADERS), expected.iter().cloned().map(R::cells));
+                Self { digest: digest(range.used_cells().map(|(_, _, datum)| encoded(datum))), range, expected }
+            },
+            |rows| rows.range.clone(),
+            |_, range| records::<R>(range, Headers::Selected(&R::HEADERS))?.map_ok(|(_, record)| record).collect::<Result<Vec<_>, _>>(),
+            |rows, decoded| Refused::unless(*decoded.as_ref().or_refuse("records")? == rows.expected, "records equal the generated ones").map(|()| rows.digest),
+        )
     }
 }
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-// --- [CELL_RANGES]
-
-fn generated<R>(count: u32) -> impl ExactSizeIterator<Item = R>
-where R: Generated {
-    let mut generator = ChaCha8Rng::seed_from_u64(SEED);
-    (0..count / must(u32::try_from(COLUMNS))).map(move |row| R::generated(&mut generator, row))
-}
-
-fn tabulated<const WIDTH: usize>(headers: Option<[&str; WIDTH]>, records: impl ExactSizeIterator<Item = [Data; WIDTH]>) -> Range<Data> {
-    let height = must(u32::try_from(records.len())) + u32::from(headers.is_some());
-    let mut range = Range::new((0, 0), (height - 1, must(u32::try_from(WIDTH)) - 1));
-    iter::chain(headers.map(|names| names.map(Data::from)), records).enumerate().for_each(|(row, mut cells)| range[row].swap_with_slice(&mut cells));
-    range
-}
-
-// --- [RECALCULATION]
+// --- [XLSX]
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -210,10 +209,6 @@ impl Schedule {
     }
 }
 
-const fn rate(key: f64) -> f64 { key * 1.5 }
-
-// --- [TEMPLATES]
-
 struct Template {
     book: umya_spreadsheet::Workbook,
     block: Range<Data>,
@@ -246,12 +241,7 @@ impl Template {
     }
 }
 
-fn template_address(sheet: &str, width: u32, bottom: u32) -> String {
-    let [first, last] = [(1, 2), (width, bottom)].map(|(column, row)| coordinate_from_index_with_lock(column, row, true, true));
-    join_address(sheet, &format!("{first}:{last}"))
-}
-
-// --- [LINKED RECORDS] ------------------------------------------------------------------
+// --- [LINKED_RECORDS]
 
 #[derive(Clone)]
 struct Ledger {
@@ -295,6 +285,39 @@ impl Ledger {
         }));
         Self { workspace, group_size }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn serial(moment: civil::DateTime) -> Data { Data::DateTime(ExcelDateTime::new(moment.to_excel_serial_date(), ExcelDateTimeType::DateTime, false)) }
+
+fn encoded(datum: &Data) -> Cow<'_, [u8]> {
+    match datum {
+        Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => Cow::Borrowed(text.as_bytes()),
+        datum => Cow::Owned(datum.to_string().into_bytes()),
+    }
+}
+
+const fn rate(key: f64) -> f64 { key * 1.5 }
+
+fn template_address(sheet: &str, width: u32, bottom: u32) -> String {
+    let [first, last] = [(1, 2), (width, bottom)].map(|(column, row)| coordinate_from_index_with_lock(column, row, true, true));
+    join_address(sheet, &format!("{first}:{last}"))
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn generated<R>(count: u32) -> impl ExactSizeIterator<Item = R>
+where R: Generated {
+    let mut generator = ChaCha8Rng::seed_from_u64(SEED);
+    (0..count / must(u32::try_from(COLUMNS))).map(move |row| R::generated(&mut generator, row))
+}
+
+fn tabulated<const WIDTH: usize>(headers: Option<[&str; WIDTH]>, records: impl ExactSizeIterator<Item = [Data; WIDTH]>) -> Range<Data> {
+    let height = must(u32::try_from(records.len())) + u32::from(headers.is_some());
+    let mut range = Range::new((0, 0), (height - 1, must(u32::try_from(WIDTH)) - 1));
+    iter::chain(headers.map(|names| names.map(Data::from)), records).enumerate().for_each(|(row, mut cells)| range[row].swap_with_slice(&mut cells));
+    range
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
@@ -374,31 +397,6 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
             Refused::unless(sheet.cell((1, height + 2)).is_some_and(|cell| cell.value() == "Total"), "rows below the template shift down").map(|()| actual)
         },
     ))
-}
-
-struct Rows<R> {
-    digest: u64,
-    range: Range<Data>,
-    expected: Vec<R>,
-}
-
-impl<R> Rows<R>
-where R: Generated + Clone + DeserializeOwned + PartialEq + 'static
-{
-    fn cases() -> impl Iterator<Item = Case> {
-        Case::per_call(
-            CELLS,
-            |count| Id::count("workbook-records", R::KIND, count, "cells"),
-            |count| {
-                let expected = generated::<R>(count).collect::<Vec<_>>();
-                let range = tabulated(Some(R::HEADERS), expected.iter().cloned().map(R::cells));
-                Self { digest: digest(range.used_cells().map(|(_, _, datum)| encoded(datum))), range, expected }
-            },
-            |rows| rows.range.clone(),
-            |_, range| records::<R>(range, Headers::Selected(&R::HEADERS))?.map_ok(|(_, record)| record).collect::<Result<Vec<_>, _>>(),
-            |rows, decoded| Refused::unless(*decoded.as_ref().or_refuse("records")? == rows.expected, "records equal the generated ones").map(|()| rows.digest),
-        )
-    }
 }
 
 fn written<R>() -> impl Iterator<Item = Case>

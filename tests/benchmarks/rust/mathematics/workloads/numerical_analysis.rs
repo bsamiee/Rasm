@@ -39,9 +39,7 @@ const KRIGING_SITES: [usize; 2] = [50, 5000];
 const KRIGING_VARIANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0);
 const SCATTERED_MARGIN: f64 = 0.01;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-// --- [SPLINES]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -71,14 +69,6 @@ struct Probe {
     tolerance: f64,
 }
 
-fn cubic(at: f64) -> f64 { at.mul_add(at * at, at) }
-
-fn jittered(rng: &mut ChaCha8Rng, sites: usize) -> impl FnMut(usize) -> f64 { move |index| (index as f64 + 0.3_f64.mul_add(rng.random::<f64>(), 0.35)) / sites as f64 }
-
-fn trilinear([x, y, z]: [f64; 3]) -> f64 { (1.0 + x) * (2.0 + y) * (3.0 + z) }
-
-// --- [QUADRATURE]
-
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Profile {
@@ -91,8 +81,6 @@ struct Moments {
     densities: Vec<(f64, f64)>,
     rate: f64,
 }
-
-// --- [SCATTERED_FIELDS]
 
 struct Field {
     observations: Observations,
@@ -130,6 +118,13 @@ impl Field {
     }
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn cubic(at: f64) -> f64 { at.mul_add(at * at, at) }
+fn trilinear([x, y, z]: [f64; 3]) -> f64 { (1.0 + x) * (2.0 + y) * (3.0 + z) }
+
+fn jittered(rng: &mut ChaCha8Rng, sites: usize) -> impl FnMut(usize) -> f64 { move |index| (index as f64 + 0.3_f64.mul_add(rng.random::<f64>(), 0.35)) / sites as f64 }
+
 fn radial(centers: [[f64; 2]; 2], x: f64, y: f64) -> f64 {
     let [first, second] = centers.map(|[cx, cy]| (-0.5 * (x - cx).mul_add(x - cx, (y - cy).powi(2)) / KRIGING_LENGTH.powi(2)).exp());
     2.3 + first - second
@@ -140,7 +135,7 @@ fn plane(x: f64, y: f64) -> f64 { 2.0_f64.mul_add(x, (-3.0_f64).mul_add(y, 5.0))
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    Case::new(
+    let splines = Case::new(
         iproduct!(Fit::VARIANTS, [256_usize, 25_600]),
         |(&fit, sites)| Id::count("spline-fit", fit.into(), sites, "sites"),
         |(&fit, sites)| {
@@ -216,23 +211,23 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             iter::zip(values.iter(), probe.expected.iter()).try_for_each(|(&actual, &exact)| Refused::near(actual, exact, probe.tolerance, "spline reads the analytic samples"))?;
             Ok(digest_f64(values.iter()))
         },
-    ))
-    .chain(
-        Case::new(
-            [100_usize, 10_000],
-            |count| Id::count("roots", "oscillatory", count, "roots"),
-            |count| (count, must(Bounds::try_new(RangeInclusive { start: 0.1, last: (count as f64 + 0.5) * PI })), must(NonZero::new(count * 16).or_refuse("root search takes a step"))),
-            |(_, interval, steps)| roots::bracketed(f64::sin, *interval, *steps, Some(as_const!(StrictlyPositiveFinite, 1.0e-10)), SearchControl::default()),
-            |&(count, ..), found| {
-                let found = found.as_ref().map_err(Refused::joining("search brackets its roots"))?;
-                Refused::equal(found.len(), count, "search finds every root")?;
-                found.iter().enumerate().try_for_each(|(index, &root)| Refused::near(root, (index + 1) as f64 * PI, 1.0e-7, "roots fall on multiples of pi"))?;
-                Ok(digest_f64(found))
-            },
-        )
-        .map(Case::pooled),
+    ));
+
+    let roots = Case::new(
+        [100_usize, 10_000],
+        |count| Id::count("roots", "oscillatory", count, "roots"),
+        |count| (count, must(Bounds::try_new(RangeInclusive { start: 0.1, last: (count as f64 + 0.5) * PI })), must(NonZero::new(count * 16).or_refuse("root search takes a step"))),
+        |(_, interval, steps)| roots::bracketed(f64::sin, *interval, *steps, Some(as_const!(StrictlyPositiveFinite, 1.0e-10)), SearchControl::default()),
+        |&(count, ..), found| {
+            let found = found.as_ref().map_err(Refused::joining("search brackets its roots"))?;
+            Refused::equal(found.len(), count, "search finds every root")?;
+            found.iter().enumerate().try_for_each(|(index, &root)| Refused::near(root, (index + 1) as f64 * PI, 1.0e-7, "roots fall on multiples of pi"))?;
+            Ok(digest_f64(found))
+        },
     )
-    .chain(Case::new(
+    .map(Case::pooled);
+
+    let quadrature = Case::new(
         iproduct!(Profile::VARIANTS, [10_usize, 1000]),
         |(&profile, integrands)| Id::count("quadrature", profile.into(), integrands, "integrands"),
         |(&profile, integrands)| {
@@ -276,55 +271,50 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             iter::zip(integral.estimate.iter(), &moments.densities).try_for_each(|(&actual, &(exponent, _))| Refused::near(actual, exponent, 1.0e-7, "normalized gamma moment equals its exponent"))?;
             Ok(digest_f64(integral.estimate.iter()))
         },
+    );
+
+    let scattered = Case::new(
+        KRIGING_SITES,
+        |points| Id::count("kriging-fit", "gaussian", points, "sites"),
+        Field::new,
+        |field| Kriging::fit(&field.observations, Kernel::Gaussian, &field.lengths, KRIGING_VARIANCE, None, field.drift.clone()),
+        |field, model| {
+            let model = model.as_ref().map_err(Refused::joining("kriging fits"))?;
+            field.reproduced(&model.predict(field.queries.as_view()).map_err(Refused::joining("kriging predicts"))?)
+        },
+    )
+    .chain(Case::new(
+        KRIGING_SITES,
+        |points| Id::count("kriging-predict", "gaussian", points, "sites"),
+        |points| {
+            let field = Field::new(points);
+            let model = must(Kriging::fit(&field.observations, Kernel::Gaussian, &field.lengths, KRIGING_VARIANCE, None, field.drift.clone()).map_err(Refused::joining("kriging fits")));
+            (field, model)
+        },
+        |(field, model)| model.predict(field.queries.as_view()),
+        |(field, _), predictions| field.reproduced(predictions.as_ref().map_err(Refused::joining("kriging predicts"))?),
     ))
-    .chain(
-        Case::new(
-            KRIGING_SITES,
-            |points| Id::count("kriging-fit", "gaussian", points, "sites"),
-            Field::new,
-            |field| Kriging::fit(&field.observations, Kernel::Gaussian, &field.lengths, KRIGING_VARIANCE, None, field.drift.clone()),
-            |field, model| {
-                let model = model.as_ref().map_err(Refused::joining("kriging fits"))?;
-                field.reproduced(&model.predict(field.queries.as_view()).map_err(Refused::joining("kriging predicts"))?)
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            KRIGING_SITES,
-            |points| Id::count("kriging-predict", "gaussian", points, "sites"),
-            |points| {
-                let field = Field::new(points);
-                let model = must(Kriging::fit(&field.observations, Kernel::Gaussian, &field.lengths, KRIGING_VARIANCE, None, field.drift.clone()).map_err(Refused::joining("kriging fits")));
-                (field, model)
-            },
-            |(field, model)| model.predict(field.queries.as_view()),
-            |(field, _), predictions| field.reproduced(predictions.as_ref().map_err(Refused::joining("kriging predicts"))?),
-        )
-        .map(Case::pooled),
-    )
-    .chain(
-        Case::new(
-            [1000_usize, 100_000],
-            |points| Id::count("scattered-interpolate", "uniform", points, "sites"),
-            |points| {
-                let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-                let sites = Matrix2xX::from_iterator(points + 4, iter::chain([0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0], iter::repeat_with(|| rng.random::<f64>()).take(2 * points)));
-                let values = DVector::from_iterator(sites.ncols(), sites.column_iter().map(|site| plane(site[0], site[1])));
-                let queries = Matrix2xX::from_iterator(points, iter::repeat_with(|| 2.0_f64.mul_add(-SCATTERED_MARGIN, 1.0).mul_add(rng.random::<f64>(), SCATTERED_MARGIN)).take(2 * points));
-                (must(triangulate(sites.as_view(), values.as_view()).map_err(Refused::joining("scattered sites triangulate"))), queries)
-            },
-            |(triangulation, queries)| interpolate(triangulation, queries.as_view(), Interpolant::NaturalNeighbor),
-            |(_, queries), values| {
-                let values = values.as_ref().map_err(Refused::joining("interpolation runs"))?;
-                Refused::equal(values.len(), queries.ncols(), "interpolation answers every query")?;
-                iter::zip(values, queries.column_iter()).try_for_each(|(value, query)| {
-                    Refused::near(value.or_refuse("queries inside the hull interpolate")?, plane(query[0], query[1]), 1.0e-9, "natural neighbors reproduce the linear field")
-                })?;
-                Ok(digest_f64(values.iter().flatten()))
-            },
-        )
-        .map(Case::pooled),
-    )
+    .chain(Case::new(
+        [1000_usize, 100_000],
+        |points| Id::count("scattered-interpolate", "uniform", points, "sites"),
+        |points| {
+            let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+            let sites = Matrix2xX::from_iterator(points + 4, iter::chain([0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0], iter::repeat_with(|| rng.random::<f64>()).take(2 * points)));
+            let values = DVector::from_iterator(sites.ncols(), sites.column_iter().map(|site| plane(site[0], site[1])));
+            let queries = Matrix2xX::from_iterator(points, iter::repeat_with(|| 2.0_f64.mul_add(-SCATTERED_MARGIN, 1.0).mul_add(rng.random::<f64>(), SCATTERED_MARGIN)).take(2 * points));
+            (must(triangulate(sites.as_view(), values.as_view()).map_err(Refused::joining("scattered sites triangulate"))), queries)
+        },
+        |(triangulation, queries)| interpolate(triangulation, queries.as_view(), Interpolant::NaturalNeighbor),
+        |(_, queries), values| {
+            let values = values.as_ref().map_err(Refused::joining("interpolation runs"))?;
+            Refused::equal(values.len(), queries.ncols(), "interpolation answers every query")?;
+            iter::zip(values, queries.column_iter()).try_for_each(|(value, query)| {
+                Refused::near(value.or_refuse("queries inside the hull interpolate")?, plane(query[0], query[1]), 1.0e-9, "natural neighbors reproduce the linear field")
+            })?;
+            Ok(digest_f64(values.iter().flatten()))
+        },
+    ))
+    .map(Case::pooled);
+
+    splines.chain(roots).chain(quadrature).chain(scattered)
 }

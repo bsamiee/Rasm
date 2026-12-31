@@ -154,7 +154,6 @@ impl Scaling {
     pub(crate) fn inverse(self) -> Self { Self { factor: self.factor.recip(), origin: self.origin.scale(-self.factor) } }
 
     pub(crate) fn length(self, length: f64) -> f64 { length * self.factor }
-
     pub(crate) fn point(self, point: Vector2<f64>) -> Vector2<f64> { (point - self.origin).scale(self.factor) }
 
     pub(crate) fn vertices(self, outline: &polyline::Polyline<f64>) -> impl Iterator<Item = PlineVertex<f64>> + Clone {

@@ -43,12 +43,6 @@ pub struct Shape {
     framed: OnceLock<(Box<Self>, [Var; 6])>,
 }
 
-impl From<Field> for Shape {
-    fn from(Field { origin, tree }: Field) -> Self {
-        Self { origin, jit: JitShape::from_tree(&tree), tree, float: OnceLock::new(), grad: OnceLock::new(), interval: OnceLock::new(), framed: OnceLock::new() }
-    }
-}
-
 impl Shape {
     pub(super) fn framed(&self, center: Point3<f64>, half: Option<Vector3<f32>>, parameters: &ShapeVars<f32>) -> (&Self, Option<ShapeVars<f32>>) {
         match half {
@@ -95,5 +89,11 @@ impl Shape {
             });
             Ok(evaluator.eval_with_vars(tape, x, y, z, vars)?.0)
         }
+    }
+}
+
+impl From<Field> for Shape {
+    fn from(Field { origin, tree }: Field) -> Self {
+        Self { origin, jit: JitShape::from_tree(&tree), tree, float: OnceLock::new(), grad: OnceLock::new(), interval: OnceLock::new(), framed: OnceLock::new() }
     }
 }

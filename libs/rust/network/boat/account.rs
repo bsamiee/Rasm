@@ -8,6 +8,8 @@ use crate::lifecycle::MachineSize;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [LIMITS]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, strum::Display)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
@@ -47,11 +49,13 @@ impl StartUsage {
 pub struct Limits {
     pub active_sandboxes: u64,
     pub max_active_sandboxes: u64,
+
     pub starts: Option<StartUsage>,
     pub next_start_dollars: Option<f64>,
     pub can_start: Option<bool>,
     pub start_blocked_reason: Option<String>,
     pub billing_status: Option<String>,
+
     #[serde(default)]
     pub machine_types: Vec<MachineAvailability>,
     #[serde(default)]
@@ -76,6 +80,8 @@ pub struct FeatureAvailability {
     pub available: bool,
     pub kept: bool,
 }
+
+// --- [ENVIRONMENTS]
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]

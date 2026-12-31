@@ -1,14 +1,14 @@
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #let (accumulate, series, plot) = {
-  import "scales.typ": scale, finite
+  import "scales.typ": finite, scale
+
+  // --- [OPERATIONS] --------------------------------------------------------------------
+
+  // --- [DATA_SERIES]
 
   let defined(value) = if finite(value) { value }
   let endpoints(interval) = if interval != none { interval.map(defined) }
   let complete(pair) = if pair != none and not pair.contains(none) { pair }
   let coordinate(row, axis) = row.at(if type(row) == dictionary { ("x", "y").at(axis) } else { axis }, default: none)
-
-  // --- [DATA_SERIES]
 
   let accumulate(rows, step, by: row => auto, start: 0) = {
     let ends = ()
@@ -197,7 +197,7 @@
     }
   }
 
-  // --- [CHART_LAYOUT]
+  // --- [RENDERING]
 
   let plot(
     ..sources,
@@ -315,6 +315,8 @@
       })
     }
   }
+
+  // --- [EXPORTS] -----------------------------------------------------------------------
 
   (accumulate, series, plot)
 }

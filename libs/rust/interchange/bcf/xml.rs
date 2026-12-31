@@ -42,6 +42,7 @@ impl<T, E> AndThen<T, E> for Validated<T, E> {
 pub(crate) trait Codec: Sized {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError>;
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError>;
+
     fn occurrence(reader: &Reader<'_>, node: Node) -> Option<Validated<Self, BcfError>> { Some(Self::read(reader, node)) }
 }
 
@@ -52,6 +53,7 @@ pub(crate) trait Keyed: Sized + TypedUuidKind {
 
 pub(crate) trait Occurs: Sized {
     type Item;
+
     fn collect(items: impl Iterator<Item = Option<Validated<Self::Item, BcfError>>>, refuse: impl Fn(Option<&str>) -> BcfError) -> Validated<Self, BcfError>;
     fn items(&self) -> impl Iterator<Item = &Self::Item>;
 }
@@ -72,7 +74,6 @@ pub struct Text(String);
 
 impl Simple for Text {
     fn decode(text: &str) -> Result<Self, BcfError> { Self::try_new(text) }
-
     fn encode(&self) -> Cow<'_, str> { Cow::Borrowed(self.as_str()) }
 }
 
@@ -100,7 +101,6 @@ impl Simple for f64 {
 
 impl Simple for i32 {
     fn decode(text: &str) -> Result<Self, BcfError> { text.parse().map_err(|source| BcfError::Integer { text: text.into(), source }) }
-
     fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.to_string()) }
 }
 
@@ -121,7 +121,6 @@ impl<K> Simple for TypedUuid<K>
 where K: TypedUuidKind
 {
     fn decode(text: &str) -> Result<Self, BcfError> { text.parse::<Uuid>().map(Self::from_untyped_uuid).map_err(|source| BcfError::Uuid { text: text.into(), source }) }
-
     fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.to_string()) }
 }
 
@@ -129,7 +128,6 @@ impl<T> Codec for T
 where T: Simple
 {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> { reader.scalar(node, reader.text(node).trim()) }
-
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { writer.xot.append_text(node, &self.encode()).map_err(writer.xml()) }
 
     fn occurrence(reader: &Reader<'_>, node: Node) -> Option<Validated<Self, BcfError>> {
@@ -174,7 +172,6 @@ where T: Codec
     type Item = T;
 
     fn collect(items: impl Iterator<Item = Option<Validated<T, BcfError>>>, _: impl Fn(Option<&str>) -> BcfError) -> Validated<Self, BcfError> { items.flatten().collect() }
-
     fn items(&self) -> impl Iterator<Item = &T> { self.iter() }
 }
 
@@ -196,7 +193,6 @@ where T: Codec + Hash + Eq
     type Item = T;
 
     fn collect(items: impl Iterator<Item = Option<Validated<T, BcfError>>>, _: impl Fn(Option<&str>) -> BcfError) -> Validated<Self, BcfError> { items.flatten().collect() }
-
     fn items(&self) -> impl Iterator<Item = &T> { self.iter() }
 }
 
@@ -211,7 +207,6 @@ pub(crate) enum Keys {
 
 impl<T: Codec + TypedUuidKind> Keyed for T {
     fn read_keyed(reader: &Reader<'_>, node: Node, _: TypedUuid<Self>) -> Validated<Self, BcfError> { Self::read(reader, node) }
-
     fn write_keyed(&self, _: TypedUuid<Self>, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.write(writer, node) }
 }
 
@@ -259,7 +254,6 @@ impl<'path> XmlFile<'path> {
     pub(crate) const fn new(path: &'path str, root: &'static str) -> Self { Self { path, root, legacy_root: None } }
 
     pub(crate) const fn with_legacy_root(self, root: &'static str) -> Self { Self { legacy_root: Some(root), ..self } }
-
     pub(crate) const fn at(self, path: &str) -> XmlFile<'_> { XmlFile { path, root: self.root, legacy_root: self.legacy_root } }
 
     pub(crate) fn required<T>(self, archive: &dyn ReadEntry, upgrade: Option<&Upgrade>, read: impl FnOnce(&Reader<'_>, Node) -> Validated<T, BcfError>) -> Validated<T, BcfError> {
@@ -339,15 +333,6 @@ impl Reader<'_> {
         self.upgrade.map_or(Validated::Good(None), |_| self.attribute(node, &[], "isExternal")).map2(stated, Option::or)
     }
 
-    fn scalar<T>(&self, node: Node, text: &str) -> Validated<T, BcfError>
-    where T: Simple {
-        Validated::from(
-            T::decode(text).map_err(|source| self.element_error(node, |element| BcfError::Content { entry: self.entry.as_str().into(), element: element.into(), source: Box::new(source) })),
-        )
-    }
-
-    fn children(&self, node: Node, ancestors: &[&str], name: &str) -> impl Iterator<Item = Node> { elements(self.xot, node, ancestors).flat_map(move |parent| named(self.xot, parent, name)) }
-
     pub(crate) fn keyed<T>(&self, node: Node, ancestors: &[&'static str], element: &'static str, keys: Keys) -> Validated<IndexMap<TypedUuid<T>, T>, BcfError>
     where
         T: Keyed,
@@ -389,15 +374,6 @@ impl Reader<'_> {
         }
     }
 
-    fn legacy_key<K>(&self, node: Node, position: usize) -> Validated<TypedUuid<K>, BcfError>
-    where K: TypedUuidKind {
-        let declared = self.xot.name(GUID).and_then(|name| self.xot.get_attribute(node, name));
-        match (self.upgrade, declared) {
-            (Some(_), None) => Validated::Good(TypedUuid::from_untyped_uuid(legacy::derive_guid(&[self.entry.as_str().as_bytes(), &(position as u64).to_le_bytes()]))),
-            _ => self.attribute(node, &[], GUID),
-        }
-    }
-
     pub(crate) fn document<T>(&self, name: &str, root: &'static str, read: impl FnOnce(&Reader<'_>, Node) -> Validated<T, BcfError>) -> Validated<T, BcfError> {
         resolve(self.entry, name).map_or_else(Validated::fail, |entry| XmlFile::new(entry.as_str(), root).required(self.archive, self.upgrade, read))
     }
@@ -405,6 +381,24 @@ impl Reader<'_> {
     pub(crate) fn file(&self, name: &str) -> Result<Box<[u8]>, BcfError> {
         let entry = resolve(self.entry, name)?;
         self.archive.read(&entry).map_err(archive_error(entry.as_str()))
+    }
+
+    fn scalar<T>(&self, node: Node, text: &str) -> Validated<T, BcfError>
+    where T: Simple {
+        Validated::from(
+            T::decode(text).map_err(|source| self.element_error(node, |element| BcfError::Content { entry: self.entry.as_str().into(), element: element.into(), source: Box::new(source) })),
+        )
+    }
+
+    fn children(&self, node: Node, ancestors: &[&str], name: &str) -> impl Iterator<Item = Node> { elements(self.xot, node, ancestors).flat_map(move |parent| named(self.xot, parent, name)) }
+
+    fn legacy_key<K>(&self, node: Node, position: usize) -> Validated<TypedUuid<K>, BcfError>
+    where K: TypedUuidKind {
+        let declared = self.xot.name(GUID).and_then(|name| self.xot.get_attribute(node, name));
+        match (self.upgrade, declared) {
+            (Some(_), None) => Validated::Good(TypedUuid::from_untyped_uuid(legacy::derive_guid(&[self.entry.as_str().as_bytes(), &(position as u64).to_le_bytes()]))),
+            _ => self.attribute(node, &[], GUID),
+        }
     }
 }
 
@@ -468,6 +462,13 @@ impl<'xml> Writer<'xml> {
         self.children(node, ancestors, element, keys.iter(), |writer, child, key| writer.attribute(child, &[], GUID, key))
     }
 
+    pub(crate) fn document(&mut self, name: &str, root: &'static str, write: impl FnOnce(&mut Writer<'_>, Node) -> Result<(), BcfError>) -> Result<(), BcfError> {
+        let entry = resolve(self.entry, name)?;
+        XmlFile::new(entry.as_str(), root).write(self.archive, write)
+    }
+
+    pub(crate) fn store(&mut self, name: &str, contents: EntryContents<'_>) -> Result<(), BcfError> { self.archive.store(&resolve(self.entry, name)?, contents) }
+
     fn children<T>(
         &mut self,
         node: Node,
@@ -486,13 +487,6 @@ impl<'xml> Writer<'xml> {
             })
         })
     }
-
-    pub(crate) fn document(&mut self, name: &str, root: &'static str, write: impl FnOnce(&mut Writer<'_>, Node) -> Result<(), BcfError>) -> Result<(), BcfError> {
-        let entry = resolve(self.entry, name)?;
-        XmlFile::new(entry.as_str(), root).write(self.archive, write)
-    }
-
-    pub(crate) fn store(&mut self, name: &str, contents: EntryContents<'_>) -> Result<(), BcfError> { self.archive.store(&resolve(self.entry, name)?, contents) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

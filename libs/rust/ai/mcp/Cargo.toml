@@ -23,7 +23,6 @@ bench   = false
 
 [features]
 http    = ["dep:axum", "dep:http", "dep:http-body-util", "dep:nonempty-collections", "dep:sysexits", "rmcp/transport-streamable-http-server", "tokio/net"]
-stdio   = ["dep:rasm-processes", "dep:sysexits"]
 routing = [
     "dep:arc-swap",
     "dep:bytes",
@@ -42,6 +41,7 @@ routing = [
     "dep:validated",
     "rmcp/elicitation",
 ]
+stdio   = ["dep:rasm-processes", "dep:sysexits"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 

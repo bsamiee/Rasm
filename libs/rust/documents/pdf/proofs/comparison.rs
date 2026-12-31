@@ -167,8 +167,6 @@ impl<'document, 'options> Comparator<'document, 'options> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PAGE_PAIRS]
-
 pub fn differences<'document, 'area, 'options, I>(
     documents: [&'document Document; 2],
     comparisons: I,
@@ -230,8 +228,6 @@ where
     })
 }
 
-// --- [TILE_GEOMETRY]
-
 fn surrounding(PixelRect { x, y, width, height }: PixelRect, [columns, rows]: [u32; 2], radius: u32) -> PixelRect {
     let axis = |start: u32, span: u32, end: u32| {
         let offset = start.saturating_sub(radius);
@@ -254,8 +250,6 @@ fn points(PixelRect { x, y, width, height }: PixelRect) -> Rect {
     let [x, y, width, height] = [x, y, width, height].map(f64::from);
     Rect::new(x, y, x + width, y + height)
 }
-
-// --- [IMAGE_BUFFERS]
 
 fn view(image: &RgbaImage) -> RgbaView<'_> { RgbaView { width: image.width(), height: image.height(), data: image.as_raw() } }
 

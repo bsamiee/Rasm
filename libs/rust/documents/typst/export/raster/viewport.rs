@@ -89,5 +89,4 @@ fn extent(item: &FrameItem) -> Option<layout::Rect> {
 }
 
 fn translate(transform: Transform, point: Point) -> Transform { transform.pre_translate(pts(point.x), pts(point.y)) }
-
 fn pts(length: Abs) -> f32 { length.to_pt().cast() }

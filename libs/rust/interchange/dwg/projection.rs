@@ -37,6 +37,8 @@ use crate::{CadError, Refusal, Subject, Unit, curves, text};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [CONTEXT]
+
 #[derive(Debug, Clone)]
 pub struct Projection {
     pub tolerance: StrictlyPositiveFinite,
@@ -127,6 +129,8 @@ impl DrawOrder {
 
     fn handles(&self, owner: Handle) -> &[Handle] { self.0.get(&owner).map_or(&[], Vec::as_slice) }
 }
+
+// --- [TRAVERSAL]
 
 #[derive(Clone, Copy)]
 struct Appearance<'entity> {

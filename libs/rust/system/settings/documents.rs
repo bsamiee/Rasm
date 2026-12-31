@@ -27,12 +27,6 @@ struct Effective<'text>(Spanned<DeValue<'text>>);
 pub struct Documents(Yoke<Effective<'static>, Box<[(usize, Document)]>>);
 
 impl Documents {
-    pub fn load<T>(sources: impl IntoIterator<Item = io::Result<Option<Document>>>) -> Result<Option<T>, NEVec<DocumentError>>
-    where T: DeserializeOwned {
-        let layers = Self::parse(sources.into_iter().filter_map(Result::transpose).map(|source| source.map_err(DocumentError::from)))?;
-        (!layers.0.backing_cart().is_empty()).then(|| layers.decode()).transpose().map_err(NEVec::new)
-    }
-
     pub fn read(paths: impl IntoIterator<Item: Into<PathBuf>>) -> Result<Self, NEVec<DocumentError>> {
         Self::parse(paths.into_iter().map(|path| Document::read(path.into()).map_err(DocumentError::from)))
     }
@@ -66,12 +60,6 @@ impl Documents {
         .map(Self)
     }
 
-    pub fn decode<'text, T>(&'text self) -> Result<T, DocumentError>
-    where T: Deserialize<'text> {
-        serde_path_to_error::deserialize(ValueDeserializer::from(self.borrowed(&self.0.get().0)))
-            .map_err(|source| DocumentError::Decode { origin: self.origin(source.path()), source: Box::new(source) })
-    }
-
     #[must_use]
     pub fn origin(&self, path: impl IntoIterator<Item: Borrow<Segment>>) -> Option<Origin> {
         let node = path.into_iter().try_fold(&self.0.get().0, |parent, segment| {
@@ -85,6 +73,18 @@ impl Documents {
         });
         let (document, span) = self.local(node.into_value().span())?;
         Some(document.at(Some(span)))
+    }
+
+    pub fn load<T>(sources: impl IntoIterator<Item = io::Result<Option<Document>>>) -> Result<Option<T>, NEVec<DocumentError>>
+    where T: DeserializeOwned {
+        let layers = Self::parse(sources.into_iter().filter_map(Result::transpose).map(|source| source.map_err(DocumentError::from)))?;
+        (!layers.0.backing_cart().is_empty()).then(|| layers.decode()).transpose().map_err(NEVec::new)
+    }
+
+    pub fn decode<'text, T>(&'text self) -> Result<T, DocumentError>
+    where T: Deserialize<'text> {
+        serde_path_to_error::deserialize(ValueDeserializer::from(self.borrowed(&self.0.get().0)))
+            .map_err(|source| DocumentError::Decode { origin: self.origin(source.path()), source: Box::new(source) })
     }
 
     fn local(&self, span: Range<usize>) -> Option<(&Document, Range<usize>)> {

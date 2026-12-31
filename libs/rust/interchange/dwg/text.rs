@@ -58,6 +58,7 @@ pub(crate) fn lifted(
 ) -> Result<Lettering, NEVec<CadError>> {
     const ITALIC: i32 = 0x0100_0000;
     const BOLD: i32 = 0x0200_0000;
+
     let weighted = |bold: bool| if bold { const { FontWeight::try_new(parlance::FontWeight::BOLD.value()).ok().unwrap() } } else { FontWeight::NORMAL };
     let slanted = |italic: bool| if italic { FontStyle::Italic } else { FontStyle::Normal };
     let refused = |reason| CadError::Refused { subject: subject.clone(), reason };

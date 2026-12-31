@@ -292,12 +292,15 @@ observations! {
 
 pub(crate) trait Column {
     type Quantity: Copy + PartialEq;
+
     const MISSING: f64 = f64::INFINITY;
+
     fn quantity(value: f64) -> Self::Quantity;
     fn value(quantity: Self::Quantity) -> f64;
 }
 
 struct Cover;
+
 struct Aerosol;
 
 macro_rules! column {

@@ -56,6 +56,7 @@ pub fn merge(header: Header, base: &Layer, left: &Layer, right: &Layer) -> Resul
             })
             .collect()
     }
+
     let [held, ours, theirs] = [base, left, right].map(borrowed);
     let data = paired([Some(&ours), Some(&theirs)])
         .map(|(&path, [left_node, right_node])| {
@@ -76,7 +77,7 @@ pub fn merge(header: Header, base: &Layer, left: &Layer, right: &Layer) -> Resul
     })
 }
 
-// --- [DIFFS]
+// --- [DELTAS]
 
 #[must_use]
 pub fn diff(before: &Layer, after: &Layer) -> Layer {
@@ -87,6 +88,7 @@ pub fn diff(before: &Layer, after: &Layer) -> Layer {
     {
         paired(maps).filter(|(_, [stated, restated])| stated != restated).map(|(key, [_, restated])| (key.clone(), restated.cloned().flatten())).collect()
     }
+
     let layers = [before, after].map(borrowed);
     let data = paired(layers.each_ref().map(Some))
         .flat_map(|(&path, nodes)| {
@@ -157,7 +159,7 @@ pub fn effective_diff(before: &Model, after: &Model) -> Vec<Node<Value>> {
     .collect()
 }
 
-// --- [NODE_MAPS]
+// --- [MAPS_AND_SCHEMAS]
 
 fn borrowed(layer: &Layer) -> IndexMap<&Path, Cow<'_, Node>> {
     let mut flattened = IndexMap::<&Path, Cow<'_, Node>>::new();
@@ -175,8 +177,6 @@ where K: Hash + Eq {
         .map(move |(key, value)| (key, [Some(value), second.and_then(|other| other.get(key))]))
         .chain(second.into_iter().flatten().filter(move |&(key, _)| first.is_none_or(|other| !other.contains_key(key))).map(|(key, value)| (key, [None, Some(value)])))
 }
-
-// --- [SCHEMAS]
 
 fn reachable<'held, V>(schemas: &IndexMap<&'held str, &'held Schema>, data: &'held [Node<V>], restated: impl IntoIterator<Item = &'held str>) -> IndexMap<Box<str>, Schema> {
     let written = data.iter().flat_map(|node| node.attributes.iter().filter_map(|(id, value)| value.is_some().then_some(&**id)));

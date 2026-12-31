@@ -65,6 +65,8 @@ fn tagged() -> Result<(Document, [ObjectId; 7]), Failure> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [TOPOLOGY]
+
 #[test]
 fn logical_walk_keeps_content_slots_and_survives_distinct_page_owners() -> Result<(), Failure> {
     let (document, [_, publication, intro, section, detail, note, _]) = tagged()?;
@@ -142,6 +144,8 @@ fn invalid_topology_leaves_the_document_unchanged() -> Result<(), Failure> {
     assert_matches!(tree(&repeated), Err(RemediationError::Repeated { element, first, second }) if (element, first, second) == (intro, Some(publication), Some(detail)));
     Ok(())
 }
+
+// --- [CONTENT]
 
 #[test]
 fn moving_content_updates_reverse_lookup_and_preserves_original_page_anchors() -> Result<(), Failure> {

@@ -14,6 +14,8 @@ use crate::fixtures::raw_pdf;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [EDITING]
+
 #[test]
 fn associates_print_jobs_and_finishing_with_actual_page_ranges() -> Result<(), Failure> {
     let source = raw_pdf([b"q Q"; 6])?;
@@ -136,6 +138,8 @@ fn preserves_indirect_metadata_attachments_and_unrelated_document_state() -> Res
     assert!(!body.has(b"Inspected"));
     Ok(())
 }
+
+// --- [VALIDATION]
 
 #[rstest]
 #[case::beyond_last_page(0..4, 0)]

@@ -52,6 +52,8 @@ fn publication_page(placements: Vec<Positioned<Option<Vec<GlyphRun>>>>, height: 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [PAGINATION]
+
 #[test]
 fn pagination_balances_columns_and_respects_forced_page_boundaries() -> Result<(), PaginationError> {
     let columns = Regions::new(Size::new(40.0, 100.0), nev![Point::new(12.0, 8.0), Point::new(60.0, 8.0), Point::new(108.0, 8.0)])?;
@@ -143,6 +145,8 @@ fn pagination_reports_the_first_unplaceable_section_before_advancing_the_story()
     assert!(read.get() < specifications.len());
     Ok(())
 }
+
+// --- [PUBLICATION]
 
 #[test]
 fn paragraph_preserves_shaped_unicode_and_widow_orphan_constraints_in_a_publication() -> Result<(), Failure> {

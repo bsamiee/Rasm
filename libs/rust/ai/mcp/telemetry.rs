@@ -38,7 +38,6 @@ struct Carrier<'meta>(&'meta MetaObject);
 
 impl Extractor for Carrier<'_> {
     fn get(&self, key: &str) -> Option<&str> { self.0.get(key).and_then(Value::as_str) }
-
     fn keys(&self) -> Vec<&str> { self.0.keys().map(String::as_str).collect() }
 }
 

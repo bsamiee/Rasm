@@ -22,17 +22,11 @@ use typed_floats::tf64::PositiveFinite;
 
 use crate::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn shell_clashes(item: (Isometry3<f64>, SharedShape)) -> Result<Vec<Clash>, Failure> {
-    let shell = SharedShape::trimesh_with_flags(vec![Vector::ZERO, Vector::X * 10.0, Vector::Y * 10.0, Vector::Z * 10.0], TETRAHEDRON_FACES.to_vec(), TriMeshFlags::ORIENTED)?;
-    let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), shell), item])?;
-    clashes(&assembly, None, as_const!(PositiveFinite, 0.0), |_, _| true).map_err(Failure::from)
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TETRAHEDRON_FACES: [[u32; 3]; 4] = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[expect(clippy::expect_used, reason = "generated triangles have valid fixed connectivity and positive extents")]
 pub(super) fn shape_items() -> impl proptest::strategy::Strategy<Value = Vec<(Isometry3<f64>, SharedShape)>> {
@@ -51,6 +45,12 @@ pub(super) fn shape_items() -> impl proptest::strategy::Strategy<Value = Vec<(Is
             })
             .collect()
     })
+}
+
+fn shell_clashes(item: (Isometry3<f64>, SharedShape)) -> Result<Vec<Clash>, Failure> {
+    let shell = SharedShape::trimesh_with_flags(vec![Vector::ZERO, Vector::X * 10.0, Vector::Y * 10.0, Vector::Z * 10.0], TETRAHEDRON_FACES.to_vec(), TriMeshFlags::ORIENTED)?;
+    let assembly = Assembly::new(BvhBuildStrategy::Binned, [(Isometry3::identity(), shell), item])?;
+    clashes(&assembly, None, as_const!(PositiveFinite, 0.0), |_, _| true).map_err(Failure::from)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

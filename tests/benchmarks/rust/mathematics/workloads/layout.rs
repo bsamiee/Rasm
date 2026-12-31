@@ -21,7 +21,50 @@ const CLUSTER: usize = 10;
 const EPSILON: f64 = 1.0e-7;
 const FRAME: kurbo::Size = kurbo::Size::new(24.0, 16.0);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Ranking {
+    Aligned,
+    Scrambled,
+}
+
+impl Ranking {
+    fn graph(self, count: usize) -> StableDiGraph<(), ()> {
+        let width = count / 10;
+        StableDiGraph::from_edges((0..count - width).flat_map(|node| {
+            let (next, slot) = ((node / width + 1) * width, node % width);
+            let neighbor = (slot + 1 < width).then_some(slot + 1);
+            let mirrored = match self {
+                Self::Aligned => None,
+                Self::Scrambled => Some(width - 1 - slot).filter(|&target| target != slot && Some(target) != neighbor),
+            };
+            [Some(slot), neighbor, mirrored].into_iter().flatten().map(move |target| (NodeIndex::new(node), NodeIndex::new(next + target)))
+        }))
+    }
+}
+
+struct Layout {
+    graph: StableDiGraph<(), ()>,
+    extent: Extent,
+}
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Syntax {
+    Graphml,
+    Dot,
+}
+
+struct Exported {
+    nodes: BTreeSet<usize>,
+    edges: Vec<(usize, usize)>,
+    drawing: Drawing<(), ()>,
+    syntax: Syntax,
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn geometry(drawing: &Drawing<(), ()>) -> u64 {
     digest(iter::once(drawing.canvas).chain(drawing.graph.node_weights().map(|placed| placed.frame)).flat_map(|Rect { x0, y0, x1, y1 }| [x0, y0, x1, y1]).map(|value| value.to_bits().to_le_bytes()))
@@ -67,49 +110,6 @@ fn topology(syntax: Syntax, bytes: &[u8]) -> Result<(BTreeSet<usize>, Vec<(usize
         edges.sort_unstable();
         (nodes, edges)
     })
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Ranking {
-    Aligned,
-    Scrambled,
-}
-
-impl Ranking {
-    fn graph(self, count: usize) -> StableDiGraph<(), ()> {
-        let width = count / 10;
-        StableDiGraph::from_edges((0..count - width).flat_map(|node| {
-            let (next, slot) = ((node / width + 1) * width, node % width);
-            let neighbor = (slot + 1 < width).then_some(slot + 1);
-            let mirrored = match self {
-                Self::Aligned => None,
-                Self::Scrambled => Some(width - 1 - slot).filter(|&target| target != slot && Some(target) != neighbor),
-            };
-            [Some(slot), neighbor, mirrored].into_iter().flatten().map(move |target| (NodeIndex::new(node), NodeIndex::new(next + target)))
-        }))
-    }
-}
-
-struct Layout {
-    graph: StableDiGraph<(), ()>,
-    extent: Extent,
-}
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Syntax {
-    Graphml,
-    Dot,
-}
-
-struct Exported {
-    nodes: BTreeSet<usize>,
-    edges: Vec<(usize, usize)>,
-    drawing: Drawing<(), ()>,
-    syntax: Syntax,
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------

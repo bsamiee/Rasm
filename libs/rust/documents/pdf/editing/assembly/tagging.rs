@@ -24,6 +24,8 @@ const PRONUNCIATION: &[u8] = b"PronunciationLexicon";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [DOCUMENT_TREE]
+
 #[derive(Default)]
 struct Tree {
     children: Vec<ObjectId>,
@@ -214,6 +216,8 @@ impl Tree {
         }
     }
 }
+
+// --- [PAGE_PRUNING]
 
 struct Hierarchy<'assembly> {
     structure: &'assembly mut lopdf::Document,

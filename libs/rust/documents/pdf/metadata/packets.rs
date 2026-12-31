@@ -11,8 +11,6 @@ use crate::{Document, PdfError, Refusal, Scope};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SCOPED_PACKETS]
-
 pub fn packet_bytes(document: &Document, scope: Scope) -> Result<Option<Cow<'_, [u8]>>, PdfError> {
     let structure = document.structure()?;
     Ok(content(structure, dictionary(structure.get_object(scope.resolve(document)?)?)?)?)
@@ -68,8 +66,6 @@ pub(super) fn stage(prior: &lopdf::Document, delta: &mut lopdf::Document, owner:
     Ok(installed)
 }
 
-// --- [DOCUMENT_CATALOG]
-
 pub(crate) fn packet(structure: &lopdf::Document) -> Result<Option<Xmp>, PdfError> { content(structure, structure.catalog()?)?.as_deref().map(Xmp::parse).transpose() }
 
 pub(crate) fn replace_packet(structure: &mut lopdf::Document, packet: &Xmp) -> Result<(), PdfError> {
@@ -92,8 +88,6 @@ pub(super) fn promote(prior: &lopdf::Document, delta: &mut lopdf::Document) -> R
         .transpose()?;
     Ok(())
 }
-
-// --- [METADATA_STREAMS]
 
 fn content<'held>(structure: &'held lopdf::Document, owner: &'held Dictionary) -> Result<Option<Cow<'held, [u8]>>, lopdf::Error> {
     stream(structure, owner)?.map(|stream| streams::content(structure, stream)).transpose()

@@ -12,7 +12,7 @@ use spreadsheet_ods::{CellRange, CellStyle, OdsError, Sheet, Value, WorkBook, re
 use crate::errors::Failure;
 use crate::fixtures::{first_sheet, grid};
 
-// --- [TESTS] ----------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
 #[case::ods(write_ods_buf, read_ods_buf)]

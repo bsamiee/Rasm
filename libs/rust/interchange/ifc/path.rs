@@ -27,7 +27,6 @@ pub struct Path(pub(crate) NEVec<Name>);
 impl Path {
     #[must_use]
     pub fn head(&self) -> &Name { self.0.first() }
-
     pub(crate) fn parts(&self) -> &[Name] { self.0.iter().as_slice() }
 
     #[must_use]

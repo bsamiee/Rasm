@@ -11,6 +11,7 @@ use crate::document::{Document, Origin};
 pub enum DocumentError {
     #[error(transparent)]
     File(#[from] io::Error),
+
     #[error("{}", origin.excerpt("cannot parse settings"))]
     Parse { origin: Origin, source: Box<de::Error> },
     #[error("{}", {
@@ -21,17 +22,19 @@ pub enum DocumentError {
         }
     })]
     Decode { origin: Option<Origin>, source: Box<serde_path_to_error::Error<de::Error>> },
+
     #[error("cannot encode settings for {}", path.display())]
     Encode { path: PathBuf, source: ser::Error },
     #[error("cannot write settings to {}", path.display())]
     Write { path: PathBuf, source: io::Error },
 }
 
-impl From<DocumentError> for sysexits::ExitCode {
-    fn from(value: DocumentError) -> Self { value.io_kind().map_or(Self::Config, Self::from) }
-}
-
 impl DocumentError {
+    pub(super) fn parse(document: &Document, mut source: de::Error) -> Self {
+        source.set_input(None);
+        Self::Parse { origin: document.at(source.span()), source: Box::new(source) }
+    }
+
     #[must_use]
     pub fn io_kind(&self) -> Option<io::ErrorKind> {
         match self {
@@ -39,9 +42,8 @@ impl DocumentError {
             Self::Parse { .. } | Self::Decode { .. } | Self::Encode { .. } => None,
         }
     }
+}
 
-    pub(super) fn parse(document: &Document, mut source: de::Error) -> Self {
-        source.set_input(None);
-        Self::Parse { origin: document.at(source.span()), source: Box::new(source) }
-    }
+impl From<DocumentError> for sysexits::ExitCode {
+    fn from(value: DocumentError) -> Self { value.io_kind().map_or(Self::Config, Self::from) }
 }

@@ -18,14 +18,16 @@ use uuid::Uuid;
 
 use crate::errors::Failure;
 use crate::fixtures::{choices, multi_select, text};
+use crate::ids;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 ids!(SheetId, 1, RUNS, PLANTS);
 ids!(FieldId, 3, PLANT, LINE, SHIFT, FLAGS, HOURS);
 ids!(RecordId, 8, EAST, WEST);
-const RUN_IDS: [RecordId; 4] = [RecordId(Uuid::from_u128(10)), RecordId(Uuid::from_u128(11)), RecordId(Uuid::from_u128(12)), RecordId(Uuid::from_u128(13))];
 ids!(FieldId, 14, NAME, FEE, CHARGE);
+
+const RUN_IDS: [RecordId; 4] = [RecordId(Uuid::from_u128(10)), RecordId(Uuid::from_u128(11)), RecordId(Uuid::from_u128(12)), RecordId(Uuid::from_u128(13))];
 
 fn measure(expression: &str, field: FieldId) -> Result<Compiled, Failure> { Ok(Formula::new(expression, [("Duration", field)]).compile()?) }
 

@@ -129,15 +129,11 @@ impl Imported {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [GEOMETRY]
-
 pub(crate) fn area(bounds: Rect) -> Result<Rect, PdfError> { (bounds.width() > 0.0 && bounds.height() > 0.0).then(|| window(bounds)).ok_or(PdfError::Area(bounds))? }
 
 fn window(bounds: Rect) -> Result<Rect, PdfError> {
     (bounds.is_finite() && bounds.size().is_finite() && bounds.width() >= 0.0 && bounds.height() >= 0.0).then_some(bounds).ok_or(PdfError::Area(bounds))
 }
-
-// --- [CONTENT_STREAMS]
 
 pub(crate) fn invoke(name: Vec<u8>, operations: impl IntoIterator<Item = Operation>) -> impl Iterator<Item = Operation> {
     iter::once(Operation::new("q", Vec::new())).chain(operations).chain([Operation::new("Do", vec![Object::Name(name)]), Operation::new("Q", Vec::new())])
@@ -146,8 +142,6 @@ pub(crate) fn invoke(name: Vec<u8>, operations: impl IntoIterator<Item = Operati
 fn clipping(bounds: Rect) -> [Operation; 3] {
     [Operation::new("re", [bounds.x0, bounds.y0, bounds.width(), bounds.height()].map(Object::from).into()), Operation::new("W", Vec::new()), Operation::new("n", Vec::new())]
 }
-
-// --- [PAGE_IMPORTS]
 
 pub(crate) fn import_pages<'document, 'placement>(
     output: &mut lopdf::Document,
@@ -223,8 +217,6 @@ fn page_form(structure: &lopdf::Document, page: &Page<'_>) -> Result<Stream, Pdf
     place(&mut form.dict, GROUP, entry(structure, structure.get_dictionary(id)?, GROUP)?.cloned());
     Ok(form)
 }
-
-// --- [FORM_XOBJECTS]
 
 pub(crate) fn form(bounds: Rect, resources: Dictionary, bytes: Vec<u8>) -> Result<Stream, lopdf::Error> {
     let dictionary = dictionary! {

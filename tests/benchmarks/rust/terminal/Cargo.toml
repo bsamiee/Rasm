@@ -60,14 +60,6 @@ thiserror.workspace   = true
 tokio                 = { workspace = true, features = ["io-std", "io-util", "rt"] }
 xxhash-rust.workspace = true
 
-[target."cfg(unix)".dependencies]
-nix = { workspace = true, features = ["process"] }
-
-[target."cfg(unix)".dev-dependencies]
-nix    = { workspace = true, features = ["term"] }
-rustix = { workspace = true, features = ["fs"] }
-tokio  = { workspace = true, features = ["net"] }
-
 [dev-dependencies]
 csv.workspace        = true
 gungraun.workspace   = true
@@ -80,6 +72,14 @@ serde_json.workspace = true
 strum.workspace      = true
 tempfile.workspace   = true
 tokio                = { workspace = true, features = ["macros", "process", "time"] }
+
+[target."cfg(unix)".dependencies]
+nix = { workspace = true, features = ["process"] }
+
+[target."cfg(unix)".dev-dependencies]
+nix    = { workspace = true, features = ["term"] }
+rustix = { workspace = true, features = ["fs"] }
+tokio  = { workspace = true, features = ["net"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

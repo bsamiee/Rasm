@@ -71,6 +71,13 @@ enum Drawing {
 }
 
 impl Drawing {
+    const fn probes(self) -> &'static [Probe] {
+        match self {
+            Self::Linework => &[TITLE, MARGIN, MARKER, CELL, Probe { x: 102, y: 146, color: [u8::MAX; 3], fact: "gap between cells stays white" }],
+            Self::Glyphs => &[TITLE, MARGIN, MARKER],
+        }
+    }
+
     fn pages(self, count: u32, revision: u32) -> NEVec<Page> {
         let frame = [filled(Rect::new(36.0, 708.0, 576.0, 756.0)), filled(Rect::from_origin_size((f64::from(48 + 48 * revision), 96.0), (24.0, 12.0)))];
         let pages = match self {
@@ -125,13 +132,6 @@ impl Drawing {
             }
         };
         must(NEVec::try_from_vec(pages).ok_or("survey holds a page"))
-    }
-
-    const fn probes(self) -> &'static [Probe] {
-        match self {
-            Self::Linework => &[TITLE, MARGIN, MARKER, CELL, Probe { x: 102, y: 146, color: [u8::MAX; 3], fact: "gap between cells stays white" }],
-            Self::Glyphs => &[TITLE, MARGIN, MARKER],
-        }
     }
 }
 

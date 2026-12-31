@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::errors::Failure;
 use crate::fixtures::{roundtrip, text};
+use crate::ids;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -34,6 +35,8 @@ fn queue() -> Result<Workspace, ModelError> {
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [EDITS]
 
 #[test]
 fn keyed_upserts_return_aligned_identities_and_distinguish_omit_clear_and_empty() -> Result<(), Failure> {
@@ -159,6 +162,8 @@ fn async_stream_publishes_exact_identifiers_once_and_conflicts_preserve_the_inde
     assert!(noop.cells.is_empty());
     Ok(())
 }
+
+// --- [REVISIONS]
 
 #[test]
 fn failed_schema_change_leaves_existing_handles_and_values_usable() -> Result<(), Failure> {

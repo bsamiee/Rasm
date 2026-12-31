@@ -29,15 +29,15 @@ serde_core            = { workspace = true, public = true }
 serde_json            = { workspace = true, public = true }
 serde_path_to_error   = { workspace = true, public = true }
 thiserror.workspace   = true
-tokio                 = { workspace = true, features = ["rt"], public = true } # Runtime an awaited case's server and requests share
+tokio                 = { workspace = true, features = ["rt"], public = true }
 validated.workspace   = true
 xxhash-rust.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
-libc.workspace = true # `proc_pid_rusage` and thread QoS, `rusage_info_v6` declared beside its read
-
 [target.'cfg(target_os = "linux")'.dependencies]
 perf-event2.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

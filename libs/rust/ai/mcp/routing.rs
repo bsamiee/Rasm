@@ -249,7 +249,6 @@ where A: Server
     }
 
     pub fn enable(&self, tool: &str) { self.edit_tools(|router| router.is_disabled(tool), |router| router.enable_route(tool)); }
-
     pub fn disable(&self, tool: &str) { self.edit_tools(|router| router.has_route(tool), |router| router.disable_route(tool.to_owned())); }
 
     fn edit_tools(&self, changes: impl Fn(&ToolRouter<A>) -> bool, apply: impl Fn(&mut ToolRouter<A>) -> bool) {
@@ -294,7 +293,6 @@ where A: Server
     // --- [NOTIFICATIONS]
 
     pub fn notify_resource_list_changed(&self) { self.notify(ResourceListChangedNotification::default()); }
-
     pub fn notify_resource_updated(&self, uri: String) { self.notify(ResourceUpdatedNotification::new(ResourceUpdatedNotificationParam::new(uri))); }
 
     fn notify(&self, message: impl Into<ServerNotification>) { drop(self.notifier.send(message.into())); }
@@ -309,10 +307,6 @@ pub struct Router<A> {
 
     paused: Arc<Mutex<BTreeMap<String, (ToolCall, AbortOnDropHandle<()>)>>>,
     tasks: TaskManager,
-}
-
-impl<A> fmt::Debug for Router<A> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Router").field("info", &self.info).field("routers", &self.routers).finish_non_exhaustive() }
 }
 
 impl<A> Router<A>
@@ -352,6 +346,10 @@ where A: Server
         let next = rows.next().and(page.last()).map(|last| key(last).to_owned());
         (page, next)
     }
+}
+
+impl<A> fmt::Debug for Router<A> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("Router").field("info", &self.info).field("routers", &self.routers).finish_non_exhaustive() }
 }
 
 impl<A> ServerHandler for Router<A>
@@ -493,6 +491,8 @@ where A: Server
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 impl<A> Hub<Router<A>>
 where A: Server
 {
@@ -500,8 +500,6 @@ where A: Server
         Router::new(identity, settings, build).await.map(Self::new)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn alternatives(names: &[impl fmt::Display]) -> impl fmt::Display {
     fmt::from_fn(move |out| match names {

@@ -14,6 +14,7 @@ use uuid::Uuid;
 
 use crate::errors::Failure;
 use crate::fixtures::text;
+use crate::ids;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

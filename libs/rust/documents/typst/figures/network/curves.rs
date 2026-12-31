@@ -127,5 +127,4 @@ const fn endpoint(value: Endpoint) -> route_types::Endpoint {
 }
 
 pub(super) const fn label_centers(edge: &EdgeGeometry) -> [Option<merman_layout_shoal::Point>; 3] { [edge.start_label_center, edge.label_center, edge.end_label_center] }
-
 pub(super) fn centered(center: merman_layout_shoal::Point, size: merman_layout_shoal::Size) -> Rect { Rect::from_center_size((center.x, center.y), (size.width, size.height)) }

@@ -13,7 +13,6 @@ use crate::errors::Failure;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn measurements(resources: &[ResourceMetrics]) -> impl Iterator<Item = &Metric> { resources.iter().flat_map(ResourceMetrics::scope_metrics).flat_map(ScopeMetrics::metrics) }
-
 fn labels<T>(sum: &Sum<T>) -> BTreeSet<BTreeMap<&str, Cow<'_, str>>> { sum.data_points().map(|point| point.attributes().map(|attr| (attr.key.as_str(), attr.value.as_str())).collect()).collect() }
 
 // --- [TESTS] ---------------------------------------------------------------------------

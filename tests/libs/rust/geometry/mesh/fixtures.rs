@@ -8,6 +8,8 @@ use typed_floats::tf64::StrictlyPositiveFinite;
 
 use crate::errors::Failure;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
 pub(super) const UNIT_DENSITY: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

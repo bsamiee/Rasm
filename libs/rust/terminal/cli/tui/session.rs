@@ -45,6 +45,8 @@ use super::{Effects, Input, Mode, Operation, Program, ScreenError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [TERMINAL]
+
 struct Active {
     lines: VecDeque<Vec<u8>>,
     restore: Vec<fn(&mut io::StdoutLock<'static>) -> io::Result<()>>,
@@ -173,6 +175,8 @@ impl Write for &Held {
 
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
+
+// --- [EVENT_LOOP]
 
 struct Session<'screen, P>
 where P: Program

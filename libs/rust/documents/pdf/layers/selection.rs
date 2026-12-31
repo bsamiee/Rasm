@@ -17,8 +17,6 @@ pub(crate) struct Selection<'document> {
 }
 
 impl Selection<'_> {
-    // --- [CONFIGURATION]
-
     fn configuration(&self, raw: &Dictionary, scoped: bool) -> Result<Dictionary, lopdf::Error> {
         let mut result = self.fields(raw, &mut HashSet::new())?;
         let participants = scoped.then(|| self.scope(raw, &mut result)).transpose()?;
@@ -72,8 +70,6 @@ impl Selection<'_> {
         result.set(INTENT, selected.into_iter().map(|name| Object::Name(name.to_vec())).collect::<Vec<_>>());
         Ok(participants)
     }
-
-    // --- [OBJECT_REFERENCES]
 
     #[stacksafe::stacksafe]
     fn project(&self, item: &Object, seen: &mut HashSet<ObjectId>) -> Result<Option<Object>, lopdf::Error> {

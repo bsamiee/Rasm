@@ -133,6 +133,80 @@ fn replace_grows_sheet_local_name_and_preserves_scope_and_hidden_state() -> Resu
     Ok(())
 }
 
+#[test]
+fn growth_leaves_neighbors_on_the_last_row_and_updates_names_in_other_scopes() -> Result<(), Failure> {
+    let mut book = umya_spreadsheet::new_file();
+    let title = "Office's data, West!";
+    book.sheet_mut(0)?.set_name(title);
+    book.new_sheet("Summary")?;
+    add_named(&mut book, "Input", ["$A$1:$A$2"], None)?;
+    add_named(&mut book, "Footer", ["$A$3"], None)?;
+    let mut other_scope = DefinedName::default();
+    other_scope.set_name("LocalFooter").add_address(join_address(title, "$A$3")).set_local_sheet_id(1);
+    book.sheet_mut(1)?.add_defined_names(other_scope);
+    let sheet = book.sheet_mut(0)?;
+    sheet.cell_mut((2, 2)).set_value_string("same row");
+    sheet.cell_mut((1, 3)).set_value_number(77);
+    sheet.cell_mut((1, 1)).style_mut().font_mut().set_bold(true);
+    sheet.row_dimension_mut(1).set_height(24.0);
+
+    let data = grid((0, 0), [[Data::Int(1)], [Data::Int(2)], [Data::Int(3)]])?;
+    assert_eq!(replace(&mut book, Target::Name { name: "input", sheet: None }, &data)?, (0, Dimensions::new((0, 0), (2, 0))));
+    assert_eq!(book.defined_names()[0].address(), join_address(title, "$A$1:$A$3"));
+    assert_eq!(book.defined_names()[1].address(), join_address(title, "$A$4"));
+    assert_eq!(book.sheet(1)?.defined_names()[0].address(), join_address(title, "$A$4"));
+    let updated = book.sheet(0)?;
+    assert_eq!(updated.value((2, 2)), "same row");
+    assert_eq!(updated.value_number((1, 4)), Some(77.0));
+    assert_eq!(updated.row_dimension(3).map(umya_spreadsheet::Row::height), Some(24.0));
+    assert_eq!(updated.cell((1, 3)).and_then(|cell| cell.style().font()).map(Font::bold), Some(true));
+    Ok(())
+}
+
+#[test]
+fn growth_updates_table_filters_and_page_breaks_at_and_below_inserted_rows() -> Result<(), Failure> {
+    let mut book = umya_spreadsheet::new_file();
+    let sheet = book.sheet_mut(0)?;
+    let mut first = umya_spreadsheet::Table::new("Schedule", ((4, 2), (4, 4)));
+    first.add_column(umya_spreadsheet::TableColumn::new("Task"));
+    first.set_totals_row_count(1);
+    first.set_auto_filter("D2:D3");
+    let mut second = umya_spreadsheet::Table::new("Other", ((4, 6), (4, 8)));
+    second.add_column(umya_spreadsheet::TableColumn::new("Code"));
+    sheet.add_table(first);
+    sheet.add_table(second);
+    let mut page_break = umya_spreadsheet::Break::default();
+    page_break.set_id(5).set_manual_page_break(true);
+    sheet.row_breaks_mut().add_break_list(page_break);
+    add_named(&mut book, "Input", ["$A$2:$A$3"], None)?;
+
+    let data = grid((0, 0), [1, 2, 3, 4].map(|value| [Data::Int(value)]))?;
+    replace(&mut book, Target::Name { name: "Input", sheet: None }, &data)?;
+    let updated = book.sheet(0)?;
+    let layouts = updated
+        .tables()
+        .iter()
+        .map(|table| {
+            let (start, last) = table.area();
+            (start.row_num(), last.row_num(), table.auto_filter().range().range())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(layouts, [(2, 6, String::from("D2:D5")), (8, 10, String::from("D8:D10"))]);
+    assert_eq!(updated.row_breaks().break_list().first().map(umya_spreadsheet::Break::id), Some(7));
+    Ok(())
+}
+
+#[test]
+fn growth_preserves_reversed_reference_orientation_and_mixed_anchors() -> Result<(), Failure> {
+    let mut book = umya_spreadsheet::new_file();
+    let name = book.sheet(0)?.name().to_owned();
+    add_named(&mut book, "Input", ["B$2:$A1"], None)?;
+    let data = grid((0, 0), [[1, 2], [3, 4], [5, 6]].map(|row| row.map(Data::Int)))?;
+    assert_eq!(replace(&mut book, Target::Name { name: "INPUT", sheet: None }, &data)?, (0, Dimensions::new((0, 0), (2, 1))));
+    assert_eq!(book.defined_names()[0].address(), join_address(&name, "B$3:$A1"));
+    Ok(())
+}
+
 // --- [CELL_CONTENTS]
 
 #[test]
@@ -280,6 +354,69 @@ fn replace_keeps_cell_kinds_when_reopened_and_preserves_date_and_duration_styles
     Ok(())
 }
 
+#[test]
+fn replacement_preserves_date_and_duration_types_without_requiring_manual_formats() -> Result<(), Failure> {
+    let mut book = umya_spreadsheet::new_file();
+    let instant = ExcelDateTime::new(45_678.5, ExcelDateTimeType::DateTime, false);
+    let duration = ExcelDateTime::new(1.25, ExcelDateTimeType::TimeDelta, false);
+    let data = grid((0, 0), [[Data::DateTime(instant), Data::DateTime(duration)]])?;
+    let bounds = Dimensions::new((4, 6), (4, 7));
+    replace(&mut book, Target::Area { sheet: 0, bounds }, &data)?;
+    let row = serialized_sheet(&book)?;
+    assert_eq!(row.range(bounds.start, bounds.end), grid(bounds.start, [[Data::DateTime(instant), Data::DateTime(duration)]])?);
+    Ok(())
+}
+
+// --- [NAME_RESOLUTION]
+
+#[test]
+fn replace_resolves_local_shadowing_and_reopened_workbook_names() -> Result<(), Failure> {
+    let mut book = umya_spreadsheet::new_file();
+    book.new_sheet("Office")?;
+    book.new_sheet("Field")?;
+    add_named(&mut book, "Input", ["$A$1"], None)?;
+    add_named(&mut book, "input", ["$B$2"], Some(1))?;
+    add_named(&mut book, "INPUT", ["$C$3"], Some(2))?;
+    let mut bytes = Vec::new();
+    writer::xlsx::write_writer(&book, &mut bytes)?;
+    let mut reopened = reader::xlsx::read_reader(Cursor::new(bytes), true)?;
+    let data = grid((3, 4), [[Data::Int(8)]])?;
+    [(Some(1), (1, Dimensions::new((1, 1), (1, 1)))), (Some(2), (2, Dimensions::new((2, 2), (2, 2)))), (None, (0, Dimensions::new((0, 0), (0, 0))))].into_iter().try_for_each(|(sheet, expected)| {
+        assert_eq!(replace(&mut reopened, Target::Name { name: "INPUT", sheet }, &data)?, expected);
+        let (index, bounds) = expected;
+        assert_eq!(reopened.sheet(index)?.value_number((bounds.start.1 + 1, bounds.start.0 + 1)), Some(8.0));
+        Ok(())
+    })
+}
+
+#[test]
+fn replace_refuses_ambiguous_local_names_without_a_sheet_context() -> Result<(), Failure> {
+    let mut book = umya_spreadsheet::new_file();
+    book.new_sheet("Other")?;
+    add_named(&mut book, "Input", ["A2"], Some(0))?;
+    add_named(&mut book, "input", ["B2"], Some(1))?;
+    let data = grid((0, 0), [[Data::Int(8)]])?;
+    assert_matches!(replace(&mut book, Target::Name { name: "INPUT", sheet: None }, &data), Err(WorkbooksError::Edit { refusal: Refusal::Ambiguous, .. }));
+    assert_eq!(book.sheet(0)?.value_number((1, 2)), None);
+    assert_eq!(book.sheet(1)?.value_number((2, 2)), None);
+    Ok(())
+}
+
+#[test]
+fn sheet_local_name_can_qualify_its_own_rectangular_reference() -> Result<(), Failure> {
+    let mut book = umya_spreadsheet::new_file();
+    let sheet = book.new_sheet("Field")?;
+    let mut local = DefinedName::default();
+    local.set_name("Input").add_address("$B$2").set_local_sheet_id(1);
+    sheet.add_defined_names(local);
+    let data = grid((0, 0), [[Data::Int(2)], [Data::Int(9)]])?;
+    assert_eq!(replace(&mut book, Target::Name { name: "Input", sheet: Some(1) }, &data)?, (1, Dimensions::new((1, 1), (2, 1))));
+    let updated = book.sheet(1)?;
+    assert_eq!(updated.value_number((2, 3)), Some(9.0));
+    assert_eq!(updated.defined_names()[0].address(), "Field!$B$2:$B$3");
+    Ok(())
+}
+
 // --- [RANGE_CONSTRAINTS]
 
 #[test]
@@ -325,69 +462,6 @@ fn replace_refuses_missing_non_area_too_wide_and_past_excel_max_row() -> Result<
 }
 
 #[test]
-fn replace_resolves_local_shadowing_and_reopened_workbook_names() -> Result<(), Failure> {
-    let mut book = umya_spreadsheet::new_file();
-    book.new_sheet("Office")?;
-    book.new_sheet("Field")?;
-    add_named(&mut book, "Input", ["$A$1"], None)?;
-    add_named(&mut book, "input", ["$B$2"], Some(1))?;
-    add_named(&mut book, "INPUT", ["$C$3"], Some(2))?;
-    let mut bytes = Vec::new();
-    writer::xlsx::write_writer(&book, &mut bytes)?;
-    let mut reopened = reader::xlsx::read_reader(Cursor::new(bytes), true)?;
-    let data = grid((3, 4), [[Data::Int(8)]])?;
-    [(Some(1), (1, Dimensions::new((1, 1), (1, 1)))), (Some(2), (2, Dimensions::new((2, 2), (2, 2)))), (None, (0, Dimensions::new((0, 0), (0, 0))))].into_iter().try_for_each(|(sheet, expected)| {
-        assert_eq!(replace(&mut reopened, Target::Name { name: "INPUT", sheet }, &data)?, expected);
-        let (index, bounds) = expected;
-        assert_eq!(reopened.sheet(index)?.value_number((bounds.start.1 + 1, bounds.start.0 + 1)), Some(8.0));
-        Ok(())
-    })
-}
-
-#[test]
-fn replace_refuses_ambiguous_local_names_without_a_sheet_context() -> Result<(), Failure> {
-    let mut book = umya_spreadsheet::new_file();
-    book.new_sheet("Other")?;
-    add_named(&mut book, "Input", ["A2"], Some(0))?;
-    add_named(&mut book, "input", ["B2"], Some(1))?;
-    let data = grid((0, 0), [[Data::Int(8)]])?;
-    assert_matches!(replace(&mut book, Target::Name { name: "INPUT", sheet: None }, &data), Err(WorkbooksError::Edit { refusal: Refusal::Ambiguous, .. }));
-    assert_eq!(book.sheet(0)?.value_number((1, 2)), None);
-    assert_eq!(book.sheet(1)?.value_number((2, 2)), None);
-    Ok(())
-}
-
-#[test]
-fn growth_leaves_neighbors_on_the_last_row_and_updates_names_in_other_scopes() -> Result<(), Failure> {
-    let mut book = umya_spreadsheet::new_file();
-    let title = "Office's data, West!";
-    book.sheet_mut(0)?.set_name(title);
-    book.new_sheet("Summary")?;
-    add_named(&mut book, "Input", ["$A$1:$A$2"], None)?;
-    add_named(&mut book, "Footer", ["$A$3"], None)?;
-    let mut other_scope = DefinedName::default();
-    other_scope.set_name("LocalFooter").add_address(join_address(title, "$A$3")).set_local_sheet_id(1);
-    book.sheet_mut(1)?.add_defined_names(other_scope);
-    let sheet = book.sheet_mut(0)?;
-    sheet.cell_mut((2, 2)).set_value_string("same row");
-    sheet.cell_mut((1, 3)).set_value_number(77);
-    sheet.cell_mut((1, 1)).style_mut().font_mut().set_bold(true);
-    sheet.row_dimension_mut(1).set_height(24.0);
-
-    let data = grid((0, 0), [[Data::Int(1)], [Data::Int(2)], [Data::Int(3)]])?;
-    assert_eq!(replace(&mut book, Target::Name { name: "input", sheet: None }, &data)?, (0, Dimensions::new((0, 0), (2, 0))));
-    assert_eq!(book.defined_names()[0].address(), join_address(title, "$A$1:$A$3"));
-    assert_eq!(book.defined_names()[1].address(), join_address(title, "$A$4"));
-    assert_eq!(book.sheet(1)?.defined_names()[0].address(), join_address(title, "$A$4"));
-    let updated = book.sheet(0)?;
-    assert_eq!(updated.value((2, 2)), "same row");
-    assert_eq!(updated.value_number((1, 4)), Some(77.0));
-    assert_eq!(updated.row_dimension(3).map(umya_spreadsheet::Row::height), Some(24.0));
-    assert_eq!(updated.cell((1, 3)).and_then(|cell| cell.style().font()).map(Font::bold), Some(true));
-    Ok(())
-}
-
-#[test]
 fn bounded_replace_clears_unused_cells_without_moving_rows_and_refuses_overflow() -> Result<(), Failure> {
     let mut book = umya_spreadsheet::new_file();
     let sheet = book.sheet_mut(0)?;
@@ -413,50 +487,6 @@ fn bounded_replace_clears_unused_cells_without_moving_rows_and_refuses_overflow(
 }
 
 #[test]
-fn growth_updates_table_filters_and_page_breaks_at_and_below_inserted_rows() -> Result<(), Failure> {
-    let mut book = umya_spreadsheet::new_file();
-    let sheet = book.sheet_mut(0)?;
-    let mut first = umya_spreadsheet::Table::new("Schedule", ((4, 2), (4, 4)));
-    first.add_column(umya_spreadsheet::TableColumn::new("Task"));
-    first.set_totals_row_count(1);
-    first.set_auto_filter("D2:D3");
-    let mut second = umya_spreadsheet::Table::new("Other", ((4, 6), (4, 8)));
-    second.add_column(umya_spreadsheet::TableColumn::new("Code"));
-    sheet.add_table(first);
-    sheet.add_table(second);
-    let mut page_break = umya_spreadsheet::Break::default();
-    page_break.set_id(5).set_manual_page_break(true);
-    sheet.row_breaks_mut().add_break_list(page_break);
-    add_named(&mut book, "Input", ["$A$2:$A$3"], None)?;
-
-    let data = grid((0, 0), [1, 2, 3, 4].map(|value| [Data::Int(value)]))?;
-    replace(&mut book, Target::Name { name: "Input", sheet: None }, &data)?;
-    let updated = book.sheet(0)?;
-    let layouts = updated
-        .tables()
-        .iter()
-        .map(|table| {
-            let (start, last) = table.area();
-            (start.row_num(), last.row_num(), table.auto_filter().range().range())
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(layouts, [(2, 6, String::from("D2:D5")), (8, 10, String::from("D8:D10"))]);
-    assert_eq!(updated.row_breaks().break_list().first().map(umya_spreadsheet::Break::id), Some(7));
-    Ok(())
-}
-
-#[test]
-fn growth_preserves_reversed_reference_orientation_and_mixed_anchors() -> Result<(), Failure> {
-    let mut book = umya_spreadsheet::new_file();
-    let name = book.sheet(0)?.name().to_owned();
-    add_named(&mut book, "Input", ["B$2:$A1"], None)?;
-    let data = grid((0, 0), [[1, 2], [3, 4], [5, 6]].map(|row| row.map(Data::Int)))?;
-    assert_eq!(replace(&mut book, Target::Name { name: "INPUT", sheet: None }, &data)?, (0, Dimensions::new((0, 0), (2, 1))));
-    assert_eq!(book.defined_names()[0].address(), join_address(&name, "B$3:$A1"));
-    Ok(())
-}
-
-#[test]
 fn replacement_keeps_original_cells_and_names_when_a_later_input_cannot_be_written() -> Result<(), Failure> {
     let mut book = umya_spreadsheet::new_file();
     let sheet = book.sheet_mut(0)?;
@@ -470,33 +500,5 @@ fn replacement_keeps_original_cells_and_names_when_a_later_input_cannot_be_writt
     assert_eq!(updated.value((1, 1)), "original");
     assert_eq!(updated.cell((1, 2)).map(Cell::formula), Some("1+2"));
     assert_eq!(book.defined_names()[0].address(), name);
-    Ok(())
-}
-
-#[test]
-fn sheet_local_name_can_qualify_its_own_rectangular_reference() -> Result<(), Failure> {
-    let mut book = umya_spreadsheet::new_file();
-    let sheet = book.new_sheet("Field")?;
-    let mut local = DefinedName::default();
-    local.set_name("Input").add_address("$B$2").set_local_sheet_id(1);
-    sheet.add_defined_names(local);
-    let data = grid((0, 0), [[Data::Int(2)], [Data::Int(9)]])?;
-    assert_eq!(replace(&mut book, Target::Name { name: "Input", sheet: Some(1) }, &data)?, (1, Dimensions::new((1, 1), (2, 1))));
-    let updated = book.sheet(1)?;
-    assert_eq!(updated.value_number((2, 3)), Some(9.0));
-    assert_eq!(updated.defined_names()[0].address(), "Field!$B$2:$B$3");
-    Ok(())
-}
-
-#[test]
-fn replacement_preserves_date_and_duration_types_without_requiring_manual_formats() -> Result<(), Failure> {
-    let mut book = umya_spreadsheet::new_file();
-    let instant = ExcelDateTime::new(45_678.5, ExcelDateTimeType::DateTime, false);
-    let duration = ExcelDateTime::new(1.25, ExcelDateTimeType::TimeDelta, false);
-    let data = grid((0, 0), [[Data::DateTime(instant), Data::DateTime(duration)]])?;
-    let bounds = Dimensions::new((4, 6), (4, 7));
-    replace(&mut book, Target::Area { sheet: 0, bounds }, &data)?;
-    let row = serialized_sheet(&book)?;
-    assert_eq!(row.range(bounds.start, bounds.end), grid(bounds.start, [[Data::DateTime(instant), Data::DateTime(duration)]])?);
     Ok(())
 }

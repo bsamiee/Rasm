@@ -106,11 +106,6 @@ pub(super) struct Equations<'network> {
 }
 
 impl Equations<'_> {
-    pub(super) fn temperatures<'sample>(&'sample self, state: &'sample [f64], nodes: impl IntoIterator<Item = usize>) -> impl Iterator<Item = f64> {
-        let scratch = self.scratch.borrow();
-        nodes.into_iter().map(move |node| self.network.temperature(node, &|row| state[row], &scratch.prescribed))
-    }
-
     pub(super) fn set_inputs(&self, references: &[usize], values: &[f64]) -> bool {
         fn replace<T>(held: &mut T, received: T) -> bool
         where T: PartialEq {
@@ -124,6 +119,11 @@ impl Equations<'_> {
             };
             changed || updated
         })
+    }
+
+    pub(super) fn temperatures<'sample>(&'sample self, state: &'sample [f64], nodes: impl IntoIterator<Item = usize>) -> impl Iterator<Item = f64> {
+        let scratch = self.scratch.borrow();
+        nodes.into_iter().map(move |node| self.network.temperature(node, &|row| state[row], &scratch.prescribed))
     }
 
     fn drive(&self, scratch: &mut Scratch, time: f64) {
@@ -148,11 +148,8 @@ impl Op for Equations<'_> {
     type C = FaerContext;
 
     fn context(&self) -> &Self::C { &self.context }
-
     fn nstates(&self) -> usize { self.initial.len() }
-
     fn nout(&self) -> usize { self.sensors.len() }
-
     fn nparams(&self) -> usize { self.parameters.len() }
 }
 
@@ -167,11 +164,8 @@ impl<'equations> OdeEquationsRef<'equations> for Equations<'_> {
 
 impl OdeEquations for Equations<'_> {
     fn rhs(&self) -> <Self as OdeEquationsRef<'_>>::Rhs { Free(self) }
-
     fn mass(&self) -> Option<<Self as OdeEquationsRef<'_>>::Mass> { (self.network.differential.len() < self.nstates()).then_some(Free(self)) }
-
     fn out(&self) -> Option<<Self as OdeEquationsRef<'_>>::Out> { Some(self) }
-
     fn init(&self) -> <Self as OdeEquationsRef<'_>>::Init { Free(self) }
 
     fn set_params(&mut self, p: &Self::V) {
@@ -213,19 +207,15 @@ impl NonLinearOpJacobian for &Equations<'_> {
     }
 
     fn jacobian_inplace(&self, _x: &Self::V, _t: Self::T, y: &mut Self::M) { fill(y, 1.0); }
-
     fn jacobian_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.output[0].clone()) }
 }
 
 impl NonLinearOpSens for &Equations<'_> {
     fn sens_mul(&self, _x: &Self::V, _t: Self::T, _v: &Self::V) -> Self::V { Self::V::zeros(self.nout(), *self.context()) }
-
     fn sens_mul_inplace(&self, _x: &Self::V, _t: Self::T, _v: &Self::V, y: &mut Self::V) { y.fill(0.0); }
 
     fn sens(&self, _x: &Self::V, _t: Self::T) -> Self::M { Self::M::new_from_sparsity(self.nout(), self.nparams(), self.sens_sparsity(), *self.context()) }
-
     fn sens_inplace(&self, _x: &Self::V, _t: Self::T, _y: &mut Self::M) {}
-
     fn sens_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.output_sens[0].clone()) }
 }
 
@@ -238,7 +228,6 @@ impl NonLinearOpAdjoint for &Equations<'_> {
     }
 
     fn adjoint_inplace(&self, _x: &Self::V, _t: Self::T, y: &mut Self::M) { fill(y, -1.0); }
-
     fn adjoint_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.output[1].clone()) }
 }
 
@@ -246,7 +235,6 @@ impl NonLinearOpSensAdjoint for &Equations<'_> {
     fn sens_transpose_mul_inplace(&self, _x: &Self::V, _t: Self::T, _v: &Self::V, y: &mut Self::V) { y.fill(0.0); }
 
     fn sens_adjoint_inplace(&self, _x: &Self::V, _t: Self::T, _y: &mut Self::M) {}
-
     fn sens_adjoint_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.output_sens[1].clone()) }
 }
 
@@ -272,11 +260,8 @@ impl Op for Free<'_> {
     type C = FaerContext;
 
     fn context(&self) -> &Self::C { &self.0.context }
-
     fn nstates(&self) -> usize { self.0.initial.len() }
-
     fn nout(&self) -> usize { self.0.initial.len() }
-
     fn nparams(&self) -> usize { self.0.parameters.len() }
 }
 
@@ -288,7 +273,6 @@ impl ConstantOpSens for Free<'_> {
     fn sens_mul_inplace(&self, _t: Self::T, _v: &Self::V, y: &mut Self::V) { y.fill(0.0); }
 
     fn sens_inplace(&self, _t: Self::T, _y: &mut Self::M) {}
-
     fn sens_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.initial_sens.clone()) }
 }
 
@@ -317,9 +301,8 @@ impl NonLinearOpJacobian for Free<'_> {
         });
     }
 
-    fn jacobian_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.structure.stiffness.clone()) }
-
     fn jacobian_inplace(&self, _x: &Self::V, _t: Self::T, y: &mut Self::M) { self.0.structure.write(&self.0.stiffness, y, |row, _| -self.0.scales[row]); }
+    fn jacobian_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.structure.stiffness.clone()) }
 }
 
 impl NonLinearOpSens for Free<'_> {
@@ -336,7 +319,6 @@ impl NonLinearOpSens for Free<'_> {
     }
 
     fn sens_inplace(&self, x: &Self::V, t: Self::T, y: &mut Self::M) { self.write_sensitivity(x, t, y, core::convert::identity); }
-
     fn sens_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.structure.sensitivity[0].clone()) }
 }
 
@@ -350,7 +332,6 @@ impl NonLinearOpAdjoint for Free<'_> {
     }
 
     fn adjoint_inplace(&self, _x: &Self::V, _t: Self::T, y: &mut Self::M) { self.0.structure.write(&self.0.stiffness, y, |_, column| self.0.scales[column]); }
-
     fn adjoint_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { self.jacobian_sparsity() }
 }
 
@@ -370,7 +351,6 @@ impl NonLinearOpSensAdjoint for Free<'_> {
     }
 
     fn sens_adjoint_inplace(&self, x: &Self::V, t: Self::T, y: &mut Self::M) { self.write_sensitivity(x, t, y, |(row, column, value)| (column, row, -value)); }
-
     fn sens_adjoint_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.structure.sensitivity[1].clone()) }
 }
 
@@ -383,7 +363,6 @@ impl LinearOp for Free<'_> {
     }
 
     fn matrix_inplace(&self, _t: Self::T, y: &mut Self::M) { fill(y, 1.0); }
-
     fn sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { Some(self.0.structure.mass.clone()) }
 }
 
@@ -391,7 +370,6 @@ impl LinearOpTranspose for Free<'_> {
     fn gemv_transpose_inplace(&self, x: &Self::V, time: Self::T, beta: Self::T, y: &mut Self::V) { LinearOp::gemv_inplace(self, x, time, beta, y); }
 
     fn transpose_inplace(&self, t: Self::T, y: &mut Self::M) { self.matrix_inplace(t, y); }
-
     fn transpose_sparsity(&self) -> Option<<Self::M as Matrix>::Sparsity> { self.sparsity() }
 }
 

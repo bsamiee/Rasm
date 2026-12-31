@@ -1,7 +1,7 @@
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #let tracks = {
   import "css.typ": dimension, direction
+
+  // --- [OPERATIONS] --------------------------------------------------------------------
 
   // --- [SIZING]
 
@@ -21,6 +21,7 @@
 
   let origin(value) = if value == auto { 0 } else { value }
   let span(cell, count) = calc.min(cell.colspan, count - origin(cell.x))
+
   let positioned(cell, x, y, colspan) = {
     if (x, y, colspan) == (cell.x, cell.y, cell.colspan) { return cell.node }
     let fields = cell.node.fields()
@@ -78,7 +79,30 @@
     [#html.elem("div", attrs: (style: style), cell.node.body)#marker]
   }
 
-  (panels, columns: auto, rows: auto, minimum: 14em, gutter: 1em) => context {
+  let render-html(cells, rows, authored, adaptive, count, required, gutter, minimum) = {
+    let row-sizes = sizes(rows).map(css-track)
+    let gap = dimension(gutter)
+    let responsive = adaptive and count > required
+    let count = if responsive {
+      let room = "(100cqi + " + gap + ")"
+      let step = dimension(minimum + gutter, unit: "cqi")
+      let limit = str(count)
+      "clamp(" + str(required) + ",round(down,calc(" + room + " / max(" + step + "," + room + " / " + limit + ",1px)))," + limit + ")"
+    } else { str(count) }
+    let template = if adaptive { "repeat(var(--columns),minmax(0,1fr))" } else { authored.map(css-track).join(" ") }
+    let style = (
+      "display:grid",
+      "--columns:" + count,
+      "grid-template-columns:" + template,
+      "grid-template-rows:" + row-sizes.join(" "),
+      "grid-auto-rows:" + row-sizes.last(),
+      "gap:" + gap,
+    ).join(";")
+    let body = html.elem("div", attrs: (dir: direction(), style: style), cells.map(html-cell).join())
+    if responsive { html.elem("div", attrs: (style: "container-type:inline-size"), body) } else { body }
+  }
+
+  let tracks(panels, columns: auto, rows: auto, minimum: 14em, gutter: 1em) = context {
     if panels.len() == 0 { return }
     let cells = panels.map(panel => {
       let node = if type(panel) == content and panel.func() == grid.cell { panel } else { grid.cell(panel) }
@@ -111,26 +135,7 @@
     let minimum = minimum.length.to-absolute() + minimum.ratio
 
     if target() == "html" {
-      let row-sizes = sizes(rows).map(css-track)
-      let gap = dimension(gutter)
-      let responsive = adaptive and count > required
-      let count = if responsive {
-        let room = "(100cqi + " + gap + ")"
-        let step = dimension(minimum + gutter, unit: "cqi")
-        let limit = str(count)
-        "clamp(" + str(required) + ",round(down,calc(" + room + " / max(" + step + "," + room + " / " + limit + ",1px)))," + limit + ")"
-      } else { str(count) }
-      let template = if adaptive { "repeat(var(--columns),minmax(0,1fr))" } else { authored.map(css-track).join(" ") }
-      let style = (
-        "display:grid",
-        "--columns:" + count,
-        "grid-template-columns:" + template,
-        "grid-template-rows:" + row-sizes.join(" "),
-        "grid-auto-rows:" + row-sizes.last(),
-        "gap:" + gap,
-      ).join(";")
-      let body = html.elem("div", attrs: (dir: direction(), style: style), cells.map(html-cell).join())
-      return if responsive { html.elem("div", attrs: (style: "container-type:inline-size"), body) } else { body }
+      return render-html(cells, rows, authored, adaptive, count, required, gutter, minimum)
     }
 
     let simple = cells.all(cell => cell.x == auto and cell.y == auto and cell.colspan == 1 and cell.rowspan == 1)
@@ -165,4 +170,8 @@
       }
     })
   }
+
+  // --- [EXPORTS] -----------------------------------------------------------------------
+
+  tracks
 }

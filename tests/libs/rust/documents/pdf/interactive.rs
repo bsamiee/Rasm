@@ -59,6 +59,8 @@ fn form() -> Result<Document, Failure> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [FORMS]
+
 #[test]
 fn fields_locate_every_widget_from_page_membership_in_display_points() -> Result<(), Failure> {
     let document = form()?;
@@ -87,25 +89,6 @@ fn form_data_round_trips_and_reset_selects_a_full_field_name() -> Result<(), Fai
         assert_eq!(forms::read(&reset)?.into_iter().map(|entry| entry.source.value).collect::<Vec<_>>(), [FieldValue::Text("London".to_owned()), FieldValue::Text("Rome".to_owned())]);
         Ok::<_, Failure>(())
     })
-}
-
-#[test]
-fn markup_round_trips_quads_in_display_points_on_a_cropped_rotated_page() -> Result<(), Failure> {
-    let document = form()?;
-    let quad = [Point::new(16.0, 28.0), Point::new(43.0, 27.0), Point::new(42.0, 12.0), Point::new(15.0, 13.0)];
-    let markup = annotations::markup(document.page(1)?, TextMarkupType::Highlight, nev![quad])?.with_contents("Révision");
-    let (changed, ()) = document.edit(|editor| {
-        editor.edit_page(1, |page| {
-            page.add_annotation(markup);
-            Ok(())
-        })
-    })?;
-    let annotations = annotations::read(&changed, [1])?;
-    let highlight = annotations[0].iter().find(|annotation| annotation.source.subtype_enum == AnnotationSubtype::Highlight).ok_or(Location::caller())?;
-    assert_eq!(highlight.source.contents.as_deref(), Some("Révision"));
-    assert_eq!(highlight.quads().collect::<Vec<_>>(), [quad]);
-    assert_eq!(highlight.area(), Some(Rect::new(15.0, 12.0, 43.0, 28.0)));
-    Ok(())
 }
 
 #[test]
@@ -206,6 +189,54 @@ fn custom_checkbox_state_survives_filling_and_is_drawn_when_flattened() -> Resul
     assert!(forms::read(&flattened)?.is_empty());
     let image = page_image(&flattened, 0)?;
     assert_eq!(image.get_pixel(20, 80).0, [255, 0, 0, 255]);
+    Ok(())
+}
+
+#[test]
+fn a_shared_widget_stays_attached_until_its_last_page_is_flattened() -> Result<(), Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let [field, appearance] = core::array::from_fn(|_| ids.bump());
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, [200.0, 100.0], [b"", b""], |_, page| {
+        page.annotations([field, field]);
+    })?;
+    let rect = pdf_writer::Rect::new(0.0, 0.0, 40.0, 20.0);
+    pdf.form_xobject(appearance, b"0 g 0 0 40 20 re f").bbox(rect).resources();
+    let mut city = pdf.form_field(field);
+    city.field_type(FieldType::Text).partial_name(TextStr("city")).text_value(TextStr("Milan"));
+    city.into_annotation().rect(rect).appearance().normal().stream(appearance);
+    pdf.catalog(ids.bump()).pages(tree).form().fields([field]);
+    let document = Document::new(pdf.finish(), None)?;
+    let (first, painted) = forms::flatten(&document, |_, widget| widget.page == 0)?;
+    assert_eq!(painted, [(u32::try_from(field.get())?, 0)]);
+    let fields = forms::read(&first)?;
+    let [remaining] = fields.as_array::<1>().ok_or(Location::caller())?;
+    assert_eq!(remaining.source.value, FieldValue::Text("Milan".to_owned()));
+    assert_eq!(remaining.widgets.iter().map(|widget| widget.page).collect::<Vec<_>>(), [1]);
+    let (both, last) = forms::flatten(&first, |_, _| true)?;
+    assert_eq!(last, painted);
+    assert_eq!(forms::read(&both)?.len(), 0);
+    Ok(())
+}
+
+// --- [ANNOTATIONS]
+
+#[test]
+fn markup_round_trips_quads_in_display_points_on_a_cropped_rotated_page() -> Result<(), Failure> {
+    let document = form()?;
+    let quad = [Point::new(16.0, 28.0), Point::new(43.0, 27.0), Point::new(42.0, 12.0), Point::new(15.0, 13.0)];
+    let markup = annotations::markup(document.page(1)?, TextMarkupType::Highlight, nev![quad])?.with_contents("Révision");
+    let (changed, ()) = document.edit(|editor| {
+        editor.edit_page(1, |page| {
+            page.add_annotation(markup);
+            Ok(())
+        })
+    })?;
+    let annotations = annotations::read(&changed, [1])?;
+    let highlight = annotations[0].iter().find(|annotation| annotation.source.subtype_enum == AnnotationSubtype::Highlight).ok_or(Location::caller())?;
+    assert_eq!(highlight.source.contents.as_deref(), Some("Révision"));
+    assert_eq!(highlight.quads().collect::<Vec<_>>(), [quad]);
+    assert_eq!(highlight.area(), Some(Rect::new(15.0, 12.0, 43.0, 28.0)));
     Ok(())
 }
 
@@ -323,32 +354,7 @@ fn display_and_press_apply_annotation_flags_to_each_appearance_once() -> Result<
     Ok(())
 }
 
-#[test]
-fn a_shared_widget_stays_attached_until_its_last_page_is_flattened() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let [field, appearance] = core::array::from_fn(|_| ids.bump());
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, [200.0, 100.0], [b"", b""], |_, page| {
-        page.annotations([field, field]);
-    })?;
-    let rect = pdf_writer::Rect::new(0.0, 0.0, 40.0, 20.0);
-    pdf.form_xobject(appearance, b"0 g 0 0 40 20 re f").bbox(rect).resources();
-    let mut city = pdf.form_field(field);
-    city.field_type(FieldType::Text).partial_name(TextStr("city")).text_value(TextStr("Milan"));
-    city.into_annotation().rect(rect).appearance().normal().stream(appearance);
-    pdf.catalog(ids.bump()).pages(tree).form().fields([field]);
-    let document = Document::new(pdf.finish(), None)?;
-    let (first, painted) = forms::flatten(&document, |_, widget| widget.page == 0)?;
-    assert_eq!(painted, [(u32::try_from(field.get())?, 0)]);
-    let fields = forms::read(&first)?;
-    let [remaining] = fields.as_array::<1>().ok_or(Location::caller())?;
-    assert_eq!(remaining.source.value, FieldValue::Text("Milan".to_owned()));
-    assert_eq!(remaining.widgets.iter().map(|widget| widget.page).collect::<Vec<_>>(), [1]);
-    let (both, last) = forms::flatten(&first, |_, _| true)?;
-    assert_eq!(last, painted);
-    assert_eq!(forms::read(&both)?.len(), 0);
-    Ok(())
-}
+// --- [SIGNING]
 
 #[test]
 fn certified_revisions_allow_field_filling_at_p2_and_vector_annotations_at_p3() -> Result<(), Failure> {

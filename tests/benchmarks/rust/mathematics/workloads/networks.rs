@@ -25,7 +25,7 @@ const QUERIES: usize = 32;
 const TERMINALS: usize = 16;
 const UNIT: PositiveFinite = as_const!(PositiveFinite, 1.0);
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -56,10 +56,6 @@ impl Degree {
             }
         })
     }
-}
-
-fn network(edges: impl Iterator<Item = (usize, usize)>, weight: impl Fn(usize, usize) -> u16) -> StableUnGraph<(), u16> {
-    StableUnGraph::from_edges(edges.map(|(source, target)| (NodeIndex::new(source), NodeIndex::new(target), weight(source, target))))
 }
 
 struct Centralities {
@@ -128,6 +124,12 @@ struct Terminals {
     graph: StableUnGraph<(), u16>,
     supply: BTreeSet<NodeIndex>,
     demand: BTreeSet<NodeIndex>,
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn network(edges: impl Iterator<Item = (usize, usize)>, weight: impl Fn(usize, usize) -> u16) -> StableUnGraph<(), u16> {
+    StableUnGraph::from_edges(edges.map(|(source, target)| (NodeIndex::new(source), NodeIndex::new(target), weight(source, target))))
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------

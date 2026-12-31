@@ -41,13 +41,7 @@ const CUTOFF: f64 = 3000.0;
 const ORDER: NonZero<u8> = NonZero::new(4).unwrap();
 const TONES: [(f64, f64); 2] = [(500.0, 1.0), (9000.0, 0.5)];
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-fn band([start, last]: [f64; 2]) -> Band { must(Band::try_new(RangeInclusive { start: Frequency::new::<hertz>(start), last: Frequency::new::<hertz>(last) })) }
-
-fn series(samples: Array1<f64>) -> Series { Series { rate: must(Rate::try_new(Frequency::new::<hertz>(SAMPLE_RATE))), samples: must(Samples::try_new(samples)) } }
-
-// --- [SPECTRA]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -76,6 +70,53 @@ struct Banded {
     bands: Vec<Band>,
     expected: Vec<f64>,
 }
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Filtering {
+    Forward,
+    ZeroPhase,
+}
+
+struct Response {
+    expected: Vec<f64>,
+    series: Series,
+    direction: Direction,
+    margin: usize,
+    tolerance: f64,
+}
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Inversion {
+    Direct,
+    Deconvolve,
+}
+
+struct Recording {
+    inversion: Inversion,
+    excitation: Series,
+    kernel: Series,
+    captured: Series,
+}
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Acoustics {
+    T30,
+    Iacc,
+}
+
+struct Impulse {
+    acoustics: Acoustics,
+    response: Series,
+    reverberation: f64,
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn band([start, last]: [f64; 2]) -> Band { must(Band::try_new(RangeInclusive { start: Frequency::new::<hertz>(start), last: Frequency::new::<hertz>(last) })) }
+fn series(samples: Array1<f64>) -> Series { Series { rate: must(Rate::try_new(Frequency::new::<hertz>(SAMPLE_RATE))), samples: must(Samples::try_new(samples)) } }
 
 fn fourier(length: usize) -> (Array1<f64>, Array1<Complex<f64>>) {
     let count = length as f64;
@@ -109,23 +150,6 @@ const fn sides(bin: usize, length: usize) -> f64 {
     }
 }
 
-// --- [FILTERS]
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Filtering {
-    Forward,
-    ZeroPhase,
-}
-
-struct Response {
-    expected: Vec<f64>,
-    series: Series,
-    direction: Direction,
-    margin: usize,
-    tolerance: f64,
-}
-
 fn excitation(length: usize) -> Series {
     let mut rng = ChaCha8Rng::seed_from_u64(SEED);
     series(Array1::from_shape_fn(length, |index| {
@@ -149,43 +173,12 @@ fn recursed(samples: Vec<f64>, [b0, b1, b2]: [f64; 3], [a1, a2]: [f64; 2]) -> Ve
         .collect()
 }
 
-// --- [CONVOLUTION]
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Inversion {
-    Direct,
-    Deconvolve,
-}
-
-struct Recording {
-    inversion: Inversion,
-    excitation: Series,
-    kernel: Series,
-    captured: Series,
-}
-
-// --- [DECAY]
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Acoustics {
-    T30,
-    Iacc,
-}
-
-struct Impulse {
-    acoustics: Acoustics,
-    response: Series,
-    reverberation: f64,
-}
-
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
     let scales = [1_usize << 10, 1 << 17];
     let primes = scales.map(|scale| (scale..=2 * scale).find(|&candidate| (2..=candidate.isqrt()).all(|divisor| !candidate.is_multiple_of(divisor))));
-    Case::new(
+    let spectra = Case::new(
         iproduct!(Radix::VARIANTS, iter::zip(scales, primes)).map(|(&radix, (scale, prime))| {
             let length = match radix {
                 Radix::Two => scale,
@@ -269,8 +262,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             near_each(powers, &fixture.expected, |exact| 1.0e-9 * (1.0 + exact.abs()), "band sums hold the floor and the known tone")?;
             Ok(digest_f64(powers.iter()))
         },
-    ))
-    .chain(Case::new(
+    ));
+
+    let filters = Case::new(
         iproduct!(Filtering::VARIANTS, SAMPLES),
         |(&filtering, samples)| Id::count("iir", filtering.into(), samples, "samples"),
         |(&filtering, samples)| match filtering {
@@ -312,7 +306,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             )?;
             Ok(digest_f64(output.samples.iter()))
         },
-    ))
+    )
     .chain(
         Case::new(
             SAMPLES,
@@ -352,51 +346,51 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             },
         )
         .map(Case::pooled),
+    );
+
+    let convolution = Case::new(
+        iproduct!(Inversion::VARIANTS, SAMPLES),
+        |(&inversion, samples)| Id::count("convolution", inversion.into(), samples, "samples"),
+        |(&inversion, samples)| {
+            let taps = samples / 16;
+            let mut rng = ChaCha8Rng::seed_from_u64(SEED);
+            let excitation = Array1::from_shape_fn(samples, |_| rng.random_range(-1.0..1.0));
+            let decay = (-5.0 / taps as f64).exp();
+            let truncated = decay.powi(taps.strict_cast::<i32>());
+            let normalization = (1.0 - decay) / (1.0 - truncated);
+            let kernel = Array1::from_shape_fn(taps, |index| normalization * decay.powi(index.strict_cast::<i32>()));
+            let sample = |index: usize| excitation.get(index).copied().unwrap_or_default();
+            let captured = (0..samples + taps - 1)
+                .scan(0.0, |prior, index| {
+                    *prior = decay.mul_add(*prior, truncated.mul_add(-index.checked_sub(taps).map_or(0.0, sample), sample(index)));
+                    Some(normalization * *prior)
+                })
+                .collect::<Array1<f64>>();
+            Recording { inversion, excitation: series(excitation), kernel: series(kernel), captured: series(captured) }
+        },
+        |recording| match recording.inversion {
+            Inversion::Direct => convolve(&recording.excitation, &recording.kernel, Product::Convolution, Boundary { .. }),
+            Inversion::Deconvolve => deconvolve(&recording.captured, &recording.excitation, 0.0),
+        },
+        |recording, output| {
+            let output = output.as_ref().or_refuse("convolution runs")?;
+            let length = recording.excitation.samples.len();
+            let (padding, samples) = match recording.inversion {
+                Inversion::Direct => (0, &recording.captured.samples),
+                Inversion::Deconvolve => (length - 1, &recording.kernel.samples),
+            };
+            let lag = -(padding as f64) / SAMPLE_RATE;
+            let peak = samples.iter().copied().map(f64::abs).fold(0.0, f64::max);
+            let expected = iter::repeat_n(0.0, padding).chain(samples.iter().copied()).chain(iter::repeat_n(0.0, padding));
+            Refused::unless(output.series.rate == recording.excitation.rate && output.series.samples.len() == samples.len() + 2 * padding, "convolution keeps the rate and full length")?;
+            Refused::near(output.lag.get::<second>(), lag, 1.0e-12, "convolution reports its lag")?;
+            iter::zip(output.series.samples.iter(), expected).try_for_each(|(&actual, exact)| Refused::near(actual, exact, 1.0e-8 * peak, "convolution pairs with the direct sum"))?;
+            Ok(digest_f64(output.series.samples.iter()))
+        },
     )
-    .chain(
-        Case::new(
-            iproduct!(Inversion::VARIANTS, SAMPLES),
-            |(&inversion, samples)| Id::count("convolution", inversion.into(), samples, "samples"),
-            |(&inversion, samples)| {
-                let taps = samples / 16;
-                let mut rng = ChaCha8Rng::seed_from_u64(SEED);
-                let excitation = Array1::from_shape_fn(samples, |_| rng.random_range(-1.0..1.0));
-                let decay = (-5.0 / taps as f64).exp();
-                let truncated = decay.powi(taps.strict_cast::<i32>());
-                let normalization = (1.0 - decay) / (1.0 - truncated);
-                let kernel = Array1::from_shape_fn(taps, |index| normalization * decay.powi(index.strict_cast::<i32>()));
-                let sample = |index: usize| excitation.get(index).copied().unwrap_or_default();
-                let captured = (0..samples + taps - 1)
-                    .scan(0.0, |prior, index| {
-                        *prior = decay.mul_add(*prior, truncated.mul_add(-index.checked_sub(taps).map_or(0.0, sample), sample(index)));
-                        Some(normalization * *prior)
-                    })
-                    .collect::<Array1<f64>>();
-                Recording { inversion, excitation: series(excitation), kernel: series(kernel), captured: series(captured) }
-            },
-            |recording| match recording.inversion {
-                Inversion::Direct => convolve(&recording.excitation, &recording.kernel, Product::Convolution, Boundary { .. }),
-                Inversion::Deconvolve => deconvolve(&recording.captured, &recording.excitation, 0.0),
-            },
-            |recording, output| {
-                let output = output.as_ref().or_refuse("convolution runs")?;
-                let length = recording.excitation.samples.len();
-                let (padding, samples) = match recording.inversion {
-                    Inversion::Direct => (0, &recording.captured.samples),
-                    Inversion::Deconvolve => (length - 1, &recording.kernel.samples),
-                };
-                let lag = -(padding as f64) / SAMPLE_RATE;
-                let peak = samples.iter().copied().map(f64::abs).fold(0.0, f64::max);
-                let expected = iter::repeat_n(0.0, padding).chain(samples.iter().copied()).chain(iter::repeat_n(0.0, padding));
-                Refused::unless(output.series.rate == recording.excitation.rate && output.series.samples.len() == samples.len() + 2 * padding, "convolution keeps the rate and full length")?;
-                Refused::near(output.lag.get::<second>(), lag, 1.0e-12, "convolution reports its lag")?;
-                iter::zip(output.series.samples.iter(), expected).try_for_each(|(&actual, exact)| Refused::near(actual, exact, 1.0e-8 * peak, "convolution pairs with the direct sum"))?;
-                Ok(digest_f64(output.series.samples.iter()))
-            },
-        )
-        .map(Case::pooled),
-    )
-    .chain(Case::new(
+    .map(Case::pooled);
+
+    let decay = Case::new(
         iproduct!(Acoustics::VARIANTS, SAMPLES),
         |(&acoustics, samples)| Id::count("decay", acoustics.into(), samples, "samples"),
         |(&acoustics, samples)| {
@@ -445,5 +439,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             }?;
             Ok(digest_f64(decay.curve.series.samples.iter()))
         },
-    ))
+    );
+
+    spectra.chain(filters).chain(convolution).chain(decay)
 }

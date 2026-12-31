@@ -371,11 +371,7 @@ fn crossings(edges: &[EdgeGeometry]) -> u64 {
 // --- [GEOMETRY]
 
 pub(super) fn rectangle(rect: merman_layout_shoal::Rect) -> Rect { Rect::from_origin_size((rect.x, rect.y), (rect.width, rect.height)) }
-
 const fn frame(rect: Rect) -> merman_layout_shoal::Rect { merman_layout_shoal::Rect { x: rect.x0, y: rect.y0, width: rect.width(), height: rect.height() } }
-
 const fn position(knot: &RoutePoint) -> kurbo::Point { kurbo::Point::new(knot.x, knot.y) }
-
 fn segment(from: RoutePoint, to: RoutePoint) -> Line { Line::new(position(&from), position(&to)) }
-
 fn span(from: RoutePoint, to: RoutePoint) -> Rect { Rect::from_points(position(&from), position(&to)) }

@@ -18,24 +18,6 @@ use uom::si::velocity::meter_per_second;
 use crate::errors::Failure;
 use crate::fixtures::place;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[track_caller]
-fn sampled<'message, const N: usize>(latitude: f64, longitude: f64, messages: impl IntoIterator<Item = Message<'message>>) -> Result<[Hour; N], Failure> {
-    let hours = sample(latitude, longitude, messages)?.members.remove(&None).ok_or(Location::caller())?;
-    let (_, records): (_, Vec<Hour>) = hours.into();
-    let location = Location::caller();
-    records.try_into().map_err(|_| Failure::Missing(location))
-}
-
-fn sample<'message>(latitude: f64, longitude: f64, messages: impl IntoIterator<Item = Message<'message>>) -> Result<Sampled, Failure> {
-    let mut wire = Vec::new();
-    messages.into_iter().try_for_each(|message| write_message(message, &mut wire))?;
-    Sampler::new(&[place(latitude, longitude, 0.0)?], Length::new::<meter>(2.0), Length::new::<meter>(10.0)).read([Cursor::new(wire)])?.into_iter().next().ok_or(Failure::Missing(Location::caller()))
-}
-
-fn signed(value: i32) -> [u8; 4] { (value.unsigned_abs() | (u32::from(value.is_negative()) << 31)).to_be_bytes() }
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 // --- [GRIDS]
@@ -100,6 +82,8 @@ fn projected(kind: Conformal, relative: bool) -> Grid {
     ];
     Grid { shape: [2, 2], template, payload: payload.concat() }
 }
+
+fn signed(value: i32) -> [u8; 4] { (value.unsigned_abs() | (u32::from(value.is_negative()) << 31)).to_be_bytes() }
 
 // --- [FORECAST_MESSAGES]
 
@@ -197,6 +181,20 @@ fn write_message(Message { grid, field, forecast, member, reference, increments 
     })?;
     wire.extend_from_slice(end);
     Ok(())
+}
+
+#[track_caller]
+fn sampled<'message, const N: usize>(latitude: f64, longitude: f64, messages: impl IntoIterator<Item = Message<'message>>) -> Result<[Hour; N], Failure> {
+    let hours = sample(latitude, longitude, messages)?.members.remove(&None).ok_or(Location::caller())?;
+    let (_, records): (_, Vec<Hour>) = hours.into();
+    let location = Location::caller();
+    records.try_into().map_err(|_| Failure::Missing(location))
+}
+
+fn sample<'message>(latitude: f64, longitude: f64, messages: impl IntoIterator<Item = Message<'message>>) -> Result<Sampled, Failure> {
+    let mut wire = Vec::new();
+    messages.into_iter().try_for_each(|message| write_message(message, &mut wire))?;
+    Sampler::new(&[place(latitude, longitude, 0.0)?], Length::new::<meter>(2.0), Length::new::<meter>(10.0)).read([Cursor::new(wire)])?.into_iter().next().ok_or(Failure::Missing(Location::caller()))
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

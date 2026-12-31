@@ -20,17 +20,6 @@ use serde_with::serde_as;
 use uom::si::f64::Length;
 use uom::si::length::meter;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-macro_rules! assert_refused {
-    ($refusal:expr, [$($column:pat),+]) => {
-        ::core::assert_matches!($refusal, Err(::rasm_arrow::RecordError::Columns { columns, .. }) if {
-            let mut errors = columns.iter().map(|(field, error)| (field.name().as_str(), error));
-            matches!(errors.next_chunk(), Ok([$($column),+])) && errors.next().is_none()
-        })
-    };
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 impl_typed_uuid_kinds! {
@@ -85,6 +74,15 @@ pub(super) fn parquet_batch(batch: &RecordBatch, properties: Option<WriterProper
     writer.write(batch)?;
     let metadata = writer.close()?;
     Ok((Cursor::new(Bytes::from(bytes)), metadata))
+}
+
+macro_rules! assert_refused {
+    ($refusal:expr, [$($column:pat),+]) => {
+        ::core::assert_matches!($refusal, Err(::rasm_arrow::RecordError::Columns { columns, .. }) if {
+            let mut errors = columns.iter().map(|(field, error)| (field.name().as_str(), error));
+            matches!(errors.next_chunk(), Ok([$($column),+])) && errors.next().is_none()
+        })
+    };
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -23,6 +23,25 @@ const GRACE: Duration = Duration::from_secs(2);
 const LIMIT: u64 = 1 << 16;
 const SEED: u64 = 0x6C69_6E65_7370_6C69;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Lines {
+    Short,
+    Truncated,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Tally {
+    lines: usize,
+    bytes: usize,
+}
+
+impl Tally {
+    const fn counted(self, line: &[u8]) -> Self { Self { lines: self.lines + 1, bytes: self.bytes + line.len() } }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 async fn echoed(folder: &Path, payload: &[u8]) -> io::Result<(ExitStatus, Option<io::Result<Vec<u8>>>)> {
@@ -50,25 +69,6 @@ async fn echoed(folder: &Path, payload: &[u8]) -> io::Result<(ExitStatus, Option
             reading,
         )
         .await
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Lines {
-    Short,
-    Truncated,
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct Tally {
-    lines: usize,
-    bytes: usize,
-}
-
-impl Tally {
-    const fn counted(self, line: &[u8]) -> Self { Self { lines: self.lines + 1, bytes: self.bytes + line.len() } }
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------

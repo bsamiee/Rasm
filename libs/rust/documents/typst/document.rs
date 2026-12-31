@@ -70,7 +70,6 @@ where T: Output
     // --- [DOCUMENT_ELEMENTS]
 
     pub fn select(&self, expression: &str) -> Result<impl ExactSizeIterator<Item = Match<Content>> + use<'_, T>, TypstError> { Ok(self.elements(&selector(&self.world, expression)?)) }
-
     pub fn elements(&self, selector: &Selector) -> impl ExactSizeIterator<Item = Match<Content>> + use<'_, T> { Match::elements(&self.output, selector) }
 
     #[must_use]

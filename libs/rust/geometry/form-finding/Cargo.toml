@@ -19,6 +19,12 @@ test    = false
 doctest = false
 bench   = false
 
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+default = ["inverse"]
+inverse = ["dep:nlopt", "dep:rasm-optimization", "dep:rasm-stats", "dep:rayon"]
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
@@ -35,12 +41,6 @@ rayon                 = { workspace = true, optional = true }
 thiserror.workspace   = true
 typed_floats          = { workspace = true, public = true }
 validated.workspace   = true
-
-# --- [FEATURES] -------------------------------------------------------------------------
-
-[features]
-default = ["inverse"]
-inverse = ["dep:nlopt", "dep:rasm-optimization", "dep:rasm-stats", "dep:rayon"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

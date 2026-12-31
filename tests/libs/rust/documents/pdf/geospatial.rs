@@ -28,43 +28,12 @@ use crate::fixtures::{cmyk_intent, raw_pdf};
 
 const GEOGRAPHIC: [f64; 8] = [51.0, -2.0, 51.0, -1.0, 52.0, -1.0, 52.0, -2.0];
 const SAMPLE: Point = Point::new(36.0, 160.0);
+
 const WEB_MERCATOR: [f64; 8] = {
     let (west, east) = (-222_638.981_587, -111_319.490_793);
     let (south, north) = (6_621_293.722_740, 6_800_125.454_397);
     [west, south, east, south, east, north, west, north]
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[track_caller]
-fn assert_projected(reference: &Georeference, sample: Point) -> Result<(), Failure> {
-    let tolerance = as_const!(PositiveFinite, 0.001);
-    let controls = reference.measure.geo_points.as_array::<8>().ok_or(Location::caller())?;
-    assert_eq!(reference.measure.gcs.as_ref().and_then(|system| system.epsg), Some(3857));
-    assert_abs_diff_eq!(*controls, WEB_MERCATOR, epsilon = tolerance.get());
-    let point = reference.affine(tolerance)?.coordinate(sample).ok_or(Location::caller())?;
-    let [west, south, east, _, _, north, ..] = WEB_MERCATOR;
-    assert_abs_diff_eq!([point.x, point.y], [0.75_f64.mul_add(east - west, west), 0.2_f64.mul_add(north - south, south)], epsilon = tolerance.get());
-    Ok(())
-}
-
-#[track_caller]
-fn assert_image(document: &Document, page: usize, sample: Point) -> Result<(), Failure> {
-    let rendered = inventory(document, page, &InterpreterSettings::default())?;
-    let [image] = rendered.images.as_array::<1>().ok_or(Location::caller())?;
-    let map = geospatial::image(document, image)?.ok_or(Location::caller())?;
-    assert_projected(&map, sample)
-}
-
-#[track_caller]
-fn assert_registration(document: &Document, page: usize) -> Result<(), Failure> {
-    let maps = geospatial::viewports(document, page)?.into_iter().collect::<Result<Vec<_>, _>>()?;
-    let [shared, detail, geographic] = maps.as_array::<3>().ok_or(Location::caller())?;
-    assert_projected(shared, SAMPLE)?;
-    assert_projected(detail, Point::new(36.0, 260.0))?;
-    assert_eq!(geographic.measure.geo_points, GEOGRAPHIC, "page {page}");
-    assert_image(document, page, SAMPLE)
-}
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -107,6 +76,36 @@ fn survey(version: PdfVersion) -> Result<Document, Failure> {
         Ok(())
     })?;
     Ok(document)
+}
+
+#[track_caller]
+fn assert_projected(reference: &Georeference, sample: Point) -> Result<(), Failure> {
+    let tolerance = as_const!(PositiveFinite, 0.001);
+    let controls = reference.measure.geo_points.as_array::<8>().ok_or(Location::caller())?;
+    assert_eq!(reference.measure.gcs.as_ref().and_then(|system| system.epsg), Some(3857));
+    assert_abs_diff_eq!(*controls, WEB_MERCATOR, epsilon = tolerance.get());
+    let point = reference.affine(tolerance)?.coordinate(sample).ok_or(Location::caller())?;
+    let [west, south, east, _, _, north, ..] = WEB_MERCATOR;
+    assert_abs_diff_eq!([point.x, point.y], [0.75_f64.mul_add(east - west, west), 0.2_f64.mul_add(north - south, south)], epsilon = tolerance.get());
+    Ok(())
+}
+
+#[track_caller]
+fn assert_image(document: &Document, page: usize, sample: Point) -> Result<(), Failure> {
+    let rendered = inventory(document, page, &InterpreterSettings::default())?;
+    let [image] = rendered.images.as_array::<1>().ok_or(Location::caller())?;
+    let map = geospatial::image(document, image)?.ok_or(Location::caller())?;
+    assert_projected(&map, sample)
+}
+
+#[track_caller]
+fn assert_registration(document: &Document, page: usize) -> Result<(), Failure> {
+    let maps = geospatial::viewports(document, page)?.into_iter().collect::<Result<Vec<_>, _>>()?;
+    let [shared, detail, geographic] = maps.as_array::<3>().ok_or(Location::caller())?;
+    assert_projected(shared, SAMPLE)?;
+    assert_projected(detail, Point::new(36.0, 260.0))?;
+    assert_eq!(geographic.measure.geo_points, GEOGRAPHIC, "page {page}");
+    assert_image(document, page, SAMPLE)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

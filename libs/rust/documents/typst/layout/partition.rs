@@ -90,7 +90,6 @@ impl Columns {
     }
 
     fn span(self, width: Abs) -> Abs { (width + self.gutter) * f64::from(self.count.get()) - self.gutter }
-
     fn width(self, span: Abs) -> Abs { ((span + self.gutter) / f64::from(self.count.get()) - self.gutter).max(Abs::zero()) }
 
     fn place(self, regions: Regions<'_>, groups: &[Group], cost: &impl Fn(&Allocation) -> f64) -> Plan {

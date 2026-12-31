@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::errors::Failure;
 use crate::fixtures::compressed_part;
+use crate::ids;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -66,6 +67,8 @@ fn source(second_result: &str, first_key: Option<&str>) -> Result<Arc<[u8]>, Fai
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [REVISIONS]
 
 #[test]
 fn selected_record_changes_revise_the_original_file_and_return_persisted_formula_values() -> Result<(), Failure> {
@@ -195,6 +198,8 @@ fn returning_order_keeps_its_account_and_memo_when_repriced_in_a_sorted_sheet_an
     assert_eq!(open(retry.bytes, None)?.worksheet_range("Quote")?, cells);
     Ok(())
 }
+
+// --- [CONFLICTS]
 
 #[test]
 fn independent_quantities_merge_and_competing_changes_report_the_three_values() -> Result<(), Failure> {

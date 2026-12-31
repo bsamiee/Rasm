@@ -11,7 +11,9 @@ use uuid::Uuid;
 use crate::errors::Failure;
 use crate::fixtures::{grid, text, xlsx_sheet};
 
-// --- [TESTS] ----------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [IMPORT]
 
 #[test]
 fn imports_absolute_columns_in_the_requested_order_with_typed_values() -> Result<(), Failure> {
@@ -181,6 +183,8 @@ fn iso_clock_times_keep_their_type_and_chrono_leap_seconds_cannot_be_written_as_
     assert_matches!(to_cell(&times[1].1[0].1).to_data(), Err(ConversionError::Export { source: Refusal::Civil(_), .. }));
     Ok(())
 }
+
+// --- [EXPORT]
 
 #[test]
 fn projects_selected_record_order_and_fields_into_an_xlsx_writer() -> Result<(), Failure> {

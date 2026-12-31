@@ -17,11 +17,6 @@ use typed_floats::as_const;
 
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[track_caller]
-fn diagnostic(traces: &[Trace]) -> Result<Convergence, Failure> { convergence(&space()?, traces)?.get(&"x").copied().ok_or(Failure::Missing(Location::caller())) }
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 fn space() -> Result<NEBTreeMap<&'static str, Bounds>, BoundsError> { Ok(NEBTreeMap::new("x", Bounds::try_new(RangeInclusive { start: -200.0, last: 200.0 })?)) }
@@ -32,6 +27,9 @@ fn simulated_chains(shift: f64) -> [Trace; 4] {
     let mut rng = ChaCha8Rng::seed_from_u64(147);
     core::array::from_fn(|chain| trace(DMatrix::from_fn(1, 1000, |_, _| (chain as f64).mul_add(shift, rng.random_range(-1.0..1.0)))))
 }
+
+#[track_caller]
+fn diagnostic(traces: &[Trace]) -> Result<Convergence, Failure> { convergence(&space()?, traces)?.get(&"x").copied().ok_or(Failure::Missing(Location::caller())) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

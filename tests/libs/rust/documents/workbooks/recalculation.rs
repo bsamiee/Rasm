@@ -15,7 +15,7 @@ use rstest::rstest;
 
 use crate::errors::Failure;
 
-// --- [MODEL] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn dashboard() -> Result<Grid, Failure> {
     let mut grid = Grid::new(EvalConfig { family_execution: false, ..EvalConfig::default() });
@@ -28,7 +28,9 @@ fn cell(column: u32) -> RangeAddress { CellAddress { sheet: "Dashboard".into(), 
 
 fn collect<T>(frames: impl Stream<Item = Result<T, FrameError>>) -> Result<Vec<T>, FrameError> { block_on(TryStreamExt::try_collect(frames)) }
 
-// --- [VIEWPORT] ------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [VIEWPORT]
 
 #[test]
 fn scrolling_prioritizes_the_new_view_without_restarting_the_schedule_on_each_tick() -> Result<(), Failure> {
@@ -77,7 +79,7 @@ fn repaint_clips_native_runs_and_recovers_the_visible_area_when_deltas_are_unava
     Ok(())
 }
 
-// --- [LIFETIME] ------------------------------------------------------------------------
+// --- [LIFETIME]
 
 #[test]
 fn dropping_a_suspended_consumer_keeps_installed_work_and_releases_the_grid_for_an_edit() -> Result<(), Failure> {

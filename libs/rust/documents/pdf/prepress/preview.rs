@@ -19,7 +19,6 @@ pub struct Preview {
 
 impl Preview {
     pub fn new(document: &Document) -> Result<Self, PdfError> { Session::new(document)?.as_ref().map_or_else(|| Ok(Self { document: annotations::printed(document)? }), Self::from_session) }
-
     pub fn from_session(session: &Session<'_>) -> Result<Self, PdfError> { Ok(Self { document: annotations::printed(&session.preview(Event::Print)?)? }) }
 
     pub fn renderer(&self, raster: &Raster) -> Result<Renderer<'_>, PdfError> {

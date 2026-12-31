@@ -34,6 +34,8 @@ const VERSION_ID: &str = "VersionId";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [ARCHIVE]
+
 #[derive(Clone, Copy, strum::EnumString, strum::IntoStaticStr)]
 enum Release {
     #[strum(serialize = "2.1")]
@@ -200,6 +202,8 @@ impl Issues {
     }
 }
 
+// --- [RECORDS]
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Project {
     pub id: Text,
@@ -263,6 +267,8 @@ impl Extension {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 impl Codec for EnumMap<Extension, IndexSet<Text>> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
         Extension::VARIANTS.iter().copied().map(|kind| reader.element(node, &[kind.container()], kind.into()).map(|values| (kind, values))).collect()
@@ -270,8 +276,6 @@ impl Codec for EnumMap<Extension, IndexSet<Text>> {
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.iter().try_for_each(|(kind, values)| writer.element(node, &[kind.container()], kind.into(), values)) }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn document_entry(guid: TypedUuid<Document>) -> String { format!("{DOCUMENTS}/{guid}") }
 

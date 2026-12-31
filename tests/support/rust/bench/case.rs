@@ -356,15 +356,15 @@ impl Held {
         })
     }
 
-    #[track_caller]
-    pub fn confirm(mut self) { must(self.verify()) }
-
     fn verify(&mut self) -> Result<(), BenchError> {
         match self.workload.digest().map_err(|refusal| Fault::Refused { id: self.id, refusal })? {
             digest if digest == self.digest => Ok(()),
             actual => Err(Fault::Digest { id: self.id, expected: self.digest, actual }.into()),
         }
     }
+
+    #[track_caller]
+    pub fn confirm(mut self) { must(self.verify()) }
 }
 
 #[derive(Default)]
@@ -393,7 +393,6 @@ where
     T: Fn(&mut Bencher<'_>, &mut I),
 {
     fn time(&mut self, bencher: &mut Bencher<'_>) { (self.time)(bencher, &mut self.fixture) }
-
     fn stage(&mut self) { self.trial = Trial::Ready((self.setup)(&self.fixture)) }
 
     fn call(&mut self) {

@@ -9,6 +9,8 @@ use backon::{BackoffBuilder, BlockingRetryable as _};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [MODEL]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde_with::SerializeDisplay, derive_more::Display)]
 pub enum Bind {
     #[display("localhost")]
@@ -77,9 +79,6 @@ impl Forward {
     #[must_use]
     pub const fn new(direction: Direction, bind: Bind, listen: u16, target: u16) -> Self { Self { direction, bind, listen, target, destination: None } }
 
-    #[must_use]
-    pub fn with_destination(self, host: String) -> Self { Self { destination: Some(host), ..self } }
-
     pub fn parse(direction: Direction, value: &str) -> Result<Self, ParseError> {
         let wrong = |source| ParseError::Forward { direction, value: value.to_owned(), source: Box::new(source) };
         let (front, target) = value.rsplit_once(':').ok_or_else(|| wrong(ParseError::OnePort))?;
@@ -96,6 +95,22 @@ impl Forward {
         Ok(Self::new(direction, bind, listen, parse_port(target).map_err(wrong)?))
     }
 
+    #[must_use]
+    pub fn with_destination(self, host: String) -> Self { Self { destination: Some(host), ..self } }
+
+    #[must_use]
+    pub const fn is_loopback(&self) -> bool { self.bind.primary().is_loopback() }
+
+    #[must_use]
+    pub fn listen_address(&self) -> impl fmt::Display {
+        match self.bind {
+            Bind::Any | Bind::Address(IpAddr::V4(Ipv4Addr::UNSPECIFIED)) => Bind::Address(Ipv4Addr::LOCALHOST.into()),
+            Bind::Address(IpAddr::V6(Ipv6Addr::UNSPECIFIED)) => Bind::Address(Ipv6Addr::LOCALHOST.into()),
+            bind @ (Bind::Loopbacks | Bind::Ipv4Loopback | Bind::Localhost | Bind::Address(_)) => bind,
+        }
+        .endpoint(self.listen)
+    }
+
     pub fn ssh_args(&self) -> impl Iterator<Item = String> {
         let Self { direction, bind, listen, target, destination } = self;
         let first = match bind {
@@ -109,9 +124,6 @@ impl Forward {
         });
         core::iter::chain([first], bind.secondary().map(Bind::Address)).flat_map(move |address| [direction.to_string(), format!("{}:{remote}", address.endpoint(*listen))])
     }
-
-    #[must_use]
-    pub const fn is_loopback(&self) -> bool { self.bind.primary().is_loopback() }
 
     pub fn reserve_local(&mut self, retries: impl BackoffBuilder) -> Result<Vec<TcpListener>, PortInUse> {
         let ipv6_unavailable = |error: &io::Error| {
@@ -140,17 +152,9 @@ impl Forward {
         (self.bind, self.listen) = (bind, port);
         Ok(listeners)
     }
-
-    #[must_use]
-    pub fn listen_address(&self) -> impl fmt::Display {
-        match self.bind {
-            Bind::Any | Bind::Address(IpAddr::V4(Ipv4Addr::UNSPECIFIED)) => Bind::Address(Ipv4Addr::LOCALHOST.into()),
-            Bind::Address(IpAddr::V6(Ipv6Addr::UNSPECIFIED)) => Bind::Address(Ipv6Addr::LOCALHOST.into()),
-            bind @ (Bind::Loopbacks | Bind::Ipv4Loopback | Bind::Localhost | Bind::Address(_)) => bind,
-        }
-        .endpoint(self.listen)
-    }
 }
+
+// --- [ERRORS]
 
 #[derive(Debug, thiserror::Error)]
 pub enum ParseError {

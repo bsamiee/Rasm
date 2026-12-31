@@ -72,6 +72,20 @@ impl Cascade {
         Samples::try_new(output).map(|samples| Series { rate: self.rate, samples })
     }
 
+    pub fn response(&self, frequencies: impl IntoIterator<Item: Borrow<Frequency>>, direction: Direction) -> Array1<Complex<f64>> {
+        frequencies
+            .into_iter()
+            .map(|frequency| {
+                let gain = gain(&self.sections, self.rate.cycles(*frequency.borrow()));
+                match direction {
+                    Direction::Forward => gain,
+                    Direction::Reverse => gain.conj(),
+                    Direction::ZeroPhase => Complex::from(gain.norm_sqr()),
+                }
+            })
+            .collect()
+    }
+
     fn zero_phase(&self, signal: &Samples) -> Array1<f64> {
         let radius = self
             .sections
@@ -117,20 +131,6 @@ impl Cascade {
         output.truncate(length);
         output.shrink_to_fit();
         output.into()
-    }
-
-    pub fn response(&self, frequencies: impl IntoIterator<Item: Borrow<Frequency>>, direction: Direction) -> Array1<Complex<f64>> {
-        frequencies
-            .into_iter()
-            .map(|frequency| {
-                let gain = gain(&self.sections, self.rate.cycles(*frequency.borrow()));
-                match direction {
-                    Direction::Forward => gain,
-                    Direction::Reverse => gain.conj(),
-                    Direction::ZeroPhase => Complex::from(gain.norm_sqr()),
-                }
-            })
-            .collect()
     }
 }
 

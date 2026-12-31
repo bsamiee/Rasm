@@ -278,7 +278,6 @@ pub fn frequencies(rate: Rate, len: NonZero<usize>, transform: Transform) -> Arr
 }
 
 pub(super) const fn positive_bins(len: usize) -> Range<usize> { 1..len.div_ceil(2) }
-
 const fn real_bins(len: usize) -> usize { len / 2 + 1 }
 
 fn zoom_frequency(band: Band, count: usize, bin: usize) -> Frequency {

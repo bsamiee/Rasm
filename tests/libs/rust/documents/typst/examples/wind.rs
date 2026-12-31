@@ -25,17 +25,22 @@ use typst_pdf::PdfOptions;
 use typst_svg::SvgOptions;
 use zink_d3::shape::{self, Symbol};
 
-// --- [OBSERVATIONS] -------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const BEARINGS: [&str; 8] = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
 const BANDS: [(&str, u32, [f64; BEARINGS.len()]); 3] = [
     ("Below 10 kn", 0x9ACE_C3FF, [4.0, 7.0, 11.0, 4.0, 7.0, 18.0, 9.0, 3.0]),
     ("10 to 19 kn", 0x187C_80FF, [1.0, 2.0, 4.0, 1.0, 2.0, 10.0, 5.0, 2.0]),
     ("20 kn or more", 0xE66C_37FF, [0.0, 1.0, 2.0, 0.0, 1.0, 4.0, 2.0, 0.0]),
 ];
+
 const REFERENCE: [f64; BEARINGS.len()] = [7.0, 8.0, 12.0, 10.0, 13.0, 19.0, 21.0, 10.0];
+
 const INK: u32 = 0x1B32_46FF;
 const TITLE: &str = "Wind at the breakwater";
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn point(x: f64, y: f64) -> Point { Point::new(Abs::pt(x), Abs::pt(y)) }
 
@@ -49,7 +54,7 @@ fn label(layout: &mut layout::Layout<'_, '_>, text: impl ToString, size: f64, fa
     layout.frame(&content, Region::new(Size::splat(Abs::inf()), Axes::splat(false)))
 }
 
-// --- [FREQUENCY BY BEARING] ------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> Result<(), Box<dyn Error>> {
     let directory = env::args_os().nth(1).ok_or("expected an output directory")?;

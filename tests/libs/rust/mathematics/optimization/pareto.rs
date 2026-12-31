@@ -103,6 +103,18 @@ fn identical_objectives_share_front_and_nan_is_worst() -> Result<(), OptimizeErr
     Ok(())
 }
 
+#[test]
+fn extreme_tradeoff_spans_do_not_overflow_crowding() -> Result<(), OptimizeError> {
+    let objectives = DMatrix::from_row_slice(2, 3, &[-1.0e308, 0.0, 1.0e308, 1.0e308, 0.0, -1.0e308]);
+    let mut found = rank(objectives.as_view(), None)?;
+    found.sort_by_key(|member| member.point);
+    assert_eq!(found.iter().map(|member| member.front).collect::<Vec<_>>(), vec![0, 0, 0]);
+    assert_eq!(found[0].crowding, f64::INFINITY);
+    assert_abs_diff_eq!(found[1].crowding, 2.0, epsilon = 1.0e-12);
+    assert_eq!(found[2].crowding, f64::INFINITY);
+    Ok(())
+}
+
 #[property_test]
 fn ranking_matches_pairwise_domination_dag(#[strategy = population()] population: (DMatrix<f64>, DMatrix<f64>)) {
     let (objectives, constraints) = population;
@@ -125,18 +137,6 @@ fn ranking_matches_pairwise_domination_dag(#[strategy = population()] population
         );
         Ok(())
     })?;
-}
-
-#[test]
-fn extreme_tradeoff_spans_do_not_overflow_crowding() -> Result<(), OptimizeError> {
-    let objectives = DMatrix::from_row_slice(2, 3, &[-1.0e308, 0.0, 1.0e308, 1.0e308, 0.0, -1.0e308]);
-    let mut found = rank(objectives.as_view(), None)?;
-    found.sort_by_key(|member| member.point);
-    assert_eq!(found.iter().map(|member| member.front).collect::<Vec<_>>(), vec![0, 0, 0]);
-    assert_eq!(found[0].crowding, f64::INFINITY);
-    assert_abs_diff_eq!(found[1].crowding, 2.0, epsilon = 1.0e-12);
-    assert_eq!(found[2].crowding, f64::INFINITY);
-    Ok(())
 }
 
 #[test]

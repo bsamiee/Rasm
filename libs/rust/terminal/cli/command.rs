@@ -32,9 +32,9 @@ const MANUAL: &str = "manual";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-pub trait Failure = Error + Into<sysexits::ExitCode> + 'static;
-
 // --- [PROCESS_EXIT]
+
+pub trait Failure = Error + Into<sysexits::ExitCode> + 'static;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ExitStatus(pub fn(sysexits::ExitCode) -> ExitCode);
@@ -76,20 +76,6 @@ impl Folder {
             Self::Output(artifact) => root.join(<&str>::from(artifact)),
             Self::Config | Self::Cache | Self::State | Self::Runtime => root,
         }
-    }
-}
-
-impl Root {
-    fn argument(self) -> Arg {
-        let id = <&str>::from(self);
-        let help = match self {
-            Self::Output => "Folder of logs, images, video, and audio, each kind in its own subfolder, default the program's own per-user log folder and its cache folder by kind",
-            Self::Config => "Folder of configuration files, default the per-user configuration folder",
-            Self::Cache => "Folder of cached files, default the per-user cache folder",
-            Self::State => "Folder of kept state, default the per-user state folder",
-            Self::Runtime => "Folder of sockets and locks, default the per-user runtime folder",
-        };
-        Arg::new(id).long(id.to_kebab_case()).global(true).add(Variable::Prefixed).value_name("DIRECTORY").value_hint(ValueHint::DirPath).value_parser(Lenient(Utf8PathBuf::from_str)).help(help)
     }
 }
 
@@ -175,7 +161,6 @@ where
     P: CommandFactory,
 {
     fn command() -> Command { augmented(P::command(), O::augment_args) }
-
     fn command_for_update() -> Command { augmented(P::command_for_update(), O::augment_args_for_update) }
 }
 
@@ -185,7 +170,6 @@ where
     P: FromArgMatches,
 {
     fn from_arg_matches(matches: &ArgMatches) -> Result<Self, clap::Error> { Self::from_arg_matches_mut(&mut matches.clone()) }
-
     fn from_arg_matches_mut(matches: &mut ArgMatches) -> Result<Self, clap::Error> { Ok(Self { options: O::from_arg_matches_mut(matches)?, args: P::from_arg_matches_mut(matches)? }) }
 
     fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> { self.update_from_arg_matches_mut(&mut matches.clone()) }
@@ -216,6 +200,8 @@ pub struct Invocation<A> {
     pub settings: Vec<(OsString, OsString)>,
     pub export: Vec<(OsString, OsString)>,
 }
+
+// --- [ERRORS]
 
 #[derive(Debug, derive_more::Display)]
 pub enum Operation {
@@ -255,6 +241,20 @@ pub(crate) fn stdout_styles(styles: &Styles) -> &Styles {
     match anstream::AutoStream::choice(&io::stdout()) {
         anstream::ColorChoice::Never => const { &Styles::plain() },
         _ => styles,
+    }
+}
+
+impl Root {
+    fn argument(self) -> Arg {
+        let id = <&str>::from(self);
+        let help = match self {
+            Self::Output => "Folder of logs, images, video, and audio, each kind in its own subfolder, default the program's own per-user log folder and its cache folder by kind",
+            Self::Config => "Folder of configuration files, default the per-user configuration folder",
+            Self::Cache => "Folder of cached files, default the per-user cache folder",
+            Self::State => "Folder of kept state, default the per-user state folder",
+            Self::Runtime => "Folder of sockets and locks, default the per-user runtime folder",
+        };
+        Arg::new(id).long(id.to_kebab_case()).global(true).add(Variable::Prefixed).value_name("DIRECTORY").value_hint(ValueHint::DirPath).value_parser(Lenient(Utf8PathBuf::from_str)).help(help)
     }
 }
 

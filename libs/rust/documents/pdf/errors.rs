@@ -86,7 +86,6 @@ impl Refusal {
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum PdfError {
-    // --- [SOURCES]
     #[error(transparent)]
     Allocation(#[from] std::collections::TryReserveError),
     #[error(transparent)]
@@ -164,7 +163,6 @@ pub enum PdfError {
     #[error(transparent)]
     Recognition(#[from] OcrError),
 
-    // --- [DOCUMENT]
     #[error("{refusal}: {name}")]
     Named { name: Arc<str>, refusal: Refusal },
     #[error("page {index} lies past the {count} pages of the document")]
@@ -180,7 +178,6 @@ pub enum PdfError {
     #[error("page fields require an application name and creation timestamp")]
     PageFields,
 
-    // --- [PRINTING_AND_PROOFS]
     #[error("profile describes no CMYK output device")]
     Intent,
     #[error("sheet {sheet} combines incompatible output intents")]
@@ -194,7 +191,6 @@ pub enum PdfError {
     #[error("invalid processing-step colorant name {0:?}")]
     ProcessingColorant(Vec<u8>),
 
-    // --- [MEASUREMENT]
     #[error("PDF viewports require PDF 1.6, while authoring selected {}", .0.as_str())]
     ViewportVersion(krilla::configure::PdfVersion),
     #[error("rectilinear measurement cannot represent transform {0:?}")]
@@ -212,7 +208,6 @@ pub enum PdfError {
     #[error("converting projected map controls to PDF 2.0 requires the geospatial feature")]
     Projection,
 
-    // --- [STANDARDS]
     #[error("{0} needs output the writer cannot produce")]
     Press(PdfXLevel),
     #[error("unsupported {family} identification {claim}")]
@@ -220,7 +215,6 @@ pub enum PdfError {
     #[error("page label range at page {0} numbers from zero, where ISO 32000 starts at one")]
     Numbering(usize),
 
-    // --- [OUTPUT]
     #[error("timestamp authority answered {}", fmt::from_fn(|formatter| match .0 {
         Some(status) => write!(formatter, "status {}", status.discriminant()),
         None => formatter.write_str("no RFC 3161 token"),
@@ -258,8 +252,6 @@ pub struct PageError {
     pub index: usize,
     pub source: PdfError,
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl From<PageError> for (Subject, PdfError) {
     fn from(value: PageError) -> Self { (Subject::Page(value.index), value.source) }

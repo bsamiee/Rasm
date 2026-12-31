@@ -96,7 +96,6 @@ impl Text {
 
     #[must_use]
     pub fn marked(&self, scope: McidScope, mcid: u32) -> &[Range<usize>] { self.marked.get(&(scope, mcid)).map_or(&[], Vec::as_slice) }
-
     pub fn words(&self) -> impl Iterator<Item = Range<usize>> { self.content.unicode_word_indices().map(|(start, word)| start..start + word.len()) }
 
     #[must_use]
@@ -107,17 +106,6 @@ impl Text {
     }
 
     pub fn regions(&self, bytes: Range<usize>) -> impl Iterator<Item = [Point; 4]> { Position::within(&self.positions, bytes).map(Position::quad) }
-
-    pub(super) fn centers(&self) -> impl Iterator<Item = (Point, Range<usize>)> {
-        self.positions.iter().map(|position| {
-            let [_, along, across] = position.corners;
-            (along.midpoint(across), covering_graphemes(&self.content, position.bytes.clone()))
-        })
-    }
-
-    pub(super) fn bounds(&self, ranges: impl IntoIterator<Item = Range<usize>>) -> Option<Rect> {
-        ranges.into_iter().flat_map(|range| self.regions(range)).map(super::bounds).reduce(|left, right| left.union(right))
-    }
 
     #[must_use]
     pub fn hit(&self, point: Point, tolerance: f64) -> Option<Range<usize>> {
@@ -144,6 +132,17 @@ impl Text {
         let area = area.abs().intersect(self.size.to_rect());
         let corners = corners(area);
         coalesced(self.positions.iter().filter(move |position| !area.is_zero_area() && intersects(position.quad(), corners)).map(|position| covering_graphemes(&self.content, position.bytes.clone())))
+    }
+
+    pub(super) fn centers(&self) -> impl Iterator<Item = (Point, Range<usize>)> {
+        self.positions.iter().map(|position| {
+            let [_, along, across] = position.corners;
+            (along.midpoint(across), covering_graphemes(&self.content, position.bytes.clone()))
+        })
+    }
+
+    pub(super) fn bounds(&self, ranges: impl IntoIterator<Item = Range<usize>>) -> Option<Rect> {
+        ranges.into_iter().flat_map(|range| self.regions(range)).map(super::bounds).reduce(|left, right| left.union(right))
     }
 }
 
@@ -293,7 +292,6 @@ fn positioned(span: &TextSpan, frame: Affine) -> impl Iterator<Item = Position> 
 }
 
 pub(super) fn rectangle(bounds: geometry::Rect) -> Rect { Rect::from_origin_size((f64::from(bounds.x), f64::from(bounds.y)), (f64::from(bounds.width), f64::from(bounds.height))) }
-
 pub(crate) fn corners(Rect { x0, y0, x1, y1 }: Rect) -> [Point; 4] { [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(Point::from) }
 
 pub(super) fn intersects(first: [Point; 4], second: [Point; 4]) -> bool {

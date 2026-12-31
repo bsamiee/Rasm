@@ -80,9 +80,7 @@ struct RowInsertion {
 
 impl RowInsertion {
     const fn first_new_row(self) -> u32 { self.after + 2 }
-
     fn move_row(self, row: u32) -> u32 { row + self.count * u32::from(row > self.after) }
-
     fn move_reference(self, reference: RelativeCoord) -> Result<RelativeCoord, Refusal> { with_row(reference, self.move_row(reference.row())) }
 }
 

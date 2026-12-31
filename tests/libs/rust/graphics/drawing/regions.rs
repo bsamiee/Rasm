@@ -18,7 +18,6 @@ use crate::{Failure, TOLERANCE};
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 fn nested_squares() -> BezPath { rectangle_contours(&[Rect::new(0.0, 0.0, 10.0, 10.0), Rect::new(3.0, 3.0, 7.0, 7.0)]) }
-
 fn rectangle_contours(rectangles: &[Rect]) -> BezPath { rectangles.iter().flat_map(|rect| rect.path_elements(TOLERANCE.get())).collect() }
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -36,6 +36,10 @@ pub(super) trait Capture<'pdf> {
     fn image(&mut self, _: Image<'pdf, '_>, _: ImageDrawProps<'pdf>, _: Rect) {}
 }
 
+impl<'pdf> Capture<'pdf> for Vec<Mark<'pdf>> {
+    fn path(&mut self, mark: Mark<'pdf>) { self.push(mark); }
+}
+
 // --- [VECTOR_MARKS]
 
 #[derive(Debug, Clone)]
@@ -335,13 +339,10 @@ where O: Capture<'pdf>
     fn draw_image(&mut self, image: Image<'pdf, '_>, props: ImageDrawProps<'pdf>) { (*self.opacities.last() > 0.0).then(|| self.output.image(image, props, self.clips.last().bounds)); }
 
     fn push_clip_path(&mut self, clip_path: &ClipPath) { self.clip(clip_path.path.bounding_box(), Some(clip_path)); }
-
     fn push_clip_rect(&mut self, rect: &Rect) { self.clip(*rect, None); }
-
     fn pop_clip(&mut self) { self.clips.pop(); }
 
     fn push_transparency_group(&mut self, opacity: f32, _: Option<SoftMask<'pdf>>, _: BlendMode, _: bool, _: bool) { self.opacities.push(opacity * *self.opacities.last()); }
-
     fn pop_transparency_group(&mut self) { self.opacities.pop(); }
 
     fn begin_marked_content(&mut self, tag: &[u8], properties: Option<&Dict<'_>>) {
@@ -439,10 +440,6 @@ where P: IntoIterator<Item = usize> {
         let (size, marks) = capture(page, &cache, settings.clone(), Some((area, tolerance)), Vec::new())?;
         Ok(Paths { index, size, marks, accuracy: tolerance })
     }))
-}
-
-impl<'pdf> Capture<'pdf> for Vec<Mark<'pdf>> {
-    fn path(&mut self, mark: Mark<'pdf>) { self.push(mark); }
 }
 
 pub(super) fn capture<'pdf, O>(

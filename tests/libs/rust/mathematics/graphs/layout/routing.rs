@@ -12,7 +12,23 @@ use strict_num::NormalizedF64;
 
 use super::{Failure, canvas_encloses, endpoints, extent, graph};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn linear_points() -> Result<Vec<Point>, Failure> {
+    looping(Interpolation::Linear)?
+        .elements()
+        .iter()
+        .map(|element| match element {
+            PathEl::MoveTo(point) | PathEl::LineTo(point) => Ok(*point),
+            _ => Err(Failure::Missing(Location::caller())),
+        })
+        .collect()
+}
+
+fn looping(interpolation: Interpolation) -> Result<BezPath, Failure> {
+    let mut drawing = force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { interpolation, .. }, graph(1, [(0, 0)])?)?;
+    Ok(drawing.graph.remove_edge(EdgeIndex::new(0)).ok_or(Location::caller())?.path)
+}
 
 #[track_caller]
 fn near(actual: Point, expected: Point) {
@@ -30,22 +46,6 @@ fn on_boundary(shape: Shape, frame: Rect, point: Point) {
         Shape::Diamond => xx + yy,
     };
     assert_abs_diff_eq!(boundary, 1.0, epsilon = 5.0e-4);
-}
-
-fn linear_points() -> Result<Vec<Point>, Failure> {
-    looping(Interpolation::Linear)?
-        .elements()
-        .iter()
-        .map(|element| match element {
-            PathEl::MoveTo(point) | PathEl::LineTo(point) => Ok(*point),
-            _ => Err(Failure::Missing(Location::caller())),
-        })
-        .collect()
-}
-
-fn looping(interpolation: Interpolation) -> Result<BezPath, Failure> {
-    let mut drawing = force::layout(&force::Options { .. }, &mut NoopWorkControl, |_, weight| *weight, |_, ()| force::Edge { interpolation, .. }, graph(1, [(0, 0)])?)?;
-    Ok(drawing.graph.remove_edge(EdgeIndex::new(0)).ok_or(Location::caller())?.path)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

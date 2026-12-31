@@ -71,10 +71,6 @@ struct Membership<K: Clone + Eq + Hash> {
     records: HashSet<RecordId>,
 }
 
-impl<K: Clone + Eq + Hash> Default for Membership<K> {
-    fn default() -> Self { Self { keys: HashMap::new(), records: HashSet::new() } }
-}
-
 impl<K: Clone + Eq + Hash> Membership<K> {
     fn depart(&mut self, draft: &mut Edit<'_>, key: &K, sheet: SheetId, action: Departure, assign: &mut impl FnMut(RecordId, bool) -> Result<(), RefreshError>) -> Result<(), RefreshError> {
         match (self.keys.get(key).copied(), action) {
@@ -95,6 +91,10 @@ impl<K: Clone + Eq + Hash> Membership<K> {
         }
         Ok(())
     }
+}
+
+impl<K: Clone + Eq + Hash> Default for Membership<K> {
+    fn default() -> Self { Self { keys: HashMap::new(), records: HashSet::new() } }
 }
 
 impl<K: Clone + Eq + Hash + Serialize> Serialize for Membership<K> {
@@ -135,15 +135,10 @@ impl<K: Clone + Eq + Hash, C> Source<K, C> {
     }
 
     pub const fn id(&self) -> Uuid { self.id }
-
     pub const fn sheet(&self) -> SheetId { self.sheet }
-
     pub fn fields(&self) -> impl ExactSizeIterator<Item = FieldId> + '_ { self.fields.iter().copied() }
-
     pub fn position(&self) -> Option<&C> { self.checkpoint.as_ref().map(|(_, position)| position) }
-
     pub fn member(&self, key: &K) -> Option<Member> { self.members.keys.get(key).copied() }
-
     pub fn members(&self) -> impl ExactSizeIterator<Item = (&K, Member)> { self.members.keys.iter().map(|(key, &member)| (key, member)) }
 
     pub fn refresh<E>(

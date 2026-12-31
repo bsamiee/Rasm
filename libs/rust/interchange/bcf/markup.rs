@@ -100,131 +100,6 @@ impl Topic {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct File {
-    pub ifc_project: Option<IfcGuid>,
-    pub ifc_spatial_structure_element: Option<IfcGuid>,
-    pub filename: Option<Text>,
-    pub date: Option<Either<Timestamp, civil::DateTime>>,
-    pub reference: Option<Resource<true>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BimSnippet {
-    pub snippet_type: Text,
-    pub reference: Resource<false>,
-    pub reference_schema: Text,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Resource<const EXTERNAL: bool> {
-    pub reference: Text,
-    pub content: Option<Box<[u8]>>,
-}
-
-impl<const EXTERNAL: bool> Codec for Resource<EXTERNAL> {
-    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
-        reader
-            .external(reader.xot.parent(node).unwrap_or(node))
-            .map2(Text::read(reader, node), |external, reference| (!external.unwrap_or(EXTERNAL)).then(|| reader.file(&reference)).transpose().map(|content| Self { reference, content }))
-            .and_then(Validated::from)
-    }
-
-    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
-        let Self { reference, content } = self;
-        let external = content.is_none();
-        writer.attribute(writer.xot.parent(node).unwrap_or(node), &[], IS_EXTERNAL, &(external != EXTERNAL).then_some(external))?;
-        reference.write(writer, node)?;
-        content.iter().try_for_each(|content| writer.store(reference, EntryContents::Document(content)))
-    }
-
-    fn occurrence(reader: &Reader<'_>, node: Node) -> Option<Validated<Self, BcfError>> { holds_text(reader.xot, node).then(|| Self::read(reader, node)) }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DocumentReference {
-    pub target: Either<TypedUuid<Document>, Text>,
-    pub description: Option<Text> = None,
-}
-
-impl Codec for Either<TypedUuid<Document>, Text> {
-    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
-        const REFERENCED: &str = "ReferencedDocument";
-        let legacy = reader.upgrade.map_or(Validated::Good(None), |upgrade| {
-            reader.element::<Option<Text>>(node, &[], REFERENCED).map2(reader.external(node), |target, external| target.map(|name| (name, external, upgrade)))
-        });
-        reader
-            .element::<Option<TypedUuid<Document>>>(node, &[], DOCUMENT_GUID)
-            .map3(reader.element::<Option<Text>>(node, &[], URL), legacy, |document, url, target| match (document, url, target) {
-                (Some(guid), None, None) => Ok(Self::Left(guid)),
-                (None, Some(link), None) | (None, None, Some((link, Some(true), _))) => Ok(Self::Right(link)),
-                (Some(_), Some(link), None) => Err(reader.refused(URL, Some(&link))),
-                (None, None, Some((name, _, upgrade))) => upgrade.attachment(reader, &name).map(Self::Left),
-                (_, _, Some((name, ..))) => Err(reader.refused(REFERENCED, Some(&name))),
-                (None, None, None) => Err(reader.refused(DOCUMENT_GUID, None)),
-            })
-            .and_then(Validated::from)
-    }
-
-    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
-        match self {
-            Self::Left(guid) => writer.element(node, &[], DOCUMENT_GUID, guid),
-            Self::Right(link) => writer.element(node, &[], URL, link),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Comment {
-    pub date: Either<Timestamp, civil::DateTime>,
-    pub author: Text,
-    pub remark: EitherOrBoth<Text, TypedUuid<Viewpoint>>,
-    pub modified_date: Option<Either<Timestamp, civil::DateTime>> = None,
-    pub modified_author: Option<Text> = None,
-}
-
-impl Codec for EitherOrBoth<Text, TypedUuid<Viewpoint>> {
-    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> { sides(reader, reader.element(node, &[], COMMENT), reader.attribute(node, &[VIEWPOINT], GUID), COMMENT) }
-
-    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
-        let (text, viewpoint) = self.as_ref().left_and_right();
-        text.into_iter().try_for_each(|text| writer.element(node, &[], COMMENT, text))?;
-        viewpoint.into_iter().try_for_each(|viewpoint| writer.attribute(node, &[VIEWPOINT], GUID, viewpoint))
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Viewpoint {
-    pub visualization: Option<Visualization>,
-    pub snapshot: Option<Image>,
-}
-
-impl Keyed for Viewpoint {
-    fn read_keyed(reader: &Reader<'_>, node: Node, key: TypedUuid<Self>) -> Validated<Self, BcfError> {
-        let read = |nested: &Reader<'_>, root| {
-            nested.attribute(root, &[], GUID).and_then(|found| nested.identifies(found, Some(key))).map2(Visualization::read(nested, root), |_, visualization| visualization)
-        };
-        let visualization = reader.element::<Option<Text>>(node, &[], VIEWPOINT).and_then(|file| match file {
-            Some(name) => reader.document(&name, VISUALIZATION_INFO, read).map(Some),
-            None => Validated::Good(None),
-        });
-        visualization.map2(reader.element(node, &[], SNAPSHOT), |visualization, snapshot| Self { visualization, snapshot })
-    }
-
-    fn write_keyed(&self, key: TypedUuid<Self>, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
-        let Self { visualization, snapshot } = self;
-        visualization.iter().try_for_each(|shown| {
-            let name = format!("{key}.bcfv");
-            writer.text(node, VIEWPOINT, &name)?;
-            writer.document(&name, VISUALIZATION_INFO, |nested, root| {
-                shown.write(nested, root)?;
-                nested.attribute(root, &[], GUID, &key)
-            })
-        })?;
-        writer.element(node, &[], SNAPSHOT, snapshot)
-    }
-}
-
 codec! {
     Topic {
         element files(&["Header", "Files"], FILE),
@@ -272,5 +147,136 @@ codec! {
         inline remark,
         element modified_date(&[], "ModifiedDate"),
         element modified_author(&[], "ModifiedAuthor"),
+    }
+}
+
+// --- [RESOURCES]
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct File {
+    pub ifc_project: Option<IfcGuid>,
+    pub ifc_spatial_structure_element: Option<IfcGuid>,
+    pub filename: Option<Text>,
+    pub date: Option<Either<Timestamp, civil::DateTime>>,
+    pub reference: Option<Resource<true>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BimSnippet {
+    pub snippet_type: Text,
+    pub reference: Resource<false>,
+    pub reference_schema: Text,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resource<const EXTERNAL: bool> {
+    pub reference: Text,
+    pub content: Option<Box<[u8]>>,
+}
+
+impl<const EXTERNAL: bool> Codec for Resource<EXTERNAL> {
+    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
+        reader
+            .external(reader.xot.parent(node).unwrap_or(node))
+            .map2(Text::read(reader, node), |external, reference| (!external.unwrap_or(EXTERNAL)).then(|| reader.file(&reference)).transpose().map(|content| Self { reference, content }))
+            .and_then(Validated::from)
+    }
+
+    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
+        let Self { reference, content } = self;
+        let external = content.is_none();
+        writer.attribute(writer.xot.parent(node).unwrap_or(node), &[], IS_EXTERNAL, &(external != EXTERNAL).then_some(external))?;
+        reference.write(writer, node)?;
+        content.iter().try_for_each(|content| writer.store(reference, EntryContents::Document(content)))
+    }
+
+    fn occurrence(reader: &Reader<'_>, node: Node) -> Option<Validated<Self, BcfError>> { holds_text(reader.xot, node).then(|| Self::read(reader, node)) }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentReference {
+    pub target: Either<TypedUuid<Document>, Text>,
+    pub description: Option<Text> = None,
+}
+
+// --- [ANNOTATIONS]
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comment {
+    pub date: Either<Timestamp, civil::DateTime>,
+    pub author: Text,
+    pub remark: EitherOrBoth<Text, TypedUuid<Viewpoint>>,
+    pub modified_date: Option<Either<Timestamp, civil::DateTime>> = None,
+    pub modified_author: Option<Text> = None,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Viewpoint {
+    pub visualization: Option<Visualization>,
+    pub snapshot: Option<Image>,
+}
+
+impl Keyed for Viewpoint {
+    fn read_keyed(reader: &Reader<'_>, node: Node, key: TypedUuid<Self>) -> Validated<Self, BcfError> {
+        let read = |nested: &Reader<'_>, root| {
+            nested.attribute(root, &[], GUID).and_then(|found| nested.identifies(found, Some(key))).map2(Visualization::read(nested, root), |_, visualization| visualization)
+        };
+        let visualization = reader.element::<Option<Text>>(node, &[], VIEWPOINT).and_then(|file| match file {
+            Some(name) => reader.document(&name, VISUALIZATION_INFO, read).map(Some),
+            None => Validated::Good(None),
+        });
+        visualization.map2(reader.element(node, &[], SNAPSHOT), |visualization, snapshot| Self { visualization, snapshot })
+    }
+
+    fn write_keyed(&self, key: TypedUuid<Self>, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
+        let Self { visualization, snapshot } = self;
+        visualization.iter().try_for_each(|shown| {
+            let name = format!("{key}.bcfv");
+            writer.text(node, VIEWPOINT, &name)?;
+            writer.document(&name, VISUALIZATION_INFO, |nested, root| {
+                shown.write(nested, root)?;
+                nested.attribute(root, &[], GUID, &key)
+            })
+        })?;
+        writer.element(node, &[], SNAPSHOT, snapshot)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl Codec for Either<TypedUuid<Document>, Text> {
+    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
+        const REFERENCED: &str = "ReferencedDocument";
+        let legacy = reader.upgrade.map_or(Validated::Good(None), |upgrade| {
+            reader.element::<Option<Text>>(node, &[], REFERENCED).map2(reader.external(node), |target, external| target.map(|name| (name, external, upgrade)))
+        });
+        reader
+            .element::<Option<TypedUuid<Document>>>(node, &[], DOCUMENT_GUID)
+            .map3(reader.element::<Option<Text>>(node, &[], URL), legacy, |document, url, target| match (document, url, target) {
+                (Some(guid), None, None) => Ok(Self::Left(guid)),
+                (None, Some(link), None) | (None, None, Some((link, Some(true), _))) => Ok(Self::Right(link)),
+                (Some(_), Some(link), None) => Err(reader.refused(URL, Some(&link))),
+                (None, None, Some((name, _, upgrade))) => upgrade.attachment(reader, &name).map(Self::Left),
+                (_, _, Some((name, ..))) => Err(reader.refused(REFERENCED, Some(&name))),
+                (None, None, None) => Err(reader.refused(DOCUMENT_GUID, None)),
+            })
+            .and_then(Validated::from)
+    }
+
+    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
+        match self {
+            Self::Left(guid) => writer.element(node, &[], DOCUMENT_GUID, guid),
+            Self::Right(link) => writer.element(node, &[], URL, link),
+        }
+    }
+}
+
+impl Codec for EitherOrBoth<Text, TypedUuid<Viewpoint>> {
+    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> { sides(reader, reader.element(node, &[], COMMENT), reader.attribute(node, &[VIEWPOINT], GUID), COMMENT) }
+
+    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
+        let (text, viewpoint) = self.as_ref().left_and_right();
+        text.into_iter().try_for_each(|text| writer.element(node, &[], COMMENT, text))?;
+        viewpoint.into_iter().try_for_each(|viewpoint| writer.attribute(node, &[VIEWPOINT], GUID, viewpoint))
     }
 }

@@ -23,16 +23,7 @@ const SITES: usize = 10;
 const TOLERANCE: f64 = 1.0e-6;
 const VARIABLES: [usize; 2] = [100, 10_000];
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn fronts(points: usize) -> impl Fn(usize) -> (usize, usize) {
-    move |point| {
-        let slot = point * 37 % points;
-        (slot % FRONTS, slot / FRONTS)
-    }
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -96,10 +87,19 @@ struct Quadratic {
     planted: Vec<Planted>,
 }
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn fronts(points: usize) -> impl Fn(usize) -> (usize, usize) {
+    move |point| {
+        let slot = point * 37 % points;
+        (slot % FRONTS, slot / FRONTS)
+    }
+}
+
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    Case::new(
+    let linear_program = Case::new(
         iproduct!(Coupling::VARIANTS, VARIABLES),
         |(&coupling, variables)| Id::count("lp", coupling.into(), variables, "variables"),
         |(&coupling, variables)| {
@@ -142,8 +142,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::near(solution.objective, assignment.objective, TOLERANCE, "LP reaches the planted objective")?;
             Ok(digest_f64(iter::once(solution.objective).chain(solution.shares.iter().copied())))
         },
-    )
-    .chain(Case::new(
+    );
+
+    let conic = Case::new(
         iproduct!(Start::VARIANTS, VARIABLES),
         |(&start, variables)| Id::count("qp", start.into(), variables, "variables"),
         |(&start, variables)| {
@@ -204,53 +205,54 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 })
                 .process_results(|digests| digest(digests.map(u64::to_le_bytes)))
         },
-    ))
-    .chain(
-        Case::new(
-            [200_usize, 20_000],
-            |points| Id::count("nsga2-rank", "planted-fronts", points, "points"),
-            |points| {
-                let (width, located) = (points / FRONTS, fronts(points));
-                let objectives = DMatrix::from_fn(2, points, |axis, point| {
-                    let (front, tradeoff) = located(point);
-                    let step = match axis {
-                        0 => tradeoff,
-                        _ => width - 1 - tradeoff,
-                    };
-                    (step * FRONTS + front) as f64
-                });
-                let constraints = DMatrix::from_fn(1, points, |_, point| located(point).0.saturating_sub(FRONTS - 3) as f64);
-                (objectives, constraints)
-            },
-            |(objectives, constraints)| rank(objectives.as_view(), Some(constraints.as_view())),
-            |(_, constraints), ranked| {
-                let ranked = ranked.as_ref().or_refuse("NSGA-II ranks the population")?;
-                let (population, located) = (constraints.ncols(), fronts(constraints.ncols()));
-                let width = population / FRONTS;
-                Refused::equal(ranked.len(), population, "ranking keeps the population")?;
+    );
+
+    let pareto = Case::new(
+        [200_usize, 20_000],
+        |points| Id::count("nsga2-rank", "planted-fronts", points, "points"),
+        |points| {
+            let (width, located) = (points / FRONTS, fronts(points));
+            let objectives = DMatrix::from_fn(2, points, |axis, point| {
+                let (front, tradeoff) = located(point);
+                let step = match axis {
+                    0 => tradeoff,
+                    _ => width - 1 - tradeoff,
+                };
+                (step * FRONTS + front) as f64
+            });
+            let constraints = DMatrix::from_fn(1, points, |_, point| located(point).0.saturating_sub(FRONTS - 3) as f64);
+            (objectives, constraints)
+        },
+        |(objectives, constraints)| rank(objectives.as_view(), Some(constraints.as_view())),
+        |(_, constraints), ranked| {
+            let ranked = ranked.as_ref().or_refuse("NSGA-II ranks the population")?;
+            let (population, located) = (constraints.ncols(), fronts(constraints.ncols()));
+            let width = population / FRONTS;
+            Refused::equal(ranked.len(), population, "ranking keeps the population")?;
+            Refused::unless(
+                ranked.array_windows().all(|[earlier, later]| earlier.front < later.front || (earlier.front == later.front && earlier.crowding >= later.crowding)),
+                "ranking orders fronts, then crowding",
+            )?;
+            let members = ranked.iter().sorted_unstable_by_key(|member| member.point).collect::<Vec<_>>();
+            members.iter().enumerate().try_for_each(|(point, member)| {
+                let (front, tradeoff) = located(point);
+                let crowding = match tradeoff {
+                    0 => f64::INFINITY,
+                    last if last == width - 1 => f64::INFINITY,
+                    _ => 4.0 / (width - 1) as f64,
+                };
                 Refused::unless(
-                    ranked.array_windows().all(|[earlier, later]| earlier.front < later.front || (earlier.front == later.front && earlier.crowding >= later.crowding)),
-                    "ranking orders fronts, then crowding",
-                )?;
-                let members = ranked.iter().sorted_unstable_by_key(|member| member.point).collect::<Vec<_>>();
-                members.iter().enumerate().try_for_each(|(point, member)| {
-                    let (front, tradeoff) = located(point);
-                    let crowding = match tradeoff {
-                        0 => f64::INFINITY,
-                        last if last == width - 1 => f64::INFINITY,
-                        _ => 4.0 / (width - 1) as f64,
-                    };
-                    Refused::unless(
-                        member.point == point
-                            && member.front == front
-                            && member.violation.total_cmp(&constraints[(0, point)]).is_eq()
-                            && (member.crowding.total_cmp(&crowding).is_eq() || (member.crowding - crowding).abs() < 1.0e-12),
-                        "ranking recovers the planted fronts, violations, and crowding",
-                    )
-                })?;
-                Ok(digest_f64(members.iter().flat_map(|member| [member.point as f64, member.front as f64, member.violation, member.crowding])))
-            },
-        )
-        .map(Case::pooled),
+                    member.point == point
+                        && member.front == front
+                        && member.violation.total_cmp(&constraints[(0, point)]).is_eq()
+                        && (member.crowding.total_cmp(&crowding).is_eq() || (member.crowding - crowding).abs() < 1.0e-12),
+                    "ranking recovers the planted fronts, violations, and crowding",
+                )
+            })?;
+            Ok(digest_f64(members.iter().flat_map(|member| [member.point as f64, member.front as f64, member.violation, member.crowding])))
+        },
     )
+    .map(Case::pooled);
+
+    linear_program.chain(conic).chain(pareto)
 }

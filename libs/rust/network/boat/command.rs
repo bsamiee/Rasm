@@ -10,13 +10,15 @@ use serde::{Deserialize, Serialize};
 use serde_with::{Map, serde_as};
 
 use crate::client::{decode, reply, send};
-use crate::{ProviderError, SandboxClient};
+use crate::{ProviderError, SandboxClient, payload};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const COMMANDS: &str = "commands";
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [INVOCATION]
 
 #[serde_with::skip_serializing_none]
 #[derive(Clone, Copy, derive_more::Debug, Serialize)]
@@ -31,65 +33,6 @@ pub struct Command<'input> {
     pub stdin: Option<&'input str>,
     pub user: Option<&'input str>,
     pub timeout_seconds: Option<NonZero<u32>>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Mode {
-    Stream,
-    Detached,
-}
-
-#[derive(Debug)]
-pub struct Detached<'sandbox> {
-    pub sandbox: &'sandbox SandboxClient,
-    pub id: NonZero<u32>,
-    pub history_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum State {
-    Running,
-    Exited,
-    Lost,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
-pub struct Offsets<Position = u64> {
-    #[serde(rename = "stdoutOffset")]
-    pub stdout: Position,
-    #[serde(rename = "stderrOffset")]
-    pub stderr: Position,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Output {
-    pub stdout: String,
-    pub stderr: String,
-    pub exit_code: Option<i32>,
-    pub signal: Option<String>,
-    pub success: bool,
-    pub timed_out: Option<bool>,
-    #[serde(rename = "commandId")]
-    pub history_id: Option<String>,
-    #[serde(rename = "status")]
-    pub state: Option<State>,
-    pub running: Option<bool>,
-    pub oom_killed: Option<bool>,
-    pub stdout_truncated: Option<bool>,
-    pub stderr_truncated: Option<bool>,
-    #[serde(flatten)]
-    pub offsets: Offsets<Option<u64>>,
-    pub stdout_next_offset: Option<u64>,
-    pub stderr_next_offset: Option<u64>,
-    pub more: Option<bool>,
-}
-
-impl Output {
-    #[must_use]
-    pub fn next_offsets(&self) -> Option<Offsets> { self.stdout_next_offset.zip(self.stderr_next_offset).map(|(stdout, stderr)| Offsets { stdout, stderr }) }
 }
 
 impl<'input> Command<'input> {
@@ -130,6 +73,13 @@ impl<'input> Command<'input> {
     }
 }
 
+#[derive(Debug)]
+pub struct Detached<'sandbox> {
+    pub sandbox: &'sandbox SandboxClient,
+    pub id: NonZero<u32>,
+    pub history_id: Option<String>,
+}
+
 impl Detached<'_> {
     pub fn status(&self, offsets: Option<Offsets>, tail_bytes: Option<NonZero<u32>>) -> Result<Output, ProviderError> {
         let request = self.sandbox.request(Method::GET, &[COMMANDS, &self.id.to_string()])?;
@@ -146,6 +96,63 @@ impl Detached<'_> {
 
     pub fn stop(&self) -> Result<bool, ProviderError> { reply(self.sandbox.request(Method::DELETE, &[COMMANDS, &self.id.to_string()])?).map(payload!(signaled)) }
 }
+
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Stream,
+    Detached,
+}
+
+// --- [OUTPUT]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Running,
+    Exited,
+    Lost,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Offsets<Position = u64> {
+    #[serde(rename = "stdoutOffset")]
+    pub stdout: Position,
+    #[serde(rename = "stderrOffset")]
+    pub stderr: Position,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Output {
+    pub stdout: String,
+    pub stderr: String,
+    pub exit_code: Option<i32>,
+    pub signal: Option<String>,
+    pub success: bool,
+    pub timed_out: Option<bool>,
+    #[serde(rename = "commandId")]
+    pub history_id: Option<String>,
+    #[serde(rename = "status")]
+    pub state: Option<State>,
+    pub running: Option<bool>,
+    pub oom_killed: Option<bool>,
+
+    pub stdout_truncated: Option<bool>,
+    pub stderr_truncated: Option<bool>,
+    #[serde(flatten)]
+    pub offsets: Offsets<Option<u64>>,
+    pub stdout_next_offset: Option<u64>,
+    pub stderr_next_offset: Option<u64>,
+    pub more: Option<bool>,
+}
+
+impl Output {
+    #[must_use]
+    pub fn next_offsets(&self) -> Option<Offsets> { self.stdout_next_offset.zip(self.stderr_next_offset).map(|(stdout, stderr)| Offsets { stdout, stderr }) }
+}
+
+// --- [STREAMING]
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]

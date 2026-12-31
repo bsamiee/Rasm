@@ -20,6 +20,8 @@ use crate::fixtures::grid;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [READING]
+
 #[test]
 fn read_flexible_tsv_preserves_explicit_empty_fields_and_pads_omitted_fields() -> Result<(), Failure> {
     let source = "\u{feff}number\tlabel\textra\r\n0013\t\"north\twest\"\t\r\n0009\t\"two\nlines\"\r\n";
@@ -79,6 +81,8 @@ fn read_reports_overflowing_worksheet_coordinates(#[case] source: &[u8], #[case]
     let mut reader = ReaderBuilder::new().has_headers(false).from_reader(source);
     assert_matches!(read(&mut reader, origin), Err(WorkbooksError::Coordinate { cell, .. }) if cell == refused);
 }
+
+// --- [WRITING]
 
 #[test]
 fn write_preserves_native_dialect_and_renders_cell_values() -> Result<(), Failure> {

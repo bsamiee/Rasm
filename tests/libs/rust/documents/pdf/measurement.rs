@@ -52,15 +52,6 @@ fn rectilinear(viewports: &mut Array<'_>, bounds: [f32; 4], name: Option<&str>, 
 
 fn number_format(measure: &mut Dict<'_>, axis: &[u8], unit: &str, factor: f32) { measure.insert(Name(axis)).array().push().dict().pair(Name(keys::U), TextStr(unit)).pair(Name(keys::C), factor); }
 
-fn crs(code: u32) -> Result<Crs, SiteError> { Crs::try_from(Cow::Owned(format!("EPSG:{code}"))) }
-
-fn projected(measure: &mut Dict<'_>, world: [f32; 8]) {
-    measure.pair(Name(keys::SUBTYPE), Name(b"GEO"));
-    measure.insert(Name(b"GCS")).dict().pair(Name(keys::TYPE), Name(b"PROJCS")).pair(Name(b"EPSG"), 3857);
-    measure.insert(Name(b"LPTS")).array().items([0.0_f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
-    measure.insert(Name(b"GPTS")).array().items(world);
-}
-
 fn detail_page(contours: &[&[(f64, f64)]]) -> Result<Page, Failure> {
     let outline = contours
         .iter()
@@ -118,6 +109,15 @@ fn dimension_page(controls: Option<&[f32]>) -> Result<Document, Failure> {
     Ok(Document::new(pdf.finish(), None)?)
 }
 
+fn crs(code: u32) -> Result<Crs, SiteError> { Crs::try_from(Cow::Owned(format!("EPSG:{code}"))) }
+
+fn projected(measure: &mut Dict<'_>, world: [f32; 8]) {
+    measure.pair(Name(keys::SUBTYPE), Name(b"GEO"));
+    measure.insert(Name(b"GCS")).dict().pair(Name(keys::TYPE), Name(b"PROJCS")).pair(Name(b"EPSG"), 3857);
+    measure.insert(Name(b"LPTS")).array().items([0.0_f32, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+    measure.insert(Name(b"GPTS")).array().items(world);
+}
+
 fn geographic_measure(document: &Document) -> Result<GeospatialMeasure, Failure> {
     let raw = document.engine()?.page_viewports(0)?;
     match raw.into_iter().next().and_then(|view| view.measure) {
@@ -127,6 +127,8 @@ fn geographic_measure(document: &Document) -> Result<GeospatialMeasure, Failure>
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [RECTILINEAR]
 
 #[rstest]
 #[case::metric(None, Length::new::<meter>(1.0))]
@@ -228,6 +230,58 @@ fn measures_handles_anisotropic_y_scale_axis_flip_and_locate_topmost_overlap() -
 }
 
 #[test]
+fn measures_honors_explicit_cyx_conversion_between_axis_units() -> Result<(), Failure> {
+    let document = with_viewports(|viewports| {
+        rectilinear(viewports, [0.0, 0.0, 200.0, 100.0], None, |measure| {
+            measure.pair(Name(keys::CYX), 0.305_f32);
+            number_format(measure, keys::X, "m", 0.5);
+            number_format(measure, keys::Y, "survey-grid feet", 10.0);
+        });
+    })?;
+    let found = measures(&document, 0)?;
+    let [measure] = found.as_array::<1>().ok_or(Location::caller())?;
+    assert_relative_eq!(measure.unit.get::<meter>(), 1.0, epsilon = 1.0e-9);
+    let point = measure.model * Point::new(10.0, 90.0);
+    assert_relative_eq!(point.x, 5.0, epsilon = 1.0e-5);
+    assert_relative_eq!(point.y, 30.5, epsilon = 1.0e-5);
+    Ok(())
+}
+
+#[rstest]
+#[case::horizontal(0.0, 1.0, 1.0, Factor::Horizontal)]
+#[case::vertical(1.0, 0.0, 1.0, Factor::Vertical)]
+#[case::conversion(1.0, 1.0, 0.0, Factor::VerticalToHorizontal)]
+fn invalid_conversion_identifies_the_axis(#[case] x: f32, #[case] y: f32, #[case] factor: f32, #[case] expected: Factor) -> Result<(), Failure> {
+    let document = with_viewports(|viewports| {
+        rectilinear(viewports, [0.0, 0.0, 100.0, 100.0], None, |measure| {
+            number_format(measure, keys::X, "m", x);
+            number_format(measure, keys::Y, "m", y);
+            measure.pair(Name(keys::CYX), factor);
+        });
+    })?;
+    assert_matches!(
+        measures(&document, 0),
+        Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Page(0), PdfError::MeasureFactor(axis)) if *axis == expected)
+    );
+    Ok(())
+}
+
+#[test]
+fn measures_refuses_unknown_unit_string() -> Result<(), Failure> {
+    let doc = with_viewports(|viewports| rectilinear(viewports, [0.0, 0.0, 100.0, 100.0], None, |measure| number_format(measure, keys::X, "furlongs", 1.0)))?;
+    assert_matches!(
+        measures(&doc, 0),
+        Err(PdfError::Refused(errors)) if matches!(
+            errors.first(),
+            (Subject::Page(0), PdfError::Named { name, refusal: Refusal::Unit }) if name.as_ref() == "furlongs"
+        )
+    );
+    Ok(())
+}
+
+// --- [CALIBRATION]
+
+#[test]
 fn calibration_extends_a_rotated_sheet_without_rewriting_its_viewports() -> Result<(), Failure> {
     let document = configured_pdf(RAW_SIZE, [b""], |_, page| {
         page.crop_box(pdf_writer::Rect::new(20.0, 10.0, 180.0, 90.0)).rotate(90).pair(Name(keys::USER_UNIT), 2.0_f32);
@@ -283,56 +337,6 @@ fn calibration_detaches_a_shared_viewport_array_and_promotes_the_catalog() -> Re
 }
 
 #[test]
-fn measures_honors_explicit_cyx_conversion_between_axis_units() -> Result<(), Failure> {
-    let document = with_viewports(|viewports| {
-        rectilinear(viewports, [0.0, 0.0, 200.0, 100.0], None, |measure| {
-            measure.pair(Name(keys::CYX), 0.305_f32);
-            number_format(measure, keys::X, "m", 0.5);
-            number_format(measure, keys::Y, "survey-grid feet", 10.0);
-        });
-    })?;
-    let found = measures(&document, 0)?;
-    let [measure] = found.as_array::<1>().ok_or(Location::caller())?;
-    assert_relative_eq!(measure.unit.get::<meter>(), 1.0, epsilon = 1.0e-9);
-    let point = measure.model * Point::new(10.0, 90.0);
-    assert_relative_eq!(point.x, 5.0, epsilon = 1.0e-5);
-    assert_relative_eq!(point.y, 30.5, epsilon = 1.0e-5);
-    Ok(())
-}
-
-#[rstest]
-#[case::horizontal(0.0, 1.0, 1.0, Factor::Horizontal)]
-#[case::vertical(1.0, 0.0, 1.0, Factor::Vertical)]
-#[case::conversion(1.0, 1.0, 0.0, Factor::VerticalToHorizontal)]
-fn invalid_conversion_identifies_the_axis(#[case] x: f32, #[case] y: f32, #[case] factor: f32, #[case] expected: Factor) -> Result<(), Failure> {
-    let document = with_viewports(|viewports| {
-        rectilinear(viewports, [0.0, 0.0, 100.0, 100.0], None, |measure| {
-            number_format(measure, keys::X, "m", x);
-            number_format(measure, keys::Y, "m", y);
-            measure.pair(Name(keys::CYX), factor);
-        });
-    })?;
-    assert_matches!(
-        measures(&document, 0),
-        Err(PdfError::Refused(errors)) if matches!(errors.first(), (Subject::Page(0), PdfError::MeasureFactor(axis)) if *axis == expected)
-    );
-    Ok(())
-}
-
-#[test]
-fn measures_refuses_unknown_unit_string() -> Result<(), Failure> {
-    let doc = with_viewports(|viewports| rectilinear(viewports, [0.0, 0.0, 100.0, 100.0], None, |measure| number_format(measure, keys::X, "furlongs", 1.0)))?;
-    assert_matches!(
-        measures(&doc, 0),
-        Err(PdfError::Refused(errors)) if matches!(
-            errors.first(),
-            (Subject::Page(0), PdfError::Named { name, refusal: Refusal::Unit }) if name.as_ref() == "furlongs"
-        )
-    );
-    Ok(())
-}
-
-#[test]
 fn two_reference_lengths_calibrate_coordinates_polylines_and_curves() -> Result<(), Failure> {
     let document = raw_pdf([b""])?;
     let start = Point::new(20.0, 20.0);
@@ -368,6 +372,8 @@ fn two_reference_lengths_calibrate_coordinates_polylines_and_curves() -> Result<
     Ok(())
 }
 
+// --- [ANNOTATIONS]
+
 #[rstest]
 #[case::vertices(None, 48.0)]
 #[case::curve(Some([70.0, 20.0, 75.0, 20.0, 80.0, 20.0].as_slice()), 128.0)]
@@ -393,6 +399,8 @@ fn malformed_path_reports_the_annotation_and_operand_count() -> Result<(), Failu
     assert_matches!(annotation(&document, polygon), Err(PdfError::MeasurePath { annotation, operands: 4 }) if Some(annotation) == polygon.object);
     Ok(())
 }
+
+// --- [GEOSPATIAL]
 
 #[test]
 fn geospatial_viewport_uses_rotated_crop_and_a_nonrectangular_neatline() -> Result<(), Failure> {

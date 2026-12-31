@@ -16,6 +16,8 @@ use crate::fixtures::{formula_book, grid, serialized_sheet};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [RECALCULATION]
+
 #[test]
 fn recalculate_caches_typed_formula_results_in_a_fresh_workbook() -> Result<(), Failure> {
     let mut book = umya_spreadsheet::new_file();
@@ -112,23 +114,7 @@ fn recalculate_serializes_every_spill_cell_and_dependent_sum() -> Result<(), Fai
     Ok(())
 }
 
-#[test]
-fn session_keeps_fixed_array_extent_and_refuses_edits_to_spill_results() -> Result<(), Failure> {
-    let mut book = formula_book(|sheet| sheet.write_number(0, 0, 3)?.write_array_formula(1, 1, 3, 1, "=ROW(A2:A4)*A1"))?;
-    let mut session = Session::new(&mut book, "en", "UTC", "en")?;
-    let anchor = CellReferenceIndex { sheet: 0, row: 2, column: 2 };
-    let member = CellReferenceIndex { row: 3, ..anchor };
-    assert_eq!(session.recalculate()?, []);
-    assert_matches!(session.set_input(member, 99.0.into()), Err(WorkbooksError::Calculation { at, .. }) if at == member);
-    session.set_input(CellReferenceIndex { sheet: 0, row: 1, column: 1 }, 4.0.into())?;
-    assert_eq!(session.recalculate()?, []);
-    drop(session);
-    let sheet = book.sheet(0)?;
-    assert_eq!(sheet.cell("B2").and_then(umya_spreadsheet::Cell::formula_obj).map(umya_spreadsheet::CellFormula::reference), Some("B2:B4"));
-    let range = serialized_sheet(&book)?;
-    assert_eq!(range.range((1, 1), (3, 1)), grid((1, 1), [[8.0], [12.0], [16.0]].map(|row| row.map(Data::Float)))?);
-    Ok(())
-}
+// --- [DIAGNOSTICS]
 
 #[test]
 fn failed_import_keeps_calculation_preferences_and_existing_caches() -> Result<(), Failure> {
@@ -207,6 +193,8 @@ fn recalculate_reports_non_classic_circular_errors_as_uncached() -> Result<(), F
     Ok(())
 }
 
+// --- [SESSIONS]
+
 #[test]
 fn model_supports_repeated_calculation_without_rebuilding_the_workbook() -> Result<(), Failure> {
     let mut book = umya_spreadsheet::new_file();
@@ -218,6 +206,24 @@ fn model_supports_repeated_calculation_without_rebuilding_the_workbook() -> Resu
     calculation.evaluate();
     assert_eq!(calculation.get_cell_value_by_index(0, 1, 2).map_err(std::io::Error::other)?, CellValue::Number(12.0));
     assert_eq!(book.sheet(0)?.value_number("B1"), Some(30.0));
+    Ok(())
+}
+
+#[test]
+fn session_keeps_fixed_array_extent_and_refuses_edits_to_spill_results() -> Result<(), Failure> {
+    let mut book = formula_book(|sheet| sheet.write_number(0, 0, 3)?.write_array_formula(1, 1, 3, 1, "=ROW(A2:A4)*A1"))?;
+    let mut session = Session::new(&mut book, "en", "UTC", "en")?;
+    let anchor = CellReferenceIndex { sheet: 0, row: 2, column: 2 };
+    let member = CellReferenceIndex { row: 3, ..anchor };
+    assert_eq!(session.recalculate()?, []);
+    assert_matches!(session.set_input(member, 99.0.into()), Err(WorkbooksError::Calculation { at, .. }) if at == member);
+    session.set_input(CellReferenceIndex { sheet: 0, row: 1, column: 1 }, 4.0.into())?;
+    assert_eq!(session.recalculate()?, []);
+    drop(session);
+    let sheet = book.sheet(0)?;
+    assert_eq!(sheet.cell("B2").and_then(umya_spreadsheet::Cell::formula_obj).map(umya_spreadsheet::CellFormula::reference), Some("B2:B4"));
+    let range = serialized_sheet(&book)?;
+    assert_eq!(range.range((1, 1), (3, 1)), grid((1, 1), [[8.0], [12.0], [16.0]].map(|row| row.map(Data::Float)))?);
     Ok(())
 }
 

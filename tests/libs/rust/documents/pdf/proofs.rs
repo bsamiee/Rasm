@@ -22,6 +22,8 @@ use crate::fixtures::{RAW_SIZE, cmyk_intent, configured_pdf, raster, raw_pages, 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [RENDERING]
+
 #[rstest]
 #[case::exact_divisor(20)]
 #[case::partial_edges(32)]
@@ -55,6 +57,30 @@ fn render_screen_background_and_resolution_are_physical() -> Result<(), Failure>
     assert_matches!(renderer.render(3, None), Err(PdfError::Page { index: 3, count: 1 }));
     Ok(())
 }
+
+#[test]
+fn render_into_reuses_storage_and_fits_thumbnails_in_physical_coordinates() -> Result<(), Failure> {
+    let document = raw_pdf([b"1 0 0 rg 0 0 200 100 re f", b"0 0 1 rg 0 0 200 100 re f"])?;
+    let mut renderer = Renderer::new(&document, &raster(144.0)?)?;
+    let mut image = RgbaImage::default();
+    let edge = const { NonZero::new(37).unwrap() };
+    let first = renderer.render_fit_into(0, edge, &mut image)?;
+    let buffer = image.as_raw().as_ptr();
+    assert_eq!(image.dimensions(), (37, 19));
+    assert_abs_diff_eq!((first * Point::new(37.0, 0.0)).x, 200.0);
+    assert_eq!(image.get_pixel(20, 10).0, [255, 0, 0, 255]);
+    let second = renderer.render_fit_into(1, edge, &mut image)?;
+    assert_eq!((second, image.as_raw().as_ptr()), (first, buffer));
+    assert_eq!(image.color_space(), Cicp::SRGB);
+    assert_eq!(image.get_pixel(20, 10).0, [0, 0, 255, 255]);
+    let native = renderer.render_into(1, Some(Rect::new(15.0, 10.0, 25.0, 15.0)), &mut image)?;
+    assert_eq!(native * Point::new(20.0, 10.0), Point::new(25.0, 15.0));
+    assert_eq!(image.dimensions(), (20, 10));
+    assert_eq!(image.as_raw().as_ptr(), buffer);
+    Ok(())
+}
+
+// --- [COLOR]
 
 #[test]
 fn render_press_proof_agrees_with_icc_engine_on_known_rgb_samples() -> Result<(), Failure> {
@@ -129,27 +155,7 @@ fn profiled_output_converts_embedded_icc_colors_and_preserves_coverage(#[case] s
     Ok(())
 }
 
-#[test]
-fn render_into_reuses_storage_and_fits_thumbnails_in_physical_coordinates() -> Result<(), Failure> {
-    let document = raw_pdf([b"1 0 0 rg 0 0 200 100 re f", b"0 0 1 rg 0 0 200 100 re f"])?;
-    let mut renderer = Renderer::new(&document, &raster(144.0)?)?;
-    let mut image = RgbaImage::default();
-    let edge = const { NonZero::new(37).unwrap() };
-    let first = renderer.render_fit_into(0, edge, &mut image)?;
-    let buffer = image.as_raw().as_ptr();
-    assert_eq!(image.dimensions(), (37, 19));
-    assert_abs_diff_eq!((first * Point::new(37.0, 0.0)).x, 200.0);
-    assert_eq!(image.get_pixel(20, 10).0, [255, 0, 0, 255]);
-    let second = renderer.render_fit_into(1, edge, &mut image)?;
-    assert_eq!((second, image.as_raw().as_ptr()), (first, buffer));
-    assert_eq!(image.color_space(), Cicp::SRGB);
-    assert_eq!(image.get_pixel(20, 10).0, [0, 0, 255, 255]);
-    let native = renderer.render_into(1, Some(Rect::new(15.0, 10.0, 25.0, 15.0)), &mut image)?;
-    assert_eq!(native * Point::new(20.0, 10.0), Point::new(25.0, 15.0));
-    assert_eq!(image.dimensions(), (20, 10));
-    assert_eq!(image.as_raw().as_ptr(), buffer);
-    Ok(())
-}
+// --- [TILING]
 
 #[test]
 fn tiles_locate_every_sample_in_fractional_rotated_crop() -> Result<(), Failure> {
@@ -245,6 +251,8 @@ fn enormous_pages_can_be_sampled_without_allocating_the_sheet() -> Result<(), Fa
     assert_eq!(first.pixels.diff_pixels, 0);
     Ok(())
 }
+
+// --- [COMPARISON]
 
 #[test]
 fn masked_differences_map_changed_pixels_from_unequal_sheets_to_points() -> Result<(), Failure> {

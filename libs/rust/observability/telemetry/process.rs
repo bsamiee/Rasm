@@ -51,7 +51,6 @@ use crate::rotation::{Age, RotatingFile, Rotation};
 // --- [ALIASES]
 
 pub trait Layer = layer::Layer<Layered<reload::Layer<EnvFilter, Registry>, Registry>> + Send + Sync + 'static;
-
 pub trait MakeWriter = for<'writer> fmt::MakeWriter<'writer> + Clone + Send + Sync + 'static;
 
 // --- [ARGUMENT_PARSING]
@@ -123,7 +122,6 @@ impl Parent {
 
 impl Extractor for Parent {
     fn get(&self, key: &str) -> Option<&str> { self.fields().find_map(|(name, value)| name.eq_ignore_ascii_case(key).then_some(value)) }
-
     fn keys(&self) -> Vec<&str> { self.fields().map(|(key, _)| key).collect() }
 }
 

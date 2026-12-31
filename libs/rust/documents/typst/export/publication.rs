@@ -252,7 +252,6 @@ impl<S: Sink> core::fmt::Debug for Publication<S> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn parents(path: &VirtualPath) -> impl Iterator<Item = VirtualPath> { iter::successors(path.parent(), VirtualPath::parent).take_while(|path| !path.is_root()) }
-
 fn depth(path: &VirtualPath) -> usize { path.get_without_slash().matches('/').count() }
 
 impl Operation {

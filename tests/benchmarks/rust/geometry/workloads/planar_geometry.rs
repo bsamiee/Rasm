@@ -89,6 +89,7 @@ fn covered(reach: f64) -> bool { ANNULI.iter().any(|&[outer, inner]| (inner..=ou
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 fn closed(points: impl IntoIterator<Item = Point2<f64>>) -> Polyline<{ Closure::Closed }> { must(Polyline::new(points.into_iter().map(|point| (point, 0.0)), TOLERANCE)) }
+fn rectangle(low: Point2<f64>, high: Point2<f64>) -> Polyline<{ Closure::Closed }> { closed([low, Point2::new(high.x, low.y), high, Point2::new(low.x, high.y)]) }
 
 fn comb(teeth: u32, [dx, dy]: [f64; 2]) -> impl Iterator<Item = Point2<f64>> {
     let top = 1.0 + TEETH;
@@ -109,11 +110,11 @@ fn polygon(vertices: u32, radius: f64, phase: f64) -> impl Iterator<Item = Point
     })
 }
 
-fn rectangle(low: Point2<f64>, high: Point2<f64>) -> Polyline<{ Closure::Closed }> { closed([low, Point2::new(high.x, low.y), high, Point2::new(low.x, high.y)]) }
-
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
+// --- [CONTOURS]
+
+fn polyline_boolean() -> impl Iterator<Item = Case> {
     Case::new(
         iproduct!(Overlap::VARIANTS, VERTICES),
         |(&overlap, vertices)| Id::count("polyline-boolean", overlap.into(), vertices, "vertices"),
@@ -144,7 +145,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest([polygons.len(), polygons.iter().map(|(_, holes)| holes.len()).sum()].map(|count| count.strict_cast::<u64>().to_le_bytes())))
         },
     )
-    .chain(Case::new(
+}
+
+fn region_offset() -> impl Iterator<Item = Case> {
+    Case::new(
         iproduct!(Outline::VARIANTS, VERTICES),
         |(&outline, vertices)| Id::count("region-offset", outline.into(), vertices, "vertices"),
         |(&outline, vertices)| {
@@ -185,8 +189,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::near(grown.area(), input.area, input.slack, "offset area by the Steiner formula")?;
             Ok(digest([outer.vertices().count().strict_cast::<u64>().to_le_bytes()]))
         },
-    ))
-    .chain(Case::new(
+    )
+}
+
+fn segment_intersections() -> impl Iterator<Item = Case> {
+    Case::new(
         iproduct!(Density::VARIANTS, [1_000_u32, 100_000]),
         |(&density, segments)| Id::count("segment-intersections", density.into(), segments, "segments"),
         |(&density, segments)| {
@@ -217,8 +224,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             })?;
             Ok(digest([output.len().strict_cast::<u64>().to_le_bytes()]))
         },
-    ))
-    .chain(Case::new(
+    )
+}
+
+// --- [TESSELLATION]
+
+fn cdt() -> impl Iterator<Item = Case> {
+    Case::new(
         iproduct!(Meshing::VARIANTS, [3_u32, 30]),
         |(&meshing, grid)| Id::count("cdt", meshing.into(), u64::from(grid).pow(2), "islands"),
         |(&meshing, grid)| {
@@ -272,8 +284,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             }?;
             Ok(digest([points.len(), triangles.len()].map(|count| count.strict_cast::<u64>().to_le_bytes())))
         },
-    ))
-    .chain(Case::new(
+    )
+}
+
+fn voronoi() -> impl Iterator<Item = Case> {
+    Case::new(
         [100_u32, 10_000],
         |count| Id::count("voronoi", "clipped", count, "sites"),
         |count| {
@@ -291,5 +306,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::near(found.iter().map(Region::area).sum(), area, 1.0e-6 * area, "cell areas against the clipped region's")?;
             Ok(digest([found.iter().filter(|cell| !cell.is_empty()).count().strict_cast::<u64>().to_le_bytes()]))
         },
-    ))
+    )
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+pub(crate) fn cases() -> impl Iterator<Item = Case> { polyline_boolean().chain(region_offset()).chain(segment_intersections()).chain(cdt()).chain(voronoi()) }

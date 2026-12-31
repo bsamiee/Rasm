@@ -15,7 +15,20 @@ use typst_svg::SvgOptions;
 use crate::errors::Failure;
 use crate::fixture::{frames, project, project_at};
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn page_text(page: &Page) -> impl ParallelIterator<Item = &str> {
+    frames(page).flat_map_iter(|frame| {
+        frame.items().filter_map(|(_, item)| match item {
+            FrameItem::Text(text) => Some(text.text.as_str()),
+            _ => None,
+        })
+    })
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [SCHEDULES]
 
 #[test]
 fn schedule_repeats_active_headers_and_reduces_subtotals_across_page_breaks() -> Result<(), Failure> {
@@ -91,15 +104,6 @@ fn schedule_closes_a_nested_repeating_header_at_an_unheaded_group() -> Result<()
     Ok(())
 }
 
-fn page_text(page: &Page) -> impl ParallelIterator<Item = &str> {
-    frames(page).flat_map_iter(|frame| {
-        frame.items().filter_map(|(_, item)| match item {
-            FrameItem::Text(text) => Some(text.text.as_str()),
-            _ => None,
-        })
-    })
-}
-
 #[test]
 fn html_schedule_keeps_spanning_headers_and_only_authored_groups() -> Result<(), Failure> {
     let source = r#"
@@ -157,6 +161,8 @@ fn html_schedule_keeps_spanning_headers_and_only_authored_groups() -> Result<(),
     assert!(html.contains("<td colspan=\"2\">Records</td><td>3</td>"));
     Ok(())
 }
+
+// --- [REGIONS]
 
 #[test]
 fn page_regions_resolve_running_marks_and_folios_independently_of_panel_geometry() -> Result<(), Failure> {
@@ -274,6 +280,8 @@ fn page_regions_scope_running_marks_to_their_own_matter_and_preserve_html_headin
     Ok(())
 }
 
+// --- [TRACKS]
+
 #[test]
 fn html_tracks_preserve_native_spans_and_reflow_inside_authored_figures() -> Result<(), Failure> {
     let source = r#"
@@ -299,6 +307,92 @@ fn html_tracks_preserve_native_spans_and_reflow_inside_authored_figures() -> Res
     assert!(html.contains("minmax(0,1.234567fr) calc(50% - 8pt)") && html.contains("dir=\"rtl\""));
     Ok(())
 }
+
+#[test]
+fn intrinsic_layout_reserves_panel_and_interval_widths() -> Result<(), Failure> {
+    let source = r#"
+#import "/layout/tracks.typ": tracks
+#import "/layout/intervals.typ": intervals
+#set page(width: auto, height: auto, margin: 0pt)
+#set text(size: 10pt)
+#let panel(id) = [#metadata(id) #label(id) #id]
+#tracks((panel("first"), panel("second")), minimum: 40% + 15pt, gutter: 12pt)
+#pagebreak()
+#set text(dir: rtl)
+#let tick(value) = if value == 0 {
+  box(width: 90pt)[#set text(dir: ltr); #metadata("minimum") <minimum> Start]
+} else if value == 10 {
+  box(width: 90pt)[#set text(dir: ltr); #metadata("maximum") <maximum> End]
+} else {
+  str(value)
+}
+#intervals(
+  ((label: [Survey], estimate: 3, detail: [Observed]),),
+  domain: (0, 10),
+  reference: 5,
+  reference-label: box(width: 210pt)[Reference],
+  format: tick,
+)
+"#;
+    let mut project = project(source)?;
+    project.revise_files(|files| files.layout("layout"))?;
+    let print = project.compile::<PagedDocument>()?;
+    let position = |label| print.select(label)?.next().and_then(|element| element.position).and_then(DocumentPosition::as_paged).ok_or_else(|| Failure::from(Location::caller()));
+    let [first, second, lower, upper] = ["<first>", "<second>", "<minimum>", "<maximum>"].try_map(position)?;
+    assert_eq!(first.point.y, second.point.y);
+    assert!(((second.point.x - first.point.x).to_pt() - 111.0).abs() < 0.01);
+    assert!(lower.point.x < upper.point.x);
+    assert!((upper.point.x - lower.point.x).to_pt() >= 120.0);
+    Ok(())
+}
+
+// --- [FLOW]
+
+#[test]
+fn measured_flow_keeps_records_together_and_fits_variants_without_scaling_semantic_html() -> Result<(), Failure> {
+    let source = r#"
+#import "/document/flow.typ": flow
+#import "/document/fit.typ": fit-text, fit-variant
+#set page(width: 260pt, height: 200pt, margin: 10pt)
+#let row(id) = block(height: 18pt)[#metadata(id) <row> #id]
+#flow(range(4), render: row, columns: 2, gap: 2pt, gutter: 10pt,
+  penalty: (a, b) => if a == 1 { none } else { 0 })
+#fit-variant((box(width: 80pt)[Wide version], [Short]), width: 50pt, html: [Full title])
+#fit-text(size => [#metadata(size.pt()) <chosen> #box(width: 2 * size)[X]],
+  width: 10%, height: 30pt, min: 8pt, max: 16pt, samples: 5, html: [Semantic heading])
+"#;
+    let mut project = project(source)?;
+    project.revise_files(|files| files.layout("document"))?;
+    let pages = project.compile::<PagedDocument>()?;
+    let columns = pages.query::<usize>("<row>").ok()?.into_iter().filter_map(|item| item.position?.as_paged().map(|position| (item.value, position.point.x))).collect::<Vec<_>>();
+    assert_matches!(&columns, deref!([(0, first), (1, left), (2, right), (3, last)]) if first < last && left == right);
+    assert_matches!(&pages.query::<f64>("<chosen>").ok()?, deref!([chosen]) if (chosen.value - 12.0).abs() < f64::EPSILON);
+    assert!(pages.output.pages().iter().any(|page| page_text(page).any(|run| run == "Short")));
+    let web = project.compile::<HtmlDocument>()?.html(&HtmlOptions::default())?;
+    let html = str::from_utf8(&web)?;
+    assert!(html.contains("Full title") && html.contains("Semantic heading") && !html.contains("Short"));
+    Ok(())
+}
+
+#[test]
+fn flow_keeps_constrained_pairs_on_one_page_in_reading_order() -> Result<(), Failure> {
+    let mut project = project(
+        r#"
+#import "/layout/flow.typ": flow
+#set page(width: 190pt, height: 116pt, margin: 10pt)
+#flow(range(16), height: 62.5%, render: id => block(height: 30pt)[#metadata(id) <row> #id],
+  gap: 2pt, columns: 2, penalty: (a, b) => if a in (2, 7, 12) { none } else { 0 })
+"#,
+    )?;
+    project.revise_files(|files| files.layout("layout"))?;
+    let document = project.compile::<PagedDocument>()?;
+    let positions = document.query::<usize>("<row>").ok()?.into_iter().filter_map(|item| item.position?.as_paged().map(|position| (item.value, position.page, position.point.x))).collect::<Vec<_>>();
+    itertools::assert_equal(positions.iter().map(|row| row.0), 0..16);
+    assert!(positions.array_windows().all(|[(id, page, x), (_, next, y)]| page <= next && (![2, 7, 12].contains(id) || (page, x) == (next, y))));
+    Ok(())
+}
+
+// --- [INTERVALS]
 
 #[test]
 fn intervals_scale_clipped_marks_and_preserve_visible_readouts() -> Result<(), Failure> {
@@ -348,50 +442,6 @@ fn intervals_scale_clipped_marks_and_preserve_visible_readouts() -> Result<(), F
 }
 
 #[test]
-fn measured_flow_keeps_records_together_and_fits_variants_without_scaling_semantic_html() -> Result<(), Failure> {
-    let source = r#"
-#import "/document/flow.typ": flow
-#import "/document/fit.typ": fit-text, fit-variant
-#set page(width: 260pt, height: 200pt, margin: 10pt)
-#let row(id) = block(height: 18pt)[#metadata(id) <row> #id]
-#flow(range(4), render: row, columns: 2, gap: 2pt, gutter: 10pt,
-  penalty: (a, b) => if a == 1 { none } else { 0 })
-#fit-variant((box(width: 80pt)[Wide version], [Short]), width: 50pt, html: [Full title])
-#fit-text(size => [#metadata(size.pt()) <chosen> #box(width: 2 * size)[X]],
-  width: 10%, height: 30pt, min: 8pt, max: 16pt, samples: 5, html: [Semantic heading])
-"#;
-    let mut project = project(source)?;
-    project.revise_files(|files| files.layout("document"))?;
-    let pages = project.compile::<PagedDocument>()?;
-    let columns = pages.query::<usize>("<row>").ok()?.into_iter().filter_map(|item| item.position?.as_paged().map(|position| (item.value, position.point.x))).collect::<Vec<_>>();
-    assert_matches!(&columns, deref!([(0, first), (1, left), (2, right), (3, last)]) if first < last && left == right);
-    assert_matches!(&pages.query::<f64>("<chosen>").ok()?, deref!([chosen]) if (chosen.value - 12.0).abs() < f64::EPSILON);
-    assert!(pages.output.pages().iter().any(|page| page_text(page).any(|run| run == "Short")));
-    let web = project.compile::<HtmlDocument>()?.html(&HtmlOptions::default())?;
-    let html = str::from_utf8(&web)?;
-    assert!(html.contains("Full title") && html.contains("Semantic heading") && !html.contains("Short"));
-    Ok(())
-}
-
-#[test]
-fn flow_keeps_constrained_pairs_on_one_page_in_reading_order() -> Result<(), Failure> {
-    let mut project = project(
-        r#"
-#import "/layout/flow.typ": flow
-#set page(width: 190pt, height: 116pt, margin: 10pt)
-#flow(range(16), height: 62.5%, render: id => block(height: 30pt)[#metadata(id) <row> #id],
-  gap: 2pt, columns: 2, penalty: (a, b) => if a in (2, 7, 12) { none } else { 0 })
-"#,
-    )?;
-    project.revise_files(|files| files.layout("layout"))?;
-    let document = project.compile::<PagedDocument>()?;
-    let positions = document.query::<usize>("<row>").ok()?.into_iter().filter_map(|item| item.position?.as_paged().map(|position| (item.value, position.page, position.point.x))).collect::<Vec<_>>();
-    itertools::assert_equal(positions.iter().map(|row| row.0), 0..16);
-    assert!(positions.array_windows().all(|[(id, page, x), (_, next, y)]| page <= next && (![2, 7, 12].contains(id) || (page, x) == (next, y))));
-    Ok(())
-}
-
-#[test]
 fn intervals_scale_dates_on_both_targets() -> Result<(), Failure> {
     let source = r##"
 #import "/layout/intervals.typ": intervals
@@ -418,44 +468,6 @@ fn intervals_scale_dates_on_both_targets() -> Result<(), Failure> {
 }
 
 #[test]
-fn intrinsic_layout_reserves_panel_and_interval_widths() -> Result<(), Failure> {
-    let source = r#"
-#import "/layout/tracks.typ": tracks
-#import "/layout/intervals.typ": intervals
-#set page(width: auto, height: auto, margin: 0pt)
-#set text(size: 10pt)
-#let panel(id) = [#metadata(id) #label(id) #id]
-#tracks((panel("first"), panel("second")), minimum: 40% + 15pt, gutter: 12pt)
-#pagebreak()
-#set text(dir: rtl)
-#let tick(value) = if value == 0 {
-  box(width: 90pt)[#set text(dir: ltr); #metadata("minimum") <minimum> Start]
-} else if value == 10 {
-  box(width: 90pt)[#set text(dir: ltr); #metadata("maximum") <maximum> End]
-} else {
-  str(value)
-}
-#intervals(
-  ((label: [Survey], estimate: 3, detail: [Observed]),),
-  domain: (0, 10),
-  reference: 5,
-  reference-label: box(width: 210pt)[Reference],
-  format: tick,
-)
-"#;
-    let mut project = project(source)?;
-    project.revise_files(|files| files.layout("layout"))?;
-    let print = project.compile::<PagedDocument>()?;
-    let position = |label| print.select(label)?.next().and_then(|element| element.position).and_then(DocumentPosition::as_paged).ok_or_else(|| Failure::from(Location::caller()));
-    let [first, second, lower, upper] = ["<first>", "<second>", "<minimum>", "<maximum>"].try_map(position)?;
-    assert_eq!(first.point.y, second.point.y);
-    assert!(((second.point.x - first.point.x).to_pt() - 111.0).abs() < 0.01);
-    assert!(lower.point.x < upper.point.x);
-    assert!((upper.point.x - lower.point.x).to_pt() >= 120.0);
-    Ok(())
-}
-
-#[test]
 fn diverging_bars_group_by_the_original_value_and_publish_ordered_intervals() -> Result<(), Failure> {
     let source = r#"
 #import "/figures/plot.typ": accumulate, series, plot
@@ -478,6 +490,8 @@ fn diverging_bars_group_by_the_original_value_and_publish_ordered_intervals() ->
     assert!(html.contains("<td>A</td><td>−1</td><td>−4</td>"));
     Ok(())
 }
+
+// --- [NETWORKS]
 
 #[test]
 fn automatic_ranks_and_routing_share_physical_and_relative_port_offsets() -> Result<(), Failure> {

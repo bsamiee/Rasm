@@ -137,7 +137,7 @@ impl Schedule {
             .collect()
     }
 
-    // --- [COMPARISONS]
+    // --- [COMPARISON]
 
     fn matched<'node, Find>(self, rows: impl ExactSizeIterator<Item = Result<Row<'node, Find>, Refused>>) -> Result<u64, Refused>
     where Find: Fn(&str) -> Option<(&'node Name, &'node Path)> {

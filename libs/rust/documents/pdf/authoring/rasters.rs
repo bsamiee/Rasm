@@ -38,15 +38,10 @@ pub(super) struct Frame {
 
 impl CustomImage for Frame {
     fn color_channel(&self) -> &[u8] { self.color_channel.as_ref() }
-
     fn alpha_channel(&self) -> Option<&[u8]> { self.alpha_channel.as_ref().map(Data::as_ref) }
-
     fn bits_per_component(&self) -> BitsPerComponent { self.bits_per_component }
-
     fn size(&self) -> (u32, u32) { self.size }
-
     fn icc_profile(&self) -> Option<&[u8]> { self.icc_profile.as_ref().map(Data::as_ref) }
-
     fn color_space(&self) -> ImageColorspace { self.color_space }
 }
 

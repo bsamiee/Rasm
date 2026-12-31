@@ -88,7 +88,6 @@ impl Sun {
     }
 
     pub fn position(&self, at: Timestamp) -> Result<(PreparedPositions, SolarPosition), SiteError> { self.prepared(at, self.delta_t(at)?).map_err(positioning(Operation::Position(at))) }
-
     pub fn observe(&self, prepared: &PreparedPositions) -> Result<SolarPosition, solar_positioning::Error> { prepared.at(self.location(), self.place.elevation.get::<meter>(), self.refraction) }
 
     fn prepared(&self, at: Timestamp, delta_t: f64) -> Result<(PreparedPositions, SolarPosition), solar_positioning::Error> {

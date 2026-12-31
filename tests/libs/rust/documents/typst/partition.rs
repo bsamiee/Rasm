@@ -15,6 +15,8 @@ use typst::visualize::{Color, Curve, Geometry};
 use crate::errors::Failure;
 use crate::fixture::project;
 
+// --- [TESTS] ---------------------------------------------------------------------------
+
 #[test]
 fn notice_keeps_a_quote_with_its_attribution_before_a_foldout() -> Result<(), Failure> {
     let issue = project("")?;

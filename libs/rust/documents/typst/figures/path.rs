@@ -32,13 +32,9 @@ impl Path {
 
 impl PathContext for Path {
     fn move_to(&mut self, x: f64, y: f64) { self.0.move_to((x, y)); }
-
     fn line_to(&mut self, x: f64, y: f64) { self.0.line_to((x, y)); }
-
     fn quadratic_curve_to(&mut self, x1: f64, y1: f64, x: f64, y: f64) { self.0.quad_to((x1, y1), (x, y)); }
-
     fn bezier_curve_to(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, x: f64, y: f64) { self.0.curve_to((x1, y1), (x2, y2), (x, y)); }
-
     fn close_path(&mut self) { self.0.close_path(); }
 
     fn arc(&mut self, x: f64, y: f64, r: f64, start: f64, end: f64, anticlockwise: bool) {

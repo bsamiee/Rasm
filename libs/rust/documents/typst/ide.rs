@@ -27,6 +27,20 @@ pub trait Catalog: Storage {
     fn packages(&self) -> &[(PackageSpec, Option<EcoString>)] { &[] }
 }
 
+impl Catalog for Cache<Files> {
+    fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) { files.extend(self.loader.memory_files(current.root())); }
+}
+
+impl Catalog for FileStore<Files> {
+    fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) { files.extend(self.loader().memory_files(current.root())); }
+}
+
+impl Catalog for Sources {
+    fn collect_files(&self, _: FileId, files: &mut Vec<FileId>) {
+        files.extend(self.dependencies().filter(|(_, file)| file.bytes.is_ok() || file.source.is_some_and(Result::is_ok)).map(|(id, _)| id));
+    }
+}
+
 struct CompletionCatalog<'catalog, F> {
     base: &'catalog F,
     paths: &'catalog [RootedPath],
@@ -37,9 +51,7 @@ impl<F> Storage for CompletionCatalog<'_, F>
 where F: Storage
 {
     fn source(&self, id: FileId) -> FileResult<Source> { self.base.source(id) }
-
     fn file(&self, id: FileId) -> FileResult<Bytes> { self.base.file(id) }
-
     fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) { self.base.source_file(id) }
 }
 
@@ -56,24 +68,6 @@ where F: Catalog
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [CATALOGS]
-
-impl Catalog for Cache<Files> {
-    fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) { files.extend(self.loader.memory_files(current.root())); }
-}
-
-impl Catalog for FileStore<Files> {
-    fn collect_files(&self, current: FileId, files: &mut Vec<FileId>) { files.extend(self.loader().memory_files(current.root())); }
-}
-
-impl Catalog for Sources {
-    fn collect_files(&self, _: FileId, files: &mut Vec<FileId>) {
-        files.extend(self.dependencies().filter(|(_, file)| file.bytes.is_ok() || file.source.is_some_and(Result::is_ok)).map(|(id, _)| id));
-    }
-}
-
-// --- [PROJECTS]
 
 impl<F> Project<F>
 where F: Catalog
@@ -108,8 +102,6 @@ const fn observed(source: Option<&FileResult<Source>>) -> Option<&Source> {
         Some(Err(_)) | None => None,
     }
 }
-
-// --- [FORMATTING]
 
 pub(crate) fn format_utf16(files: &impl Storage, file: FileId, selection: Option<Range<usize>>, style: &typstyle_core::Typstyle) -> Result<Option<Change<'static>>, TypstError> {
     let source = files.source(file).map_err(|source| TypstError::Edit { file, source })?;

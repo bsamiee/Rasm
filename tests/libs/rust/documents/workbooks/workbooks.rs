@@ -1,13 +1,5 @@
 #![feature(deref_patterns, macro_metavar_expr)]
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-macro_rules! ids {
-    ($kind:ident, $first:literal, $($name:ident),+) => {
-        $(const $name: $kind = $kind(uuid::Uuid::from_u128($first + ${index()}));)+
-    };
-}
-
 // --- [MODULES] -------------------------------------------------------------------------
 
 mod application;
@@ -40,3 +32,13 @@ mod traversal;
 mod values;
 mod views;
 mod writing;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+macro_rules! ids {
+    ($kind:ident, $first:literal, $($name:ident),+) => {
+        $(const $name: $kind = $kind(uuid::Uuid::from_u128($first + ${index()}));)+
+    };
+}
+
+pub(crate) use ids;

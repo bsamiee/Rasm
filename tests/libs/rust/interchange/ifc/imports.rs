@@ -138,7 +138,6 @@ async fn closure_enforces_strongest_sri_algorithm() -> Result<(), Failure> {
     let main_bytes = layer_bytes("main", vec![Import { uri: "child.ifcx".into(), integrity: Some(format!("{good256} {bad512}").into()) }])?;
     let (got, _) = resolve(Fetch { .. }, (main_url, main_bytes), [(child_url, child_bytes)]).await;
     assert_matches!(got, Err(errors) if matches!(errors.first(), IfcError::Refused { reason: Refusal::Integrity, .. }), "strongest sha512 mismatch must fail even when sha256 matches");
-
     Ok(())
 }
 

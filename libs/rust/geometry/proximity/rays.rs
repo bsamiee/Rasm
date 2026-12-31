@@ -82,8 +82,6 @@ pub struct Obstruction {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [BATCH_QUERIES]
-
 pub fn map_batch<'scene, R, P, T>(
     assembly: &'scene Assembly,
     rays: impl IntoParallelIterator<Item = (P, (Point3<f64>, Unit<Vector3<f64>>, R)), Iter: IndexedParallelIterator>,
@@ -107,10 +105,6 @@ where
     T: Send,
 {
     map_batch(assembly, rays.into_par_iter().map(|ray| ((), ray)), |(), ray| project(ray))
-}
-
-fn hit(ray: &Ray, start: f64, element: usize, RayIntersection { time_of_impact, normal, feature, subshape }: RayIntersection) -> Hit {
-    Hit { element, subshape, feature, point: Point3::from(ray.point_at(time_of_impact)), normal: Vector3::from(normal), time_of_impact: start + time_of_impact }
 }
 
 pub fn sweeps<R, B>(assembly: &Assembly, clearance: PositiveFinite, bodies: B) -> Result<Vec<Option<Obstruction>>, NEVec<ProximityError>>
@@ -164,8 +158,6 @@ where
     .ok()
 }
 
-// --- [RAY_INTERVALS]
-
 fn cast<X, R, T>(rays: impl IndexedParallelIterator<Item = (X, Option<Point3<f64>>, Unit<Vector3<f64>>, R)>, answer: impl Fn(Option<(Ray, f64, f64)>, X) -> T + Sync) -> Result<Vec<T>, ProximityError>
 where
     X: Send,
@@ -203,4 +195,8 @@ fn prepare(origin: Option<Point3<f64>>, direction: Vector3<f64>, interval: impl 
 
     let origin = origin.map(|origin| origin + direction * start).filter(|origin| representable(origin) && direction.iter().all(|coordinate| coordinate.is_finite()))?;
     Some((Ray::new(Vector::from(origin), Vector::from(direction)), start, reach))
+}
+
+fn hit(ray: &Ray, start: f64, element: usize, RayIntersection { time_of_impact, normal, feature, subshape }: RayIntersection) -> Hit {
+    Hit { element, subshape, feature, point: Point3::from(ray.point_at(time_of_impact)), normal: Vector3::from(normal), time_of_impact: start + time_of_impact }
 }

@@ -283,7 +283,6 @@ pub struct Transfer {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub fn estimate(series: &Series, welch: Welch) -> Result<Spectrum, SpectraError> { welch.prepare(series.rate, series.samples.len())?.estimate(&series.samples) }
-
 pub fn spectrogram(series: &Series, welch: Welch) -> Result<Spectrogram, SpectraError> { welch.prepare(series.rate, series.samples.len())?.spectrogram(&series.samples) }
 
 pub fn transfer(input: &Series, output: &Series, welch: Welch) -> Result<Transfer, SpectraError> {

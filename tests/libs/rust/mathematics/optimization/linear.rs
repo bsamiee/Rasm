@@ -17,7 +17,7 @@ fn transport_costs() -> Matrix3x2<f64> { Matrix3x2::new(1.0, 7.0, 4.0, 5.0, 8.0,
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-// --- [TRANSPORTATION]
+// --- [SOLUTIONS]
 
 #[rstest]
 #[case::continuous(Integrality::Continuous)]
@@ -72,15 +72,31 @@ fn transportation_lp_has_primal_and_dual_optimum() -> Result<(), Failure> {
     Ok(())
 }
 
-// --- [COVERAGE]
-
 #[test]
-fn coverage_requires_an_allowed_share_for_each_item() -> Result<(), Failure> {
-    let costs = matrix![1.0, f64::NAN; f64::NAN, f64::INFINITY];
-    let outcome = allocation(costs.as_view(), &[], Coverage::try_new((1.0..=1.0).into())?, Integrality::Binary, highs, |_, _| Default::default(), Ok);
-    assert_matches!(outcome, Err(errors) if matches!(errors.first(), OptimizeError::Item { item: 1 }));
+fn model_can_add_variables_and_binding_constraints() -> Result<(), Failure> {
+    let costs = matrix![1.0, 10.0];
+    let solved = allocation(
+        costs.as_view(),
+        &[],
+        Coverage::try_new((1.0..=1.0).into())?,
+        Integrality::Continuous,
+        highs,
+        |variables, shares| {
+            let penalty = variables.add(variable().min(0.0));
+            (20.0 * penalty, vec![constraint!(penalty >= shares[(0, 0)] - 0.25)])
+        },
+        Ok,
+    )?;
+    assert_eq!(solved.shares.shape(), costs.shape());
+    assert_abs_diff_eq!(solved.shares.as_slice(), [0.25, 0.75].as_slice(), epsilon = 1.0e-9);
+    assert_abs_diff_eq!(solved.variables.as_slice(), [0.0].as_slice(), epsilon = 1.0e-9);
+    assert_abs_diff_eq!(solved.objective, 7.75, epsilon = 1.0e-9);
+    let duals = solved.duals.ok_or(Location::caller())?;
+    assert_abs_diff_eq!(duals.constraints.as_slice(), [9.0].as_slice(), epsilon = 1.0e-9);
     Ok(())
 }
+
+// --- [COVERAGE]
 
 #[rstest]
 #[case::missing_cost(f64::NAN, 0.0)]
@@ -119,29 +135,13 @@ fn zero_required_coverage_can_omit_forbidden_items() -> Result<(), Failure> {
     Ok(())
 }
 
-// --- [CONSTRAINTS]
+// --- [INVALID_INPUTS]
 
 #[test]
-fn model_can_add_variables_and_binding_constraints() -> Result<(), Failure> {
-    let costs = matrix![1.0, 10.0];
-    let solved = allocation(
-        costs.as_view(),
-        &[],
-        Coverage::try_new((1.0..=1.0).into())?,
-        Integrality::Continuous,
-        highs,
-        |variables, shares| {
-            let penalty = variables.add(variable().min(0.0));
-            (20.0 * penalty, vec![constraint!(penalty >= shares[(0, 0)] - 0.25)])
-        },
-        Ok,
-    )?;
-    assert_eq!(solved.shares.shape(), costs.shape());
-    assert_abs_diff_eq!(solved.shares.as_slice(), [0.25, 0.75].as_slice(), epsilon = 1.0e-9);
-    assert_abs_diff_eq!(solved.variables.as_slice(), [0.0].as_slice(), epsilon = 1.0e-9);
-    assert_abs_diff_eq!(solved.objective, 7.75, epsilon = 1.0e-9);
-    let duals = solved.duals.ok_or(Location::caller())?;
-    assert_abs_diff_eq!(duals.constraints.as_slice(), [9.0].as_slice(), epsilon = 1.0e-9);
+fn coverage_requires_an_allowed_share_for_each_item() -> Result<(), Failure> {
+    let costs = matrix![1.0, f64::NAN; f64::NAN, f64::INFINITY];
+    let outcome = allocation(costs.as_view(), &[], Coverage::try_new((1.0..=1.0).into())?, Integrality::Binary, highs, |_, _| Default::default(), Ok);
+    assert_matches!(outcome, Err(errors) if matches!(errors.first(), OptimizeError::Item { item: 1 }));
     Ok(())
 }
 

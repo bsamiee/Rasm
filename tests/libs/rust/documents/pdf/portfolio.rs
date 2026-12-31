@@ -48,6 +48,8 @@ fn row<'items>(items: &'items [CollectionItem], name: &str) -> Result<&'items [(
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [ASSEMBLY]
+
 #[test]
 fn assembly_opens_the_foreign_portfolio_at_its_reassigned_embedded_link() -> Result<(), Failure> {
     let alias = "資料";
@@ -147,6 +149,8 @@ fn assembly_keeps_conflicting_field_types_on_inline_and_shared_items() -> Result
     Ok(())
 }
 
+// --- [COLLECTIONS]
+
 #[test]
 fn nested_collection_keeps_independent_row_edits_and_appends_column_order() -> Result<(), Failure> {
     let (document, (list, folder)) = raw_pdf([b""])?.rewrite(|structure| {
@@ -226,6 +230,8 @@ fn collection_text_selection_refuses_distinct_raw_keys_that_decode_to_the_same_n
     assert_eq!([retained.id, moved.id], [held[0].id, held[1].id]);
     Ok(())
 }
+
+// --- [REVISIONS]
 
 #[test]
 fn detaching_one_scope_identity_preserves_other_specs_that_share_a_payload() -> Result<(), Failure> {

@@ -191,13 +191,9 @@ struct Context<'record> {
 
 impl EvaluationContext for Context<'_> {
     fn clock(&self) -> &dyn ClockProvider { &self.clock }
-
     fn volatile_level(&self) -> VolatileLevel { VolatileLevel::OnRecalc }
-
     fn workbook_seed(&self) -> u64 { self.evaluation.seed }
-
     fn recalc_epoch(&self) -> u64 { self.evaluation.epoch }
-
     fn date_system(&self) -> DateSystem { self.evaluation.date_system }
 }
 

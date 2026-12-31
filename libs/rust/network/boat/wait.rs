@@ -18,27 +18,15 @@ pub struct Wait {
 }
 
 impl Wait {
-    pub(super) fn remaining(self, started: Instant) -> Self { Self { timeout: self.timeout.saturating_sub(started.elapsed()), ..self } }
-
     pub fn until<T, E>(self, mut observe: impl FnMut(Self) -> Result<Option<T>, E>) -> Result<Option<T>, E> {
         let started = Instant::now();
         iter::chain([self], iter::from_fn(|| self.pause(started, self.interval))).find_map(|budget| observe(budget).transpose()).transpose()
-    }
-
-    fn pause(self, started: Instant, delay: Duration) -> Option<Self> {
-        (delay < self.remaining(started).timeout).then(|| thread::sleep(delay))?;
-        Some(self.remaining(started)).filter(|budget| !budget.timeout.is_zero())
     }
 
     pub fn retry<T>(self, call: impl FnMut() -> Result<T, ProviderError>) -> Result<T, ProviderError> { self.retry_if(call, ProviderError::is_transient) }
 
     pub fn retry_if<T>(self, mut call: impl FnMut() -> Result<T, ProviderError>, retry: impl Fn(&ProviderError) -> bool) -> Result<T, ProviderError> {
         self.retry_with((), |()| call(), |(), error| retry(error).then_some(()))
-    }
-
-    pub(super) fn retry_while<A, T, E>(self, mut prepare: impl FnMut() -> Result<A, E>, mut call: impl FnMut(A) -> Result<T, ProviderError>, retry: impl Fn(&ProviderError) -> bool) -> Result<T, E>
-    where E: From<ProviderError> {
-        self.retry_if(|| prepare().map_or_else(|error| Ok(Err(error)), |input| call(input).map(Ok)), retry)?
     }
 
     pub fn retry_with<S, T>(self, initial: S, mut call: impl FnMut(&S) -> Result<T, ProviderError>, retry: impl Fn(S, &ProviderError) -> Option<S>) -> Result<T, ProviderError> {
@@ -56,5 +44,17 @@ impl Wait {
             Break(result) => result,
             Continue(state) => call(&state),
         }
+    }
+
+    pub(super) fn remaining(self, started: Instant) -> Self { Self { timeout: self.timeout.saturating_sub(started.elapsed()), ..self } }
+
+    pub(super) fn retry_while<A, T, E>(self, mut prepare: impl FnMut() -> Result<A, E>, mut call: impl FnMut(A) -> Result<T, ProviderError>, retry: impl Fn(&ProviderError) -> bool) -> Result<T, E>
+    where E: From<ProviderError> {
+        self.retry_if(|| prepare().map_or_else(|error| Ok(Err(error)), |input| call(input).map(Ok)), retry)?
+    }
+
+    fn pause(self, started: Instant, delay: Duration) -> Option<Self> {
+        (delay < self.remaining(started).timeout).then(|| thread::sleep(delay))?;
+        Some(self.remaining(started)).filter(|budget| !budget.timeout.is_zero())
     }
 }

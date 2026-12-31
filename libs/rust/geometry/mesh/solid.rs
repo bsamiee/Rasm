@@ -189,6 +189,15 @@ impl Solid {
 
     // --- [MESH_ACCESS]
 
+    #[must_use]
+    pub fn as_original(&self) -> Self { Self(self.0.as_original()) }
+
+    #[must_use]
+    pub fn original(&self) -> Option<NonZero<u32>> { original_id(self.0.original_id()) }
+
+    #[must_use]
+    pub fn mesh_gl(&self) -> MeshGLP<f64, u32> { self.0.get_mesh_glp(-1) }
+
     pub fn triangles(&self) -> impl ExactSizeIterator<Item = Triangle> {
         let surface = self.0.as_impl();
         surface.halfedge.as_chunks::<3>().0.iter().map(|edges| {
@@ -196,12 +205,6 @@ impl Solid {
             Triangle::new(first, second, third)
         })
     }
-
-    #[must_use]
-    pub fn original(&self) -> Option<NonZero<u32>> { original_id(self.0.original_id()) }
-
-    #[must_use]
-    pub fn as_original(&self) -> Self { Self(self.0.as_original()) }
 
     pub fn export(&self) -> Result<(TriMesh, Vec<Source>), MeshError> {
         let buffers = self.mesh_gl();
@@ -213,9 +216,6 @@ impl Solid {
         let vertices = Vec::from_fn(buffers.num_vert(), |vertex| Vector::from_array(buffers.get_vert_pos(vertex)));
         trimesh(vertices, buffers.tri_verts, TriMeshFlags::empty(), Operation::Export).map(|mesh| (mesh, sources))
     }
-
-    #[must_use]
-    pub fn mesh_gl(&self) -> MeshGLP<f64, u32> { self.0.get_mesh_glp(-1) }
 
     // --- [VALIDITY]
 
@@ -253,17 +253,6 @@ impl Solid {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn polygons(profile: impl IntoIterator<Item: IntoIterator<Item: Borrow<Point2<f64>>>>) -> Polygons {
-    CrossSection::new(profile.into_iter().map(|ring| ring.into_iter().map(|vertex| coordinates(*vertex.borrow())).collect()).collect()).to_polygons()
-}
-
-fn mirrored(manifold: Manifold, signed: f64, normal: Vec3) -> Manifold {
-    match manifold {
-        reflected if signed.is_sign_negative() => reflected.mirror(normal).as_original(),
-        kept => kept,
-    }
-}
-
 pub(crate) fn columns(placement: &Matrix4<f64>) -> Mat3x4 {
     let [x, y, z, w] = <[[f64; 3]; 4]>::from(placement.fixed_view::<3, 4>(0, 0)).map(Vec3::from);
     Mat3x4::from_cols(x, y, z, w)
@@ -280,4 +269,15 @@ pub(crate) fn trimesh(vertices: Vec<Vector>, indices: Vec<u32>, flags: TriMeshFl
     TriMesh::new(vertices, indices.into_chunks::<3>())
         .and_then(|mut mesh| mesh.set_flags(flags).map_err(TriMeshBuilderError::TopologyError).map(|()| mesh))
         .map_err(|source| MeshError::Mesh { operation, source })
+}
+
+fn polygons(profile: impl IntoIterator<Item: IntoIterator<Item: Borrow<Point2<f64>>>>) -> Polygons {
+    CrossSection::new(profile.into_iter().map(|ring| ring.into_iter().map(|vertex| coordinates(*vertex.borrow())).collect()).collect()).to_polygons()
+}
+
+fn mirrored(manifold: Manifold, signed: f64, normal: Vec3) -> Manifold {
+    match manifold {
+        reflected if signed.is_sign_negative() => reflected.mirror(normal).as_original(),
+        kept => kept,
+    }
 }

@@ -6,6 +6,7 @@ use rstest::rstest;
 use uuid::Uuid;
 
 use crate::errors::Failure;
+use crate::ids;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -21,6 +22,8 @@ ids!(WorkbookId, 20, EXTERNAL);
 fn labels(values: impl IntoIterator<Item = i64>) -> LiteralValue { LiteralValue::Array(values.into_iter().map(|value| vec![LiteralValue::Int(value)]).collect()) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [PATHS]
 
 #[rstest]
 #[case::adhoc(false)]
@@ -83,6 +86,8 @@ fn finite_self_link_paths_revisit_records_and_deduplicate_a_diamond() -> Result<
     assert_eq!(Workspace::try_from(workspace.snapshot())?.related(THIRD, &Link::Reverse(LINKS).into())?, [BLUE, RED]);
     Ok(())
 }
+
+// --- [MUTATIONS]
 
 #[test]
 fn cross_workbook_relations_recalculate_on_order_changes_and_removed_hops() -> Result<(), Failure> {

@@ -93,8 +93,6 @@ impl Intents {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [WRITING]
-
 pub(super) fn write(output: &mut lopdf::Document, sheets: &NEVec<Sheet<'_>>, pages: &[ObjectId]) -> Result<(), PdfError> {
     let mut intents = Intents::default();
     let selected = sheets.iter().enumerate().map(|(index, sheet)| intents.sheet(output, sheet, index)).collect::<Result<Vec<_>, _>>()?;
@@ -112,8 +110,6 @@ pub(super) fn write(output: &mut lopdf::Document, sheets: &NEVec<Sheet<'_>>, pag
     }
     Ok(())
 }
-
-// --- [EQUIVALENCE]
 
 fn identity(structure: &lopdf::Document, intents: &[Object]) -> Result<Vec<Dictionary>, lopdf::Error> {
     intents.iter().map(|value| condition(structure, resolved(structure, value)?.as_dict()?)).collect()

@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::errors::Failure;
 use crate::fixtures::{roundtrip, text};
 
-// --- [TESTS] ----------------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn formula_compiles_once_and_evaluates_each_record_with_stable_field_ids() -> Result<(), Failure> {

@@ -17,6 +17,8 @@ use crate::{Input, OptimizeError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [CONSTRAINTS]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 #[display(rename_all = "lowercase")]
 pub enum Relation {
@@ -44,6 +46,8 @@ impl Constraint<'_> {
         })
     }
 }
+
+// --- [SOLVING]
 
 #[nutype::nutype(validate(predicate = |maxtime| !maxtime.is_zero()), derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord))]
 pub struct Maxtime(Duration);
@@ -246,6 +250,8 @@ impl Settings<'_> {
         }
     }
 }
+
+// --- [OUTCOMES]
 
 #[derive(Debug, Clone)]
 pub struct Solution {

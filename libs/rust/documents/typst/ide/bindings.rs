@@ -56,8 +56,6 @@ impl References {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [REFERENCE_LOOKUP]
-
 impl Project<Sources> {
     #[must_use]
     pub fn references(&self, span: Span) -> Option<References> {
@@ -86,8 +84,6 @@ impl Project<Sources> {
         })
     }
 }
-
-// --- [NAME_RESOLUTION]
 
 fn resolve(world: &Project<Sources>, node: &LinkedNode<'_>) -> Option<Span> {
     let parent = node.parent()?;
@@ -150,8 +146,6 @@ fn lexical(world: &dyn IdeWorld, node: &LinkedNode<'_>, name: &str, field: Optio
     };
     declared.then(|| node.span()).or_else(|| named_items(world, node.clone(), lookup).flatten())
 }
-
-// --- [IMPORTS]
 
 fn imported(world: &dyn IdeWorld, node: &LinkedNode<'_>, path: ast::ImportItemPath<'_>, component: ast::Ident<'_>) -> Option<Span> {
     let source = successors(node.parent(), |parent| parent.parent()).find_map(|parent| parent.find(parent.cast::<ast::ModuleImport<'_>>()?.source().span()))?;

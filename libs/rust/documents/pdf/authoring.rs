@@ -104,7 +104,7 @@ impl Options {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [DRAWINGS]
+// --- [PAGES]
 
 #[stacksafe::stacksafe]
 pub fn author<I>(pages: I, options: &Options) -> Result<Document, PdfError>
@@ -210,8 +210,6 @@ fn annotated(link: &Link, scale: f64, held: &[impl Borrow<Page>], navigation: &N
     Ok(Annotation::new_link(LinkAnnotation::new_with_quad_points(vec![quad.into()], target), Some(alt)))
 }
 
-// --- [SCANS]
-
 pub fn scan(tiff: &[u8], options: &Options) -> Result<Document, PdfError> {
     let settings = standards::settings(options, false)?;
     let required = settings.configuration.validators().prohibits(&ValidationError::MissingTagging).is_some();
@@ -238,7 +236,7 @@ pub fn scan(tiff: &[u8], options: &Options) -> Result<Document, PdfError> {
     closed(document, &marks, [], &[], None, options)
 }
 
-// --- [PAGE_SETTINGS]
+// --- [DOCUMENT]
 
 pub(crate) fn extent(size: Size) -> Result<geom::Size, PdfError> { geom::Size::from_wh(size.width.cast::<f32>(), size.height.cast::<f32>()).ok_or(PdfError::Area(size.to_rect())) }
 
@@ -249,8 +247,6 @@ fn dimensioned(size: geom::Size, options: &Options, index: usize) -> PageSetting
 fn page_indices(options: &Options, count: usize) -> Result<(), PdfError> {
     options.page_settings.keys().next_back().copied().filter(|&index| index >= count).map_or(Ok(()), |index| Err(PdfError::Page { index, count }))
 }
-
-// --- [DOCUMENT]
 
 fn opened(settings: SerializeSettings, options: &Options) -> Result<krilla::Document, PdfError> {
     let created = options

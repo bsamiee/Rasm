@@ -59,6 +59,8 @@ fn intent_dictionary(structure: &mut lopdf::Document, profile: &OutputIntent, na
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [LAYOUT]
+
 #[test]
 fn fits_a_centered_grid_at_actual_size() -> Result<(), Failure> {
     let area = Rect::new(10.0, 20.0, 250.0, 100.0);
@@ -118,6 +120,8 @@ fn honors_the_direction_of_each_fold() -> Result<(), Failure> {
     assert_eq!([front, back].map(|face| face.map(|panel| panel.page + 1).collect::<Vec<_>>()), [[7, 6, 2, 3], [5, 8, 4, 1]]);
     Ok(())
 }
+
+// --- [IMPOSITION]
 
 #[test]
 fn grid_keeps_blank_cells_and_clips_filled_cells_independently() -> Result<(), Failure> {
@@ -228,6 +232,8 @@ fn writes_sheet_boxes_and_registration_marks() -> Result<(), Failure> {
     assert_eq!([channel[0].as_name()?, channel[1].as_name()?, channel[2].as_name()?], [b"Separation".as_slice(), b"All".as_slice(), b"DeviceCMYK".as_slice()]);
     Ok(())
 }
+
+// --- [INTENTS]
 
 #[test]
 fn shares_an_intent_across_matching_profiles_and_discards_the_source_claim() -> Result<(), Failure> {

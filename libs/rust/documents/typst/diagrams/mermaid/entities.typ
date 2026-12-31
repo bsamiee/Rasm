@@ -1,19 +1,42 @@
-// --- [OPERATIONS] ----------------------------------------------------------------------
+#let entities = {
+  import "syntax.typ": label, orientation, quoted, source, styling
 
-#let entities(tables, relations, groups: (:), direction: auto, ..options) = {
-  import "syntax.typ": source, quoted, label, orientation, styling
+  // --- [OPERATIONS] --------------------------------------------------------------------
 
-  let word = value => "`" + label(value).replace("`", "#96;") + "`"
-  let count = ((minimum, maximum), left: false) => {
+  // --- [FORMATTING]
+
+  let word(value) = "`" + label(value).replace("`", "#96;") + "`"
+  let indexed(names) = names.map(name => (name, true)).to-dict()
+  let nullable(table, name) = name not in table.primary and table.fields.at(name).at("nullable", default: false)
+
+  let count((minimum, maximum), left: false) = {
     let inner = ("o", "|").at(minimum)
     let outer = ("|", if left { "}" } else { "{" }).at((1, none).position(it => it == maximum))
     if left { outer + inner } else { inner + outer }
   }
-  let indexed = names => names.map(name => (name, true)).to-dict()
 
-  // --- [TABLES_AND_KEYS]
+  let relation(
+    tables,
+    from,
+    to,
+    from-cardinality: (1, 1),
+    to-cardinality: (1, 1),
+    identifying: false,
+    label: "",
+  ) = {
+    let link = if identifying { "--" } else { ".." }
+    (
+      tables.at(from).id,
+      count(from-cardinality, left: true) + link + count(to-cardinality),
+      tables.at(to).id,
+      ":",
+      quoted(label),
+    ).join(" ")
+  }
 
-  let tables = tables.pairs().enumerate().map(((index, (key, table))) => {
+  // --- [DECLARATIONS]
+
+  let normalize-tables(tables) = tables.pairs().enumerate().map(((index, (key, table))) => {
     let table = (
       label: key,
       fields: (:),
@@ -33,30 +56,8 @@
       ),
     )
   }).to-dict()
-  let nullable = (table, name) => name not in table.primary and table.fields.at(name).at("nullable", default: false)
 
-  // --- [RELATIONSHIPS]
-
-  let relation = (
-    from, to,
-    from-cardinality: (1, 1),
-    to-cardinality: (1, 1),
-    identifying: false,
-    label: "",
-  ) => {
-    let link = if identifying { "--" } else { ".." }
-    (
-      tables.at(from).id,
-      count(from-cardinality, left: true) + link + count(to-cardinality),
-      tables.at(to).id,
-      ":",
-      quoted(label),
-    ).join(" ")
-  }
-
-  // --- [ATTRIBUTES]
-
-  let declarations = tables.values().map(table => {
+  let declare-tables(tables) = tables.values().map(table => {
     let foreign = indexed(table.references.map(it => it.fields).flatten())
     let attributes = table.fields.pairs().map(((name, field)) => {
       let markers = (
@@ -79,39 +80,39 @@
     )
   })
 
-  // --- [GROUPS]
+  let group-sections(declarations, groups) = {
+    let members = declarations.filter(it => it.group != none)
+    let ordered = members.sorted(key: it => it.group)
+    let boundaries = ordered.windows(2).enumerate(start: 1)
+      .filter(((_, (left, right))) => left.group != right.group)
+      .map(pair => pair.first())
+    let grouped = ((0,) + boundaries + (ordered.len(),)).windows(2)
+      .filter(((start, end)) => start < end)
+      .map(((start, end)) => (
+        ordered.at(start).group,
+        ordered.slice(start, end).map(it => it.declaration),
+      )).to-dict()
+    let groups = groups + members.filter(it => it.group not in groups).map(it => (it.group, (:))).to-dict()
+    groups.pairs().enumerate().map(((index, (key, group))) => {
+      let id = "g" + str(index)
+      (
+        "subgraph " + id + " [" + quoted(group.at("label", default: key)) + "]",
+        orientation(group.at("direction", default: auto)),
+        grouped.at(key, default: ()),
+        "end",
+        styling("style", id, group.at("style", default: (:))),
+      )
+    })
+  }
 
-  let members = declarations.filter(it => it.group != none)
-  let ordered = members.sorted(key: it => it.group)
-  let boundaries = ordered.windows(2).enumerate(start: 1)
-    .filter(((_, (left, right))) => left.group != right.group)
-    .map(pair => pair.first())
-  let grouped = ((0,) + boundaries + (ordered.len(),)).windows(2)
-    .filter(((start, end)) => start < end)
-    .map(((start, end)) => (
-      ordered.at(start).group,
-      ordered.slice(start, end).map(it => it.declaration),
-    )).to-dict()
-  let groups = groups + members.filter(it => it.group not in groups).map(it => (it.group, (:))).to-dict()
-  let sections = groups.pairs().enumerate().map(((index, (key, group))) => {
-    let id = "g" + str(index)
-    (
-      "subgraph " + id + " [" + quoted(group.at("label", default: key)) + "]",
-      orientation(group.at("direction", default: auto)),
-      grouped.at(key, default: ()),
-      "end",
-      styling("style", id, group.at("style", default: (:))),
-    )
-  })
+  // --- [EMISSION]
 
-  // --- [FOREIGN_KEYS]
-
-  let references = tables.pairs().map(((key, table)) => table.references.map(reference => {
+  let table-references(tables) = tables.pairs().map(((key, table)) => table.references.map(reference => {
     let columns = indexed(reference.fields)
     let optional = reference.fields.any(name => nullable(table, name))
     let unique = table.unique-keys.any(key => key.len() > 0 and key.all(name => name in columns))
     relation(
-      reference.table, key,
+      tables, reference.table, key,
       from-cardinality: (if optional { 0 } else { 1 }, 1),
       to-cardinality: (0, if unique { 1 } else { none }),
       identifying: reference.fields.all(name => name in table.primary),
@@ -119,16 +120,26 @@
     )
   }))
 
-  source(
-    "erDiagram",
-    (
-      orientation(direction),
-      declarations.filter(it => it.group == none).map(it => it.declaration),
-      sections,
-      tables.values().map(table => styling("style", table.id, table.style)),
-      references,
-      relations.map(((from, to, ..options)) => relation(from, to, ..options)),
-    ),
-    ..options,
-  )
+  let entities(tables, relations, groups: (:), direction: auto, ..options) = {
+    let tables = normalize-tables(tables)
+    let declarations = declare-tables(tables)
+    let sections = group-sections(declarations, groups)
+
+    source(
+      "erDiagram",
+      (
+        orientation(direction),
+        declarations.filter(it => it.group == none).map(it => it.declaration),
+        sections,
+        tables.values().map(table => styling("style", table.id, table.style)),
+        table-references(tables),
+        relations.map(((from, to, ..options)) => relation(tables, from, to, ..options)),
+      ),
+      ..options,
+    )
+  }
+
+  // --- [EXPORTS] -----------------------------------------------------------------------
+
+  entities
 }

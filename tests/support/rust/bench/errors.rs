@@ -37,6 +37,16 @@ pub enum Refused {
 }
 
 impl Refused {
+    pub fn joined<E>(fact: &'static str, errors: impl IntoIterator<Item = E>) -> Self
+    where E: Display {
+        Self::from(format!("{fact}: {}", errors.into_iter().format("; ")))
+    }
+
+    pub fn joining<E>(fact: &'static str) -> impl FnOnce(E) -> Self
+    where E: IntoIterator<Item: Display> {
+        move |errors| Self::joined(fact, errors)
+    }
+
     pub fn equal<T>(actual: T, expected: T, fact: &'static str) -> Result<(), Self>
     where T: PartialEq + Display {
         (actual == expected).ok_or_else(move || Self::from(format!("{fact}: {actual} in place of {expected}")))
@@ -47,16 +57,6 @@ impl Refused {
     }
 
     pub fn unless(holds: bool, fact: &'static str) -> Result<(), Self> { holds.ok_or(Self::from(fact)) }
-
-    pub fn joined<E>(fact: &'static str, errors: impl IntoIterator<Item = E>) -> Self
-    where E: Display {
-        Self::from(format!("{fact}: {}", errors.into_iter().format("; ")))
-    }
-
-    pub fn joining<E>(fact: &'static str) -> impl FnOnce(E) -> Self
-    where E: IntoIterator<Item: Display> {
-        move |errors| Self::joined(fact, errors)
-    }
 }
 
 #[derive(Debug, derive_more::From, thiserror::Error)]

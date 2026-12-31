@@ -24,7 +24,6 @@ use crate::{Match, Project, Sources};
 #[derive(derive_more::Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum TypstError {
-    // --- [DATA_CONVERSION]
     #[error("cannot encode document inputs")]
     Serialize { source: serde_path_to_error::Error<serde_content::Error> },
     #[error("cannot convert document inputs{}", input_path(path))]
@@ -32,7 +31,6 @@ pub enum TypstError {
     #[error("cannot decode queried element {}", element.value)]
     Deserialize { element: Box<Match<usize>>, source: serde_path_to_error::Error<Error> },
 
-    // --- [PROJECT_FILES]
     #[error("cannot read font buffer {index}{}", fmt::from_fn(|formatter| match face {
         Some(face) => write!(formatter, " face {face}"),
         None => Ok(()),
@@ -57,7 +55,6 @@ pub enum TypstError {
     #[error("renaming to {name:?} would change the binding at {span:?}")]
     Capture { name: String, span: typst_syntax::Span },
 
-    // --- [COMPILATION]
     #[error("{report}")]
     Diagnostics {
         diagnostics: Vec<Diagnostic>,
@@ -65,12 +62,10 @@ pub enum TypstError {
         #[debug(skip)]
         world: Option<Box<Project<Sources>>>,
     },
-
     #[cfg(feature = "stream")]
     #[error("typesetting worker stopped")]
     Worker(#[from] tokio::task::JoinError),
 
-    // --- [PUBLICATION]
     #[error("page {page} is unavailable in {} ({count} pages)", path.get_without_slash())]
     Page { path: VirtualPath, page: NonZero<usize>, count: usize },
     #[error("{} cannot render at {pixels_per_point} pixels per point", path.get_without_slash())]
@@ -84,7 +79,6 @@ pub enum TypstError {
     #[error("cannot {operation} {}", path.get_without_slash())]
     Publish { operation: crate::export::Operation, path: VirtualPath, source: io::Error },
 
-    // --- [DIAGRAMS]
     #[cfg(feature = "diagrams")]
     #[error(transparent)]
     NativeFont(#[from] NativeFontError),

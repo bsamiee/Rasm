@@ -25,6 +25,8 @@ use crate::fixtures::{TOLERANCE, base_options, cmyk_intent, filled_layer, page_i
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [AUTHORING]
+
 #[rstest]
 #[case::first(0)]
 #[case::middle(1)]
@@ -96,6 +98,26 @@ fn pdfa2b_forbids_disagreeing_print_and_view_usage() -> Result<(), Failure> {
     Ok(())
 }
 
+#[rstest]
+#[case::x4(PdfXLevel::X4)]
+#[case::x6(PdfXLevel::X6)]
+fn press_variants_have_named_configurations_without_automatic_usage(#[case] level: PdfXLevel) -> Result<(), Failure> {
+    let options = rasm_pdf::authoring::Options { standards: Standards { press: Some(Press::new(level, cmyk_intent()?)?), .. }, ..base_options()?.clone() };
+    let layer = filled_layer("Packaging".into(), [(Rect::new(5.0, 5.0, 20.0, 20.0), [0.0; 3])])?;
+    let page = || simple_page(Size::new(100.0, 100.0), vec![layer.clone()]);
+    let result = author([page()?], &options)?;
+    let graph = result.structure()?;
+    let configuration: &Dictionary = graph.catalog()?.get_deref(b"OCProperties", graph)?.as_dict()?.get_deref(b"D", graph)?.as_dict()?;
+    assert!(!configuration.has(b"AS"));
+    assert_ne!(configuration.get(b"Name")?.as_str()?, b"");
+    let source = groups(&result)?.into_iter().next().ok_or(Location::caller())?;
+    let split = (source.0, Group { print: Visibility::Hidden, ..source.1 });
+    assert_matches!(set(&result, "proof", [split]), Err(PdfError::Named { refusal: Refusal::Usage, .. }));
+    Ok(())
+}
+
+// --- [EDITING]
+
 #[test]
 fn updating_one_layer_preserves_other_group_and_refuses_unknown_id() -> Result<(), Failure> {
     let walls = filled_layer("Walls".into(), [(Rect::new(5.0, 5.0, 40.0, 40.0), [0.1; 3])])?;
@@ -162,6 +184,8 @@ fn editing_default_visibility_keeps_other_usage_and_alternate_controls() -> Resu
     assert_eq!(prior.get_dictionary(second.0)?, changed.get_dictionary(second.0)?);
     Ok(())
 }
+
+// --- [SESSIONS]
 
 #[test]
 fn distinct_equal_labels_follow_their_own_order_and_visibility() -> Result<(), Failure> {
@@ -268,23 +292,5 @@ fn print_preview_applies_usage_without_changing_live_layer_choices() -> Result<(
     let image = page_image(&output, 0)?;
     assert_eq!(image.get_pixel(20, 20).0, [255, 255, 255, 255]);
     assert_eq!(session.visibility(id), Some(Visibility::Visible));
-    Ok(())
-}
-
-#[rstest]
-#[case::x4(PdfXLevel::X4)]
-#[case::x6(PdfXLevel::X6)]
-fn press_variants_have_named_configurations_without_automatic_usage(#[case] level: PdfXLevel) -> Result<(), Failure> {
-    let options = rasm_pdf::authoring::Options { standards: Standards { press: Some(Press::new(level, cmyk_intent()?)?), .. }, ..base_options()?.clone() };
-    let layer = filled_layer("Packaging".into(), [(Rect::new(5.0, 5.0, 20.0, 20.0), [0.0; 3])])?;
-    let page = || simple_page(Size::new(100.0, 100.0), vec![layer.clone()]);
-    let result = author([page()?], &options)?;
-    let graph = result.structure()?;
-    let configuration: &Dictionary = graph.catalog()?.get_deref(b"OCProperties", graph)?.as_dict()?.get_deref(b"D", graph)?.as_dict()?;
-    assert!(!configuration.has(b"AS"));
-    assert_ne!(configuration.get(b"Name")?.as_str()?, b"");
-    let source = groups(&result)?.into_iter().next().ok_or(Location::caller())?;
-    let split = (source.0, Group { print: Visibility::Hidden, ..source.1 });
-    assert_matches!(set(&result, "proof", [split]), Err(PdfError::Named { refusal: Refusal::Usage, .. }));
     Ok(())
 }

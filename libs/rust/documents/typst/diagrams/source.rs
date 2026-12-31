@@ -34,10 +34,6 @@ pub(super) struct Origin {
     pub(super) file: Option<FileId>,
 }
 
-impl Repr for Origin {
-    fn repr(&self) -> EcoString { Self::NAME.into() }
-}
-
 impl Origin {
     pub(super) fn marker(self) -> Content {
         static LABEL: LazyLock<Option<Label>> = LazyLock::new(|| Label::new(PicoStr::intern(type_name::<Placement>())));
@@ -51,6 +47,10 @@ impl Origin {
     }
 }
 
+impl Repr for Origin {
+    fn repr(&self) -> EcoString { Self::NAME.into() }
+}
+
 #[elem]
 struct Placement {
     #[required]
@@ -58,8 +58,6 @@ struct Placement {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [SOURCE_BLOCKS]
 
 pub(super) fn raws(source: &Source) -> impl Iterator<Item = Raw<'_>> {
     let mut remaining = vec![source.root()];
@@ -122,8 +120,6 @@ fn readable<T, E>(file: FileId, value: Result<T, E>) -> Option<T>
 where E: Error {
     value.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), ?file, "cannot locate Mermaid source")).ok()
 }
-
-// --- [DIAGNOSTICS]
 
 pub(super) fn diagnostic(world: &Project<Sources>, origin: &Origin, error: &RenderError) -> SourceDiagnostic {
     let details = match error {

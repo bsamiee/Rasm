@@ -6,7 +6,7 @@ edition.workspace = true
 description       = "MCP hub requests, report layout, and argument validation, and the derang and mcp-muxer products over warm stdio and HTTP/2"
 
 [package.metadata.nx]
-host = "ai" # Complete product subprocess lifecycles, including their local login environment
+host = "ai"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

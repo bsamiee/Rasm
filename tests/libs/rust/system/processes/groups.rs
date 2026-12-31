@@ -15,7 +15,7 @@ use tokio::time::timeout;
 use super::{BOUND, GRACE, greeting, peer};
 use crate::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 async fn pids(stream: Option<ChildStdout>) -> Result<[NonZero<u32>; 2], Failure> {
     let (line, _) = greeting(stream).await?;

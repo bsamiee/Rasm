@@ -20,7 +20,6 @@ use crate::errors::Failure;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(super) fn bodies(records: &[Value]) -> impl Iterator<Item = &str> { records.iter().filter_map(|record| record["body"].as_str()) }
-
 pub(super) fn ndjson(bytes: &[u8]) -> serde_json::Result<Vec<Value>> { bytes.split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).map(serde_json::from_slice).collect() }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -29,8 +28,6 @@ pub(super) fn ndjson(bytes: &[u8]) -> serde_json::Result<Vec<Value>> { bytes.spl
 pub(super) struct Capture(Mutex<Vec<u8>>);
 
 impl Capture {
-    pub(super) fn records(&self) -> serde_json::Result<Vec<Value>> { ndjson(&self.0.lock()) }
-
     pub(super) fn layer(self: &Arc<Self>) -> impl tracing_subscriber::Layer<tracing_subscriber::Registry> + use<> {
         Json::new(|key| match key.as_str() {
             "service.name" => Some("fixture".into()),
@@ -39,11 +36,12 @@ impl Capture {
         })
         .layer(self.clone())
     }
+
+    pub(super) fn records(&self) -> serde_json::Result<Vec<Value>> { ndjson(&self.0.lock()) }
 }
 
 impl io::Write for &Capture {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> { io::Write::write(&mut *self.0.lock(), buf) }
-
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
 

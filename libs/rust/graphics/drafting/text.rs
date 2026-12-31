@@ -183,13 +183,9 @@ struct Outline<'path> {
 
 impl PathSink for Outline<'_> {
     fn move_to(&mut self, x: f32, y: f32) { self.path.push(self.affine * PathEl::MoveTo((x, y).into())); }
-
     fn line_to(&mut self, x: f32, y: f32) { self.path.push(self.affine * PathEl::LineTo((x, y).into())); }
-
     fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) { self.path.push(self.affine * PathEl::QuadTo((cx0, cy0).into(), (x, y).into())); }
-
     fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) { self.path.push(self.affine * PathEl::CurveTo((cx0, cy0).into(), (cx1, cy1).into(), (x, y).into())); }
-
     fn close(&mut self) { self.path.close_path(); }
 }
 

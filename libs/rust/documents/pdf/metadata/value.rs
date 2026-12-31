@@ -96,7 +96,6 @@ impl<'xml> Value<'xml> {
     // --- [RDF_STRUCTURE]
 
     pub(super) fn base(self) -> Self { self.chain().last().map_or(self, |(value, _)| value) }
-
     fn chain(self) -> impl Iterator<Item = (Self, Option<(Self, Self)>)> { iter::successors(Some((self, self.qualified())), |&(_, target)| target.map(|(_, value)| (value, value.qualified()))) }
 
     fn qualified(self) -> Option<(Self, Self)> {
@@ -129,7 +128,6 @@ impl<'xml> Value<'xml> {
     // --- [XML_NODES]
 
     fn elements(self) -> impl Iterator<Item = Self> { self.tree.children(self.node).filter(move |&node| self.tree.is_element(node)).map(move |node| Self { node, ..self }) }
-
     fn named(self) -> impl Iterator<Item = ((&'xml str, &'xml str), Self)> { self.attributes().chain(self.elements().filter_map(|value| Some((value.name()?, value)))) }
 
     fn attributes(self) -> impl Iterator<Item = ((&'xml str, &'xml str), Self)> {

@@ -71,55 +71,6 @@ struct Rendition {
     raster: Raster,
 }
 
-struct Chart {
-    blocks: Vec<(diagrams::BlockId, String)>,
-    files: HashMap<FileId, Bytes>,
-    compiler: diagrams::Compiler,
-    control: OperationControl,
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-fn project(files: HashMap<FileId, Bytes>) -> Project { Project::new(file_id(MAIN), Files { overlay: files, ..Files::default() }, must("2026-06-15T12:00:00Z[UTC]".parse())) }
-
-fn file_id(path: &str) -> FileId { RootedPath::new(VirtualRoot::Project, must(VirtualPath::new(path))).intern() }
-
-fn paginated(preamble: &str, sections: Vec<(FileId, Bytes)>) -> HashMap<FileId, Bytes> {
-    let includes = sections.iter().format_with("#pagebreak()\n", |(id, _), write| write(&format_args!("#include \"{}\"\n", id.get().vpath().get_without_slash())));
-    let main = Bytes::from_string(format!("{preamble}{includes}"));
-    iter::once((file_id(MAIN), main)).chain(sections).collect()
-}
-
-fn report(pages: u32) -> HashMap<FileId, Bytes> {
-    let sections = (1..=pages).map(|page| (section_id(page), Bytes::from_string(section(page, ORIGINAL)))).collect();
-    paginated("#set page(width: 612pt, height: 792pt, margin: 36pt)\n#set text(font: \"Libertinus Serif\", size: 10pt)\n", sections)
-}
-
-fn section_id(page: u32) -> FileId { file_id(&format!("section-{page}.typ")) }
-
-fn section(page: u32, revision: u32) -> String {
-    let schedule = (1..=18_u32).format_with("", |row, write| {
-        let width = 450 + 10 * row;
-        let quantity = 1 + (row + page) % 24;
-        write(&format_args!("[W-{page:02}-{row:02}], [{width} mm], [{quantity}], [{}],\n", quantity * width))
-    });
-    let bars = (1..=8_u32).format_with("", |index, write| write(&format_args!("rect(width: 100%, height: {}pt, fill: rgb(\"#416d8d\"), stroke: none),\n", 15 + (index * page + revision) % 90)));
-    format!(
-        "= Section {page} - Envelope and assembly survey\n\
-         Revision {revision}\n\
-         #metadata(({page}, {revision})) <{SECTION}>\n\
-         Field observations document opening dimensions, masonry tolerances, and coordination clearances. \
-         The quantities below identify surveyed openings for design review and procurement.\n\
-         == Opening schedule\n\
-         #table(columns: (1fr, 1fr, 1fr, 1fr), inset: 3pt, [Mark], [Width], [Quantity], [Total],\n{schedule})\n\
-         == Relative survey deviation\n\
-         #grid(columns: (1fr, 1fr, 1fr, 1fr, 1fr, 1fr, 1fr, 1fr), gutter: 3pt,\n{bars})\n\
-         Reference elevations and tolerances apply to the current survey issue."
-    )
-}
-
-// --- [OUTPUTS] -------------------------------------------------------------------------
-
 impl Rendition {
     fn request(&self) -> Output<'_> {
         let stem = self.document.world.main.get().vpath();
@@ -131,13 +82,14 @@ impl Rendition {
     }
 }
 
-fn picture(frame: &Frame) -> Option<&Image> {
-    frame.items().find_map(|(_, item)| match item {
-        FrameItem::Group(group) => picture(&group.frame),
-        FrameItem::Image(image, ..) => Some(image),
-        _ => None,
-    })
+struct Chart {
+    blocks: Vec<(diagrams::BlockId, String)>,
+    files: HashMap<FileId, Bytes>,
+    compiler: diagrams::Compiler,
+    control: OperationControl,
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn inspect_rendition(rendition: &Rendition, files: &[&Bytes]) -> Result<(), Refused> {
     let pages = rendition.document.output.pages();
@@ -163,6 +115,53 @@ fn inspect_rendition(rendition: &Rendition, files: &[&Bytes]) -> Result<(), Refu
             })
         }
     }
+}
+
+fn picture(frame: &Frame) -> Option<&Image> {
+    frame.items().find_map(|(_, item)| match item {
+        FrameItem::Group(group) => picture(&group.frame),
+        FrameItem::Image(image, ..) => Some(image),
+        _ => None,
+    })
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn file_id(path: &str) -> FileId { RootedPath::new(VirtualRoot::Project, must(VirtualPath::new(path))).intern() }
+fn section_id(page: u32) -> FileId { file_id(&format!("section-{page}.typ")) }
+
+fn project(files: HashMap<FileId, Bytes>) -> Project { Project::new(file_id(MAIN), Files { overlay: files, ..Files::default() }, must("2026-06-15T12:00:00Z[UTC]".parse())) }
+
+fn paginated(preamble: &str, sections: Vec<(FileId, Bytes)>) -> HashMap<FileId, Bytes> {
+    let includes = sections.iter().format_with("#pagebreak()\n", |(id, _), write| write(&format_args!("#include \"{}\"\n", id.get().vpath().get_without_slash())));
+    let main = Bytes::from_string(format!("{preamble}{includes}"));
+    iter::once((file_id(MAIN), main)).chain(sections).collect()
+}
+
+fn report(pages: u32) -> HashMap<FileId, Bytes> {
+    let sections = (1..=pages).map(|page| (section_id(page), Bytes::from_string(section(page, ORIGINAL)))).collect();
+    paginated("#set page(width: 612pt, height: 792pt, margin: 36pt)\n#set text(font: \"Libertinus Serif\", size: 10pt)\n", sections)
+}
+
+fn section(page: u32, revision: u32) -> String {
+    let schedule = (1..=18_u32).format_with("", |row, write| {
+        let width = 450 + 10 * row;
+        let quantity = 1 + (row + page) % 24;
+        write(&format_args!("[W-{page:02}-{row:02}], [{width} mm], [{quantity}], [{}],\n", quantity * width))
+    });
+    let bars = (1..=8_u32).format_with("", |index, write| write(&format_args!("rect(width: 100%, height: {}pt, fill: rgb(\"#416d8d\"), stroke: none),\n", 15 + (index * page + revision) % 90)));
+    format!(
+        "= Section {page} - Envelope and assembly survey\n\
+         Revision {revision}\n\
+         #metadata(({page}, {revision})) <{SECTION}>\n\
+         Field observations document opening dimensions, masonry tolerances, and coordination clearances. \
+         The quantities below identify surveyed openings for design review and procurement.\n\
+         == Opening schedule\n\
+         #table(columns: (1fr, 1fr, 1fr, 1fr), inset: 3pt, [Mark], [Width], [Quantity], [Total],\n{schedule})\n\
+         == Relative survey deviation\n\
+         #grid(columns: (1fr, 1fr, 1fr, 1fr, 1fr, 1fr, 1fr, 1fr), gutter: 3pt,\n{bars})\n\
+         Reference elevations and tolerances apply to the current survey issue."
+    )
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------

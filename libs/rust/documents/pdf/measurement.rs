@@ -18,8 +18,6 @@ pub mod rectilinear;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [REGISTRATION]
-
 fn inverse_point(transform: Affine, point: Point) -> Point { transform.with_translation(Vec2::ZERO).inverse() * (point - transform.translation()) }
 
 pub(crate) fn fit(points: &(impl ExactSizeIterator<Item = (Point, Point)> + Clone), full_rank: impl FnOnce(Matrix2<f64>, Matrix2<f64>) -> bool) -> Option<Affine> {
@@ -55,8 +53,6 @@ pub(crate) fn fit(points: &(impl ExactSizeIterator<Item = (Point, Point)> + Clon
     })
 }
 
-// --- [PROJECTION]
-
 pub(crate) fn promote(document: &mut lopdf::Document, ids: impl RangeBounds<ObjectId>) -> Result<(), PdfError> {
     let edited = projected(document, document.objects.range(ids))?;
     document.objects.extend(edited);
@@ -84,8 +80,6 @@ fn projected<'object>(source: &lopdf::Document, objects: impl Iterator<Item = (&
     };
     objects.filter_map(|(&id, value)| graph::changed(value, &mut convert).transpose().map(|result| result.map(|updated| (id, updated)))).collect()
 }
-
-// --- [VIEWPORTS]
 
 fn append_viewports(document: &Document, additions: Vec<(ObjectId, Dictionary)>, configure: impl FnOnce(&lopdf::Document) -> Result<Option<Dictionary>, PdfError>) -> Result<Document, PdfError> {
     match additions {

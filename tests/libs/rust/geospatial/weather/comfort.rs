@@ -28,22 +28,6 @@ use uom::si::velocity::meter_per_second;
 use crate::errors::Failure;
 use crate::fixtures::{observation, place};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[track_caller]
-fn assert_limit(limit: Limit, [low, high]: [f64; 2], acceptable: bool) {
-    assert_abs_diff_eq!(limit.operative.start.get::<degree_celsius>(), low, epsilon = 1.0e-10);
-    assert_abs_diff_eq!(limit.operative.last.get::<degree_celsius>(), high, epsilon = 1.0e-10);
-    assert_eq!(limit.acceptable, Some(acceptable));
-}
-
-fn observed(hour: &Hour, exposure: Exposure) -> Result<Option<Conditions>, Failure> {
-    let hours = Hours::try_new(place(0.0, 0.0, 0.0)?, vec![hour.clone()])?.lit(None, None)?;
-    let (source, found) = outdoor(&hours, |_, _| exposure).next().ok_or(Location::caller())??;
-    assert_eq!(source, hour);
-    Ok(found)
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 fn conditions([air, radiant, wind, rh]: [f64; 4]) -> Conditions {
@@ -76,6 +60,20 @@ fn outdoors(instant: &str) -> Result<Hour, Failure> {
         infrared: Some(HeatFluxDensity::new::<watt_per_square_meter>(5.670_374_419e-8 * 250.0_f64.powi(4))),
         ..observation(instant.parse()?, SignedDuration::from_hours(1))?
     })
+}
+
+fn observed(hour: &Hour, exposure: Exposure) -> Result<Option<Conditions>, Failure> {
+    let hours = Hours::try_new(place(0.0, 0.0, 0.0)?, vec![hour.clone()])?.lit(None, None)?;
+    let (source, found) = outdoor(&hours, |_, _| exposure).next().ok_or(Location::caller())??;
+    assert_eq!(source, hour);
+    Ok(found)
+}
+
+#[track_caller]
+fn assert_limit(limit: Limit, [low, high]: [f64; 2], acceptable: bool) {
+    assert_abs_diff_eq!(limit.operative.start.get::<degree_celsius>(), low, epsilon = 1.0e-10);
+    assert_abs_diff_eq!(limit.operative.last.get::<degree_celsius>(), high, epsilon = 1.0e-10);
+    assert_eq!(limit.acceptable, Some(acceptable));
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

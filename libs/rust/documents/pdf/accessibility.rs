@@ -172,7 +172,6 @@ impl Draft<'_, '_> {
     }
 
     fn parent(&self, id: ObjectId) -> Option<ObjectId> { self.parents.get(&id).copied().or_else(|| self.tree.get(id).map(|element| element.parent.unwrap_or(self.tree.root))) }
-
     fn children(&mut self, id: ObjectId) -> Result<&mut Vec<Object>, RemediationError> { self.children.entry(id).or_try_insert_with(|| self.tree.children(id).map(<[Object]>::to_vec)) }
 
     fn insert(&mut self, parent: ObjectId, slot: usize, value: Object) -> Result<(), RemediationError> {

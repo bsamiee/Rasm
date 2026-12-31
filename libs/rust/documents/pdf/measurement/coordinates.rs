@@ -193,7 +193,6 @@ pub(super) fn crs(system: &CoordinateSystem) -> Result<Crs, RegistrationError> {
 fn geographic(x: f64, y: f64) -> Result<Coord<f64>, RegistrationError> { (y.abs() <= Angle::HALF_TURN.get::<degree>() * 0.5).then_some(Coord { x, y }).ok_or(RegistrationError::Latitude(y)) }
 
 pub(super) fn includes(bounds: Rect, point: Point) -> bool { bounds.contains_rect(Rect::from_points(point, point)) }
-
 pub(super) fn unit_point(point: Point) -> bool { includes(Rect::new(0.0, 0.0, 1.0, 1.0), point) }
 
 pub(super) fn pairs(values: &[f64]) -> Option<impl ExactSizeIterator<Item = Point>> {

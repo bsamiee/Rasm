@@ -28,6 +28,17 @@ pub(super) struct Locations {
 }
 
 impl Locations {
+    pub(super) fn describe(&mut self, world: Option<&dyn DiagnosticWorld>, diagnostic: &SourceDiagnostic) -> Diagnostic {
+        let mut resolve = |span| self.resolve(world?, span);
+        Diagnostic {
+            severity: diagnostic.severity,
+            location: resolve(diagnostic.span),
+            message: diagnostic.message.clone(),
+            hints: diagnostic.hints.iter().map(|hint| (hint.v.clone(), resolve(hint.span))).collect(),
+            trace: diagnostic.trace.iter().map(|point| (point.v.clone(), resolve(point.span.into()))).collect(),
+        }
+    }
+
     fn lines(&self, (id, coordinates): (FileId, Coordinates)) -> Result<&Lines<String>, Error> {
         self.files
             .get(&id)
@@ -39,17 +50,6 @@ impl Locations {
     }
 
     fn position(&self, (id, coordinates): (FileId, Coordinates), byte: usize) -> Option<Position> { *self.files.get(&id)?.positions.get(&(coordinates, byte))? }
-
-    pub(super) fn describe(&mut self, world: Option<&dyn DiagnosticWorld>, diagnostic: &SourceDiagnostic) -> Diagnostic {
-        let mut resolve = |span| self.resolve(world?, span);
-        Diagnostic {
-            severity: diagnostic.severity,
-            location: resolve(diagnostic.span),
-            message: diagnostic.message.clone(),
-            hints: diagnostic.hints.iter().map(|hint| (hint.v.clone(), resolve(hint.span))).collect(),
-            trace: diagnostic.trace.iter().map(|point| (point.v.clone(), resolve(point.span.into()))).collect(),
-        }
-    }
 
     fn resolve(&mut self, world: &dyn DiagnosticWorld, span: DiagSpan) -> Option<Location> {
         let id = span.id()?;
@@ -85,7 +85,6 @@ impl<'files> Files<'files> for Locations {
     type Source = &'files str;
 
     fn name(&'files self, (id, _): Self::FileId) -> Result<Self::Name, Error> { self.files.get(&id).map(|file| file.name.as_str()).ok_or(Error::FileMissing) }
-
     fn source(&'files self, id: Self::FileId) -> Result<Self::Source, Error> { self.lines(id).map(Lines::text) }
 
     fn line_index(&'files self, id: Self::FileId, byte_index: usize) -> Result<usize, Error> {

@@ -55,12 +55,6 @@ where C: Column
 
 // --- [KEYS]
 
-impl<K> Column for TypedUuid<K>
-where K: TypedUuidKind
-{
-    fn field(name: impl Into<String>) -> Field { Field::new(name, DataType::FixedSizeBinary(i32::usize_as(size_of::<uuid::Bytes>())), false).with_extension_type(Uuid) }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key;
 
@@ -94,7 +88,41 @@ where K: TypedUuidKind
     }
 }
 
+impl<K> Column for TypedUuid<K>
+where K: TypedUuidKind
+{
+    fn field(name: impl Into<String>) -> Field { Field::new(name, DataType::FixedSizeBinary(i32::usize_as(size_of::<uuid::Bytes>())), false).with_extension_type(Uuid) }
+}
+
 // --- [UNITS]
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Units(String);
+
+impl ExtensionType for Units {
+    type Metadata = String;
+
+    const NAME: &'static str = "rasm.units";
+
+    fn try_new(data_type: &DataType, metadata: Self::Metadata) -> Result<Self, ArrowError> {
+        let units = Self(metadata);
+        units.supports_data_type(data_type).map(|()| units)
+    }
+
+    fn metadata(&self) -> &Self::Metadata { &self.0 }
+    fn serialize_metadata(&self) -> Option<String> { Some(self.0.clone()) }
+
+    fn supports_data_type(&self, data_type: &DataType) -> Result<(), ArrowError> {
+        match data_type {
+            DataType::Float64 => Ok(()),
+            found => Err(ArrowError::InvalidArgumentError(format!("{} extension type stores {}, found {found}", Self::NAME, DataType::Float64))),
+        }
+    }
+
+    fn deserialize_metadata(metadata: Option<&str>) -> Result<Self::Metadata, ArrowError> {
+        metadata.map(str::to_owned).ok_or_else(|| ArrowError::InvalidArgumentError(format!("{} extension type expects unit text", Self::NAME)))
+    }
+}
 
 impl<D, U> Column for Quantity<D, U, f64>
 where
@@ -120,34 +148,5 @@ where
         })
         .to_string();
         Field::new(name, DataType::Float64, false).with_extension_type(Units(units))
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Units(String);
-
-impl ExtensionType for Units {
-    const NAME: &'static str = "rasm.units";
-
-    type Metadata = String;
-
-    fn metadata(&self) -> &Self::Metadata { &self.0 }
-
-    fn serialize_metadata(&self) -> Option<String> { Some(self.0.clone()) }
-
-    fn deserialize_metadata(metadata: Option<&str>) -> Result<Self::Metadata, ArrowError> {
-        metadata.map(str::to_owned).ok_or_else(|| ArrowError::InvalidArgumentError(format!("{} extension type expects unit text", Self::NAME)))
-    }
-
-    fn supports_data_type(&self, data_type: &DataType) -> Result<(), ArrowError> {
-        match data_type {
-            DataType::Float64 => Ok(()),
-            found => Err(ArrowError::InvalidArgumentError(format!("{} extension type stores {}, found {found}", Self::NAME, DataType::Float64))),
-        }
-    }
-
-    fn try_new(data_type: &DataType, metadata: Self::Metadata) -> Result<Self, ArrowError> {
-        let units = Self(metadata);
-        units.supports_data_type(data_type).map(|()| units)
     }
 }

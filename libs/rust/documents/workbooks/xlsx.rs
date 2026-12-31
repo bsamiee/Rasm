@@ -25,14 +25,6 @@ mod tables;
 
 fn epoch_offset(system: DateSystem) -> f64 { max_excel_serial_for(DateSystem::Excel1900) - max_excel_serial_for(system) }
 
-impl IntoExcelData for Value<'_> {
-    fn write(self, worksheet: &mut Worksheet, row: RowNum, col: ColNum) -> Result<&mut Worksheet, XlsxError> { self.writable()?.put(worksheet, (row, col), None) }
-
-    fn write_with_format<'sheet>(self, worksheet: &'sheet mut Worksheet, row: RowNum, col: ColNum, format: &Format) -> Result<&'sheet mut Worksheet, XlsxError> {
-        self.writable()?.put(worksheet, (row, col), Some(format))
-    }
-}
-
 impl Value<'_> {
     fn writable(self) -> Result<Self, XlsxError> {
         match self.excel()? {
@@ -71,6 +63,14 @@ impl Value<'_> {
                 None => Ok(sheet),
             },
         }
+    }
+}
+
+impl IntoExcelData for Value<'_> {
+    fn write(self, worksheet: &mut Worksheet, row: RowNum, col: ColNum) -> Result<&mut Worksheet, XlsxError> { self.writable()?.put(worksheet, (row, col), None) }
+
+    fn write_with_format<'sheet>(self, worksheet: &'sheet mut Worksheet, row: RowNum, col: ColNum, format: &Format) -> Result<&'sheet mut Worksheet, XlsxError> {
+        self.writable()?.put(worksheet, (row, col), Some(format))
     }
 }
 

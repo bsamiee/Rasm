@@ -15,10 +15,6 @@ use uuid::Uuid;
 
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn uuid_of(key: u8) -> Uuid { Uuid::from_u128(u128::from(key) + 1) }
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 // --- [REFERENCE_MODEL]
@@ -81,6 +77,8 @@ impl ReferenceStateMachine for HandleModel {
         state
     }
 }
+
+fn uuid_of(key: u8) -> Uuid { Uuid::from_u128(u128::from(key) + 1) }
 
 // --- [SYSTEM_UNDER_TEST]
 

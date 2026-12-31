@@ -13,6 +13,7 @@ mod paths;
 pub mod regions;
 pub mod strokes;
 pub mod text;
+
 #[cfg(feature = "views")]
 pub mod views;
 

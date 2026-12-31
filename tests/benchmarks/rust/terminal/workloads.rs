@@ -10,6 +10,7 @@ use tokio::runtime::{Builder, Runtime};
 
 mod console;
 mod process;
+
 #[cfg(unix)]
 mod tui;
 
@@ -17,7 +18,7 @@ mod tui;
 
 const RESPONSE_LIMIT: Duration = Duration::from_secs(30);
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Peer {
     child: Child,

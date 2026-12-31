@@ -15,6 +15,7 @@ use crate::{Evaluation, ImplicitError, Shape};
 
 pub impl(crate) trait Sample: Default + Send {
     type Eval: BulkEvaluator<Data: Send + Sync, Tape: Sync> + Send;
+
     fn tape(shape: &Shape) -> &<Self::Eval as BulkEvaluator>::Tape;
     fn coordinate(value: f32, axis: usize) -> <Self::Eval as BulkEvaluator>::Data;
     fn widen(value: <Self::Eval as BulkEvaluator>::Data) -> Option<Self>;
@@ -24,9 +25,7 @@ impl Sample for f64 {
     type Eval = JitFloatSliceEval;
 
     fn tape(shape: &Shape) -> &JitBulkFn<f32> { shape.float.get_or_init(|| shape.jit.inner().float_slice_tape(<JitFunction as Function>::TapeStorage::default())) }
-
     fn coordinate(value: f32, _: usize) -> f32 { value }
-
     fn widen(value: f32) -> Option<Self> { value.is_finite().then_some(Self::from(value)) }
 }
 

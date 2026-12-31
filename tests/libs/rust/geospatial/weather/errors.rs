@@ -16,6 +16,7 @@ pub(super) enum Failure {
     Elevation(ElevationError),
     Time(jiff::Error),
     Integer(TryFromIntError),
+
     #[display("invalid assembly: {_0:?}")]
     Assembly(#[error(not(source))] NEVec<ProximityError>),
     #[display("expected {_0:?} sensor spectrum")]

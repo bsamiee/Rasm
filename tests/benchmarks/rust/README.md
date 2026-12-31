@@ -14,7 +14,7 @@
 
 - Platform counters include `p_cycles`, `p_core_ratio` and `energy_nj` on macOS and `cache_misses` and `branch_misses` on Linux
 - Nx compares local merge-base and working-tree executables using Criterion's sample JSON
-- The instructions profile reads Gungraun's Callgrind summary JSON from the current run
+- Instructions profile reads Gungraun's Callgrind summary JSON from the current run
 
 ## [02]-[LAYOUT]
 
@@ -30,8 +30,8 @@ tests/
 ```
 
 - Each `rasm-bench-<suite>` declares one `[[bench]]` with `harness = false` per profile. Unrecognized names select `timing`
-- The three profiles call the suite library’s `cases()`. Group workloads by capability under `workloads/`. Observability keeps its single workload module in `workloads.rs`
-- AI and terminal compile `workloads.rs` in each benchmark target. Their fixtures use the executable paths and temporary directory Cargo supplies to that target
+- Profiles call the suite library's `cases()`. Workloads group by capability under `workloads/`, except observability in `workloads.rs`
+- AI and terminal compile `workloads.rs` per benchmark target. Fixtures use Cargo's executable paths and temporary directory for that target
 - Mathematics covers dependencies, layouts and networks. Terminal covers console, interactive and process cases
 - Product cases use Cargo artifact dependencies. Set `package.metadata.nx.host` in the [suite manifest](ai/Cargo.toml) to the owning host
 - Give each case a unique `<operation>/<regime>/<size>` ID in lowercase, such as `mesh-boolean/coplanar/49152-triangles`
@@ -41,14 +41,14 @@ tests/
 
 `Case` constructors take input points, a label, and functions for fixture preparation, the operation and its output check. Choose the constructor that matches how the operation owns state. [Harness case constructors](../../support/rust/bench/case.rs)
 
-| [INDEX] | [CONSTRUCTOR]                   | [MEASURED_CALL]                                                                              |
-| :-----: | :------------------------------ | :------------------------------------------------------------------------------------------- |
-|  [01]   | `new`                           | Borrows a shared input                                                                       |
-|  [02]   | `mutating`                      | Mutates a fresh clone                                                                        |
-|  [03]   | `stateful`                      | Mutates state retained across calls                                                          |
-|  [04]   | `per_call`                      | Takes ownership of fresh setup state and hands the output to the check by value              |
-|  [05]   | `warm_per_call`                 | Combines retained state with fresh per-call setup                                            |
-|  [06]   | `awaited`, `awaited_per_call`   | Runs a future on a runtime, with fresh call setup in the latter                              |
+| [INDEX] | [CONSTRUCTOR]                 | [MEASURED_CALL]                                                                 |
+| :-----: | :---------------------------- | :------------------------------------------------------------------------------ |
+|  [01]   | `new`                         | Borrows a shared input                                                          |
+|  [02]   | `mutating`                    | Mutates a fresh clone                                                           |
+|  [03]   | `stateful`                    | Mutates state retained across calls                                             |
+|  [04]   | `per_call`                    | Takes ownership of fresh setup state and hands the output to the check by value |
+|  [05]   | `warm_per_call`               | Combines retained state with fresh per-call setup                               |
+|  [06]   | `awaited`, `awaited_per_call` | Runs a future on a runtime, with fresh call setup in the latter                 |
 
 - Setup records an expected digest. After measurement the harness compares the result digest or reports `Refused`
 - `pooled` marks parallel cases. The macOS performance-core ratio remains visible, with the 98% floor applied to single-threaded cases
@@ -145,7 +145,7 @@ Each entry names the production change the case catches and the metric that firs
 - `site` `scale-factors` detects `Projection::factors` rebuilding its PROJ objects and ellipsoid metadata per grid point (`instructions`)
 - `site` `survey` detects `Boundary::courses` constructing `Geodesic::wgs84()` for every edge (`instructions`)
 - `solar` `incidence`: `Occlusion::incidence` allocates its array row-major, striding each column write (`cycles`)
-- `solar` `sky-view` traverses `RayQuery::crossings` for opaque scenes when `Occlusion::expose` could stop at the first obstruction with `RayQuery::occluded` (`instructions`)
+- `solar` `sky-view`: `Occlusion::expose` stops at the first obstruction via `RayQuery::occluded` instead of `RayQuery::crossings` (`instructions`)
 - `solar` `solar-envelope`: `envelope` bulk-loads the edge `RTree` per cell in place of once per heading (`instructions`)
 - `solar` `sunlit-sampling` detects `events::samples` scanning lit windows from the start on each lookup (`instructions`)
 - `weather` `sky-matrix`: `sky::matrix` allocates radiance row-major, striding each hour column (`cycles`)

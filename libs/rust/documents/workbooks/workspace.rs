@@ -116,11 +116,8 @@ impl Workspace {
 
     #[must_use]
     pub fn books(&self) -> &IndexMap<WorkbookId, Workbook> { &self.schema.books }
-
     pub fn sheet(&self, sheet: SheetId) -> Result<&Sheet, ModelError> { self.schema.sheet(sheet) }
-
     pub fn owner(&self, sheet: SheetId) -> Result<WorkbookId, ModelError> { self.schema.sheets.get(&sheet).copied().ok_or(ModelError::MissingSheet(sheet)) }
-
     pub fn field(&self, sheet: SheetId, field: FieldId) -> Result<&Field, ModelError> { self.schema.field(sheet, field) }
 
     pub(super) fn unique(&self, field: FieldId) -> Result<(SheetId, &FieldKind), ModelError> {
@@ -222,8 +219,6 @@ impl Workspace {
         Ok(self.aggregate_bound(&rows, formula))
     }
 
-    pub(super) fn aggregate_bound(&self, rows: &[RecordId], formula: &Compiled) -> LiteralValue { formula.evaluate_with(&self.state.evaluation, |field| self.state.column(rows, field)) }
-
     pub fn recalculate(&mut self, evaluation: &Evaluation) -> Changes {
         let mut changes = Changes::default();
         let mut next = self.state.clone();
@@ -231,6 +226,8 @@ impl Workspace {
         next.evaluation = *evaluation;
         self.commit((next, changes))
     }
+
+    pub(super) fn aggregate_bound(&self, rows: &[RecordId], formula: &Compiled) -> LiteralValue { formula.evaluate_with(&self.state.evaluation, |field| self.state.column(rows, field)) }
 
     // --- [EDITS]
 

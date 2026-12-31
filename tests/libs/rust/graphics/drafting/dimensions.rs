@@ -22,16 +22,16 @@ use uom::si::length::millimeter;
 use crate::errors::Failure;
 use crate::fixture::{Drafting, fill_region, first_line, glyph_run, glyph_texts, stroke_path};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn linear(length: f64, tolerancing: Option<Tolerancing<Length>>) -> Dimension {
+    Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(length, 0.0)], offset: 8.0, tolerancing, .. }, .. }
+}
 
 #[track_caller]
 fn extension_lines(elements: &[Element]) -> Result<[Line; 2], Failure> {
     let location = Location::caller();
     elements.first_chunk().ok_or(location)?.each_ref().try_map(|element| stroke_path(element).and_then(first_line).ok_or(Failure::Missing(location)))
-}
-
-fn linear(length: f64, tolerancing: Option<Tolerancing<Length>>) -> Dimension {
-    Dimension { measure: Measure::Linear { origin: Point::ORIGIN, ends: nev![Point::new(length, 0.0)], offset: 8.0, tolerancing, .. }, .. }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

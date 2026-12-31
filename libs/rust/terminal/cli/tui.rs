@@ -47,15 +47,14 @@ pub trait Program {
     const HISTORY: NonZero<usize> = NonZero::new(10_000).unwrap();
     const MODES: &'static [Mode] = &[];
 
-    fn keys(&self) -> &[Binding<Self::Action>] { &[] }
-
     fn update(&mut self, input: Input<Self::Action, Self::Item>, effects: &Effects<Self::Item, Self::Error>) -> ControlFlow<Result<(), Self::Error>>;
+    fn view(&mut self, frame: &mut Frame<'_>, area: Rect, styles: &Styles);
+
+    fn keys(&self) -> &[Binding<Self::Action>] { &[] }
 
     fn layout(&self, area: Rect, pane: Option<Pane>, footer_height: u16) -> [Rect; 3] {
         Layout::vertical([Constraint::Fill(2), pane.map_or(Constraint::Length(0), |_| Constraint::Fill(1)), Constraint::Length(footer_height.min(area.height / 2))]).areas(area)
     }
-
-    fn view(&mut self, frame: &mut Frame<'_>, area: Rect, styles: &Styles);
 }
 
 #[derive(Clone, Copy, Debug)]

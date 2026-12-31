@@ -40,6 +40,7 @@ use crate::{ObservabilityError, spans};
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SDK: &str = "opentelemetry";
+
 pub const HISTOGRAM: Aggregation = Aggregation::Base2ExponentialHistogram { max_size: 20, max_scale: 2, record_min_max: false };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -149,16 +150,6 @@ impl Providers {
         )
     }
 
-    pub fn record_span<A>(&self, scope: InstrumentationScope, name: &'static str, started: SystemTime, elapsed: Duration, error: Option<&str>, attributes: impl FnOnce() -> A)
-    where A: IntoIterator<Item = KeyValue> {
-        started.checked_add(elapsed).filter(|_| self.export_traces).map_or((), |ended| {
-            let tracer = self.tracer.tracer_with_scope(scope);
-            let mut span = tracer.span_builder(name).with_start_time(started).with_attributes(attributes()).start(&tracer);
-            error.into_iter().for_each(|message| span.set_status(Status::error(message.to_owned())));
-            span.end_with_timestamp(ended);
-        })
-    }
-
     #[must_use]
     pub fn layer<S>(&self, targets: Option<Targets>) -> impl Layer<S> + Send + Sync + 'static
     where S: Subscriber + for<'span> LookupSpan<'span> + Send + Sync {
@@ -172,6 +163,16 @@ impl Providers {
         let tracer = self.tracer.tracer_with_scope(spans::scope(env!("CARGO_PKG_NAME")));
         let spans = tracing_opentelemetry::layer().with_tracer(tracer).with_filter(filter_fn(|metadata| metadata.is_span() || *metadata.level() <= Level::WARN));
         spans.and_then(self.logger.as_ref().map(OpenTelemetryTracingBridge::new)).with_filter(exported)
+    }
+
+    pub fn record_span<A>(&self, scope: InstrumentationScope, name: &'static str, started: SystemTime, elapsed: Duration, error: Option<&str>, attributes: impl FnOnce() -> A)
+    where A: IntoIterator<Item = KeyValue> {
+        started.checked_add(elapsed).filter(|_| self.export_traces).map_or((), |ended| {
+            let tracer = self.tracer.tracer_with_scope(scope);
+            let mut span = tracer.span_builder(name).with_start_time(started).with_attributes(attributes()).start(&tracer);
+            error.into_iter().for_each(|message| span.set_status(Status::error(message.to_owned())));
+            span.end_with_timestamp(ended);
+        })
     }
 
     #[expect(clippy::disallowed_methods, reason = "Synchronous shutdown uses the real deadline even when the Tokio clock is paused")]
@@ -224,17 +225,10 @@ impl LogProcessor for Fatal {
     }
 
     fn force_flush(&self) -> OTelSdkResult { Ok(()) }
-
     fn shutdown_with_timeout(&self, _: Duration) -> OTelSdkResult { Ok(()) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn exporter<B>(selected: EnumMap<Signal, bool>, signal: Signal, build: impl FnOnce() -> Result<B, ExporterBuildError>) -> Result<Option<B>, ObservabilityError> {
-    selected[signal].then(build).transpose().map_err(|source| ObservabilityError::Exporter { signal, source })
-}
-
-fn partial<B>(exporter: Result<Option<B>, ObservabilityError>) -> (Option<B>, Option<ObservabilityError>) { exporter.map_or_else(|error| (None, Some(error)), |built| (built, None)) }
 
 #[must_use]
 pub fn resource(exported: EnumMap<Signal, bool>, attributes: impl IntoIterator<Item = KeyValue>) -> ResourceBuilder {
@@ -261,3 +255,9 @@ where S: 'static {
     let seen = Mutex::new(HashSet::new());
     dynamic_filter_fn(move |metadata, _| !metadata.target().starts_with(SDK) || seen.lock().insert(metadata.callsite()))
 }
+
+fn exporter<B>(selected: EnumMap<Signal, bool>, signal: Signal, build: impl FnOnce() -> Result<B, ExporterBuildError>) -> Result<Option<B>, ObservabilityError> {
+    selected[signal].then(build).transpose().map_err(|source| ObservabilityError::Exporter { signal, source })
+}
+
+fn partial<B>(exporter: Result<Option<B>, ObservabilityError>) -> (Option<B>, Option<ObservabilityError>) { exporter.map_or_else(|error| (None, Some(error)), |built| (built, None)) }

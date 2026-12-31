@@ -29,7 +29,15 @@ use uom::si::length::millimeter;
 use crate::errors::Failure;
 use crate::fixture::{Drafting, black_pen, fill_region, first_line, glyph_run, glyph_texts, stroke_path};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SWATCH_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect x="0" y="0" width="10" height="10" fill="#112233"/></svg>"##;
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn zero_derivative_path() -> Result<Path, Failure> {
+    Ok(Path::try_new(BezPath::from_vec(vec![PathEl::MoveTo(Point::ORIGIN), PathEl::CurveTo(Point::ORIGIN, Point::new(10.0, 0.0), Point::new(20.0, 0.0))]))?)
+}
 
 #[track_caller]
 fn only_stroke(elements: &[Element]) -> Result<&Path, Failure> {
@@ -37,14 +45,6 @@ fn only_stroke(elements: &[Element]) -> Result<&Path, Failure> {
         [Element::Stroke { path, .. }] => Ok(path),
         _ => Err(Failure::Missing(Location::caller())),
     }
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const SWATCH_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect x="0" y="0" width="10" height="10" fill="#112233"/></svg>"##;
-
-fn zero_derivative_path() -> Result<Path, Failure> {
-    Ok(Path::try_new(BezPath::from_vec(vec![PathEl::MoveTo(Point::ORIGIN), PathEl::CurveTo(Point::ORIGIN, Point::new(10.0, 0.0), Point::new(20.0, 0.0))]))?)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -96,7 +96,7 @@ fn spline_leader_places_a_circular_dot_and_approaches_its_horizontal_landing() -
     Ok(())
 }
 
-// --- [FEATURE_CONTROL_FRAMES]
+// --- [TOLERANCES]
 
 #[test]
 fn feature_control_frame_renders_gdt_characteristic_zone_modifiers_and_datums() -> Result<(), Failure> {

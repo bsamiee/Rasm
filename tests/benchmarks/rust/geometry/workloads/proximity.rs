@@ -107,21 +107,11 @@ struct Alignment {
     icp: Icp,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn projected_element(found: &Projection, &(element, surface, depth): &(usize, Point3<f64>, f64)) -> Result<[u8; 8], Refused> {
-    Refused::equal(found.element, element, "element nearest a probe")?;
-    Refused::near((found.point - surface).norm(), 0.0, 1.0e-12, "projected point on the element top")?;
-    Refused::near(found.distance, depth, 1.0e-12, "signed distance to the element top")?;
-    Ok(found.element.strict_cast::<u64>().to_le_bytes())
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 // --- [ASSEMBLIES]
 
 fn grid(side: u32) -> Assembly { boxes((0..side.pow(2)).map(|index| Isometry3::from(center(index, side)))) }
-
 fn center(index: u32, side: u32) -> Point3<f64> { Point3::new(f64::from(index % side) * SPACING, f64::from(index / side) * SPACING, 0.0) }
 
 fn boxes(placements: impl Iterator<Item = Isometry3<f64>>) -> Assembly {
@@ -157,6 +147,13 @@ fn probes(count: u32) -> Probes {
     Probes { assembly: grid(SIDE), points, expected }
 }
 
+fn projected_element(found: &Projection, &(element, surface, depth): &(usize, Point3<f64>, f64)) -> Result<[u8; 8], Refused> {
+    Refused::equal(found.element, element, "element nearest a probe")?;
+    Refused::near((found.point - surface).norm(), 0.0, 1.0e-12, "projected point on the element top")?;
+    Refused::near(found.distance, depth, 1.0e-12, "signed distance to the element top")?;
+    Ok(found.element.strict_cast::<u64>().to_le_bytes())
+}
+
 // --- [POINT_CLOUDS]
 
 fn scan([columns, rows]: [u32; 2], rng: &mut ChaCha8Rng) -> (Vec<Point3<f64>>, Rotation3<f64>) {
@@ -171,7 +168,9 @@ fn cloud(points: &[Point3<f64>]) -> Cloud { must(Cloud::new(&must(NESlice::try_f
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
+// --- [ASSEMBLIES]
+
+fn bvh_refit() -> impl Iterator<Item = Case> {
     Case::mutating(
         [12_u32, 128],
         |side| Id::count("bvh-refit", "moved-subset", u64::from(side).pow(2), "boxes"),
@@ -201,7 +200,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Ok(digest(hits.iter().flatten().map(|hit| hit.element.strict_cast::<u64>().to_le_bytes())))
         },
     )
-    .chain(Case::new(
+}
+
+fn ray_hits() -> impl Iterator<Item = Case> {
+    Case::new(
         iproduct!(Order::VARIANTS, RAYS),
         |(&order, count)| Id::count("ray-hits", order.into(), count, "rays"),
         |(&order, count)| {
@@ -231,8 +233,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 })
                 .process_results(|elements| digest(elements))
         },
-    ))
-    .chain(Case::new(
+    )
+}
+
+fn ray_occluded() -> impl Iterator<Item = Case> {
+    Case::new(
         RAYS,
         |count| Id::count("ray-occluded", "shuffled", count, "rays"),
         |count| ray_batch(count, SHUFFLE),
@@ -243,8 +248,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::unless(iter::zip(blocked, &input.expected).all(|(&blocked, expected)| blocked == expected.is_some()), "occlusion differs from the grid's")?;
             Ok(digest([blocked.iter().filter(|&&blocked| blocked).count().strict_cast::<u64>().to_le_bytes()]))
         },
-    ))
-    .chain(Case::new(
+    )
+}
+
+fn clash() -> impl Iterator<Item = Case> {
+    Case::new(
         iproduct!(Clustering::VARIANTS, [128_u32, 16_384]),
         |(&clustering, count)| Id::count("clash", clustering.into(), count, "boxes"),
         |(&clustering, count)| {
@@ -271,8 +279,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::unless(pairs.iter().copied().eq(expected), "clash pairs differ from the within-cluster pairs")?;
             Ok(digest(pairs.iter().flat_map(|&pair| <[usize; 2]>::from(pair)).map(|index| index.strict_cast::<u64>().to_le_bytes())))
         },
-    ))
-    .chain(Case::new(
+    )
+}
+
+fn point_project() -> impl Iterator<Item = Case> {
+    Case::new(
         PROBES,
         |count| Id::count("point-project", "shuffled", count, "points"),
         probes,
@@ -284,8 +295,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .map(|(found, expected)| projected_element(found.as_ref().or_refuse("probe projected onto no element")?, expected))
                 .process_results(|elements| digest(elements))
         },
-    ))
-    .chain(Case::new(
+    )
+}
+
+fn point_contain() -> impl Iterator<Item = Case> {
+    Case::new(
         PROBES,
         |count| Id::count("point-contain", "shuffled", count, "points"),
         probes,
@@ -297,8 +311,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 .map(|(found, expected)| projected_element(found.iter().exactly_one().ok().or_refuse("probe within reach of one element")?, expected))
                 .process_results(|elements| digest(elements))
         },
-    ))
-    .chain(Case::new(
+    )
+}
+
+// --- [POINT_CLOUDS]
+
+fn kd_build() -> impl Iterator<Item = Case> {
+    Case::new(
         [5_000_u32, 1_000_000],
         |count| Id::count("kd-build", "uniform", count, "points"),
         |count| {
@@ -316,8 +335,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             )?;
             Ok(digest([points.len().strict_cast::<u64>().to_le_bytes()]))
         },
-    ))
-    .chain(Case::new(
+    )
+}
+
+fn knn() -> impl Iterator<Item = Case> {
+    Case::new(
         SCANS,
         |[columns, rows]| Id::count("point-cloud", "knn", u64::from(columns) * u64::from(rows), "points"),
         |scanned| {
@@ -344,8 +366,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 })
                 .process_results(|elements| digest(elements))
         },
-    ))
-    .chain(Case::new(
+    )
+}
+
+fn normals() -> impl Iterator<Item = Case> {
+    Case::new(
         SCANS,
         |[columns, rows]| Id::count("point-cloud", "normals", u64::from(columns) * u64::from(rows), "points"),
         |scanned| {
@@ -361,8 +386,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             })?;
             Ok(digest([found.len().strict_cast::<u64>().to_le_bytes()]))
         },
-    ))
-    .chain(Case::new(
+    )
+}
+
+fn icp() -> impl Iterator<Item = Case> {
+    Case::new(
         iproduct!(Fit::VARIANTS, [5_000_u32, 500_000]),
         |(&fit, count)| Id::count("icp", fit.into(), count, "points"),
         |(&fit, count)| {
@@ -400,6 +428,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::near(registration.pose.rotation.angle_to(&input.truth.rotation), 0.0, 1.0e-7, "recovered rotation")?;
             Ok(digest([registration.matched.get(), registration.iterations.get()].map(|length| length.strict_cast::<u64>().to_le_bytes())))
         },
-    ))
-    .map(Case::pooled)
+    )
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+pub(crate) fn cases() -> impl Iterator<Item = Case> {
+    bvh_refit().chain(ray_hits()).chain(ray_occluded()).chain(clash()).chain(point_project()).chain(point_contain()).chain(kd_build()).chain(knn()).chain(normals()).chain(icp()).map(Case::pooled)
 }

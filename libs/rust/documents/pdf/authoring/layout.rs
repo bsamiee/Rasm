@@ -91,8 +91,6 @@ struct Cut {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PAGE_FLOW]
-
 pub fn paginate<T>(regions: &Regions, fragments: impl IntoIterator<Item = Fragment<T>>) -> Result<Vec<Vec<Positioned<T>>>, PaginationError> {
     let Regions { size: region, origins } = regions;
     let sections = fragments
@@ -189,8 +187,6 @@ fn place<T>(items: &mut impl Iterator<Item = Fragment<T>>, counts: &mut impl Ite
         page
     })
 }
-
-// --- [PARAGRAPHS]
 
 pub fn paragraph(typesetter: &mut Typesetter, text: Text, [orphans, widows]: [usize; 2]) -> Result<Vec<Fragment<Vec<GlyphRun>>>, NEVec<DraftingError>> {
     let Block { extent, runs } = typesetter.typeset(&Text { placement: Placement::default(), baseline: Baseline::Top, ..text })?;

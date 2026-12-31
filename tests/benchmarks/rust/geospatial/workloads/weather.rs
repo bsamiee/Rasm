@@ -58,13 +58,6 @@ struct Exposed {
     matrix: Matrix,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn summary(hours: &Hours) -> u64 {
-    let records: &[Hour] = hours.as_ref();
-    digest(records.iter().flat_map(|hour| [hour.interval.start.as_second().to_le_bytes(), (hour.dry_bulb.map_or(f64::NAN, |air| air.get::<kelvin>()) * 1.0e6).round().to_le_bytes()]))
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 // --- [HOURLY_SERIES]
@@ -129,6 +122,11 @@ fn reading((sin, cos): (f64, f64), index: u32) -> [f64; 5] {
     let lit = f64::from(height > 0.0);
     let (beam, diffuse) = (250.0_f64.mul_add(season, 550.0).round() * lit, 40.0_f64.mul_add(-season, 100.0).round() * lit);
     [4.0_f64.mul_add(diurnal, 11.0_f64.mul_add(season, 15.0)).round(), beam, diffuse, height.mul_add(beam, diffuse).round(), 20.0_f64.mul_add(-diurnal, 55.0).round()]
+}
+
+fn summary(hours: &Hours) -> u64 {
+    let records: &[Hour] = hours.as_ref();
+    digest(records.iter().flat_map(|hour| [hour.interval.start.as_second().to_le_bytes(), (hour.dry_bulb.map_or(f64::NAN, |air| air.get::<kelvin>()) * 1.0e6).round().to_le_bytes()]))
 }
 
 // --- [GRIB_MESSAGES]

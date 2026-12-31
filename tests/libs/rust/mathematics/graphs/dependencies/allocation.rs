@@ -7,7 +7,7 @@ use rasm_graphs::dependencies::invalidation::{Outcome, propagate};
 use rasm_graphs::dependencies::{DependencyError, evaluation};
 use rasm_testing::{CountingAlloc, Reallocation};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[track_caller]
 fn measure(count: usize, seeds: usize, edges: impl Iterator<Item = (usize, usize)>) -> Result<(), DependencyError> {

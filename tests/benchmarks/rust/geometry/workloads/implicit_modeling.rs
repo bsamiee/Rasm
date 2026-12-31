@@ -84,7 +84,6 @@ fn gyroid(point: &Point3<f64>) -> (f64, Vector3<f64>) {
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 fn shape(tree: Tree) -> Shape { Shape::from(Field { origin: Point3::origin(), tree }) }
-
 fn domain() -> Domain { must(Domain::new(RangeInclusive { start: Point3::from([-EXTENT; 3]), last: Point3::from([EXTENT; 3]) }).ok_or("degenerate domain")) }
 
 fn lattice_points(resolution: u32) -> impl Iterator<Item = Point3<f64>> {

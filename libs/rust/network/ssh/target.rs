@@ -28,6 +28,7 @@ pub struct Configuration<'host> {
     pub address: SocketAddr,
     pub user: &'host str,
     pub identity: &'host Path,
+
     pub host_keys: HostKeys,
     pub persist: Duration,
     pub keepalive: Option<(Duration, u32)>,
@@ -54,6 +55,7 @@ pub struct Target {
     pub alias: String,
     pub config: PathBuf,
     pub socket: PathBuf,
+
     pub control_timeout: Duration,
     pub probe_timeout: Duration,
 }
@@ -107,7 +109,7 @@ impl Target {
     pub fn reachable(&self) -> bool { fs_err::exists(&self.config).is_ok_and(|exists| exists && self.control("check").is_some()) }
 
     #[must_use]
-    pub fn close_master(&self) -> bool { fs_err::exists(&self.config).is_ok_and(|exists| !exists || self.control("exit").is_some()) }
+    pub fn answers(&self) -> bool { successful(self.script(Multiplexing::Configured, "true"), self.probe_timeout).is_some() }
 
     #[must_use]
     pub fn repair_master(&self) -> bool {
@@ -121,10 +123,10 @@ impl Target {
         self.answers()
     }
 
-    #[must_use]
-    pub fn answers(&self) -> bool { successful(self.script(Multiplexing::Configured, "true"), self.probe_timeout).is_some() }
-
     fn control(&self, action: &str) -> Option<Output> { successful(self.command(Multiplexing::Configured, ["-O", action]), self.control_timeout) }
+
+    #[must_use]
+    pub fn close_master(&self) -> bool { fs_err::exists(&self.config).is_ok_and(|exists| !exists || self.control("exit").is_some()) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -8,17 +8,6 @@ use rasm_numerical_analysis::roots::SearchControl;
 
 use crate::{Failure, observations};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(super) fn deleted_rows() -> Result<([Vector2<f64>; SITES.len()], Vector5<f64>), Failure> {
-    let coefficients = array::try_from_fn(|row| {
-        let retained = DESIGN.remove_row(row);
-        retained.tr_mul(&retained).lu().solve(&retained.tr_mul(&TARGET.remove_row(row))).ok_or(Failure::Singular(row))
-    })?;
-    let squared_residuals = Vector5::from(array::from_fn(|row| (TARGET[row] - (DESIGN.row(row) * coefficients[row])[0]).powi(2)));
-    Ok((coefficients, squared_residuals))
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const SITES: [f64; 5] = [-2.0, -1.0, 0.0, 1.0, 2.0];
@@ -28,6 +17,15 @@ pub(super) const TARGET: Vector5<f64> = vector![1.0, 1.0, 4.0, 7.0, 7.0];
 
 pub(super) fn fit() -> Result<(Polynomial, Estimate), Failure> {
     Ok(polynomial::fit(&observations(&SITES, TARGET.as_slice(), None)?, DMatrix::from_row_slice(1, 2, &[0, 1]), Options { .. }, SearchControl::default())?)
+}
+
+pub(super) fn deleted_rows() -> Result<([Vector2<f64>; SITES.len()], Vector5<f64>), Failure> {
+    let coefficients = array::try_from_fn(|row| {
+        let retained = DESIGN.remove_row(row);
+        retained.tr_mul(&retained).lu().solve(&retained.tr_mul(&TARGET.remove_row(row))).ok_or(Failure::Singular(row))
+    })?;
+    let squared_residuals = Vector5::from(array::from_fn(|row| (TARGET[row] - (DESIGN.row(row) * coefficients[row])[0]).powi(2)));
+    Ok((coefficients, squared_residuals))
 }
 
 pub(super) fn weighted_observations(readings: Vec<(i32, u32)>) -> Result<Observations, Failure> {

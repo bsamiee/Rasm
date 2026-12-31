@@ -35,7 +35,6 @@ pub struct Propagation<'graph, 'id, N, E> {
 
 impl<'id, N, E> Propagation<'_, 'id, N, E> {
     pub fn dirty(&self) -> impl Iterator<Item = NodeIndex> { self.dirty.iter().copied() }
-
     pub fn outstanding(&self) -> impl Iterator<Item = (NodeIndex, Outcome)> { self.pending.iter().map(|(&node, &(_, outcome))| (node, outcome)) }
 
     pub fn finish(&mut self, Ready { node, .. }: Ready<'id>, outcome: Outcome) -> Vec<Ready<'id>> {

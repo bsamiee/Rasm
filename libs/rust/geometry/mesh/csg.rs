@@ -55,6 +55,15 @@ pub enum Minkowski {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+pub fn minkowski(solid: &Solid, tool: &Solid, minkowski: Minkowski, token: Option<&CancelToken>, progress: Option<&ProgressReporter>) -> Result<Option<Solid>, MeshError> {
+    let (solid, tool) = (&solid.0, &tool.0);
+    match minkowski {
+        Minkowski::Sum => Solid::repairing(Operation::Minkowski, solid.minkowski_sum_with_progress(tool, token, progress), Some(WindingRule::Positive), token, progress),
+        Minkowski::Difference =>
+            Solid::checked(Operation::Minkowski, solid.try_convex_erosion(tool, token, progress).unwrap_or_else(|| solid.minkowski_difference_with_progress(tool, token, progress)), token),
+    }
+}
+
 fn place_leaves(branches: &mut [CsgNode], placement: Mat3x4) {
     let mut next = branches.iter_mut().collect::<Vec<_>>();
     iter::from_fn(|| {
@@ -68,13 +77,4 @@ fn place_leaves(branches: &mut [CsgNode], placement: Mat3x4) {
     })
     .flatten()
     .for_each(|leaf| *leaf = leaf.apply_transform(placement));
-}
-
-pub fn minkowski(solid: &Solid, tool: &Solid, minkowski: Minkowski, token: Option<&CancelToken>, progress: Option<&ProgressReporter>) -> Result<Option<Solid>, MeshError> {
-    let (solid, tool) = (&solid.0, &tool.0);
-    match minkowski {
-        Minkowski::Sum => Solid::repairing(Operation::Minkowski, solid.minkowski_sum_with_progress(tool, token, progress), Some(WindingRule::Positive), token, progress),
-        Minkowski::Difference =>
-            Solid::checked(Operation::Minkowski, solid.try_convex_erosion(tool, token, progress).unwrap_or_else(|| solid.minkowski_difference_with_progress(tool, token, progress)), token),
-    }
 }

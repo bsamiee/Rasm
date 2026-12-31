@@ -210,10 +210,11 @@ struct OwnedGroup {
 #[cfg(unix)]
 impl ChildWrapper for OwnedGroup {
     fn inner(&self) -> &dyn ChildWrapper { &self.child }
-
     fn inner_mut(&mut self) -> &mut dyn ChildWrapper { &mut self.child }
 
     fn wait(&mut self) -> Pin<Box<dyn Future<Output = io::Result<ExitStatus>> + Send + '_>> { Box::pin(self.child.wait()) }
+
+    fn signal(&self, sig: i32) -> io::Result<()> { killpg(self.group, Signal::try_from(sig)?).map_err(io::Error::from) }
 
     fn start_kill(&mut self) -> io::Result<()> {
         match self.parent.take() {
@@ -221,8 +222,6 @@ impl ChildWrapper for OwnedGroup {
             None => Ok(()),
         }
     }
-
-    fn signal(&self, sig: i32) -> io::Result<()> { killpg(self.group, Signal::try_from(sig)?).map_err(io::Error::from) }
 
     fn into_inner(mut self: Box<Self>) -> Box<dyn ChildWrapper> {
         reported(self.start_kill());

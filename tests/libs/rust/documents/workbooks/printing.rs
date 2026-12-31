@@ -15,30 +15,62 @@ use zip::ZipArchive;
 
 use crate::errors::Failure;
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn sheet_xml(bytes: &[u8], number: u32) -> Result<String, Failure> {
+    let mut zip = ZipArchive::new(Cursor::new(bytes))?;
+    let mut xml = String::new();
+    Read::read_to_string(&mut zip.by_name(&format!("xl/worksheets/sheet{number}.xml"))?, &mut xml)?;
+    Ok(xml)
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [PAGINATION]
+
 #[test]
-fn sparse_print_titles_keep_an_empty_spacer_inside_the_header() -> Result<(), Failure> {
-    let page = Page { area: Dimensions::new((0, 0), (5, 2)), repeated_rows: 4, printable_height_points: 75.0, scale_percent: 100 };
-    let mut sheet = Sheet::new("Register");
-    sheet.set_value(0, 0, "Register");
-    sheet.set_value(1, 1, "Survey");
-    sheet.set_row_height(2, Length::Pt(5.0));
-    sheet.set_value(3, 0, "Mark");
-    sheet.set_value(4, 0, "A");
-    sheet.set_value(5, 0, "B");
-    let layout = Pagination::new(page, &[14.0; 6], [])?;
-    layout.set_ods_print_ranges(&mut sheet);
-    let mut book = WorkBook::new_empty();
-    book.push_sheet(sheet);
-    let xml = write_fods_buf(&mut book, Vec::new())?;
-    let text = core::str::from_utf8(&xml).map_err(std::io::Error::other)?;
-    let parsed = Document::parse(text)?;
-    assert!(parsed.descendants().any(|node| node.has_tag_name("table-header-rows")));
-    let restored = read_fods_buf(&xml)?;
-    assert_eq!(restored.sheet(0).value(4, 0), &spreadsheet_ods::Value::from("A"));
+fn merges_overlapping_keep_together_groups_and_keeps_adjacent_groups_independent() -> Result<(), Failure> {
+    let page = Page { area: Dimensions::new((0, 0), (5, 1)), repeated_rows: 0, printable_height_points: 36.0, scale_percent: 100 };
+    let layout = Pagination::new(page, &[9.0; 6], [2..=4, 1..=2, 5..=5])?;
+    assert_eq!(layout.pages().collect::<Vec<_>>(), [0..=0, 1..=4, 5..=5]);
     Ok(())
 }
+
+#[test]
+fn splits_an_oversized_group_using_the_current_pages_remaining_space() -> Result<(), Failure> {
+    let page = Page { area: Dimensions::new((0, 0), (3, 1)), repeated_rows: 0, printable_height_points: 24.0, scale_percent: 100 };
+    let layout = Pagination::new(page, &[12.0, 6.0, 6.0, 15.0], core::iter::once(1..=3))?;
+    assert_eq!(layout.pages().collect::<Vec<_>>(), [0..=2, 3..=3]);
+    Ok(())
+}
+
+#[rstest]
+#[case::short(3, 0.3)]
+#[case::many_rows(10_000, 1_000.0)]
+fn decimal_heights_at_the_physical_capacity_use_one_page(#[case] rows: u32, #[case] capacity: f64) -> Result<(), Failure> {
+    let area = Dimensions::new((0, 0), (rows - 1, 0));
+    let page = Page { area, repeated_rows: 0, printable_height_points: capacity, scale_percent: 100 };
+    let layout = Pagination::new(page, &vec![0.1; rows as usize], [])?;
+    assert!(layout.pages().eq(core::iter::once(0..=rows - 1)));
+    Ok(())
+}
+
+#[test]
+fn refuses_a_row_taller_than_the_space_remaining_after_titles() {
+    let page = Page { area: Dimensions::new((7, 4), (8, 5)), repeated_rows: 1, printable_height_points: 60.0, scale_percent: 100 };
+    assert_matches!(Pagination::new(page, &[12.0, 48.75], []), Err(PaginationError::RowTooTall(8)));
+    assert_matches!(Pagination::new(page, &[60.75, 12.0], []), Err(PaginationError::TitlesTooTall));
+}
+
+#[test]
+fn refuses_groups_that_overlap_titles_and_accepts_a_title_only_area() -> Result<(), Failure> {
+    let page = Page { area: Dimensions::new((7, 4), (7, 5)), repeated_rows: 1, printable_height_points: 15.0, scale_percent: 100 };
+    assert_matches!(Pagination::new(page, &[15.0], core::iter::once(7..=7)), Err(PaginationError::Group(group)) if group == (7..=7));
+    assert!(Pagination::new(page, &[15.0], [])?.pages().eq(core::iter::once(7..=7)));
+    Ok(())
+}
+
+// --- [XLSX]
 
 #[test]
 fn paginates_offset_rows_and_persists_the_actual_excel_print_settings() -> Result<(), Failure> {
@@ -74,33 +106,6 @@ fn paginates_offset_rows_and_persists_the_actual_excel_print_settings() -> Resul
     assert_eq!(elements("brk").map(|node| (node.attribute("id"), node.attribute("man"))).collect::<Vec<_>>(), [(Some("12"), Some("1")), (Some("14"), Some("1")), (Some("16"), Some("1")),]);
     let row = elements("row").find(|row| row.attribute("r") == Some("12"));
     assert_eq!(row.and_then(|row| row.attribute("ht")), Some("9"));
-    Ok(())
-}
-
-#[test]
-fn merges_overlapping_keep_together_groups_and_keeps_adjacent_groups_independent() -> Result<(), Failure> {
-    let page = Page { area: Dimensions::new((0, 0), (5, 1)), repeated_rows: 0, printable_height_points: 36.0, scale_percent: 100 };
-    let layout = Pagination::new(page, &[9.0; 6], [2..=4, 1..=2, 5..=5])?;
-    assert_eq!(layout.pages().collect::<Vec<_>>(), [0..=0, 1..=4, 5..=5]);
-    Ok(())
-}
-
-#[test]
-fn splits_an_oversized_group_using_the_current_pages_remaining_space() -> Result<(), Failure> {
-    let page = Page { area: Dimensions::new((0, 0), (3, 1)), repeated_rows: 0, printable_height_points: 24.0, scale_percent: 100 };
-    let layout = Pagination::new(page, &[12.0, 6.0, 6.0, 15.0], core::iter::once(1..=3))?;
-    assert_eq!(layout.pages().collect::<Vec<_>>(), [0..=2, 3..=3]);
-    Ok(())
-}
-
-#[rstest]
-#[case::short(3, 0.3)]
-#[case::many_rows(10_000, 1_000.0)]
-fn decimal_heights_at_the_physical_capacity_use_one_page(#[case] rows: u32, #[case] capacity: f64) -> Result<(), Failure> {
-    let area = Dimensions::new((0, 0), (rows - 1, 0));
-    let page = Page { area, repeated_rows: 0, printable_height_points: capacity, scale_percent: 100 };
-    let layout = Pagination::new(page, &vec![0.1; rows as usize], [])?;
-    assert!(layout.pages().eq(core::iter::once(0..=rows - 1)));
     Ok(())
 }
 
@@ -150,26 +155,36 @@ fn xlsx_refuses_row_heights_it_cannot_preserve(#[case] height: f64) {
 }
 
 #[test]
-fn refuses_a_row_taller_than_the_space_remaining_after_titles() {
-    let page = Page { area: Dimensions::new((7, 4), (8, 5)), repeated_rows: 1, printable_height_points: 60.0, scale_percent: 100 };
-    assert_matches!(Pagination::new(page, &[12.0, 48.75], []), Err(PaginationError::RowTooTall(8)));
-    assert_matches!(Pagination::new(page, &[60.75, 12.0], []), Err(PaginationError::TitlesTooTall));
-}
-
-#[test]
-fn refuses_groups_that_overlap_titles_and_accepts_a_title_only_area() -> Result<(), Failure> {
-    let page = Page { area: Dimensions::new((7, 4), (7, 5)), repeated_rows: 1, printable_height_points: 15.0, scale_percent: 100 };
-    assert_matches!(Pagination::new(page, &[15.0], core::iter::once(7..=7)), Err(PaginationError::Group(group)) if group == (7..=7));
-    assert!(Pagination::new(page, &[15.0], [])?.pages().eq(core::iter::once(7..=7)));
-    Ok(())
-}
-
-#[test]
 fn native_page_break_limit_can_refuse_authoring_a_previewable_plan() -> Result<(), Failure> {
     let page = Page { area: Dimensions::new((0, 0), (1024, 1)), repeated_rows: 0, printable_height_points: 30.0, scale_percent: 100 };
     let heights = [30.0; 1025];
     assert_eq!(Pagination::new(page, &heights, [])?.pages().count(), heights.len());
     assert_matches!(worksheet(page, &heights, []).err(), Some(PrintError::Write(XlsxError::ParameterError(_))));
+    Ok(())
+}
+
+// --- [ODS]
+
+#[test]
+fn sparse_print_titles_keep_an_empty_spacer_inside_the_header() -> Result<(), Failure> {
+    let page = Page { area: Dimensions::new((0, 0), (5, 2)), repeated_rows: 4, printable_height_points: 75.0, scale_percent: 100 };
+    let mut sheet = Sheet::new("Register");
+    sheet.set_value(0, 0, "Register");
+    sheet.set_value(1, 1, "Survey");
+    sheet.set_row_height(2, Length::Pt(5.0));
+    sheet.set_value(3, 0, "Mark");
+    sheet.set_value(4, 0, "A");
+    sheet.set_value(5, 0, "B");
+    let layout = Pagination::new(page, &[14.0; 6], [])?;
+    layout.set_ods_print_ranges(&mut sheet);
+    let mut book = WorkBook::new_empty();
+    book.push_sheet(sheet);
+    let xml = write_fods_buf(&mut book, Vec::new())?;
+    let text = core::str::from_utf8(&xml).map_err(std::io::Error::other)?;
+    let parsed = Document::parse(text)?;
+    assert!(parsed.descendants().any(|node| node.has_tag_name("table-header-rows")));
+    let restored = read_fods_buf(&xml)?;
+    assert_eq!(restored.sheet(0).value(4, 0), &spreadsheet_ods::Value::from("A"));
     Ok(())
 }
 
@@ -200,13 +215,4 @@ fn ods_print_ranges_replace_prior_titles_and_areas_and_keep_row_layout() -> Resu
     assert_eq!(restored.print_ranges().map(Vec::as_slice), Some([CellRange::local(4, 2, 9, 3)].as_slice()));
     assert_matches!(restored.header_rows(), None);
     Ok(())
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-fn sheet_xml(bytes: &[u8], number: u32) -> Result<String, Failure> {
-    let mut zip = ZipArchive::new(Cursor::new(bytes))?;
-    let mut xml = String::new();
-    Read::read_to_string(&mut zip.by_name(&format!("xl/worksheets/sheet{number}.xml"))?, &mut xml)?;
-    Ok(xml)
 }

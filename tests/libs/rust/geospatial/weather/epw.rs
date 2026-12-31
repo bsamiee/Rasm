@@ -29,14 +29,6 @@ use uom::si::thermodynamic_temperature::degree_celsius;
 use uom::si::time::{day, hour};
 use uom::si::velocity::meter_per_second;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn encoded(epw: &Epw) -> Result<Vec<u8>, WeatherError> {
-    let mut bytes = Vec::new();
-    epw::write(epw, &mut bytes)?;
-    Ok(bytes)
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 // --- [DOCUMENTS]
@@ -60,6 +52,12 @@ fn document(design: &str, per_hour: u8, rows: &[&str]) -> String {
         per_hour,
         rows.iter().format("\n"),
     )
+}
+
+fn encoded(epw: &Epw) -> Result<Vec<u8>, WeatherError> {
+    let mut bytes = Vec::new();
+    epw::write(epw, &mut bytes)?;
+    Ok(bytes)
 }
 
 // --- [DESIGN_HEADERS]

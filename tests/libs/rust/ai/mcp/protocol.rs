@@ -30,23 +30,9 @@ use tokio_util::task::AbortOnDropHandle;
 use crate::errors::Failure;
 use crate::everything::{Everything, WATCHED, everything};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-pub(super) fn call(tool: Tool) -> CallToolRequest { CallToolRequest::new(CallToolRequestParams::new(tool.name).with_arguments(JsonObject::new())) }
-
-#[track_caller]
-pub(super) fn completed_text(response: impl IntoCallToolResult) -> Result<(Option<bool>, String), Failure> {
-    let result = match response.into_call_tool_result()? {
-        CallToolResponse::Complete(result) => Ok(result),
-        _ => Err(Location::caller()),
-    }?;
-    match <[_; 1]>::try_from(result.content) {
-        Ok([ContentBlock::Text(TextContent { text, .. })]) => Ok((result.is_error, text)),
-        _ => Err(Location::caller().into()),
-    }
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+// --- [CLIENT]
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -93,6 +79,10 @@ impl Client {
         self.response(id).await
     }
 
+    pub(super) fn messages(&mut self) -> impl Stream<Item = Result<JsonRpcMessage<ServerRequest, Value, ServerNotification>, Failure>> {
+        stream::try_unfold(self, async |client| Ok(Some((client.next().await?, client))))
+    }
+
     async fn send(&mut self, id: i64, request: impl Into<ClientRequest>) -> Result<(), Failure> {
         self.writer.send(ClientJsonRpcMessage::request(request.into(), RequestId::Number(id))).await?;
         Ok(())
@@ -102,10 +92,6 @@ impl Client {
         let (answer, received) = self.next().await?.into_result().ok_or(Location::caller())?;
         assert_eq!(received, Some(RequestId::Number(id)), "request {id} is answered before any other request");
         Ok(answer)
-    }
-
-    pub(super) fn messages(&mut self) -> impl Stream<Item = Result<JsonRpcMessage<ServerRequest, Value, ServerNotification>, Failure>> {
-        stream::try_unfold(self, async |client| Ok(Some((client.next().await?, client))))
     }
 
     async fn next(&mut self) -> Result<JsonRpcMessage<ServerRequest, Value, ServerNotification>, Failure> {
@@ -154,10 +140,24 @@ impl Client {
     }
 }
 
+pub(super) fn call(tool: Tool) -> CallToolRequest { CallToolRequest::new(CallToolRequestParams::new(tool.name).with_arguments(JsonObject::new())) }
+
+#[track_caller]
+pub(super) fn completed_text(response: impl IntoCallToolResult) -> Result<(Option<bool>, String), Failure> {
+    let result = match response.into_call_tool_result()? {
+        CallToolResponse::Complete(result) => Ok(result),
+        _ => Err(Location::caller()),
+    }?;
+    match <[_; 1]>::try_from(result.content) {
+        Ok([ContentBlock::Text(TextContent { text, .. })]) => Ok((result.is_error, text)),
+        _ => Err(Location::caller().into()),
+    }
+}
+
+// --- [SERVER]
+
 #[derive(Debug, Clone)]
 struct ProgressApp;
-
-impl Server for ProgressApp {}
 
 #[tool_router]
 impl ProgressApp {
@@ -172,6 +172,8 @@ impl ProgressApp {
         "done".to_owned()
     }
 }
+
+impl Server for ProgressApp {}
 
 async fn progress_hub(settings: Settings) -> Result<Arc<Hub<Router<ProgressApp>>>, McpError> {
     Hub::routed(Implementation::new("progress", "1.0.0"), settings, async |routers| {

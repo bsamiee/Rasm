@@ -22,6 +22,10 @@ mod projections;
 mod sections;
 mod shadows;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-3);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn body_area(faces: &[Face], body: usize) -> f64 { faces.iter().filter(|face| face.body == body).map(|face| face.region.area().abs()).sum() }
@@ -31,8 +35,6 @@ fn class_length(edges: &[Edge], kind: EdgeKind, visibility: Visibility) -> f64 {
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-3);
 
 fn view<const N: usize>(eye: Isometry3<f64>, projection: Projection, bodies: [Body; N], tolerance: StrictlyPositiveFinite) -> Result<View, Failure> {
     View::new(eye, projection, bodies, Deflection::try_new(Angle::new::<radian>(0.35))?, tolerance, None).map_err(Failure::from)

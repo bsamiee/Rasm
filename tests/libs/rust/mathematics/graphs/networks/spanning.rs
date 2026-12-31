@@ -16,7 +16,6 @@ use super::graph;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn mask(edges: BTreeSet<EdgeIndex>) -> usize { edges.into_iter().fold(0, |selected, edge| selected | (1 << edge.index())) }
-
 fn sum(edges: &[(usize, usize, u16)], chosen: usize) -> u32 { edges.iter().enumerate().filter(|&(index, _)| chosen & (1 << index) != 0).map(|(_, &(_, _, weight))| u32::from(weight)).sum() }
 
 // --- [TESTS] ---------------------------------------------------------------------------

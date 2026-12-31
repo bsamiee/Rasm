@@ -19,6 +19,14 @@ test    = false
 doctest = false
 bench   = false
 
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+default   = ["conic", "linear", "nonlinear"]
+conic     = ["dep:clarabel", "dep:itertools", "dep:openblas-src", "dep:validated"]
+linear    = ["dep:good_lp", "dep:itertools", "dep:nutype", "dep:validated"]
+nonlinear = ["dep:bounded-integer", "dep:either", "dep:itertools", "dep:nlopt", "dep:nutype", "dep:typed_floats", "dep:validated"]
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
@@ -43,14 +51,6 @@ openblas-src = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 clarabel = { workspace = true, public = true, optional = true, features = ["sdp-accelerate"] }
-
-# --- [FEATURES] -------------------------------------------------------------------------
-
-[features]
-default   = ["conic", "linear", "nonlinear"]
-conic     = ["dep:clarabel", "dep:itertools", "dep:openblas-src", "dep:validated"]
-linear    = ["dep:good_lp", "dep:itertools", "dep:nutype", "dep:validated"]
-nonlinear = ["dep:bounded-integer", "dep:either", "dep:itertools", "dep:nlopt", "dep:nutype", "dep:typed_floats", "dep:validated"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

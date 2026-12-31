@@ -233,9 +233,7 @@ fn verified(topics: u32, view: View, issues: &Issues) -> Result<u64, Refused> {
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 fn topic_id(index: u32) -> TypedUuid<Topic> { TypedUuid::from_u128(u128::from(index) + 1) }
-
 fn viewpoint_id(index: u32, shot: u32) -> TypedUuid<Viewpoint> { TypedUuid::from_u128(0x1000 + u128::from(index * VIEWPOINTS + shot)) }
-
 fn component_id(index: u32, shot: u32) -> Uuid { Uuid::from_u128(0x2000 + u128::from(index * VIEWPOINTS + shot)) }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------

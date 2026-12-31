@@ -93,11 +93,8 @@ impl Shape for Region {
     }
 
     fn area(&self) -> f64 { self.contours.iter().map(|contour| contour.path.area()).sum() }
-
     fn bounding_box(&self) -> Rect { self.contours.iter().map(|contour| contour.path.bounding_box()).reduce(|left, right| left.union(right)).unwrap_or_default() }
-
     fn perimeter(&self, accuracy: f64) -> f64 { self.contours.iter().map(|contour| contour.path.perimeter(accuracy)).sum() }
-
     fn winding(&self, pt: Point) -> i32 { self.contours.iter().map(|contour| contour.path.winding(pt)).sum() }
 }
 

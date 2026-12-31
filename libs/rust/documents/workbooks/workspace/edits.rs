@@ -72,7 +72,6 @@ impl<'workspace> Edit<'workspace> {
     // --- [RECORDS]
 
     pub fn record(&self, id: RecordId) -> Result<&Record, ModelError> { self.find(id).ok_or(ModelError::MissingRecord(id)) }
-
     pub(crate) fn find(&self, id: RecordId) -> Option<&Record> { self.pending.get(&id).map_or_else(|| self.before.state.record(id), |current| current.as_ref().map(|pending| &pending.record)) }
 
     fn row(&mut self, id: RecordId, fields: impl IntoIterator<Item = FieldId>) -> Result<&mut Record, ModelError> {
@@ -259,6 +258,8 @@ impl Record {
     #[must_use]
     pub fn new(sheet: SheetId, values: impl Into<IndexMap<FieldId, LiteralValue>>) -> Self { Self { sheet, values: values.into(), links: IndexMap::new() } }
 
+    pub(crate) fn fields(&self) -> impl Iterator<Item = FieldId> + '_ { self.values.keys().chain(self.links.keys()).copied() }
+
     fn publish(&self, previous: Option<&Self>, touched: Option<IndexSet<FieldId>>, publish: &mut impl FnMut(FieldId, Option<&Self>)) -> bool {
         match previous.zip(touched) {
             Some((old, mut fields)) => {
@@ -272,6 +273,4 @@ impl Record {
             }
         }
     }
-
-    pub(crate) fn fields(&self) -> impl Iterator<Item = FieldId> + '_ { self.values.keys().chain(self.links.keys()).copied() }
 }

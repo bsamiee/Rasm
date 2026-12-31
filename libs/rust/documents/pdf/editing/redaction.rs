@@ -26,8 +26,6 @@ pub struct Redaction {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PAGE_CONTENT]
-
 pub fn apply(document: &Document, redactions: impl IntoIterator<Item: Borrow<Redaction>>, options: RedactionOptions) -> Result<(Document, RedactionReport), PdfError> {
     let selected = regions(document, redactions)?;
     document.edit(|editor| {
@@ -73,8 +71,6 @@ fn erase(rasterized: &mut Rasterized, transform: Affine, region: RedactionRegion
     image.as_flat_samples_mut().samples.chunks_exact_mut(stride).take(y1).skip(y0).for_each(|row| row.as_chunks_mut::<4>().0[x0..x1].fill(fill));
     Ok(())
 }
-
-// --- [REGIONS]
 
 fn regions(document: &Document, redactions: impl IntoIterator<Item: Borrow<Redaction>>) -> Result<Vec<(usize, RedactionRegion)>, PdfError> {
     redactions

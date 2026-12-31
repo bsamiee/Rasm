@@ -17,8 +17,6 @@ struct InputError {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [VALUES_AND_FIELDS]
-
 pub(super) fn input(value: serde_content::Value<'_>) -> Result<Dict, TypstError> {
     native(value)
         .and_then(|value| match value {
@@ -85,16 +83,12 @@ fn string_key(key: serde_content::Value<'_>) -> Result<Str, InputError> {
     )
 }
 
-// --- [NUMBERS]
-
 fn integer(value: impl Copy + Display + TryInto<i64>) -> Result<Value, InputError> {
     match value.try_into() {
         Ok(value) => Ok(Value::Int(value)),
         Err(_) => value.to_string().parse::<Decimal>().map(Value::Decimal).map_err(|error| refuse(format_args!("integer {value} exceeds Typst's exact numeric range ({error})"))),
     }
 }
-
-// --- [ERRORS]
 
 fn at<T>(segment: impl FnOnce() -> Segment, result: Result<T, InputError>) -> Result<T, InputError> {
     result.map_err(|mut error| {

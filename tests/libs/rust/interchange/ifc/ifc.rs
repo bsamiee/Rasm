@@ -36,17 +36,13 @@ enum Failure {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn name(raw: &str) -> Result<Name, Failure> { Name::try_new(raw.into()).map_err(Failure::from) }
-
 fn path(raw: &str) -> Result<Path, Failure> { raw.parse().map_err(Failure::from) }
-
 fn meters(value: f64) -> Result<PositiveLength, Failure> { PositiveLength::try_new(Length::new::<meter>(value)).map_err(Failure::from) }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 fn composed(input: Layer) -> Result<rasm_ifc::Model, Failure> { rasm_ifc::composition::compose(nev![input]).map_err(Failure::from) }
-
 fn layer(id: &str, schemas: IndexMap<Box<str>, Schema>, data: Vec<Node>) -> Layer { Layer { header: header(id), imports: Vec::new(), schemas, data } }
-
 fn header(id: &str) -> Header { Header { id: id.into(), ifcx_version: IfcxVersion::Alpha, data_version: "1.0".into(), author: "tester".into(), timestamp: "2026-03-15T00:00:00Z".into() } }
 
 fn schemas<'id>(entries: impl IntoIterator<Item = (&'id str, impl Into<ValueDescription>)>) -> IndexMap<Box<str>, Schema> {

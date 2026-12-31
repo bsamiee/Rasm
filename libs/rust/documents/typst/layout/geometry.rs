@@ -126,19 +126,13 @@ impl Coverage {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [RECTANGLES]
-
 pub(crate) fn intersect(clip: Rect, ink: Rect) -> Option<Rect> {
     let rect = Rect::new(clip.min.max(ink.min), clip.max.min(ink.max));
     rect.size().all(|&length| length > Abs::zero()).then_some(rect)
 }
 
 pub(crate) fn union(left: Rect, right: Rect) -> Rect { Rect::new(left.min.min(right.min), left.max.max(right.max)) }
-
 pub(crate) const fn corners(Rect { min, max }: Rect) -> [Point; 4] { [min, Point::new(max.x, min.y), max, Point::new(min.x, max.y)] }
 
-// --- [COORDINATES]
-
 pub(crate) fn coordinates(point: Point) -> [f64; 2] { [point.x.to_pt(), point.y.to_pt()] }
-
 pub(crate) fn kurbo_point(point: Point) -> kurbo::Point { kurbo::Point::new(point.x.to_pt(), point.y.to_pt()) }

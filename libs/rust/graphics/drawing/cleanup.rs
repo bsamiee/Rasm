@@ -113,6 +113,8 @@ impl Mask<'_> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [ELEMENTS]
+
 #[stacksafe::stacksafe]
 pub fn clip(elements: impl Into<StackSafe<Vec<Element>>>, region: &Region, keep: Side, tolerance: StrictlyPositiveFinite) -> Result<Vec<Element>, NEVec<LineworkError>> {
     let elements = elements.into();
@@ -249,6 +251,8 @@ where K: Ord + Send {
         None => Ok(Some(path)),
     })
 }
+
+// --- [SEGMENTS]
 
 #[must_use]
 pub fn chain(segments: impl IntoIterator<Item = PathSeg>, tolerance: StrictlyPositiveFinite) -> Vec<BezPath> {

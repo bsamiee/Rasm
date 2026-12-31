@@ -11,6 +11,8 @@ use crate::{Client, ProviderError, Wait};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [SANDBOX]
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, strum::Display)]
 #[serde(rename_all = "lowercase")]
 #[strum(serialize_all = "lowercase")]
@@ -111,6 +113,7 @@ pub struct Sandbox {
     pub name: Option<String>,
     pub state: SandboxState,
     pub access: Option<SandboxAccess>,
+
     #[serde(flatten)]
     pub environment: EnvironmentPin,
     #[serde(default, rename = "hydrated")]
@@ -119,25 +122,17 @@ pub struct Sandbox {
     pub labels: BTreeMap<String, String>,
     #[serde(rename = "type")]
     pub size: Option<MachineSize>,
+
     #[serde(rename = "archiveAfter")]
     pub auto_stop_at: Option<Timestamp>,
     pub created_at: Option<Timestamp>,
+
     pub error: Option<String>,
     pub health: Option<Health>,
     pub health_reason: Option<String>,
     #[serde(rename = "setupStatus")]
     pub setup_state: Option<SetupState>,
     pub setup_error: Option<String>,
-}
-
-#[derive(Debug)]
-pub enum StartOutcome {
-    Running(Sandbox),
-    Failed(Sandbox),
-    Stopped(Sandbox),
-    Missing,
-    Abandoned,
-    TimedOut,
 }
 
 impl Sandbox {
@@ -185,6 +180,18 @@ impl Sandbox {
     }
 }
 
+#[derive(Debug)]
+pub enum StartOutcome {
+    Running(Sandbox),
+    Failed(Sandbox),
+    Stopped(Sandbox),
+    Missing,
+    Abandoned,
+    TimedOut,
+}
+
+// --- [PROVISIONING]
+
 #[serde_as]
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(tag = "encoding", rename_all = "lowercase")]
@@ -230,14 +237,21 @@ pub struct CreateSandbox<'input> {
     pub ttl_seconds: Option<AutoStop>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: BTreeMap<&'input str, &'input str>,
+
     #[serde(flatten)]
     pub environment: EnvironmentSelection<'input>,
     pub from: Option<&'input str>,
     pub setup_script: Option<&'input str>,
+
     pub snapshots: Option<bool>,
     pub fail_fast: Option<bool>,
+
     pub env: Option<&'input BTreeMap<&'input str, &'input str>>,
     pub files: Option<&'input [InitialFile<'input>]>,
+}
+
+impl CreateSandbox<'_> {
+    pub const MAX_NAME_LENGTH: usize = 120;
 }
 
 #[skip_serializing_none]
@@ -252,9 +266,7 @@ pub struct UpdateSandbox<'input> {
     pub subdomain: Option<&'input str>,
 }
 
-impl CreateSandbox<'_> {
-    pub const MAX_NAME_LENGTH: usize = 120;
-}
+// --- [TRANSITIONS]
 
 #[skip_serializing_none]
 #[derive(Debug, Serialize, strum::IntoStaticStr)]

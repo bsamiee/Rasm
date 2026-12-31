@@ -15,6 +15,8 @@ use crate::fixtures::{compressed_part, grid, xlsx_sheet};
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [TABLES]
+
 #[test]
 fn named_table_append_projects_columns_and_preserves_styles_and_other_parts() -> Result<(), Failure> {
     let mut source = Workbook::new();

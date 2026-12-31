@@ -18,6 +18,8 @@ use crate::roots::{SearchControl, real};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [FITTING]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
     Smoothing(Option<NormalizedF64>),
@@ -31,21 +33,6 @@ pub struct GridAxis<'data> {
     pub weights: Option<ArrayView1<'data, f64>> = None,
     pub method: Method = Method::Smoothing(None),
     pub period: Option<f64> = None,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Extrapolation {
-    Refuse,
-    Clamp,
-    Linear,
-    Cubic,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Reading {
-    Value,
-    Derivative(NonZero<u8>),
-    Integral(RangeInclusive<f64>),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -197,7 +184,26 @@ impl Spline {
         let axes = NEVec::new(GridAxis { sites: ArrayView1::from(sites.as_slice()), weights: Some(ArrayView1::from(weights.as_slice())), method, period });
         Self::grid(axes.as_nonempty_slice(), ArrayView1::from(values.as_slice()), hooks)
     }
+}
 
+// --- [EVALUATION]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Extrapolation {
+    Refuse,
+    Clamp,
+    Linear,
+    Cubic,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reading {
+    Value,
+    Derivative(NonZero<u8>),
+    Integral(RangeInclusive<f64>),
+}
+
+impl Spline {
     pub fn evaluate(&self, sites: DMatrixView<'_, f64>, readings: &[Reading], extrapolation: Extrapolation) -> Result<DVector<f64>, NEVec<AnalysisError>> {
         fn contract(coefficients: &ArrayViewD<'_, f64>, terms: &[Vec<(usize, f64)>], weight: f64) -> f64 {
             match terms.split_first() {

@@ -23,7 +23,7 @@ use typst_html::{HtmlDocument, HtmlOptions};
 use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
 
-// --- [OPENINGS] -----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Deserialize, Serialize)]
 struct Opening {
@@ -66,7 +66,7 @@ struct Edition<'file> {
     locations: Vec<Location>,
 }
 
-// --- [PUBLICATION] --------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn publish(project: &mut Project, directory: &Path, requested: impl Fn(&Opening) -> bool) -> Result<String, Box<dyn Error>> {
     let register = "register.json";
@@ -140,6 +140,8 @@ fn publish(project: &mut Project, directory: &Path, requested: impl Fn(&Opening)
     publication.sink.write("publication.json", serde_json::to_vec_pretty(&edition)?)?;
     Ok(record)
 }
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut paths = env::args_os().skip(1).map(PathBuf::from);

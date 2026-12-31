@@ -19,17 +19,15 @@ mod scattered;
 mod splines;
 mod uncertainty;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn observations(x: &[f64], y: &[f64], weights: Option<&[f64]>) -> Result<Observations, Failure> {
+    Ok(Observations::new(DMatrix::from_row_slice(1, x.len(), x), DMatrix::from_row_slice(1, y.len(), y), weights.map(DVector::from_column_slice))?)
+}
 
 #[track_caller]
 fn assert_matrix_close<'matrix>(actual: impl Into<DMatrixView<'matrix, f64>>, expected: impl Into<DMatrixView<'matrix, f64>>, epsilon: f64) {
     let (actual, expected) = (actual.into(), expected.into());
     assert_eq!(actual.shape(), expected.shape());
     assert!(actual.iter().zip(expected.iter()).all(|(value, reference)| value.abs_diff_eq(reference, epsilon)), "expected {expected}, got {actual} with absolute tolerance {epsilon}");
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-fn observations(x: &[f64], y: &[f64], weights: Option<&[f64]>) -> Result<Observations, Failure> {
-    Ok(Observations::new(DMatrix::from_row_slice(1, x.len(), x), DMatrix::from_row_slice(1, y.len(), y), weights.map(DVector::from_column_slice))?)
 }

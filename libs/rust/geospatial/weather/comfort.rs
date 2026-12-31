@@ -40,7 +40,7 @@ const LOWEST: f64 = -100.0;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [CONDITIONS]
+// --- [ENVIRONMENT]
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Conditions {
@@ -112,7 +112,7 @@ pub enum Index {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [CONDITIONS]
+// --- [ENVIRONMENT]
 
 pub fn psychrometrics(dry_bulb: ThermodynamicTemperature, relative_humidity: Ratio, pressure: Pressure) -> Result<Option<Psychrometrics>, WeatherError> {
     const DRY_AIR_HEAT: f64 = 1.006;
@@ -161,20 +161,6 @@ pub fn dew_point(dry_bulb: ThermodynamicTemperature, relative_humidity: Ratio) -
     dew_point_at(dry_bulb.get::<degree_celsius>(), vapour)
 }
 
-fn dew_point_at(dry_bulb: f64, vapour: f64) -> Result<Option<ThermodynamicTemperature>, WeatherError> {
-    Ok(root(|dew_point| p_sat(Temperature::from_celsius(dew_point)).as_pascals() - vapour, LOWEST, dry_bulb)?.map(ThermodynamicTemperature::new::<degree_celsius>))
-}
-
-fn root<F>(equation: F, start: f64, last: f64) -> Result<Option<f64>, WeatherError>
-where F: Fn(f64) -> f64 {
-    match BrentRoot::new(start, last).solve(|at| Ok::<_, !>(equation(at))) {
-        Ok(found) => Ok(Some(found.root())),
-        Err(RootError::NotBracketed { .. }) => Ok(None),
-        Err(RootError::InvalidInterval { lower, upper }) => Ok(lower.total_cmp(&upper).is_eq().then_some(lower)),
-        Err(source) => Err(WeatherError::Root(source)),
-    }
-}
-
 pub fn outdoor(hours: &Hours<Sun>, mut exposure: impl FnMut(&Hour, SolarPosition) -> Exposure) -> impl Iterator<Item = Result<(&Hour, Option<Conditions>), WeatherError>> {
     let conditions = |hour: &Hour, sun: SolarPosition, Exposure { facing, transmittance, sky_view, sunlit, surfaces, air_speed, options }: Exposure| -> Option<Conditions> {
         let dry_bulb = hour.dry_bulb?;
@@ -216,6 +202,20 @@ pub fn outdoor(hours: &Hours<Sun>, mut exposure: impl FnMut(&Hour, SolarPosition
         })
     };
     hours.records.iter().map(move |hour| position(&hours.site, hour.interval).map(|(_, sun)| (hour, conditions(hour, sun, exposure(hour, sun)))))
+}
+
+fn dew_point_at(dry_bulb: f64, vapour: f64) -> Result<Option<ThermodynamicTemperature>, WeatherError> {
+    Ok(root(|dew_point| p_sat(Temperature::from_celsius(dew_point)).as_pascals() - vapour, LOWEST, dry_bulb)?.map(ThermodynamicTemperature::new::<degree_celsius>))
+}
+
+fn root<F>(equation: F, start: f64, last: f64) -> Result<Option<f64>, WeatherError>
+where F: Fn(f64) -> f64 {
+    match BrentRoot::new(start, last).solve(|at| Ok::<_, !>(equation(at))) {
+        Ok(found) => Ok(Some(found.root())),
+        Err(RootError::NotBracketed { .. }) => Ok(None),
+        Err(RootError::InvalidInterval { lower, upper }) => Ok(lower.total_cmp(&upper).is_eq().then_some(lower)),
+        Err(source) => Err(WeatherError::Root(source)),
+    }
 }
 
 // --- [INDICES]
@@ -283,10 +283,9 @@ pub fn utci(conditions: Conditions, wind: Velocity) -> Option<(ThermodynamicTemp
 // --- [CONVERSIONS]
 
 pub(crate) fn quantity(value: Temperature) -> ThermodynamicTemperature { ThermodynamicTemperature::new::<kelvin>(value.as_kelvin()) }
+fn temperature(value: ThermodynamicTemperature) -> Temperature { Temperature::from_kelvin(value.get::<kelvin>()) }
 
 fn environment(conditions: Conditions) -> (Temperature, Temperature, Speed, Humidity) {
     let Conditions { dry_bulb, mean_radiant, air_speed, relative_humidity, .. } = conditions;
     (temperature(dry_bulb), temperature(mean_radiant), Speed::from_meters_per_second(air_speed.get::<meter_per_second>()), Humidity::from_ratio(relative_humidity.get::<ratio>()))
 }
-
-fn temperature(value: ThermodynamicTemperature) -> Temperature { Temperature::from_kelvin(value.get::<kelvin>()) }

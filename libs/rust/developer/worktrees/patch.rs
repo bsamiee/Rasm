@@ -41,6 +41,7 @@ pub struct Patch<'tree> {
     worktree: &'tree Worktree,
     directory: &'tree Path,
     namespace: &'tree str,
+
     pub mut(self) file: NamedTempFile,
 }
 

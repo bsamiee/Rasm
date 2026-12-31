@@ -21,8 +21,10 @@ pub struct Document {
 
 impl Document {
     pub fn read(path: PathBuf) -> io::Result<Self> { fs_err::read_to_string(&path).map(|text| Self { path, text: text.into() }) }
-
     pub fn read_optional(path: &Path) -> io::Result<Option<Self>> { optional(Self::read(path.to_owned())) }
+
+    #[cfg(feature = "async")]
+    pub async fn read_async(path: PathBuf) -> io::Result<Self> { fs_err::tokio::read_to_string(&path).await.map(|text| Self { path, text: text.into() }) }
 
     pub fn from_bytes(path: PathBuf, bytes: Vec<u8>) -> io::Result<Self> {
         let text = String::from_utf8(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -48,9 +50,6 @@ impl Document {
             }
         }
     }
-
-    #[cfg(feature = "async")]
-    pub async fn read_async(path: PathBuf) -> io::Result<Self> { fs_err::tokio::read_to_string(&path).await.map(|text| Self { path, text: text.into() }) }
 
     pub fn decode<'text, T>(&'text self) -> Result<T, DocumentError>
     where T: Deserialize<'text> {

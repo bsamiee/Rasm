@@ -4,9 +4,11 @@ use rasm_planar_geometry::{PlanarError, Region};
 use typed_floats::as_const;
 use typed_floats::tf64::StrictlyPositiveFinite;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 pub(super) const EPSILON: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-7);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 pub(super) fn circle(center: Point2<f64>, radius: f64) -> Result<Polyline<{ Closure::Closed }>, PlanarError> {
     Polyline::new([-radius, radius].map(|offset| (Point2::new(center.x + offset, center.y), 1.0)), EPSILON)

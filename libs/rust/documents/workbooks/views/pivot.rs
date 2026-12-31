@@ -57,6 +57,14 @@ pub struct Pivot<'workspace> {
 serialize!(Pivot { revision, sheet, row_dimensions, column_dimensions, row_keys, column_keys, measures } cells);
 
 impl Pivot<'_> {
+    #[must_use]
+    pub fn with_measure(mut self, name: String, evaluate: impl Fn(Context<'_>) -> LiteralValue) -> Self {
+        let values = self.entries().map(evaluate).collect::<Vec<_>>();
+        self.measures.push(name);
+        self.cells.values_mut().zip(values).for_each(|(cell, value)| cell.values.push(value));
+        self
+    }
+
     pub fn entries(&self) -> impl ExactSizeIterator<Item = Context<'_>> {
         self.cells.iter().map(|(&(row, column), cell)| Context {
             row: &self.row_keys[row],
@@ -68,14 +76,6 @@ impl Pivot<'_> {
             column_parent: self.column_parents[column].map(|parent| &self.cells[&(row, parent)]),
             grand_total: &self.cells[&(0, 0)],
         })
-    }
-
-    #[must_use]
-    pub fn with_measure(mut self, name: String, evaluate: impl Fn(Context<'_>) -> LiteralValue) -> Self {
-        let values = self.entries().map(evaluate).collect::<Vec<_>>();
-        self.measures.push(name);
-        self.cells.values_mut().zip(values).for_each(|(cell, value)| cell.values.push(value));
-        self
     }
 }
 

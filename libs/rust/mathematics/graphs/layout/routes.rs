@@ -9,9 +9,26 @@ use petgraph::stable_graph::{EdgeIndex, NodeIndex};
 
 use super::{CurveStyle, Extent, Interpolation, Shape};
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [GEOMETRY]
 
 impl Shape {
+    pub(super) fn outline(self, frame: Rect) -> BezPath {
+        let center = frame.center();
+        match self {
+            Self::Rectangle => frame.to_path(DEFAULT_ACCURACY),
+            Self::Ellipse => Ellipse::from_rect(frame).to_path(DEFAULT_ACCURACY),
+            Self::Diamond => BezPath::from_vec(vec![
+                PathEl::MoveTo(Point::new(center.x, frame.y0)),
+                PathEl::LineTo(Point::new(frame.x1, center.y)),
+                PathEl::LineTo(Point::new(center.x, frame.y1)),
+                PathEl::LineTo(Point::new(frame.x0, center.y)),
+                PathEl::ClosePath,
+            ]),
+        }
+    }
+
     fn border(self, frame: Rect, toward: Point) -> Point {
         let center = frame.center();
         let Vec2 { x: dx, y: dy } = toward - center;
@@ -28,21 +45,6 @@ impl Shape {
         match radius {
             radius if radius.is_finite() && radius > 0.0 => center + Vec2::new(dx / radius, dy / radius) * 0.5,
             _ => center,
-        }
-    }
-
-    pub(super) fn outline(self, frame: Rect) -> BezPath {
-        let center = frame.center();
-        match self {
-            Self::Rectangle => frame.to_path(DEFAULT_ACCURACY),
-            Self::Ellipse => Ellipse::from_rect(frame).to_path(DEFAULT_ACCURACY),
-            Self::Diamond => BezPath::from_vec(vec![
-                PathEl::MoveTo(Point::new(center.x, frame.y0)),
-                PathEl::LineTo(Point::new(frame.x1, center.y)),
-                PathEl::LineTo(Point::new(center.x, frame.y1)),
-                PathEl::LineTo(Point::new(frame.x0, center.y)),
-                PathEl::ClosePath,
-            ]),
         }
     }
 }
@@ -75,7 +77,7 @@ impl Interpolation {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [ROUTING]
 
 pub(super) fn offsets<S>(step: f64, edges: Vec<(EdgeIndex, NodeIndex, NodeIndex, S)>) -> impl Iterator<Item = (EdgeIndex, NodeIndex, NodeIndex, S, f64)> {
     let series = move |base: f64| iter::successors(Some(base), move |offset| Some(offset + step));

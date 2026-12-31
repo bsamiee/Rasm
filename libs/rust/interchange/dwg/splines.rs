@@ -16,7 +16,9 @@ pub(crate) fn nurbs(degree: usize, control: &(impl ExactSizeIterator<Item = (Poi
             _ => None,
         }
     }
+
     fn cartesian(&[x, y, weight]: &[f128; 3]) -> Point { Point::new((x / weight).cast::<f64>(), (y / weight).cast::<f64>()) }
+
     #[stacksafe::stacksafe]
     fn subdivided(path: &mut BezPath, piece: &[[f128; 3]], rational: bool, tolerance: f64) -> Option<()> {
         let approximated = || {

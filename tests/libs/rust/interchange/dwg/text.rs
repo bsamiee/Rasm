@@ -18,7 +18,7 @@ use typed_floats::as_const;
 use crate::io::roundtrip;
 use crate::{AUTHORING, Failure, PROJECTION, drawing, exact_count, mm_unit, projected_elements, visible_layer};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn projected_text(document: &mut CadDocument) -> Result<rasm_drawing::text::Text, Failure> {
     projected_elements(document, &PROJECTION)?
@@ -29,15 +29,15 @@ fn projected_text(document: &mut CadDocument) -> Result<rasm_drawing::text::Text
         .ok_or(Failure::Missing(Location::caller()))
 }
 
-#[track_caller]
-fn assert_affine_close(got: Affine, want: Affine, eps: f64) {
-    assert_abs_diff_eq!(got.as_coeffs(), want.as_coeffs(), epsilon = eps);
-}
-
 fn dxf_text_roundtrip(text: rasm_drawing::text::Text) -> Result<CadDocument, Failure> {
     let element = Element::Text { text, color: rasm_drawing::Color::Srgb(color::OpaqueColor::BLACK), .. };
     let document = AUTHORING.author_layers([visible_layer("Text", vec![element])], mm_unit()?)?;
     roundtrip(Format::Dxf, &document).map_err(Into::into)
+}
+
+#[track_caller]
+fn assert_affine_close(got: Affine, want: Affine, eps: f64) {
+    assert_abs_diff_eq!(got.as_coeffs(), want.as_coeffs(), epsilon = eps);
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

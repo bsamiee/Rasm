@@ -16,7 +16,7 @@ use uom::si::velocity::meter_per_second;
 use crate::errors::Failure;
 use crate::fixtures::{reading, station};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn celsius(temperature: Option<ThermodynamicTemperature>) -> Option<f64> { temperature.map(|value| value.get::<degree_celsius>()) }
 

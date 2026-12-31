@@ -23,8 +23,8 @@ bench   = false
 
 [features]
 default  = ["networks"]
-networks = ["dep:indexmap", "dep:leiden-rs", "dep:nalgebra", "dep:ordered-float", "dep:rayon", "dep:smallvec", "dep:typed_floats", "derive_more/add", "derive_more/add_assign"]
 layout   = ["dep:dugong", "dep:dugong-graphlib", "dep:indexmap", "dep:kurbo", "dep:manatee", "dep:nutype", "dep:quick-xml", "dep:strict-num", "dep:typed_floats", "dep:uom", "derive_more/is_variant"]
+networks = ["dep:indexmap", "dep:leiden-rs", "dep:nalgebra", "dep:ordered-float", "dep:rayon", "dep:smallvec", "dep:typed_floats", "derive_more/add", "derive_more/add_assign"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 

@@ -37,7 +37,7 @@ use validated::Validated;
 use crate::errors::Failure;
 use crate::fixture::{project, project_at, tempdir};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[track_caller]
 fn single_file(files: impl IndexedParallelIterator<Item = Result<File, TypstError>>) -> Result<File, Failure> {
@@ -46,8 +46,6 @@ fn single_file(files: impl IndexedParallelIterator<Item = Result<File, TypstErro
         count => Err(Failure::FileCount(count)),
     }
 }
-
-// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn svg_plan<'document>(project: &Project, document: &'document PagedDocument, options: &'document SvgOptions, ranges: Option<&'document PageRanges>) -> Result<Plan<'document>, Failure> {
     let stem = project.main.get().vpath().clone();

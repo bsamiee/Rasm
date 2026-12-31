@@ -19,6 +19,12 @@ test    = false
 doctest = false
 bench   = false
 
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+default   = ["proximity"]
+proximity = ["rasm-site/solar-exposure"]
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
@@ -44,12 +50,6 @@ thermalcomfort       = { workspace = true, public = true }
 thiserror.workspace  = true
 uom                  = { workspace = true, public = true }
 validated            = { workspace = true, features = ["rayon"] }
-
-# --- [FEATURES] -------------------------------------------------------------------------
-
-[features]
-default   = ["proximity"]
-proximity = ["rasm-site/solar-exposure"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

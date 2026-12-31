@@ -166,5 +166,4 @@ pub(crate) fn resolve(entry: &Utf8UnixPath, name: &str) -> Result<Utf8UnixPathBu
 }
 
 fn normalized(name: &str) -> Result<Utf8UnixPathBuf, CheckedPathError> { Utf8UnixPath::new("").join_checked(name).map(|path| path.normalize()) }
-
 fn unix_spelling(name: &str) -> Cow<'_, str> { name.find('\\').map_or(Cow::Borrowed(name), |_| Cow::Owned(name.replace('\\', "/"))) }

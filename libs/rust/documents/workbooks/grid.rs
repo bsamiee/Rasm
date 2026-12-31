@@ -100,7 +100,6 @@ struct Binding {
 
 impl Binding {
     fn pending(&self, workbook: WorkbookId, revision: u64) -> Option<&Source> { self.source.as_deref().filter(|source| source.workbook == workbook && self.revision != Some(revision)) }
-
     fn table(&self) -> Option<LinkedTable> { Some(LinkedTable { headings: self.headings.clone()?, rows: self.rows.clone()?, column: None }) }
 
     fn refresh(&self, engine: &mut Engine<Sources>, symbol: &str, revision: Option<u64>) -> Result<(), ExcelError> {
@@ -121,6 +120,10 @@ struct LinkedTable {
     column: Option<usize>,
 }
 
+impl LinkedTable {
+    fn column(&self, name: &str) -> Result<usize, ExcelError> { self.headings.get_index_of(&name.trim().to_lowercase()).ok_or_else(|| ExcelErrorKind::Ref.into()) }
+}
+
 impl PartialEq for LinkedTable {
     fn eq(&self, other: &Self) -> bool {
         let equal = |left: &LiteralValue, right: &LiteralValue| match (left, right) {
@@ -133,19 +136,12 @@ impl PartialEq for LinkedTable {
     }
 }
 
-impl LinkedTable {
-    fn column(&self, name: &str) -> Result<usize, ExcelError> { self.headings.get_index_of(&name.trim().to_lowercase()).ok_or_else(|| ExcelErrorKind::Ref.into()) }
-}
-
 impl Table for LinkedTable {
     fn get_cell(&self, row: usize, column: &str) -> Result<LiteralValue, ExcelError> { self.get(row, self.column(column)?) }
-
     fn get_column(&self, column: &str) -> Result<Box<dyn Range>, ExcelError> { Ok(Box::new(Self { column: Some(self.column(column)?), ..self.clone() })) }
 
     fn columns(&self) -> Vec<String> { self.headings.values().cloned().collect() }
-
     fn data_height(&self) -> usize { self.rows.len() }
-
     fn has_headers(&self) -> bool { !self.headings.is_empty() }
 
     fn headers_row(&self) -> Option<Box<dyn Range>> {
@@ -214,9 +210,7 @@ impl TableResolver for Sources {
 
 impl FunctionProvider for Sources {
     fn planning_semantic_revision(&self) -> Option<u64> { Some(function_registry::semantic_epoch()) }
-
     fn get_function(&self, ns: &str, name: &str) -> Option<Arc<dyn Function>> { function_registry::get(ns, name) }
-
     fn get_function_for_planning(&self, namespace: &str, name: &str) -> Option<Arc<dyn Function>> { function_registry::get_for_planning(namespace, name) }
 }
 
@@ -422,39 +416,6 @@ impl Grid {
         self.install(workbook, revision, false, staged)
     }
 
-    fn check_revision(&self, workbook: WorkbookId, revision: u64, available: bool) -> Result<(), BindingError> {
-        match self.revisions.get(&workbook).copied() {
-            Some((published, was_available)) if revision < published || revision == published && available != was_available => Err(BindingError::Revision { workbook, revision, published }),
-            _ => Ok(()),
-        }
-    }
-
-    fn check_budget(&self, workbook: WorkbookId, count: u64) -> Result<(), BindingError> {
-        let limit = self.engine.materialized_array_cells();
-        (count <= limit).then_some(()).ok_or(BindingError::Cells { workbook, count, limit })
-    }
-
-    fn install(&mut self, workbook: WorkbookId, revision: u64, available: bool, mut staged: Vec<(String, Binding)>) -> Result<(), BindingError> {
-        (!staged.is_empty() || self.revisions.contains_key(&workbook)).then_some(()).ok_or(BindingError::Workbook(workbook))?;
-        let mut sources = self.sources.bindings.write();
-        staged.retain_mut(|(symbol, binding)| {
-            binding.revision = Some(revision);
-            sources.get(symbol).is_none_or(|old| old.revision != binding.revision || old.source != binding.source || old.table() != binding.table())
-        });
-        staged.iter().try_for_each(|(symbol, binding)| match sources.entry(symbol.clone()) {
-            Entry::Occupied(_) => Ok(()),
-            Entry::Vacant(entry) => {
-                self.engine.define_source_table(symbol, None)?;
-                entry.insert(Binding { headings: binding.headings.clone(), ..Binding::default() });
-                Ok::<_, ExcelError>(())
-            }
-        })?;
-        staged.iter().try_for_each(|(symbol, binding)| sources[symbol].refresh(&mut self.engine, symbol, binding.revision))?;
-        sources.extend(staged);
-        _ = self.revisions.insert(workbook, (revision, available));
-        Ok(())
-    }
-
     pub fn recalculate<V, T>(
         &mut self,
         mut options: RecalcJobOptions,
@@ -500,6 +461,39 @@ impl Grid {
                 Poll::Ready(response)
             }
         })))
+    }
+
+    fn check_revision(&self, workbook: WorkbookId, revision: u64, available: bool) -> Result<(), BindingError> {
+        match self.revisions.get(&workbook).copied() {
+            Some((published, was_available)) if revision < published || revision == published && available != was_available => Err(BindingError::Revision { workbook, revision, published }),
+            _ => Ok(()),
+        }
+    }
+
+    fn check_budget(&self, workbook: WorkbookId, count: u64) -> Result<(), BindingError> {
+        let limit = self.engine.materialized_array_cells();
+        (count <= limit).then_some(()).ok_or(BindingError::Cells { workbook, count, limit })
+    }
+
+    fn install(&mut self, workbook: WorkbookId, revision: u64, available: bool, mut staged: Vec<(String, Binding)>) -> Result<(), BindingError> {
+        (!staged.is_empty() || self.revisions.contains_key(&workbook)).then_some(()).ok_or(BindingError::Workbook(workbook))?;
+        let mut sources = self.sources.bindings.write();
+        staged.retain_mut(|(symbol, binding)| {
+            binding.revision = Some(revision);
+            sources.get(symbol).is_none_or(|old| old.revision != binding.revision || old.source != binding.source || old.table() != binding.table())
+        });
+        staged.iter().try_for_each(|(symbol, binding)| match sources.entry(symbol.clone()) {
+            Entry::Occupied(_) => Ok(()),
+            Entry::Vacant(entry) => {
+                self.engine.define_source_table(symbol, None)?;
+                entry.insert(Binding { headings: binding.headings.clone(), ..Binding::default() });
+                Ok::<_, ExcelError>(())
+            }
+        })?;
+        staged.iter().try_for_each(|(symbol, binding)| sources[symbol].refresh(&mut self.engine, symbol, binding.revision))?;
+        sources.extend(staged);
+        _ = self.revisions.insert(workbook, (revision, available));
+        Ok(())
     }
 }
 

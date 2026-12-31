@@ -15,8 +15,6 @@ use crate::layout::{enclose, occupied_bounds};
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 impl<X, Y> Plot<X, Y> {
-    // --- [AXES]
-
     pub fn axis<S, I>(
         &self,
         scale: &S,
@@ -80,8 +78,6 @@ impl<X, Y> Plot<X, Y> {
             .collect();
         Ok(super::Axis { ruler, grid, ticks, labels })
     }
-
-    // --- [MARKS]
 
     #[must_use]
     pub fn draw(&self, marks: impl IntoIterator<Item = (Point, FrameItem)>, annotations: impl IntoIterator<Item = (Point, FrameItem)>) -> (Frame, Point) {

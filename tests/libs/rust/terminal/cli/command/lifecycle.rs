@@ -22,7 +22,15 @@ use tokio::time::timeout;
 
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+fn command(folder: &TempDir) -> io::Result<Command> {
+    let mut command = isolated(env!("CARGO_BIN_EXE_cli-fixture"), folder.path())?;
+    command.env("CLI_FIXTURE_LOG_TARGET", "stderr");
+    Ok(command)
+}
 
 async fn invoked(args: &[&str], environment: &[(&str, &str)]) -> Result<Report, Failure> {
     let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
@@ -32,16 +40,6 @@ async fn invoked(args: &[&str], environment: &[(&str, &str)]) -> Result<Report, 
         Output { status, stdout, .. } if status.success() => decoded(&stdout).map_err(Failure::from),
         refused => Err(Failure::Exited(refused)),
     }
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const PATIENCE: Duration = Duration::from_secs(10);
-
-fn command(folder: &TempDir) -> io::Result<Command> {
-    let mut command = isolated(env!("CARGO_BIN_EXE_cli-fixture"), folder.path())?;
-    command.env("CLI_FIXTURE_LOG_TARGET", "stderr");
-    Ok(command)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

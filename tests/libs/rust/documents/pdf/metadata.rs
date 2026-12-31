@@ -19,6 +19,8 @@ const XML: &str = "http://www.w3.org/XML/1998/namespace";
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [FIELDS]
+
 #[test]
 fn document_metadata_changes_share_one_revision() -> Result<(), Failure> {
     let mut pdf = Pdf::new();
@@ -62,6 +64,51 @@ fn document_metadata_changes_share_one_revision() -> Result<(), Failure> {
     assert_matches!((cleared.information, cleared.xmp, cleared.language, cleared.display_title), (None, None, None, None));
     Ok(())
 }
+
+#[test]
+fn scoped_private_fields_edit_one_owner_without_flattening_shared_native_data() -> Result<(), Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let shared = ids.bump();
+    let image = ids.bump();
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"/Pixel Do", b""], |_, page| {
+        page.pair(Name(b"PieceInfo"), shared);
+        page.resources().x_objects().pair(Name(b"Pixel"), image);
+    })?;
+    pdf.indirect(shared).dict().insert(Name(b"Review")).dict().pair(Name(b"Series"), 8).insert(Name(b"Private")).dict().pair(Name(b"Scale"), 5).pair(Name(b"Checked"), true);
+    pdf.image_xobject(image, &[88]).width(1).height(1).bits_per_component(8).color_space_name(Name(b"DeviceGray")).pair(Name(b"PieceInfo"), shared);
+    pdf.catalog(ids.bump()).pages(tree).pair(Name(b"PieceInfo"), shared);
+    let original = Document::new(pdf.finish(), None)?;
+    let scope = Scope::Object((u32::try_from(image.get())?, 0));
+    let now: Timestamp = "2026-12-26T11:32:00Z".parse()?;
+    let (edited, ()) = edit_fields(&original, scope, b"Review", now, |fields| {
+        fields.get_or_insert_default().set(b"Scale", 9);
+        Ok(())
+    })?;
+    let data = fields_at(&edited, scope, b"Review")?.ok_or(Location::caller())?;
+    assert_eq!(data.get(b"Scale")?, &Object::Integer(9));
+    assert_eq!(data.get(b"Checked")?, &Object::Boolean(true));
+    [Scope::Page(0), Scope::Page(1), Scope::Document].into_iter().try_for_each(|owner| {
+        assert_eq!(fields_at(&edited, owner, b"Review")?.ok_or(Location::caller())?.get(b"Scale")?, &Object::Integer(5));
+        Ok::<_, Failure>(())
+    })?;
+    let stream = edited.structure()?.get_object(scope.resolve(&edited)?)?.as_stream()?;
+    assert_eq!(stream.content, [88]);
+    let review = stream.dict.get(b"PieceInfo")?.as_dict()?.get(b"Review")?.as_dict()?;
+    assert_eq!(review.get(b"Series")?, &Object::Integer(8));
+    assert_eq!(review.get(b"LastModified")?.as_str()?, b"D:20261226113200Z");
+    assert_eq!(edit_fields(&edited, scope, b"Review", now, |_| Ok(()))?.0.bytes(), edited.bytes());
+    let (cleared, ()) = edit_fields(&edited, scope, b"Review", now, |fields| {
+        *fields = None;
+        Ok(())
+    })?;
+    assert!(fields_at(&cleared, scope, b"Review")?.is_none());
+    let image_data = cleared.structure()?.get_object(scope.resolve(&cleared)?)?.as_stream()?;
+    assert_eq!(image_data.dict.get(b"PieceInfo")?.as_dict()?.get(b"Review")?.as_dict()?.get(b"Series")?, &Object::Integer(8));
+    Ok(())
+}
+
+// --- [XMP]
 
 #[test]
 fn localized_edit_preserves_custom_resource_and_other_subject() -> Result<(), Failure> {
@@ -133,63 +180,6 @@ fn a_refused_property_edit_keeps_the_packet_unchanged() -> Result<(), Failure> {
     assert_matches!(xmp.set_text((DC, "identifier"), "bad\0value"), Err(PdfError::Named { refusal: Refusal::MetadataProperty, .. }));
     assert_matches!(xmp.set_localized((DC, "title"), ("fr", "bad\0value")), Err(PdfError::Named { refusal: Refusal::MetadataProperty, .. }));
     assert_eq!(xmp.serialize()?, before);
-    Ok(())
-}
-
-#[test]
-fn scoped_packets_preserve_shared_owners_and_store_supplied_bytes_exactly() -> Result<(), Failure> {
-    let baseline = XmpWriter::new().finish(None);
-    let changed = format!("\u{feff}{}\r\n  ", XmpWriter::new().finish(None));
-    let mut pdf = Pdf::new();
-    pdf.set_version(1, 4);
-    let mut ids = Ref::new(1);
-    let shared = ids.bump();
-    let image = ids.bump();
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"/Pixel Do", b""], |_, page| {
-        page.metadata(shared);
-        page.resources().x_objects().pair(Name(b"Pixel"), image);
-    })?;
-    pdf.image_xobject(image, &[73]).width(1).height(1).bits_per_component(8).color_space_name(Name(b"DeviceGray")).metadata(shared);
-    pdf.metadata(shared, baseline.as_bytes());
-    pdf.catalog(ids.bump()).pages(tree).metadata(shared);
-    let image_id = (u32::try_from(image.get())?, 0);
-    let original = Document::new(pdf.finish(), None)?;
-    let revised = replace_packets(&original, [(Scope::Page(0), Some(changed.as_bytes())), (Scope::Object(image_id), None)])?;
-    assert!(revised.bytes().starts_with(original.bytes()));
-    assert_eq!(revised.structure()?.revision_count(), original.structure()?.revision_count() + 1);
-    assert_eq!(packet_bytes(&revised, Scope::Document)?.as_deref(), Some(baseline.as_bytes()));
-    assert_eq!(packet_bytes(&revised, Scope::Page(1))?.as_deref(), Some(baseline.as_bytes()));
-    assert_eq!(packet_bytes(&revised, Scope::Page(0))?.as_deref(), Some(changed.as_bytes()));
-    assert_eq!(packet_bytes(&revised, Scope::Object(image_id))?, None);
-    assert_eq!(revised.structure()?.get_object(image_id)?.as_stream()?.content, [73]);
-
-    assert_eq!(replace_packets(&revised, [(Scope::Page(0), Some(changed.as_bytes()))])?.bytes(), revised.bytes());
-    assert_eq!(edit_packet(&revised, Scope::Page(0), |_| Ok(()))?.0.bytes(), revised.bytes());
-    let (edited, ()) = edit_packet(&revised, Scope::Page(0), |packet| packet.as_mut().ok_or_else(|| lopdf::Error::DictKey("Metadata".to_owned()))?.set_text((DC, "identifier"), "sheet-001"))?;
-    let bytes = packet_bytes(&edited, Scope::Page(0))?.ok_or(Location::caller())?;
-    assert_eq!(Xmp::parse(&bytes)?.text((DC, "identifier")).next(), Some(Some("sheet-001")));
-    assert_eq!(packet_bytes(&edited, Scope::Page(1))?.as_deref(), Some(baseline.as_bytes()));
-    Ok(())
-}
-
-#[test]
-fn raw_packet_access_can_repair_malformed_xml_and_refuses_invalid_installations() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    let mut ids = Ref::new(1);
-    let broken = ids.bump();
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b""], |_, page| {
-        page.metadata(broken);
-    })?;
-    pdf.metadata(broken, b"<bad");
-    pdf.catalog(ids.bump()).pages(tree);
-    let original = Document::new(pdf.finish(), None)?;
-    assert_eq!(packet_bytes(&original, Scope::Page(0))?.as_deref(), Some(b"<bad".as_slice()));
-    assert_matches!(edit_packet(&original, Scope::Page(0), |_| Ok(())), Err(PdfError::Xml(_)));
-    let valid = XmpWriter::new().finish(None);
-    assert_matches!(replace_packets(&original, [(Scope::Document, Some(valid.as_bytes())), (Scope::Page(0), Some(b"<".as_slice()))]), Err(PdfError::Xml(_)));
-    assert!(packet_bytes(&original, Scope::Document)?.is_none());
-    let revision = replace_packets(&original, [(Scope::Page(0), Some(valid.as_bytes()))])?;
-    assert_eq!(packet_bytes(&revision, Scope::Page(0))?.as_deref(), Some(valid.as_bytes()));
     Ok(())
 }
 
@@ -268,31 +258,6 @@ fn xmp_media_history_splice_keeps_existing_events_and_identity() -> Result<(), F
 }
 
 #[test]
-fn part_metadata_is_readable_for_removal_but_cannot_be_added_to_a_typeless_part() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    pdf.set_version(2, 0);
-    let mut ids = Ref::new(1);
-    let part = ids.bump();
-    let root = ids.bump();
-    let stream = ids.bump();
-    let packet = XmpWriter::new().finish(None);
-    pdf.metadata(stream, packet.as_bytes());
-    let (tree, [page]) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b""], |_, page| {
-        page.pair(Name(b"DPart"), part);
-    })?;
-    pdf.indirect(part).dict().pair(Name(b"Parent"), root).pair(Name(b"Start"), page).pair(Name(b"Metadata"), stream);
-    pdf.indirect(root).dict().pair(Name(b"DPartRootNode"), part);
-    pdf.catalog(ids.bump()).pages(tree).pair(Name(b"DPartRoot"), root);
-    let document = Document::new(pdf.finish(), None)?;
-    let scope = Scope::Object((u32::try_from(part.get())?, 0));
-    assert_eq!(packet_bytes(&document, scope)?.as_deref(), Some(packet.as_bytes()));
-    let clean = replace_packets(&document, [(scope, None)])?;
-    assert!(packet_bytes(&clean, scope)?.is_none());
-    assert_matches!(replace_packets(&clean, [(scope, Some(packet.as_bytes()))]), Err(PdfError::Named { refusal: Refusal::MetadataProperty, .. }));
-    Ok(())
-}
-
-#[test]
 fn localized_merges_retain_qualifiers_and_unmentioned_languages() -> Result<(), Failure> {
     let mut packet = Xmp::parse(
         br#"<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:q="urn:review">
@@ -327,46 +292,87 @@ fn localized_merges_retain_qualifiers_and_unmentioned_languages() -> Result<(), 
     Ok(())
 }
 
+// --- [PACKETS]
+
 #[test]
-fn scoped_private_fields_edit_one_owner_without_flattening_shared_native_data() -> Result<(), Failure> {
+fn scoped_packets_preserve_shared_owners_and_store_supplied_bytes_exactly() -> Result<(), Failure> {
+    let baseline = XmpWriter::new().finish(None);
+    let changed = format!("\u{feff}{}\r\n  ", XmpWriter::new().finish(None));
     let mut pdf = Pdf::new();
+    pdf.set_version(1, 4);
     let mut ids = Ref::new(1);
     let shared = ids.bump();
     let image = ids.bump();
     let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"/Pixel Do", b""], |_, page| {
-        page.pair(Name(b"PieceInfo"), shared);
+        page.metadata(shared);
         page.resources().x_objects().pair(Name(b"Pixel"), image);
     })?;
-    pdf.indirect(shared).dict().insert(Name(b"Review")).dict().pair(Name(b"Series"), 8).insert(Name(b"Private")).dict().pair(Name(b"Scale"), 5).pair(Name(b"Checked"), true);
-    pdf.image_xobject(image, &[88]).width(1).height(1).bits_per_component(8).color_space_name(Name(b"DeviceGray")).pair(Name(b"PieceInfo"), shared);
-    pdf.catalog(ids.bump()).pages(tree).pair(Name(b"PieceInfo"), shared);
+    pdf.image_xobject(image, &[73]).width(1).height(1).bits_per_component(8).color_space_name(Name(b"DeviceGray")).metadata(shared);
+    pdf.metadata(shared, baseline.as_bytes());
+    pdf.catalog(ids.bump()).pages(tree).metadata(shared);
+    let image_id = (u32::try_from(image.get())?, 0);
     let original = Document::new(pdf.finish(), None)?;
-    let scope = Scope::Object((u32::try_from(image.get())?, 0));
-    let now: Timestamp = "2026-12-26T11:32:00Z".parse()?;
-    let (edited, ()) = edit_fields(&original, scope, b"Review", now, |fields| {
-        fields.get_or_insert_default().set(b"Scale", 9);
-        Ok(())
+    let revised = replace_packets(&original, [(Scope::Page(0), Some(changed.as_bytes())), (Scope::Object(image_id), None)])?;
+    assert!(revised.bytes().starts_with(original.bytes()));
+    assert_eq!(revised.structure()?.revision_count(), original.structure()?.revision_count() + 1);
+    assert_eq!(packet_bytes(&revised, Scope::Document)?.as_deref(), Some(baseline.as_bytes()));
+    assert_eq!(packet_bytes(&revised, Scope::Page(1))?.as_deref(), Some(baseline.as_bytes()));
+    assert_eq!(packet_bytes(&revised, Scope::Page(0))?.as_deref(), Some(changed.as_bytes()));
+    assert_eq!(packet_bytes(&revised, Scope::Object(image_id))?, None);
+    assert_eq!(revised.structure()?.get_object(image_id)?.as_stream()?.content, [73]);
+
+    assert_eq!(replace_packets(&revised, [(Scope::Page(0), Some(changed.as_bytes()))])?.bytes(), revised.bytes());
+    assert_eq!(edit_packet(&revised, Scope::Page(0), |_| Ok(()))?.0.bytes(), revised.bytes());
+    let (edited, ()) = edit_packet(&revised, Scope::Page(0), |packet| packet.as_mut().ok_or_else(|| lopdf::Error::DictKey("Metadata".to_owned()))?.set_text((DC, "identifier"), "sheet-001"))?;
+    let bytes = packet_bytes(&edited, Scope::Page(0))?.ok_or(Location::caller())?;
+    assert_eq!(Xmp::parse(&bytes)?.text((DC, "identifier")).next(), Some(Some("sheet-001")));
+    assert_eq!(packet_bytes(&edited, Scope::Page(1))?.as_deref(), Some(baseline.as_bytes()));
+    Ok(())
+}
+
+#[test]
+fn raw_packet_access_can_repair_malformed_xml_and_refuses_invalid_installations() -> Result<(), Failure> {
+    let mut pdf = Pdf::new();
+    let mut ids = Ref::new(1);
+    let broken = ids.bump();
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b""], |_, page| {
+        page.metadata(broken);
     })?;
-    let data = fields_at(&edited, scope, b"Review")?.ok_or(Location::caller())?;
-    assert_eq!(data.get(b"Scale")?, &Object::Integer(9));
-    assert_eq!(data.get(b"Checked")?, &Object::Boolean(true));
-    [Scope::Page(0), Scope::Page(1), Scope::Document].into_iter().try_for_each(|owner| {
-        assert_eq!(fields_at(&edited, owner, b"Review")?.ok_or(Location::caller())?.get(b"Scale")?, &Object::Integer(5));
-        Ok::<_, Failure>(())
+    pdf.metadata(broken, b"<bad");
+    pdf.catalog(ids.bump()).pages(tree);
+    let original = Document::new(pdf.finish(), None)?;
+    assert_eq!(packet_bytes(&original, Scope::Page(0))?.as_deref(), Some(b"<bad".as_slice()));
+    assert_matches!(edit_packet(&original, Scope::Page(0), |_| Ok(())), Err(PdfError::Xml(_)));
+    let valid = XmpWriter::new().finish(None);
+    assert_matches!(replace_packets(&original, [(Scope::Document, Some(valid.as_bytes())), (Scope::Page(0), Some(b"<".as_slice()))]), Err(PdfError::Xml(_)));
+    assert!(packet_bytes(&original, Scope::Document)?.is_none());
+    let revision = replace_packets(&original, [(Scope::Page(0), Some(valid.as_bytes()))])?;
+    assert_eq!(packet_bytes(&revision, Scope::Page(0))?.as_deref(), Some(valid.as_bytes()));
+    Ok(())
+}
+
+#[test]
+fn part_metadata_is_readable_for_removal_but_cannot_be_added_to_a_typeless_part() -> Result<(), Failure> {
+    let mut pdf = Pdf::new();
+    pdf.set_version(2, 0);
+    let mut ids = Ref::new(1);
+    let part = ids.bump();
+    let root = ids.bump();
+    let stream = ids.bump();
+    let packet = XmpWriter::new().finish(None);
+    pdf.metadata(stream, packet.as_bytes());
+    let (tree, [page]) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b""], |_, page| {
+        page.pair(Name(b"DPart"), part);
     })?;
-    let stream = edited.structure()?.get_object(scope.resolve(&edited)?)?.as_stream()?;
-    assert_eq!(stream.content, [88]);
-    let review = stream.dict.get(b"PieceInfo")?.as_dict()?.get(b"Review")?.as_dict()?;
-    assert_eq!(review.get(b"Series")?, &Object::Integer(8));
-    assert_eq!(review.get(b"LastModified")?.as_str()?, b"D:20261226113200Z");
-    assert_eq!(edit_fields(&edited, scope, b"Review", now, |_| Ok(()))?.0.bytes(), edited.bytes());
-    let (cleared, ()) = edit_fields(&edited, scope, b"Review", now, |fields| {
-        *fields = None;
-        Ok(())
-    })?;
-    assert!(fields_at(&cleared, scope, b"Review")?.is_none());
-    let image_data = cleared.structure()?.get_object(scope.resolve(&cleared)?)?.as_stream()?;
-    assert_eq!(image_data.dict.get(b"PieceInfo")?.as_dict()?.get(b"Review")?.as_dict()?.get(b"Series")?, &Object::Integer(8));
+    pdf.indirect(part).dict().pair(Name(b"Parent"), root).pair(Name(b"Start"), page).pair(Name(b"Metadata"), stream);
+    pdf.indirect(root).dict().pair(Name(b"DPartRootNode"), part);
+    pdf.catalog(ids.bump()).pages(tree).pair(Name(b"DPartRoot"), root);
+    let document = Document::new(pdf.finish(), None)?;
+    let scope = Scope::Object((u32::try_from(part.get())?, 0));
+    assert_eq!(packet_bytes(&document, scope)?.as_deref(), Some(packet.as_bytes()));
+    let clean = replace_packets(&document, [(scope, None)])?;
+    assert!(packet_bytes(&clean, scope)?.is_none());
+    assert_matches!(replace_packets(&clean, [(scope, Some(packet.as_bytes()))]), Err(PdfError::Named { refusal: Refusal::MetadataProperty, .. }));
     Ok(())
 }
 

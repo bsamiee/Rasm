@@ -38,6 +38,17 @@ pub fn federate(layers: NEVec<Layer>) -> Layer {
     Layer { header, imports: Vec::new(), schemas, data: nodes.into_values().collect() }
 }
 
+#[must_use]
+pub(crate) fn flatten<V, I>(nodes: I) -> IndexMap<Path, Node<V>>
+where I: IntoIterator<Item = Node<V>> {
+    let mut flattened = IndexMap::<Path, Node<V>>::new();
+    nodes.into_iter().for_each(|node| match flattened.entry(node.path.clone()) {
+        Entry::Occupied(mut entry) => entry.get_mut().apply(node),
+        Entry::Vacant(entry) => drop(entry.insert(node)),
+    });
+    flattened
+}
+
 fn folded(layers: NEVec<Layer>) -> (Header, IndexMap<Box<str>, Schema>, IndexMap<Path, Node>) {
     let (Layer { header, schemas: strongest, data: stated, .. }, weaker) = layers.into_nonempty_iter().next();
     let mut schemas = IndexMap::new();
@@ -54,18 +65,7 @@ fn folded(layers: NEVec<Layer>) -> (Header, IndexMap<Box<str>, Schema>, IndexMap
     (header, schemas, data)
 }
 
-#[must_use]
-pub(crate) fn flatten<V, I>(nodes: I) -> IndexMap<Path, Node<V>>
-where I: IntoIterator<Item = Node<V>> {
-    let mut flattened = IndexMap::<Path, Node<V>>::new();
-    nodes.into_iter().for_each(|node| match flattened.entry(node.path.clone()) {
-        Entry::Occupied(mut entry) => entry.get_mut().apply(node),
-        Entry::Vacant(entry) => drop(entry.insert(node)),
-    });
-    flattened
-}
-
-// --- [OPINIONS]
+// --- [INSPECTION]
 
 #[must_use]
 pub fn opinions(layers: &NEVec<Layer>) -> IndexMap<(&Path, Subject<&Name, &str>), NEVec<(&Header, Option<Either<&Path, &serde_json::Value>>)>> {

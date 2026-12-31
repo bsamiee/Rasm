@@ -21,21 +21,19 @@ use super::{CHUNK, ROWS, SEED};
 
 pub(super) trait Reading: Record + PartialEq + Serialize + DeserializeOwned + 'static {
     fn generated(generator: &mut ChaCha8Rng) -> Self;
+    fn hash(&self, hash: &mut Xxh3);
+    fn columns(readings: &[Self]) -> [ArrayRef; 2];
 
     fn readings(count: u32) -> impl ExactSizeIterator<Item = Self> {
         let mut generator = ChaCha8Rng::seed_from_u64(SEED);
         iter::repeat_with(move || Self::generated(&mut generator)).take(must(usize::try_from(count)))
     }
 
-    fn hash(&self, hash: &mut Xxh3);
-
     fn verified<'reading>(count: u32, readings: impl Iterator<Item = &'reading Self>, fact: &'static str) -> Result<u64, Refused> {
         let mut hash = Xxh3::new();
         let equal = readings.inspect(|reading| reading.hash(&mut hash)).eq_by(Self::readings(count), |actual, expected| *actual == expected);
         Refused::unless(equal, fact).map(|()| hash.digest())
     }
-
-    fn columns(readings: &[Self]) -> [ArrayRef; 2];
 
     fn label(operation: &'static str, count: u32) -> Id {
         let regime = Self::schema().fields().iter().find(|field| field.data_type().is_nested()).map_or("flat", |_| "nested");

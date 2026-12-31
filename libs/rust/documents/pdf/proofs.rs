@@ -263,15 +263,9 @@ impl Window {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [TILE_GEOMETRY]
-
 fn visible(page: Rect, area: Option<Rect>) -> Result<Rect, PdfError> { area.map_or(Ok(page), |area| area.is_finite().then(|| area.abs().intersect(page)).ok_or(PdfError::Area(area))) }
-
 fn positions(end: u32, tile: NonZero<u16>) -> impl Iterator<Item = u32> { (0..end).step_by(NonZero::<usize>::from(tile).get()) }
-
 fn shift([x, y]: [u32; 2]) -> Vec2 { Vec2::new(f64::from(x), f64::from(y)) }
-
-// --- [IMAGE_BUFFERS]
 
 fn resize(pixels: &mut Vec<u8>, length: usize) -> Result<(), ImageError> {
     pixels.try_reserve(length.saturating_sub(pixels.len())).map_err(|source| ImageError::IoError(std::io::Error::other(source)))?;

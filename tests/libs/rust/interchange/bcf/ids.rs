@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::errors::Failure;
 use crate::fixtures::JPEG_1X1;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const IFC_ALPHABET: &str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$";
 

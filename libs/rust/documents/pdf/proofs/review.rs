@@ -143,13 +143,6 @@ impl<'document> Review<'document> {
 
     // --- [VISUAL_CHANGES]
 
-    fn paired(&self) -> impl Iterator<Item = (usize, Registration)> {
-        self.pages.iter().enumerate().filter_map(|(row, &entry)| match entry {
-            PageMatch::Paired(registration) => Some((row, registration)),
-            PageMatch::Deleted(_) | PageMatch::Inserted(_) => None,
-        })
-    }
-
     pub fn visual<'review, 'options>(
         &'review self,
         raster: &Raster,
@@ -182,6 +175,13 @@ impl<'document> Review<'document> {
                 impose(&NEVec::try_from_vec(sheets).ok_or(PdfError::NoPagePairs)?)
             }
         }
+    }
+
+    fn paired(&self) -> impl Iterator<Item = (usize, Registration)> {
+        self.pages.iter().enumerate().filter_map(|(row, &entry)| match entry {
+            PageMatch::Paired(registration) => Some((row, registration)),
+            PageMatch::Deleted(_) | PageMatch::Inserted(_) => None,
+        })
     }
 }
 
@@ -224,8 +224,6 @@ impl Profile {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PASSAGE_SELECTION]
-
 impl Comparison<'_> {
     fn includes(self, side: usize, passage: &text::Passage<'_>) -> bool {
         let crop = self.registration.area;
@@ -236,8 +234,6 @@ impl Comparison<'_> {
             })
     }
 }
-
-// --- [PAGE_MATCHING]
 
 fn gaps([old, new]: [Range<usize>; 2], anchors: impl Iterator<Item = Registration>) -> impl Iterator<Item = ([Range<usize>; 2], Option<Registration>)> {
     let boundaries = anchors.map(Some).chain(iter::once(None));
@@ -301,8 +297,6 @@ fn align([before, after]: [&[Profile]; 2], alignment: &Alignment) -> Vec<[usize;
         }
     }
 }
-
-// --- [SEQUENCE_ALIGNMENT]
 
 fn best([before, after]: [&[(&Profile, f64)]; 2], limits: [usize; 2], gain: impl Fn(&(&Profile, f64), &(&Profile, f64)) -> f64 + Copy, paired: &mut Vec<[usize; 2]>) {
     match (before, after) {

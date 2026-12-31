@@ -51,18 +51,6 @@ impl<K: Eq + Hash, V: Copy + IntoValue + FromValue> Flows<K, V> {
 impl<K, V: Copy + IntoValue> Flows<K, V> {
     pub fn transfers(&self) -> impl ExactSizeIterator<Item = ([&K; 2], V)> { self.edges.iter().map(|(&pair, &amount)| (pair.map(|index| &self.nodes[index]), amount)) }
 
-    fn totals(&self) -> HintedStrResult<Vec<[Value; 2]>> {
-        let mut totals = vec![[Value::Int(0), Value::Int(0)]; self.nodes.len()];
-        self.edges.iter().try_for_each(|(&[from, to], &amount)| {
-            [(from, 0), (to, 1)].into_iter().try_for_each(|(index, side)| -> HintedStrResult<()> {
-                let total = &mut totals[index][side];
-                *total = ops::add(total.clone(), amount.into_value())?;
-                Ok(())
-            })
-        })?;
-        Ok(totals)
-    }
-
     pub fn source(&self, mut node: impl FnMut(&K) -> (Str, Option<Color>), frontmatter: Dict) -> Result<Str, TypstError> {
         self.encode(
             Span::detached(),
@@ -73,6 +61,18 @@ impl<K, V: Copy + IntoValue> Flows<K, V> {
             frontmatter,
         )
         .map_err(|errors| typst_error(None, &errors))
+    }
+
+    fn totals(&self) -> HintedStrResult<Vec<[Value; 2]>> {
+        let mut totals = vec![[Value::Int(0), Value::Int(0)]; self.nodes.len()];
+        self.edges.iter().try_for_each(|(&[from, to], &amount)| {
+            [(from, 0), (to, 1)].into_iter().try_for_each(|(index, side)| -> HintedStrResult<()> {
+                let total = &mut totals[index][side];
+                *total = ops::add(total.clone(), amount.into_value())?;
+                Ok(())
+            })
+        })?;
+        Ok(totals)
     }
 
     fn encode(&self, span: Span, mut node: impl FnMut(&K) -> HintedStrResult<(Str, Value)>, mut frontmatter: Dict) -> SourceResult<Str> {

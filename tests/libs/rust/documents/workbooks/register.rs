@@ -22,11 +22,13 @@ use uuid::Uuid;
 
 use crate::errors::Failure;
 use crate::fixtures::{first_sheet, text, xlsx_sheet};
+use crate::ids;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 ids!(SheetId, 1, OPENINGS, QUOTES);
 ids!(FieldId, 3, MARK, ELEVATION, UNITS, NOTE, BEST, ALLOWANCE, FOR_OPENING, APPROVED, RATE, LEAD);
+
 const INSPECTOR_NOTE: &str = "Retain the original frame. Verify fixing depth before award";
 
 fn register() -> Result<(Workspace, Relation), Failure> {

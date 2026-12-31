@@ -43,7 +43,6 @@ fn root_adjoint_problem(
 fn root_builder() -> OdeBuilder<NalgebraMat<f64>> { OdeBuilder::new().p([2.0]).rtol(1.0e-9).atol([1.0e-10]) }
 
 fn root(_: &[f64], _: &[f64], instant: f64, output: &mut [f64]) { output[0] = instant - 0.75; }
-
 fn zero_derivative(_: &[f64], _: &[f64], _: f64, _: &[f64], output: &mut [f64]) { output[0] = 0.0; }
 
 // --- [TESTS] ---------------------------------------------------------------------------

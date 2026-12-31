@@ -15,16 +15,6 @@ use rstest::rstest;
 use crate::at_origin;
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn sampled_volume_fraction(shape: &Shape, shift: Vector3<f64>) -> Result<f64, Failure> {
-    let resolution = 37_u32;
-    let jitter = Vector3::new(0.37, 0.19, 0.81);
-    let points = iproduct!(0..resolution, 0..resolution, 0..resolution).map(|(x, y, z)| (Point3::new(f64::from(x), f64::from(y), f64::from(z)) + jitter) / f64::from(resolution) + shift);
-    let inside = sample::<f64>(shape, &EVALUATION, points)?.into_iter().filter(|&value| value < 0.0).count();
-    Ok(inside as f64 / f64::from(resolution.pow(3)))
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(256).unwrap(), threads: None, .. };
@@ -37,6 +27,14 @@ fn gyroid_solid(form: Form, density: impl Into<Tree>) -> Result<Shape, Failure> 
 fn body_centered_cubic(fillet: f64) -> Result<Shape, Failure> {
     let cell = UnitCell::new(Matrix3::identity()).ok_or(Location::caller())?;
     Ok(at_origin(truss(Truss::BodyCenteredCubic, cell, 0.1_f32, fillet)))
+}
+
+fn sampled_volume_fraction(shape: &Shape, shift: Vector3<f64>) -> Result<f64, Failure> {
+    let resolution = 37_u32;
+    let jitter = Vector3::new(0.37, 0.19, 0.81);
+    let points = iproduct!(0..resolution, 0..resolution, 0..resolution).map(|(x, y, z)| (Point3::new(f64::from(x), f64::from(y), f64::from(z)) + jitter) / f64::from(resolution) + shift);
+    let inside = sample::<f64>(shape, &EVALUATION, points)?.into_iter().filter(|&value| value < 0.0).count();
+    Ok(inside as f64 / f64::from(resolution.pow(3)))
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

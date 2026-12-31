@@ -88,7 +88,6 @@ where
     type Jacobian = DMatrix<f64>;
 
     fn jacobian(&self, param: &DVector<f64>) -> Result<DMatrix<f64>, EstimationError> { self.residual_and_jacobian(param).map(|(_, slopes)| slopes) }
-
     fn residual_and_jacobian(&self, param: &DVector<f64>) -> Result<(DVector<f64>, DMatrix<f64>), EstimationError> { (self.jacobian)(param) }
 }
 

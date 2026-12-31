@@ -51,18 +51,6 @@ pub struct Compiler {
     cache: RwLock<FxHashMap<Str, Arc<OnceLock<Diagram>>>>,
 }
 
-impl Default for Compiler {
-    fn default() -> Self {
-        let renderer = Renderer::new();
-        let request = renderer.default_svg_request();
-        Self::new(renderer, request)
-    }
-}
-
-impl Clone for Compiler {
-    fn clone(&self) -> Self { Self { renderer: self.renderer.clone(), request: self.request.clone(), cache: RwLock::new(self.cache.read().clone()) } }
-}
-
 impl Compiler {
     #[must_use]
     pub fn new(renderer: Renderer, mut request: SvgRequest) -> Self {
@@ -124,6 +112,18 @@ impl Compiler {
         self.cache = RwLock::new(session.retain());
         Compilation { output: Document::new(project.with_storage(observed.files), output), evidence, errors }
     }
+}
+
+impl Default for Compiler {
+    fn default() -> Self {
+        let renderer = Renderer::new();
+        let request = renderer.default_svg_request();
+        Self::new(renderer, request)
+    }
+}
+
+impl Clone for Compiler {
+    fn clone(&self) -> Self { Self { renderer: self.renderer.clone(), request: self.request.clone(), cache: RwLock::new(self.cache.read().clone()) } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

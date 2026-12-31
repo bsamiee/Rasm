@@ -30,7 +30,7 @@ const POINT_CLOUD_BASE64: &str = "pcd::base64";
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [INSTANCES]
+// --- [SCENE]
 
 #[derive(Debug, Clone)]
 pub struct Instance {
@@ -77,7 +77,7 @@ impl Points {
     fn shape(self) -> Option<Shape> { (!self.positions.is_empty()).then(|| Shape::Points(Arc::new(self))) }
 }
 
-// --- [MATERIALS]
+// --- [APPEARANCE]
 
 #[id("gltf::material")]
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -248,6 +248,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
     where T: Attribute {
         move |node, value| shape(node, schemas::decode(node, T::ID, value)?).map_err(NEVec::new)
     }
+
     fn triples<T>(node: &Composed, bytes: &[u8], value: impl Fn([f32; 3]) -> T) -> Result<Vec<T>, IfcError> {
         let refused = |reason| IfcError::Attribute { node: node.path.clone(), attribute: POINT_ARRAY_BASE64.into(), reason };
         let (words, loose_bytes) = bytes.as_chunks::<{ size_of::<f32>() }>();
@@ -262,6 +263,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
             })
             .collect()
     }
+
     fn cloud(node: &Composed, id: &str, positions: Vec<Point3<f64>>, colors: Option<Vec<[f32; 3]>>) -> Result<Option<Shape>, IfcError> {
         let shade =
             |rgb: [f32; 3]| rgb.iter().copied().find(|component| !(0.0..=1.0).contains(component)).map_or_else(|| Ok(OpaqueColor::new(rgb)), |outside| Err(Fault::Range { value: f64::from(outside) }));
@@ -301,6 +303,7 @@ pub fn instances(model: &Model, scope: Option<&[Path]>, flags: TriMeshFlags) -> 
         };
         points.map(Points::shape).ok()
     }
+
     let point_array = |node: &Composed, value: &Value| -> Result<_, NEVec<IfcError>> {
         let PointBase64 { positions: Blob(positions), colors } = schemas::decode(node, POINT_ARRAY_BASE64, value)?;
         let xyz = Validated::from(triples(node, &positions, |position| Point3::from(position.map(f64::from))));

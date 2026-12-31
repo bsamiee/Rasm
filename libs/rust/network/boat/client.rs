@@ -16,11 +16,12 @@ use url::Url;
 use crate::account::{Environment, EnvironmentUpgrade, Limits};
 use crate::lifecycle::{Deletion, SandboxAction, StopOperation, Transition, UpdateSandbox};
 use crate::snapshots::SavedSnapshot;
-use crate::{CreateSandbox, ErrorKind, ProviderError, Sandbox};
+use crate::{CreateSandbox, ErrorKind, ProviderError, Sandbox, payload};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 pub const ENDPOINT: &str = "https://boat.dev/api/v1";
+
 const API_KEY_ENV: &str = "BOAT_API_KEY";
 const API_URL_ENV: &str = "BOAT_API_URL";
 
@@ -33,24 +34,6 @@ pub struct Client {
     #[debug(skip)]
     key: Arc<str>,
     organization: Option<Arc<str>>,
-}
-
-#[derive(Debug, Clone)]
-pub struct SandboxClient {
-    pub client: Client,
-    pub id: String,
-}
-
-#[derive(Debug, thiserror::Error, strum::IntoStaticStr)]
-#[strum(serialize_all = "snake_case")]
-pub enum ConnectionError {
-    #[error("{API_KEY_ENV} holds no Boat API key")]
-    Credentials,
-    #[error("{API_URL_ENV} must hold a UTF-8 URL")]
-    #[strum(serialize = "invalid_request")]
-    EndpointEncoding,
-    #[error("{API_URL_ENV} must hold a valid URL")]
-    InvalidRequest(#[from] url::ParseError),
 }
 
 impl Client {
@@ -70,16 +53,19 @@ impl Client {
     #[must_use]
     pub fn sandbox(&self, id: impl Into<String>) -> SandboxClient { SandboxClient { client: self.clone(), id: id.into() } }
 
+    // --- [ACCOUNT]
+
     pub fn limits(&self) -> Result<Limits, ProviderError> { reply(self.scoped(Method::GET, &["limits"])?.query(&[("include", "features")])) }
 
     pub fn environments(&self) -> Result<Vec<Environment>, ProviderError> { reply(self.scoped(Method::GET, &["environments"])?).map(payload!(environments)) }
-
     pub fn environment(&self, name: &str) -> Result<Option<Environment>, ProviderError> { Ok(self.environments()?.into_iter().find(|environment| environment.name == name)) }
 
     pub fn upgrade_environment(&self, id: &str, sandboxes: Option<&[&str]>) -> Result<EnvironmentUpgrade, ProviderError> {
         let body = sandboxes.map_or_else(|| json!({}), |ids| json!({ "agentIds": ids }));
         reply(self.scoped(Method::POST, &["environments", id, "upgrade"])?.json(&body))
     }
+
+    // --- [SANDBOXES]
 
     pub fn sandboxes<'label>(&self, labels: impl IntoIterator<Item = (&'label str, &'label str)>, prefix: Option<&str>) -> impl Iterator<Item = Result<Sandbox, ProviderError>> {
         #[derive(Deserialize)]
@@ -110,7 +96,6 @@ impl Client {
     }
 
     pub fn require(&self, id: &str) -> Result<Sandbox, ProviderError> { reply(self.request(Method::GET, ["sandboxes", id])?.query(&[("include", "environmentId")])).map(payload!(sandbox)) }
-
     pub fn get(&self, id: &str) -> Result<Option<Sandbox>, ProviderError> { found(self.require(id)) }
 
     pub fn create(&self, sandbox: &CreateSandbox<'_>, key: Option<&str>) -> Result<Sandbox, ProviderError> {
@@ -148,6 +133,8 @@ impl Client {
 
     pub fn deletion(&self, id: &str) -> Result<Deletion, ProviderError> { reply(self.request(Method::GET, ["deletion-operations", id])?).map(payload!(operation)) }
 
+    // --- [SNAPSHOTS]
+
     pub fn save_snapshot(&self, sandbox: &str, name: &str, exact: bool) -> Result<SavedSnapshot, ProviderError> {
         let body = json!({ "sandboxId": sandbox, "name": name, "exact": exact });
         reply(self.request(Method::POST, ["saved-snapshots"])?.json(&body)).map(payload!(snapshot))
@@ -172,25 +159,36 @@ impl Client {
 
     pub fn delete_saved_snapshot(&self, name: &str) -> Result<bool, ProviderError> { found(send(self.request(Method::DELETE, ["saved-snapshots", name])?)).map(|deleted| deleted.is_some()) }
 
-    fn scoped(&self, method: Method, path: &[&str]) -> Result<RequestBuilder, ProviderError> { Ok(self.request(method, path)?.query(&[("org", self.organization.as_deref())])) }
+    // --- [REQUESTS]
 
     pub(super) fn request(&self, method: Method, path: impl IntoIterator<Item = impl AsRef<str>>) -> Result<RequestBuilder, ProviderError> {
         let mut url = self.endpoint.clone();
         url.path_segments_mut().map_err(|()| ErrorKind::InvalidRequest)?.pop_if_empty().extend(path);
         Ok(self.http.request(method, url).bearer_auth(&self.key))
     }
+
+    fn scoped(&self, method: Method, path: &[&str]) -> Result<RequestBuilder, ProviderError> { Ok(self.request(method, path)?.query(&[("org", self.organization.as_deref())])) }
+}
+
+#[derive(Debug, Clone)]
+pub struct SandboxClient {
+    pub client: Client,
+    pub id: String,
+}
+
+#[derive(Debug, thiserror::Error, strum::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
+pub enum ConnectionError {
+    #[error("{API_KEY_ENV} holds no Boat API key")]
+    Credentials,
+    #[error("{API_URL_ENV} must hold a UTF-8 URL")]
+    #[strum(serialize = "invalid_request")]
+    EndpointEncoding,
+    #[error("{API_URL_ENV} must hold a valid URL")]
+    InvalidRequest(#[from] url::ParseError),
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn keyed(request: RequestBuilder, key: Option<&str>) -> RequestBuilder {
-    match key {
-        Some(value) => request.header("Idempotency-Key", value),
-        None => request,
-    }
-}
-
-fn found<T>(answer: Result<T, ProviderError>) -> Result<Option<T>, ProviderError> { answer.map(Some).or_else(|error| error.is_missing().then_some(None).ok_or(error)) }
 
 pub(super) fn send(request: RequestBuilder) -> Result<Response, ProviderError> {
     let response = request.send()?;
@@ -212,3 +210,12 @@ where T: DeserializeOwned {
     reader.end().map_err(|error| serde_path_to_error::Error::new(serde_path_to_error::Track::new().path(), error))?;
     Ok(decoded)
 }
+
+fn keyed(request: RequestBuilder, key: Option<&str>) -> RequestBuilder {
+    match key {
+        Some(value) => request.header("Idempotency-Key", value),
+        None => request,
+    }
+}
+
+fn found<T>(answer: Result<T, ProviderError>) -> Result<Option<T>, ProviderError> { answer.map(Some).or_else(|error| error.is_missing().then_some(None).ok_or(error)) }

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Dimension<S> {

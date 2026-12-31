@@ -39,9 +39,8 @@ pub(crate) fn plane(frame: &Transform, normal: Vector3, origin: Vector3) -> Affi
     Affine::new([x.x, x.y, y.x, y.y, origin.x, origin.y])
 }
 
-const fn planar(vector: Vector2) -> Point { Point::new(vector.x, vector.y) }
-
 pub(crate) const fn point(vector: Vector3) -> Point { Point::new(vector.x, vector.y) }
+const fn planar(vector: Vector2) -> Point { Point::new(vector.x, vector.y) }
 
 // --- [PROJECTION]
 

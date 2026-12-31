@@ -22,7 +22,7 @@ use typed_floats::tf64::PositiveFinite;
 use crate::Failure;
 use crate::queries::shape_items;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 pub(super) fn intersections(ray: RayQuery<'_>) -> (Option<Hit>, Vec<Hit>, bool) { (ray.first(), ray.sorted_crossings(), ray.occluded()) }
 

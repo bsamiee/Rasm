@@ -18,7 +18,7 @@ use typst::syntax::VirtualPath;
 use typst_bundle::{Bundle, BundleOptions};
 use typst_pdf::{PdfOptions, PdfStandard, PdfStandards};
 
-// --- [INPUTS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Serialize)]
 struct Edition {
@@ -26,7 +26,7 @@ struct Edition {
     number: usize,
 }
 
-// --- [PUBLICATION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = env::args().skip(1);

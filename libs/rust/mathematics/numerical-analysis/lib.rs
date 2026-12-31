@@ -14,12 +14,12 @@ pub mod roots;
 pub mod scattered;
 pub mod splines;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, almost::F64_TOLERANCE);
+
 // --- [EXPORTS] -------------------------------------------------------------------------
 
 pub use errors::AnalysisError;
 pub use observations::Observations;
 pub use prediction::Prediction;
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, almost::F64_TOLERANCE);

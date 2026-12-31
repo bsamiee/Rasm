@@ -186,9 +186,6 @@ fn bounds(rect: Rect, rotation: Transform) -> Rect {
 }
 
 fn contains(rect: Rect, point: Point) -> bool { rect.min.min(point) == rect.min && rect.max.max(point) == rect.max }
-
 fn contains_rect(outer: Rect, inner: Rect) -> bool { inner.min.x.fits(outer.min.x) && inner.min.y.fits(outer.min.y) && outer.max.x.fits(inner.max.x) && outer.max.y.fits(inner.max.y) }
-
 fn pad(rect: Rect, sides: Sides<Abs>) -> Rect { Rect::new(rect.min - Point::new(sides.left, sides.top), rect.max + Point::new(sides.right, sides.bottom)) }
-
 fn positive(rect: Rect) -> bool { rect.min.is_finite() && rect.max.is_finite() && rect.size().all(|&side| side > Abs::zero()) }

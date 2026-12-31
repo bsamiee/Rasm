@@ -18,7 +18,17 @@ use tempfile::TempDir;
 use crate::directory;
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn journal() -> Result<(TempDir, Utf8PathBuf), Failure> {
+    let folder = directory()?;
+    let path = Utf8Path::from_path(folder.path()).ok_or(Location::caller())?.join("fixture.log");
+    Ok((folder, path))
+}
+
+fn rotation(bytes: u64, files: usize) -> Result<Rotation, Failure> {
+    Ok(Rotation { bytes: Some(NonZero::new(bytes).ok_or(Location::caller())?), files: Some(NonZero::new(files).ok_or(Location::caller())?), .. })
+}
 
 #[track_caller]
 fn assert_contents(path: &Utf8Path, expected: &[(&str, &str)]) -> Result<(), Failure> {
@@ -39,18 +49,6 @@ fn logs(path: &Utf8Path) -> Result<BTreeMap<String, String>, Failure> {
         })
         .filter_map(Result::transpose)
         .collect()
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-fn journal() -> Result<(TempDir, Utf8PathBuf), Failure> {
-    let folder = directory()?;
-    let path = Utf8Path::from_path(folder.path()).ok_or(Location::caller())?.join("fixture.log");
-    Ok((folder, path))
-}
-
-fn rotation(bytes: u64, files: usize) -> Result<Rotation, Failure> {
-    Ok(Rotation { bytes: Some(NonZero::new(bytes).ok_or(Location::caller())?), files: Some(NonZero::new(files).ok_or(Location::caller())?), .. })
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

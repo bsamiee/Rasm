@@ -41,16 +41,16 @@ impl Session {
 
     pub(super) fn install<F>(&self, project: &mut Project<F>) { project.set_system(language(), mermaid::func().with(&mut Args::new(Span::detached(), [self.clone()]))); }
 
-    fn render(&self, origin: &Origin) -> Result<Diagram, Arc<RenderError>> {
-        self.0.requests.lock().insert(origin.clone());
-        let source = without_bom(&origin.text);
-        slot(&self.0.outcomes, source, Str::from).get_or_init(|| self.0.compiler.render(&origin.text, &self.0.control)).clone()
-    }
-
     pub(super) fn outcome(&self, text: &Str) -> Option<Result<Diagram, Arc<RenderError>>> { self.0.outcomes.read().get(without_bom(text))?.get().cloned() }
 
     pub(super) fn attempts(&self) -> Vec<Origin> {
         self.0.requests.lock().iter().sorted_unstable_by(|first, second| (first.span.into_raw(), &first.text).cmp(&(second.span.into_raw(), &second.text))).cloned().collect()
+    }
+
+    fn render(&self, origin: &Origin) -> Result<Diagram, Arc<RenderError>> {
+        self.0.requests.lock().insert(origin.clone());
+        let source = without_bom(&origin.text);
+        slot(&self.0.outcomes, source, Str::from).get_or_init(|| self.0.compiler.render(&origin.text, &self.0.control)).clone()
     }
 
     pub(super) fn retain(&self) -> FxHashMap<Str, Arc<OnceLock<Diagram>>> {

@@ -21,17 +21,6 @@ use crate::errors::Failure;
 
 mod lifecycle;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[track_caller]
-fn assert_abandoned(result: Result<(), ServeError>, stage: Stage, deadline: Option<Duration>) {
-    match deadline {
-        Some(expected) => assert_matches!(&result, Err(ServeError::Expired { stage: actual, grace }) if *actual == stage && *grace == expected),
-        None => assert_matches!(&result, Err(ServeError::Interrupted { stage: actual }) if *actual == stage),
-    }
-    assert_eq!(result.map_err(ExitCode::from), Err(ExitCode::TempFail));
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const DRAIN: Duration = Duration::from_secs(7);
@@ -45,6 +34,15 @@ fn observing(router: impl FnOnce() -> Router) -> (impl FnOnce(CancellationToken)
         router()
     };
     (build, receive)
+}
+
+#[track_caller]
+fn assert_abandoned(result: Result<(), ServeError>, stage: Stage, deadline: Option<Duration>) {
+    match deadline {
+        Some(expected) => assert_matches!(&result, Err(ServeError::Expired { stage: actual, grace }) if *actual == stage && *grace == expected),
+        None => assert_matches!(&result, Err(ServeError::Interrupted { stage: actual }) if *actual == stage),
+    }
+    assert_eq!(result.map_err(ExitCode::from), Err(ExitCode::TempFail));
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

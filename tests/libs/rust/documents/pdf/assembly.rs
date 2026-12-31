@@ -81,35 +81,7 @@ fn tagged_document(size: [f32; 2], paint: &[u8], layer: Option<&str>, field: &st
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-// --- [ASSEMBLY]
-
-#[test]
-fn assemble_duplicates_page_stripping_annots_and_struct_parents_and_merges_layers() -> Result<(), Failure> {
-    let doc_a = tagged_document([100.0; 2], b"/OC /Layer BDC 0.9 0.1 0.1 rg 10 30 60 60 re f EMC", Some("LayerA"), "FieldA", |root, child| {
-        root.child(child);
-    })?;
-    let doc_b = colored_doc([[0.1, 0.1, 0.9]], "LayerB", Visibility::Hidden)?;
-
-    let merged = assemble(nev![Part { document: doc_a, pages: Some(nev![0, 0]) }, Part { document: doc_b, pages: None },], "rasm-test")?;
-    assert_eq!(merged.page_count(), 3);
-
-    let structure = lopdf::Document::load_mem(merged.bytes())?;
-    let sheets = structure.page_iter().collect::<Vec<_>>();
-    assert_eq!(sheets.len(), 3);
-    let original = structure.get_dictionary(sheets[0])?;
-    assert_eq!(original.get(ANNOTS)?.as_array()?.len(), 1);
-    assert_eq!(original.get(STRUCT_PARENTS)?.as_i64()?, 0);
-    assert!(!structure.get_dictionary(sheets[1])?.has(ANNOTS), "duplicate page strips /Annots");
-    assert!(!structure.get_dictionary(sheets[1])?.has(STRUCT_PARENTS), "duplicate page strips /StructParents");
-
-    let mut renderer = Renderer::new(&merged, &raster(36.0)?)?;
-    assert_eq!(renderer.render(0, None)?.image, renderer.render(1, None)?.image);
-
-    let merged_groups = groups(&merged)?;
-    let names = merged_groups.iter().map(|(_, group)| (group.name.as_ref(), group.view == Visibility::Visible, group.print == Visibility::Visible)).collect::<BTreeSet<_>>();
-    assert_eq!(names, BTreeSet::from([("LayerA", true, true), ("LayerB", false, false)]));
-    Ok(())
-}
+// --- [NAVIGATION]
 
 #[test]
 fn assemble_resolves_legacy_named_link_to_selected_page() -> Result<(), Failure> {
@@ -286,6 +258,8 @@ fn assemble_preserves_bookmark_view_style_closed_state_and_external_action() -> 
     Ok(())
 }
 
+// --- [ATTACHMENTS]
+
 #[test]
 fn assemble_keeps_duplicate_attachment_names_reachable_through_distinct_aliases() -> Result<(), Failure> {
     let make = |payload: &[u8], names| {
@@ -379,6 +353,8 @@ fn assemble_keeps_embedded_links_attached_to_their_own_source_file() -> Result<(
     })
 }
 
+// --- [METADATA]
+
 #[test]
 fn assemble_removes_conformance_identifications_and_keeps_other_metadata() -> Result<(), Failure> {
     let original = raw_pdf([b""])?;
@@ -408,6 +384,8 @@ fn assemble_removes_conformance_identifications_and_keeps_other_metadata() -> Re
     assert!(!info.has(b"GTS_PDFXVersion"));
     Ok(())
 }
+
+// --- [FORMS]
 
 #[test]
 fn assemble_keeps_forms_independent_and_rebinds_default_font_resources() -> Result<(), Failure> {
@@ -463,6 +441,8 @@ fn assemble_keeps_forms_independent_and_rebinds_default_font_resources() -> Resu
     assert_eq!(imported.into_iter().map(|(_, _, _, _, child)| child).collect::<Vec<_>>(), *order);
     Ok(())
 }
+
+// --- [STRUCTURE]
 
 #[test]
 fn assemble_shifts_struct_tree_parent_keys_and_merges_acroform_fields() -> Result<(), Failure> {
@@ -621,6 +601,34 @@ fn split_keeps_structural_parent_of_an_object_referenced_by_a_tag() -> Result<()
 }
 
 // --- [PAGE_SELECTION]
+
+#[test]
+fn assemble_duplicates_page_stripping_annots_and_struct_parents_and_merges_layers() -> Result<(), Failure> {
+    let doc_a = tagged_document([100.0; 2], b"/OC /Layer BDC 0.9 0.1 0.1 rg 10 30 60 60 re f EMC", Some("LayerA"), "FieldA", |root, child| {
+        root.child(child);
+    })?;
+    let doc_b = colored_doc([[0.1, 0.1, 0.9]], "LayerB", Visibility::Hidden)?;
+
+    let merged = assemble(nev![Part { document: doc_a, pages: Some(nev![0, 0]) }, Part { document: doc_b, pages: None },], "rasm-test")?;
+    assert_eq!(merged.page_count(), 3);
+
+    let structure = lopdf::Document::load_mem(merged.bytes())?;
+    let sheets = structure.page_iter().collect::<Vec<_>>();
+    assert_eq!(sheets.len(), 3);
+    let original = structure.get_dictionary(sheets[0])?;
+    assert_eq!(original.get(ANNOTS)?.as_array()?.len(), 1);
+    assert_eq!(original.get(STRUCT_PARENTS)?.as_i64()?, 0);
+    assert!(!structure.get_dictionary(sheets[1])?.has(ANNOTS), "duplicate page strips /Annots");
+    assert!(!structure.get_dictionary(sheets[1])?.has(STRUCT_PARENTS), "duplicate page strips /StructParents");
+
+    let mut renderer = Renderer::new(&merged, &raster(36.0)?)?;
+    assert_eq!(renderer.render(0, None)?.image, renderer.render(1, None)?.image);
+
+    let merged_groups = groups(&merged)?;
+    let names = merged_groups.iter().map(|(_, group)| (group.name.as_ref(), group.view == Visibility::Visible, group.print == Visibility::Visible)).collect::<BTreeSet<_>>();
+    assert_eq!(names, BTreeSet::from([("LayerA", true, true), ("LayerB", false, false)]));
+    Ok(())
+}
 
 #[test]
 fn split_drops_links_targeting_excluded_pages_and_keeps_internal_links() -> Result<(), Failure> {

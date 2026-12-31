@@ -35,6 +35,8 @@ mod visibility;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [MODEL]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, enum_map::Enum)]
 pub enum EdgeKind {
     Crease,
@@ -61,6 +63,8 @@ pub enum Body {
     Solid(Solid),
     Surface(TriMesh),
 }
+
+// --- [SCENE]
 
 #[derive(Debug)]
 struct Prepared {
@@ -220,6 +224,8 @@ impl View {
     }
 }
 
+// --- [ERRORS]
+
 #[derive(Debug, thiserror::Error)]
 pub enum ViewError {
     #[error("view from depth {near} to {far} is singular, not finite or out of order")]
@@ -246,7 +252,6 @@ pub enum ViewError {
 
 impl ViewError {
     fn mesh(body: usize) -> impl FnOnce(MeshError) -> Self { move |source| Self::Mesh { body, source } }
-
     fn topology(body: usize) -> impl FnOnce(TopologyError) -> Self { move |source| Self::Topology { body, source } }
 }
 

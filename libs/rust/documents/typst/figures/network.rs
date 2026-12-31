@@ -297,8 +297,6 @@ impl<N, E> Network<N, E> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [GRAPH_TRAVERSAL]
-
 fn sequence(index: usize) -> Result<u32, DrawingError> { u32::try_from(index).map_err(|_| DrawingError::Layout(LayoutError::Work(WorkError::ArithmeticOverflow))) }
 
 fn group_order(groups: &[GroupGeometry]) -> impl Iterator<Item = GroupId> + use<> {
@@ -311,8 +309,6 @@ fn group_order(groups: &[GroupGeometry]) -> impl Iterator<Item = GroupId> + use<
         Some(id)
     })
 }
-
-// --- [FRAME_GEOMETRY]
 
 fn orient(mut body: Frame, transpose: bool) -> Frame {
     transpose.then(|| {
@@ -332,7 +328,5 @@ const fn axis(direction: Direction) -> Axis {
 }
 
 fn dimensions(frame: &Frame) -> Size { Size { width: frame.width().to_pt(), height: frame.height().to_pt() } }
-
 fn point(x: f64, y: f64) -> Point { Point::new(Abs::pt(x), Abs::pt(y)) }
-
 fn size(width: f64, height: f64) -> typst::layout::Size { typst::layout::Size::new(Abs::pt(width), Abs::pt(height)) }

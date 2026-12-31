@@ -75,7 +75,6 @@ pub(crate) fn present<const N: usize>(fields: [(&[u8], Option<Object>); N]) -> i
 }
 
 pub(crate) fn date(timestamp: Timestamp) -> Object { Object::string_literal(timestamp.strftime("D:%Y%m%d%H%M%SZ").to_string()) }
-
 pub(crate) fn rectangle(Rect { x0, y0, x1, y1 }: Rect) -> Vec<Object> { [x0, y0, x1, y1].map(Object::from).into() }
 
 // --- [OBJECT_REFERENCES]

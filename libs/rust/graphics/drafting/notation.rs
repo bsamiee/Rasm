@@ -127,7 +127,7 @@ pub enum Slope {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [DECIMALS]
+// --- [NUMBERS]
 
 #[must_use]
 pub fn decimal(notation: &Decimal, value: f64, sign: Sign) -> impl fmt::Display {

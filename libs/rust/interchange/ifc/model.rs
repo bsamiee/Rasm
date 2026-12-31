@@ -75,21 +75,41 @@ impl Model {
     }
 
     pub fn roots(&self) -> impl ExactSizeIterator<Item = &Composed> { self.roots.iter().map(|&index| self.nodes[index].as_ref()) }
-
     pub fn nodes(&self) -> impl ExactSizeIterator<Item = &Composed> { self.nodes.iter().map(Arc::as_ref) }
-
     pub fn head(&self, name: &str) -> Option<&Composed> { self.heads.get(name).map(Arc::as_ref) }
-
     pub fn get(&self, path: &Path) -> Result<&Composed, IfcError> { self.at(path).map(Arc::as_ref).ok_or_else(|| IfcError::Missing { path: path.clone() }) }
+
+    pub fn holding<'model>(&'model self, id: &str) -> impl Iterator<Item = &'model Composed> + use<'model> { self.holding.get(id).into_iter().flatten().map(|&index| self.nodes[index].as_ref()) }
+
+    pub fn parents<'model>(&'model self, path: &Path) -> impl Iterator<Item = &'model Composed> + Clone + use<'model> {
+        let (head, names) = path.0.split_first();
+        let direct = names.split_last().and_then(|(leaf, ancestors)| {
+            let node = descend(self.heads.get(head)?, ancestors)?;
+            node.children.contains_key(leaf).then(|| node.as_ref())
+        });
+        iter::chain(direct, self.holders.get(path).into_iter().flatten().map(|&(parent, _)| self.nodes[parent].as_ref()))
+    }
+
+    pub fn ancestors<'model>(&'model self, path: &Path) -> impl Iterator<Item = &'model Composed> + use<'model> {
+        reached(self.holders.get(path).into_iter().flatten().map(|&(parent, _)| parent), |index| index, move |index| self.incoming[index].iter().map(|&(parent, _)| parent))
+            .map(|index| self.nodes[index].as_ref())
+            .chain((path.0.len().get() > 1).then(|| self.lineage(path)).flatten().into_iter().flat_map(|(_, ancestors)| ancestors.into_iter().rev()))
+    }
+
+    #[must_use]
+    pub fn occurrences(&self, path: &Path) -> Vec<Path> {
+        let parents = |index: usize| self.incoming[index].iter().filter_map(|&(parent, slot)| self.nodes[parent].children.get_index(slot).map(|(name, _)| (name, parent)));
+        let rooted = |&index: &usize, names: &[&Name]| self.incoming[index].is_empty().then(|| self.nodes[index].path.join(names.iter().rev().copied()));
+        match self.holders.get(path) {
+            None => self.at(path).map(|_| path.clone()).into_iter().collect(),
+            Some(holders) => holders.iter().map(|&(_, index)| index).unique().flat_map(|index| walk(index, &parents, rooted)).flatten().collect(),
+        }
+    }
 
     pub(crate) fn at(&self, path: &Path) -> Option<&Arc<Composed>> {
         let (head, names) = path.0.split_first();
         descend(self.heads.get(head)?, names)
     }
-
-    // --- [ATTRIBUTES]
-
-    pub fn holding<'model>(&'model self, id: &str) -> impl Iterator<Item = &'model Composed> + use<'model> { self.holding.get(id).into_iter().flatten().map(|&index| self.nodes[index].as_ref()) }
 
     pub(crate) fn attributed<'model, 'id, T, I>(&'model self, attributes: I) -> impl Iterator<Item = (&'model Composed, T, &'model Value)> + use<'model, T, I>
     where
@@ -110,23 +130,6 @@ impl Model {
             })
     }
 
-    // --- [OCCURRENCES]
-
-    pub fn parents<'model>(&'model self, path: &Path) -> impl Iterator<Item = &'model Composed> + Clone + use<'model> {
-        let (head, names) = path.0.split_first();
-        let direct = names.split_last().and_then(|(leaf, ancestors)| {
-            let node = descend(self.heads.get(head)?, ancestors)?;
-            node.children.contains_key(leaf).then(|| node.as_ref())
-        });
-        iter::chain(direct, self.holders.get(path).into_iter().flatten().map(|&(parent, _)| self.nodes[parent].as_ref()))
-    }
-
-    pub fn ancestors<'model>(&'model self, path: &Path) -> impl Iterator<Item = &'model Composed> + use<'model> {
-        reached(self.holders.get(path).into_iter().flatten().map(|&(parent, _)| parent), |index| index, move |index| self.incoming[index].iter().map(|&(parent, _)| parent))
-            .map(|index| self.nodes[index].as_ref())
-            .chain((path.0.len().get() > 1).then(|| self.lineage(path)).flatten().into_iter().flat_map(|(_, ancestors)| ancestors.into_iter().rev()))
-    }
-
     pub(crate) fn lineage<'model>(&'model self, path: &Path) -> Option<(&'model Composed, Vec<&'model Composed>)> {
         let (head, names) = path.0.split_first();
         let mut ancestors = Vec::with_capacity(names.len());
@@ -136,16 +139,6 @@ impl Model {
             Some(child.as_ref())
         })?;
         Some((node, ancestors))
-    }
-
-    #[must_use]
-    pub fn occurrences(&self, path: &Path) -> Vec<Path> {
-        let parents = |index: usize| self.incoming[index].iter().filter_map(|&(parent, slot)| self.nodes[parent].children.get_index(slot).map(|(name, _)| (name, parent)));
-        let rooted = |&index: &usize, names: &[&Name]| self.incoming[index].is_empty().then(|| self.nodes[index].path.join(names.iter().rev().copied()));
-        match self.holders.get(path) {
-            None => self.at(path).map(|_| path.clone()).into_iter().collect(),
-            Some(holders) => holders.iter().map(|&(_, index)| index).unique().flat_map(|index| walk(index, &parents, rooted)).flatten().collect(),
-        }
     }
 }
 
@@ -168,19 +161,6 @@ impl PartialEq for Model {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [EQUALITY]
-
-fn equivalent<'node>(starts: impl IntoIterator<Item = (&'node Composed, Option<&'node Composed>)>) -> bool {
-    reached(
-        starts,
-        |(left, right)| (ptr::from_ref(left), right.map(ptr::from_ref)),
-        |(left, right)| left.children.iter().map(move |(name, child)| (child.as_ref(), right.and_then(|right| right.children.get(name)).map(Arc::as_ref))),
-    )
-    .all(|(left, right)| right.is_some_and(|right| left.path == right.path && left.attributes == right.attributes && left.children.len() == right.children.len()))
-}
-
-// --- [TRAVERSAL]
 
 pub(crate) fn descend<'nodes>(root: &'nodes Arc<Composed>, names: &[Name]) -> Option<&'nodes Arc<Composed>> { names.iter().try_fold(root, |node, name| node.children.get(name)) }
 
@@ -219,4 +199,13 @@ where I: Iterator<Item = (&'name Name, T)> {
         pending.push(edges(node));
         Some(found)
     }))
+}
+
+fn equivalent<'node>(starts: impl IntoIterator<Item = (&'node Composed, Option<&'node Composed>)>) -> bool {
+    reached(
+        starts,
+        |(left, right)| (ptr::from_ref(left), right.map(ptr::from_ref)),
+        |(left, right)| left.children.iter().map(move |(name, child)| (child.as_ref(), right.and_then(|right| right.children.get(name)).map(Arc::as_ref))),
+    )
+    .all(|(left, right)| right.is_some_and(|right| left.path == right.path && left.attributes == right.attributes && left.children.len() == right.children.len()))
 }

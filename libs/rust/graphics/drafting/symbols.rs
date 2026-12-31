@@ -35,6 +35,8 @@ use crate::{DraftingError, Graphics};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [MODEL]
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Base {
     Center,
@@ -143,6 +145,8 @@ struct Slot {
     fit: Option<PositiveFinite>,
     clips: Vec<Region>,
 }
+
+// --- [SVG_IMPORT]
 
 #[derive(Default)]
 struct Lowered {

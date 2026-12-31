@@ -83,6 +83,7 @@ where Ty: EdgeType {
     const ARROW_LENGTH: f64 = 10.0;
     const ARROW_MODIFIERS: [&str; 5] = ["o", "l", "r", "e", "half"];
     const ARROW_NORMAL: (&str, f64) = ("normal", 1.0);
+
     const ARROW_SHAPES: [(&str, f64); 14] = [
         ("invempty", 1.0),
         ARROW_NORMAL,

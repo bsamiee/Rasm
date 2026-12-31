@@ -40,6 +40,7 @@ mod grids;
 // --- [VALUES] --------------------------------------------------------------------------
 
 const GRID_RELATIVE: u8 = 0b0000_1000;
+
 const AVERAGE: StatisticalProcessType = StatisticalProcessType(0);
 const ACCUMULATION: StatisticalProcessType = StatisticalProcessType(1);
 

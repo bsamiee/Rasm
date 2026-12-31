@@ -266,6 +266,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     const ITEMS: [usize; 2] = [50, 5_000];
     const VALUES: [usize; 2] = [10_000, 1_000_000];
     const VIEWPORTS: [u32; 2] = [4, 640];
+
     let renderings = [
         (Rendering::Decimal(notation::Decimal { increment: must(Increment::try_new(Decimal::new(1, 3))), .. }), -10_000.0, 10_000.0),
         (Rendering::Linear(notation::Linear::Imperial { inches: Inches::Fractional(must(Denominator::try_new(const { NonZero::new(16).unwrap() }))), .. }), 0.0, 1_200.0),
@@ -312,6 +313,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
         |annotating| draw(&mut annotating.setter, &annotating.style, Placement::default(), &annotating.chains),
         |annotating, drawn| {
             fn stations(origin: Point, ends: &NEVec<Point>) -> impl Iterator<Item = [f64; 2]> + Clone { iter::once(origin.x).chain(ends.iter().map(|end| end.x)).array_windows::<2>() }
+
             let drawing = drawn.as_ref().map_err(Refused::joining("draw refused the dimension chains"))?;
             let epsilon = TOLERANCE.get();
             let mut masks = drawing.graphics.iter().flat_map(|graphics| &graphics.masks).map(Shape::bounding_box).collect::<Vec<_>>();
@@ -427,6 +429,7 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
                     let labels = page.layers.iter().flat_map(|layer| &layer.elements).filter_map(glyph_text).dedup();
                     Refused::unless(layers && labels.eq(notes), "each viewport carries its original model layer and note")
                 }
+
                 let pages = composed.as_ref().map_err(Refused::joining("compose refused the sheet"))?;
                 Refused::equal(pages.len(), set.sheets.len(), "each sheet composes one page")?;
                 iter::zip(pages, set.sheets.values()).try_for_each(composed_sheet)?;

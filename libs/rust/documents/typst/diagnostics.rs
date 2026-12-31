@@ -23,8 +23,6 @@ mod terminal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [SOURCE_RANGES]
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Coordinates {
@@ -52,8 +50,6 @@ pub struct Location<F = EcoString> {
     pub end: Position,
 }
 
-// --- [MESSAGES]
-
 #[derive(Serialize)]
 #[serde(remote = "Severity", rename_all = "lowercase")]
 enum SeverityText {
@@ -72,8 +68,6 @@ pub struct Diagnostic<F = EcoString> {
     #[serde(serialize_with = "trace")]
     pub trace: Vec<(Tracepoint, Option<Location<F>>)>,
 }
-
-// --- [FILE_REVISIONS]
 
 #[derive(Debug, Clone)]
 pub struct Revision<K, V> {
@@ -116,8 +110,6 @@ where
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [REPORTING]
-
 pub fn locations<'source>(world: &dyn DiagnosticWorld, diagnostics: impl IntoIterator<Item = &'source SourceDiagnostic>) -> impl Iterator<Item = Diagnostic> {
     let mut locations = Locations::default();
     diagnostics.into_iter().map(move |diagnostic| locations.describe(Some(world), diagnostic))
@@ -138,8 +130,6 @@ pub(crate) fn typst_error<'source>(world: Option<&dyn DiagnosticWorld>, diagnost
     let (diagnostics, report) = terminal::plain(world, DiagnosticFormat::Human, diagnostics, identity);
     TypstError::Diagnostics { diagnostics, report, world: None }
 }
-
-// --- [SERIALIZATION]
 
 fn trace<F, S>(frames: &[(Tracepoint, Option<Location<F>>)], serializer: S) -> Result<S::Ok, S::Error>
 where

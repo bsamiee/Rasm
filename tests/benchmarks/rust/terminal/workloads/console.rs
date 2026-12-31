@@ -16,25 +16,7 @@ use tokio::time::timeout;
 
 use super::{Peer, RESPONSE_LIMIT};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-async fn exchange(request: &mut ChildStdin, response: &mut BufReader<ChildStdout>, command: &[u8], lines: usize) -> io::Result<Vec<u8>> {
-    let mut written = Vec::new();
-    let receiving = stream::try_unfold((response, &mut written), async |(reader, buffer)| {
-        (reader.read_until(b'\n', buffer).await? != 0).ok_or(io::ErrorKind::UnexpectedEof)?;
-        Ok::<_, io::Error>(Some(((), (reader, buffer))))
-    })
-    .take(lines)
-    .try_collect::<()>();
-    timeout(RESPONSE_LIMIT, async {
-        request.write_all(command).await?;
-        receiving.await
-    })
-    .await??;
-    Ok(written)
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -116,6 +98,24 @@ impl Session {
         peer.runtime.block_on(exchange(&mut request, &mut response, b"1\n", priming))?;
         Ok(Self { request, response, count, command: format!("{count}\n"), lines: lines * count, format, peer })
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+async fn exchange(request: &mut ChildStdin, response: &mut BufReader<ChildStdout>, command: &[u8], lines: usize) -> io::Result<Vec<u8>> {
+    let mut written = Vec::new();
+    let receiving = stream::try_unfold((response, &mut written), async |(reader, buffer)| {
+        (reader.read_until(b'\n', buffer).await? != 0).ok_or(io::ErrorKind::UnexpectedEof)?;
+        Ok::<_, io::Error>(Some(((), (reader, buffer))))
+    })
+    .take(lines)
+    .try_collect::<()>();
+    timeout(RESPONSE_LIMIT, async {
+        request.write_all(command).await?;
+        receiving.await
+    })
+    .await??;
+    Ok(written)
 }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------

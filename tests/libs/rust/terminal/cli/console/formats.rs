@@ -11,7 +11,6 @@ use crate::errors::Failure;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn json_array(bytes: &[u8]) -> Result<Vec<Labeled<&str>>, Failure> { decoded(bytes).map_err(Failure::from) }
-
 fn json_lines(bytes: &[u8]) -> Result<Vec<Labeled<&str>>, Failure> { str::from_utf8(bytes)?.lines().map(|line| decoded(line.as_bytes())).collect::<Result<_, _>>().map_err(Failure::from) }
 
 // --- [TESTS] ---------------------------------------------------------------------------

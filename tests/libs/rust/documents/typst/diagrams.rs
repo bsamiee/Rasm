@@ -35,39 +35,14 @@ fn items(output: &PagedDocument) -> impl ParallelIterator<Item = &FrameItem> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+// --- [DISCOVERY]
+
 #[rstest]
 #[case::non_mermaid("```rust\nfn ignored() {}\n```", &[])]
 #[case::multiple("```mermaid\ngraph LR\nA --> B\n```\n\n```mermaid\ngraph TD\nC --> D\n```", &["graph LR\nA --> B", "graph TD\nC --> D"])]
 fn blocks_extracts_dedented_mermaid_in_source_order(#[case] text: &str, #[case] expected: &[&str]) {
     let extracted = diagrams::blocks(&Source::detached(text));
     itertools::assert_equal(extracted.map(|(_, block)| block), expected.iter().copied().map(typst::foundations::Str::from));
-}
-
-#[test]
-fn editing_one_diagram_reuses_its_identity_without_aliasing_its_neighbour() -> Result<(), Failure> {
-    let mut compiler = diagrams::Compiler::default();
-    let control = OperationControl::new();
-    let project = project("#show: sys.mermaid\n```mermaid\ngraph TD\nA --> One\n```\n\n```mermaid\ngraph TD\nA --> Two\n```")?;
-    let mut editor = project.editor();
-    let original = compiler.compile::<PagedDocument>(&editor, &control);
-    original.output?;
-    editor.edit(editor.main, |source| {
-        let changed = source.text().replace("One", "Next");
-        source.replace(&changed)
-    })?;
-    let revised = compiler.compile::<PagedDocument>(&editor, &control);
-    revised.output?;
-    assert_matches!((&original.evidence, &revised.evidence), (deref!([(source_id, first), (other_id, second)]), deref!([(edited_id, changed), (retained_id, kept)]))
-        if source_id == edited_id && other_id == retained_id && source_id != other_id && !Arc::ptr_eq(first, changed) && Arc::ptr_eq(second, kept));
-    editor.revise([Change::write(editor.main, "All diagrams removed")])?;
-    compiler.compile::<PagedDocument>(&editor, &control).output?;
-    let restored = compiler.compile::<PagedDocument>(&project, &control);
-    restored.output?;
-    assert_matches!((&original.evidence, &restored.evidence), (deref!([_, (_, prior)]), deref!([_, (_, current)])) if !Arc::ptr_eq(prior, current));
-    control.cancel();
-    let cancelled = compiler.compile::<PagedDocument>(&project, &control);
-    assert_matches!(cancelled.errors.as_slice(), [TypstError::Diagram { source, .. }, _] if matches!(source.as_ref(), RenderError::Cancelled(_)));
-    Ok(())
 }
 
 #[test]
@@ -170,6 +145,8 @@ fn rendered_geometry_can_reveal_a_dependency_and_retire_the_discovery_error() ->
     Ok(())
 }
 
+// --- [RENDERING]
+
 #[test]
 fn computed_mermaid_blocks_render_each_distinct_value_from_the_same_expression() -> Result<(), Failure> {
     let project = project(
@@ -264,6 +241,35 @@ fn authored_diagrams_compile_from_data_with_native_placement_and_fallback() -> R
     let missing = file_id("missing.typ")?;
     assert_matches!(compiler.compile::<PagedDocument>(&draft, &OperationControl::new()).output,
         Err(TypstError::Diagnostics { world: Some(world), .. }) if world.files.ids().any(|id| id == missing));
+    Ok(())
+}
+
+// --- [REUSE]
+
+#[test]
+fn editing_one_diagram_reuses_its_identity_without_aliasing_its_neighbour() -> Result<(), Failure> {
+    let mut compiler = diagrams::Compiler::default();
+    let control = OperationControl::new();
+    let project = project("#show: sys.mermaid\n```mermaid\ngraph TD\nA --> One\n```\n\n```mermaid\ngraph TD\nA --> Two\n```")?;
+    let mut editor = project.editor();
+    let original = compiler.compile::<PagedDocument>(&editor, &control);
+    original.output?;
+    editor.edit(editor.main, |source| {
+        let changed = source.text().replace("One", "Next");
+        source.replace(&changed)
+    })?;
+    let revised = compiler.compile::<PagedDocument>(&editor, &control);
+    revised.output?;
+    assert_matches!((&original.evidence, &revised.evidence), (deref!([(source_id, first), (other_id, second)]), deref!([(edited_id, changed), (retained_id, kept)]))
+        if source_id == edited_id && other_id == retained_id && source_id != other_id && !Arc::ptr_eq(first, changed) && Arc::ptr_eq(second, kept));
+    editor.revise([Change::write(editor.main, "All diagrams removed")])?;
+    compiler.compile::<PagedDocument>(&editor, &control).output?;
+    let restored = compiler.compile::<PagedDocument>(&project, &control);
+    restored.output?;
+    assert_matches!((&original.evidence, &restored.evidence), (deref!([_, (_, prior)]), deref!([_, (_, current)])) if !Arc::ptr_eq(prior, current));
+    control.cancel();
+    let cancelled = compiler.compile::<PagedDocument>(&project, &control);
+    assert_matches!(cancelled.errors.as_slice(), [TypstError::Diagram { source, .. }, _] if matches!(source.as_ref(), RenderError::Cancelled(_)));
     Ok(())
 }
 

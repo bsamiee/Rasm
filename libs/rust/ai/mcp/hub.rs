@@ -50,10 +50,9 @@ use crate::telemetry::{Instrumentation, Session, Target};
 
 pub trait Publisher: DynService<RoleServer> + 'static {
     fn notifications(&self) -> broadcast::Receiver<ServerNotification>;
+    fn subscribe(&self, uri: &str) -> Result<BoxFuture<'static, ()>, McpError>;
 
     fn accepts(&self, _uri: &str) -> Result<(), McpError> { Ok(()) }
-
-    fn subscribe(&self, uri: &str) -> Result<BoxFuture<'static, ()>, McpError>;
 
     fn drain(&self) -> BoxFuture<'_, ()> { ready(()).boxed() }
 }
@@ -104,8 +103,6 @@ impl<S: Publisher> Hub<S> {
 
     #[must_use]
     pub fn connection(self: &Arc<Self>) -> Connection { Connection { hub: self.clone(), subscribed: Arc::default(), relay: OnceLock::new(), tasks: Mutex::default(), session: Session::default() } }
-
-    // --- [TRANSPORTS]
 
     #[cfg(feature = "http")]
     pub fn http<M>(self: &Arc<Self>, bound: SocketAddr, sessions: Arc<M>, config: StreamableHttpServerConfig) -> StreamableHttpService<Connection, M>
@@ -310,7 +307,6 @@ macro_rules! serve {
 
 impl ServerHandler for Connection {
     fn get_info(&self) -> ServerConfig { self.hub.service.get_info() }
-
     fn supported_protocol_versions(&self) -> Cow<'static, [ProtocolVersion]> { self.hub.service.supported_protocol_versions() }
 
     // --- [REQUESTS]

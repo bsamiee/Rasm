@@ -108,6 +108,31 @@ fn existing_payload_has_distinct_association_roles_without_losing_its_name() -> 
     Ok(())
 }
 
+#[test]
+fn an_association_in_a_direct_property_dictionary_is_discovered_and_removed() -> Result<(), Failure> {
+    let mut structure = raw_pdf([b"/AF /Asset BDC EMC"])?.structure()?.clone();
+    let page = structure.page_iter().next().ok_or_else(|| Failure::Missing(core::panic::Location::caller()))?;
+    let stream = structure.try_add_object(Stream::new(dictionary! { "Type" => "EmbeddedFile" }, b"source metadata".to_vec()))?;
+    let specification = dictionary! { "Type" => "Filespec", "F" => text_string("source.txt"), "AFRelationship" => "Source", "EF" => dictionary! { "F" => stream } };
+    structure
+        .get_dictionary_mut(page)?
+        .set("Resources", dictionary! { "Properties" => dictionary! { "Asset" => dictionary! { "MCAF" => vec![Object::Dictionary(specification)], "Auxiliary" => "Preserved" } } });
+    let mut bytes = Vec::new();
+    structure.save_to(&mut bytes)?;
+    let document = Document::new(bytes, None)?;
+    let files = read(&document)?;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].locations, [Location::Associated { object: page, path: vec![Step::Key(b"Resources"), Step::Key(b"Properties"), Step::Key(b"Asset")], property: b"MCAF" }]);
+    assert_eq!(files[0].files.first().bytes()?.as_ref(), b"source metadata");
+    let reduced = remove(&document, |_| true)?;
+    let retained = reduced.structure()?;
+    let resources = retained.get_dict_in_dict(retained.get_dictionary(page)?, b"Resources")?;
+    let properties = retained.get_dict_in_dict(resources, b"Properties")?;
+    assert_eq!(retained.get_dict_in_dict(properties, b"Asset")?.get(b"Auxiliary")?.as_name()?, b"Preserved");
+    assert!(!retained.has_object(stream));
+    Ok(())
+}
+
 // --- [PORTFOLIOS]
 
 #[test]
@@ -157,32 +182,7 @@ fn a_portfolio_round_trips_custom_columns_typed_cells_and_sort_order() -> Result
     Ok(())
 }
 
-// --- [PLACEMENTS]
-
-#[test]
-fn an_association_in_a_direct_property_dictionary_is_discovered_and_removed() -> Result<(), Failure> {
-    let mut structure = raw_pdf([b"/AF /Asset BDC EMC"])?.structure()?.clone();
-    let page = structure.page_iter().next().ok_or_else(|| Failure::Missing(core::panic::Location::caller()))?;
-    let stream = structure.try_add_object(Stream::new(dictionary! { "Type" => "EmbeddedFile" }, b"source metadata".to_vec()))?;
-    let specification = dictionary! { "Type" => "Filespec", "F" => text_string("source.txt"), "AFRelationship" => "Source", "EF" => dictionary! { "F" => stream } };
-    structure
-        .get_dictionary_mut(page)?
-        .set("Resources", dictionary! { "Properties" => dictionary! { "Asset" => dictionary! { "MCAF" => vec![Object::Dictionary(specification)], "Auxiliary" => "Preserved" } } });
-    let mut bytes = Vec::new();
-    structure.save_to(&mut bytes)?;
-    let document = Document::new(bytes, None)?;
-    let files = read(&document)?;
-    assert_eq!(files.len(), 1);
-    assert_eq!(files[0].locations, [Location::Associated { object: page, path: vec![Step::Key(b"Resources"), Step::Key(b"Properties"), Step::Key(b"Asset")], property: b"MCAF" }]);
-    assert_eq!(files[0].files.first().bytes()?.as_ref(), b"source metadata");
-    let reduced = remove(&document, |_| true)?;
-    let retained = reduced.structure()?;
-    let resources = retained.get_dict_in_dict(retained.get_dictionary(page)?, b"Resources")?;
-    let properties = retained.get_dict_in_dict(resources, b"Properties")?;
-    assert_eq!(retained.get_dict_in_dict(properties, b"Asset")?.get(b"Auxiliary")?.as_name()?, b"Preserved");
-    assert!(!retained.has_object(stream));
-    Ok(())
-}
+// --- [ANNOTATIONS]
 
 #[test]
 fn authored_attachment_annotation_places_the_same_file_on_a_page() -> Result<(), Failure> {

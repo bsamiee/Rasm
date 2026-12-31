@@ -13,6 +13,7 @@ pub(super) enum Failure {
     Json(serde_json::Error),
     Clap(clap::Error),
     Sysinfo(sysinfo::Error),
+
     #[display("missing expected value at {_0}")]
     Missing(#[error(not(source))] &'static Location<'static>),
 }

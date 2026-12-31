@@ -25,14 +25,10 @@ use crate::errors::fail;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [CONTENTS]
+
 pub trait IntoResourceContents {
     fn into_resource_contents(self, uri: String, mime: Option<String>) -> Result<Vec<ResourceContents>, ErrorData>;
-}
-
-pub(super) trait Route<A>: Send + Sync {
-    fn read(&self, app: A, uri: &str, variables: &str) -> Result<BoxFuture<'static, Result<Vec<ResourceContents>, ErrorData>>, RouterError>;
-    fn subscribe(&self, app: A, uri: &str, variables: &str) -> Result<BoxStream<'static, ()>, RouterError>;
-    fn accepts(&self, uri: &str, variables: &str) -> Result<(), RouterError>;
 }
 
 impl IntoResourceContents for Vec<ResourceContents> {
@@ -65,6 +61,14 @@ where
     ErrorData: From<E>,
 {
     fn into_resource_contents(self, uri: String, mime: Option<String>) -> Result<Vec<ResourceContents>, ErrorData> { self?.into_resource_contents(uri, mime) }
+}
+
+// --- [ROUTES]
+
+pub(super) trait Route<A>: Send + Sync {
+    fn read(&self, app: A, uri: &str, variables: &str) -> Result<BoxFuture<'static, Result<Vec<ResourceContents>, ErrorData>>, RouterError>;
+    fn subscribe(&self, app: A, uri: &str, variables: &str) -> Result<BoxStream<'static, ()>, RouterError>;
+    fn accepts(&self, uri: &str, variables: &str) -> Result<(), RouterError>;
 }
 
 struct Handler<R, S, P> {
@@ -155,34 +159,6 @@ pub(super) struct Resources<A> {
     pub(super) templates: BTreeMap<String, (ResourceTemplate, Box<dyn Fn(A, ArgumentInfo, Option<CompletionContext>) -> BoxFuture<'static, Result<Vec<String>, ErrorData>> + Send + Sync>)>,
 }
 
-impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
-    type Error = RouterError;
-
-    fn try_from(ResourceRouter { resources, templates, lists }: ResourceRouter<A>) -> Result<Self, RouterError> {
-        let mut patterns = matchit::Router::new();
-        let conflicts = resources
-            .iter()
-            .map(|(resource, _)| &resource.uri)
-            .duplicates()
-            .map(|uri| Err(DeclarationError::Route { pattern: uri.clone(), source: matchit::InsertError::Conflict { with: uri.clone() } }))
-            .collect::<Validated<(), _>>();
-
-        let templates = templates
-            .into_iter()
-            .map(|(template, complete, route)| {
-                let (pattern, literals, variables) = translate(&template.uri_template)?;
-                patterns.insert(pattern, (route, literals, variables)).map_err(|source| DeclarationError::Route { pattern: template.uri_template.clone(), source })?;
-                Ok::<_, DeclarationError>((template.uri_template.clone(), (template, complete)))
-            })
-            .collect::<Validated<BTreeMap<_, _>, _>>();
-
-        conflicts
-            .map2(templates, |(), templates| Self { patterns, lists, declared: resources.into_iter().map(|(resource, route)| (resource.uri.clone(), (resource, route))).collect(), templates })
-            .ok()
-            .map_err(|errors| RouterError::Declarations { errors })
-    }
-}
-
 impl<A> Resources<A> {
     pub(super) fn resolve<T>(&self, uri: &str, handler: impl FnOnce(&dyn Route<A>, &str) -> Result<T, RouterError>) -> Result<T, McpError> {
         let refuse = || McpError::ResourceNotFound { uri: uri.to_owned() };
@@ -214,6 +190,34 @@ impl<A> Resources<A> {
                 Ok(handler(route.as_ref(), &variables.finish())?)
             }
         }
+    }
+}
+
+impl<A> TryFrom<ResourceRouter<A>> for Resources<A> {
+    type Error = RouterError;
+
+    fn try_from(ResourceRouter { resources, templates, lists }: ResourceRouter<A>) -> Result<Self, RouterError> {
+        let mut patterns = matchit::Router::new();
+        let conflicts = resources
+            .iter()
+            .map(|(resource, _)| &resource.uri)
+            .duplicates()
+            .map(|uri| Err(DeclarationError::Route { pattern: uri.clone(), source: matchit::InsertError::Conflict { with: uri.clone() } }))
+            .collect::<Validated<(), _>>();
+
+        let templates = templates
+            .into_iter()
+            .map(|(template, complete, route)| {
+                let (pattern, literals, variables) = translate(&template.uri_template)?;
+                patterns.insert(pattern, (route, literals, variables)).map_err(|source| DeclarationError::Route { pattern: template.uri_template.clone(), source })?;
+                Ok::<_, DeclarationError>((template.uri_template.clone(), (template, complete)))
+            })
+            .collect::<Validated<BTreeMap<_, _>, _>>();
+
+        conflicts
+            .map2(templates, |(), templates| Self { patterns, lists, declared: resources.into_iter().map(|(resource, route)| (resource.uri.clone(), (resource, route))).collect(), templates })
+            .ok()
+            .map_err(|errors| RouterError::Declarations { errors })
     }
 }
 

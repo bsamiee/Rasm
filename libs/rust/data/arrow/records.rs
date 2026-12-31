@@ -72,6 +72,12 @@ pub(super) struct Projection {
 }
 
 impl Projection {
+    pub(super) fn for_reading(target: SchemaRef, source: &SchemaRef) -> Result<Self, RecordError> {
+        let projection = Self::new(target, source);
+        serde_arrow::Deserializer::from_arrow(projection.target.fields(), &projection.columns(None)?)?;
+        Ok(projection)
+    }
+
     fn new(target: SchemaRef, source: &SchemaRef) -> Self {
         let fields = target.fields();
         let positions = positions(fields, source.fields()).collect::<Box<[_]>>();
@@ -86,10 +92,15 @@ impl Projection {
         }
     }
 
-    pub(super) fn for_reading(target: SchemaRef, source: &SchemaRef) -> Result<Self, RecordError> {
-        let projection = Self::new(target, source);
-        serde_arrow::Deserializer::from_arrow(projection.target.fields(), &projection.columns(None)?)?;
-        Ok(projection)
+    pub(super) fn decode<T>(&self, batch: &RecordBatch) -> Result<Vec<T>, RecordError>
+    where T: DeserializeOwned {
+        match self.target.fields().as_ref() {
+            [] => iter::repeat_with(|| T::deserialize(MapDeserializer::new(iter::empty::<(&str, &str)>()))).take(batch.num_rows()).collect(),
+            fields if self.direct && iter::zip(fields, batch.columns()).all(|(field, array)| field.is_nullable() || array.logical_null_count() == 0) =>
+                serde_arrow::from_arrow(fields, batch.columns()),
+            fields => serde_arrow::from_arrow(fields, &self.columns(Some(batch))?),
+        }
+        .map_err(RecordError::from)
     }
 
     fn columns(&self, batch: Option<&RecordBatch>) -> Result<Vec<ArrayRef>, RecordError> {
@@ -113,17 +124,6 @@ impl Projection {
             .collect::<Validated<_, _>>()
             .ok()
             .map_err(|columns| RecordError::Columns { found: self.source.clone(), columns })
-    }
-
-    pub(super) fn decode<T>(&self, batch: &RecordBatch) -> Result<Vec<T>, RecordError>
-    where T: DeserializeOwned {
-        match self.target.fields().as_ref() {
-            [] => iter::repeat_with(|| T::deserialize(MapDeserializer::new(iter::empty::<(&str, &str)>()))).take(batch.num_rows()).collect(),
-            fields if self.direct && iter::zip(fields, batch.columns()).all(|(field, array)| field.is_nullable() || array.logical_null_count() == 0) =>
-                serde_arrow::from_arrow(fields, batch.columns()),
-            fields => serde_arrow::from_arrow(fields, &self.columns(Some(batch))?),
-        }
-        .map_err(RecordError::from)
     }
 }
 

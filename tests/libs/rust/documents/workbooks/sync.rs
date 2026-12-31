@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::errors::Failure;
 use crate::fixtures::{roundtrip, text};
+use crate::ids;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -39,7 +40,6 @@ where K: Clone + Eq + Hash {
 }
 
 fn quantity<K>(key: K, value: LiteralValue) -> Change<K> { Change::Merge { key, record: Record::new(INVENTORY, [(QUANTITY, value)]) } }
-
 fn contact<K>(key: K, targets: Vec<RecordId>) -> Change<K> { Change::Merge { key, record: Record { links: [(CONTACT, targets)].into(), ..Record::new(INVENTORY, []) } } }
 
 #[derive(serde::Deserialize)]
@@ -65,6 +65,8 @@ fn observations(input: &[u8]) -> impl Iterator<Item = Result<Change<String>, Fai
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [MEMBERSHIP]
 
 #[test]
 fn scoped_refresh_keeps_ids_and_local_fields_through_departure_and_return() -> Result<(), Failure> {
@@ -119,6 +121,87 @@ fn scoped_refresh_keeps_ids_and_local_fields_through_departure_and_return() -> R
     assert_eq!(restored.value(MANUAL, QUANTITY)?, &LiteralValue::Int(7));
     Ok(())
 }
+
+#[test]
+fn a_source_view_tracks_membership_when_the_values_stay_the_same() -> Result<(), Failure> {
+    let (mut workspace, mut source) = inventory([QUANTITY])?;
+    let mut other = Source::new(Uuid::from_u128(11), INVENTORY, [QUANTITY]);
+    let [part, other_part] = [12, 13].map(|id| RecordId(Uuid::from_u128(id)));
+    let item = quantity("B", LiteralValue::Int(7));
+    source.refresh(&mut workspace, FIRST_PAGE, [Ok::<_, Failure>(item.clone())], |_| part)?;
+    other.refresh(&mut workspace, FIRST_PAGE, [Ok::<_, Failure>(item.clone())], |_| other_part)?;
+    let note = text("Counted by hand");
+    workspace.edit(|draft| draft.set(part, NOTE, note.clone()))?;
+    let view = View { source: Some(source.id()), ..View::default() };
+    let mut live = view.live(&workspace, INVENTORY)?;
+    let mut all = View::default().live(&workspace, INVENTORY)?;
+    assert_eq!(live.selection()?.rows, [part]);
+    let before = workspace.revision;
+    let left = source.refresh(&mut workspace, Refresh::Complete { previous: Some(1), position: 2, absent: Departure::Leave }, iter::empty::<Result<_, Failure>>(), |_| MANUAL)?;
+    assert_eq!(left, Changes { before, after: workspace.revision, members: IndexSet::from([part]), ..Changes::default() });
+    assert_eq!(live.update(&workspace, &left)?, Delta { removed: IndexSet::from([part]), ..Delta::default() });
+    assert_eq!(all.update(&workspace, &left)?, Delta::default());
+    assert_eq!(all.selection()?.rows, [MANUAL, part, other_part]);
+    assert_eq!(view.select_from(&workspace, INVENTORY, [part, other_part])?.rows, []);
+    let returned = source.refresh(&mut workspace, Refresh::Partial { previous: Some(2), position: 3 }, [Ok::<_, Failure>(item.clone())], |_| MANUAL)?;
+    assert_eq!(returned, Changes { before: left.after, after: workspace.revision, members: IndexSet::from([part]), ..Changes::default() });
+    assert_eq!(live.update(&workspace, &returned)?, Delta { placements: vec![Placement { record: part, before: None, inserted: true }], ..Delta::default() });
+    assert_eq!(live.selection()?.rows, [part]);
+    assert_eq!(workspace.value(part, NOTE)?, &note);
+    let unchanged =
+        source.refresh(&mut workspace, Refresh::Partial { previous: Some(3), position: 4 }, [Change::Depart { key: "B", action: Departure::Leave }, item].map(Ok::<_, Failure>), |_| MANUAL)?;
+    assert_eq!(unchanged, Changes { before: returned.after, after: workspace.revision, ..Changes::default() });
+    assert_eq!(live.update(&workspace, &unchanged)?, Delta::default());
+    Ok(())
+}
+
+#[test]
+fn explicit_departures_and_allocation_apply_only_to_source_records() -> Result<(), Failure> {
+    let (mut workspace, mut source) = inventory([QUANTITY, CONTACT])?;
+    let id = RecordId(Uuid::from_u128(11));
+    let insert = quantity("part", LiteralValue::Int(19));
+    let refused = source.refresh(&mut workspace, FIRST_PAGE, [Ok::<_, RefreshError>(insert.clone())], |_| MANUAL);
+    assert_matches!(refused, Err(RefreshError::Claimed(record)) if record == MANUAL);
+    assert_eq!(source.position(), None);
+    assert_eq!(workspace.value(MANUAL, QUANTITY)?, &LiteralValue::Int(7));
+    let patched = source.refresh(&mut workspace, FIRST_PAGE, [insert, quantity("part", LiteralValue::Int(20))].map(Ok::<_, Failure>), |_| id)?;
+    assert_eq!(patched.inserted.len(), 1);
+    assert_eq!(workspace.value(id, QUANTITY)?, &LiteralValue::Int(20));
+
+    source.refresh(&mut workspace, SECOND_PAGE, [Ok::<_, Failure>(Change::Depart { key: "part", action: Departure::Delete })], |_| MANUAL)?;
+    assert_eq!(source.member(&"part"), None);
+    assert_matches!(workspace.record(id), Err(ModelError::MissingRecord(record)) if record == id);
+    assert_eq!(source.position(), Some(&2));
+    assert_eq!(workspace.value(MANUAL, QUANTITY)?, &LiteralValue::Int(7));
+    Ok(())
+}
+
+#[test]
+fn empty_complete_refresh_applies_only_declared_membership_and_links_require_ownership() -> Result<(), Failure> {
+    let (mut workspace, mut source) = inventory([QUANTITY])?;
+    let id = RecordId(Uuid::from_u128(11));
+    source.refresh(&mut workspace, FIRST_PAGE, [Ok::<_, Failure>(quantity("A", LiteralValue::Int(5)))], |_| id)?;
+    workspace.edit(|draft| draft.set_links(id, CONTACT, [PERSON]))?;
+
+    let rejected = source.refresh(&mut workspace, SECOND_PAGE, [Ok::<_, RefreshError>(contact("A", Vec::new()))], |_| MANUAL);
+    assert_matches!(rejected, Err(RefreshError::Field(field)) if field == CONTACT);
+    assert_eq!(source.position(), Some(&1));
+    assert_eq!(workspace.record(id)?.links[&CONTACT], [PERSON]);
+
+    let mut foreign = Source::<&str, u64>::new(Uuid::from_u128(12), INVENTORY, [NAME]);
+    let foreign_sheet = foreign.refresh(&mut workspace, Refresh::Complete { previous: None, position: 1, absent: Departure::Delete }, iter::empty::<Result<_, RefreshError>>(), |_| MANUAL);
+    assert_matches!(foreign_sheet, Err(RefreshError::Model(ModelError::WrongField { sheet: INVENTORY, field: NAME })));
+    assert_eq!(foreign.position(), None);
+
+    let empty = source.refresh(&mut workspace, Refresh::Complete { previous: Some(1), position: 2, absent: Departure::Delete }, iter::empty::<Result<_, Failure>>(), |_| MANUAL)?;
+    assert_eq!(source.member(&"A"), None);
+    assert!(empty.removed.iter().copied().eq([id]));
+    assert!(workspace.rows(INVENTORY)?.eq([MANUAL]));
+    assert_eq!(workspace.rows(PEOPLE)?.collect::<Vec<_>>(), [PERSON]);
+    Ok(())
+}
+
+// --- [ATOMICITY]
 
 #[test]
 fn source_and_workspace_stay_at_same_revision_on_a_late_error() -> Result<(), Failure> {
@@ -198,60 +281,6 @@ fn a_saved_cursor_cannot_repeat_an_insert_after_the_workspace_commits_it() -> Re
 }
 
 #[test]
-fn a_source_view_tracks_membership_when_the_values_stay_the_same() -> Result<(), Failure> {
-    let (mut workspace, mut source) = inventory([QUANTITY])?;
-    let mut other = Source::new(Uuid::from_u128(11), INVENTORY, [QUANTITY]);
-    let [part, other_part] = [12, 13].map(|id| RecordId(Uuid::from_u128(id)));
-    let item = quantity("B", LiteralValue::Int(7));
-    source.refresh(&mut workspace, FIRST_PAGE, [Ok::<_, Failure>(item.clone())], |_| part)?;
-    other.refresh(&mut workspace, FIRST_PAGE, [Ok::<_, Failure>(item.clone())], |_| other_part)?;
-    let note = text("Counted by hand");
-    workspace.edit(|draft| draft.set(part, NOTE, note.clone()))?;
-    let view = View { source: Some(source.id()), ..View::default() };
-    let mut live = view.live(&workspace, INVENTORY)?;
-    let mut all = View::default().live(&workspace, INVENTORY)?;
-    assert_eq!(live.selection()?.rows, [part]);
-    let before = workspace.revision;
-    let left = source.refresh(&mut workspace, Refresh::Complete { previous: Some(1), position: 2, absent: Departure::Leave }, iter::empty::<Result<_, Failure>>(), |_| MANUAL)?;
-    assert_eq!(left, Changes { before, after: workspace.revision, members: IndexSet::from([part]), ..Changes::default() });
-    assert_eq!(live.update(&workspace, &left)?, Delta { removed: IndexSet::from([part]), ..Delta::default() });
-    assert_eq!(all.update(&workspace, &left)?, Delta::default());
-    assert_eq!(all.selection()?.rows, [MANUAL, part, other_part]);
-    assert_eq!(view.select_from(&workspace, INVENTORY, [part, other_part])?.rows, []);
-    let returned = source.refresh(&mut workspace, Refresh::Partial { previous: Some(2), position: 3 }, [Ok::<_, Failure>(item.clone())], |_| MANUAL)?;
-    assert_eq!(returned, Changes { before: left.after, after: workspace.revision, members: IndexSet::from([part]), ..Changes::default() });
-    assert_eq!(live.update(&workspace, &returned)?, Delta { placements: vec![Placement { record: part, before: None, inserted: true }], ..Delta::default() });
-    assert_eq!(live.selection()?.rows, [part]);
-    assert_eq!(workspace.value(part, NOTE)?, &note);
-    let unchanged =
-        source.refresh(&mut workspace, Refresh::Partial { previous: Some(3), position: 4 }, [Change::Depart { key: "B", action: Departure::Leave }, item].map(Ok::<_, Failure>), |_| MANUAL)?;
-    assert_eq!(unchanged, Changes { before: returned.after, after: workspace.revision, ..Changes::default() });
-    assert_eq!(live.update(&workspace, &unchanged)?, Delta::default());
-    Ok(())
-}
-
-#[test]
-fn explicit_departures_and_allocation_apply_only_to_source_records() -> Result<(), Failure> {
-    let (mut workspace, mut source) = inventory([QUANTITY, CONTACT])?;
-    let id = RecordId(Uuid::from_u128(11));
-    let insert = quantity("part", LiteralValue::Int(19));
-    let refused = source.refresh(&mut workspace, FIRST_PAGE, [Ok::<_, RefreshError>(insert.clone())], |_| MANUAL);
-    assert_matches!(refused, Err(RefreshError::Claimed(record)) if record == MANUAL);
-    assert_eq!(source.position(), None);
-    assert_eq!(workspace.value(MANUAL, QUANTITY)?, &LiteralValue::Int(7));
-    let patched = source.refresh(&mut workspace, FIRST_PAGE, [insert, quantity("part", LiteralValue::Int(20))].map(Ok::<_, Failure>), |_| id)?;
-    assert_eq!(patched.inserted.len(), 1);
-    assert_eq!(workspace.value(id, QUANTITY)?, &LiteralValue::Int(20));
-
-    source.refresh(&mut workspace, SECOND_PAGE, [Ok::<_, Failure>(Change::Depart { key: "part", action: Departure::Delete })], |_| MANUAL)?;
-    assert_eq!(source.member(&"part"), None);
-    assert_matches!(workspace.record(id), Err(ModelError::MissingRecord(record)) if record == id);
-    assert_eq!(source.position(), Some(&2));
-    assert_eq!(workspace.value(MANUAL, QUANTITY)?, &LiteralValue::Int(7));
-    Ok(())
-}
-
-#[test]
 fn ordered_csv_observations_retain_identity_and_abort_on_late_decode_failure() -> Result<(), Failure> {
     let (mut workspace, mut source) = inventory([QUANTITY, CONTACT])?;
     let [first, second] = [11, 12].map(|id| RecordId(Uuid::from_u128(id)));
@@ -281,30 +310,5 @@ fn ordered_csv_observations_retain_identity_and_abort_on_late_decode_failure() -
     assert!(removed.removed.iter().copied().eq([first, second]));
     assert_eq!(source.members().len(), 0);
     assert!(workspace.rows(INVENTORY)?.eq([MANUAL]));
-    Ok(())
-}
-
-#[test]
-fn empty_complete_refresh_applies_only_declared_membership_and_links_require_ownership() -> Result<(), Failure> {
-    let (mut workspace, mut source) = inventory([QUANTITY])?;
-    let id = RecordId(Uuid::from_u128(11));
-    source.refresh(&mut workspace, FIRST_PAGE, [Ok::<_, Failure>(quantity("A", LiteralValue::Int(5)))], |_| id)?;
-    workspace.edit(|draft| draft.set_links(id, CONTACT, [PERSON]))?;
-
-    let rejected = source.refresh(&mut workspace, SECOND_PAGE, [Ok::<_, RefreshError>(contact("A", Vec::new()))], |_| MANUAL);
-    assert_matches!(rejected, Err(RefreshError::Field(field)) if field == CONTACT);
-    assert_eq!(source.position(), Some(&1));
-    assert_eq!(workspace.record(id)?.links[&CONTACT], [PERSON]);
-
-    let mut foreign = Source::<&str, u64>::new(Uuid::from_u128(12), INVENTORY, [NAME]);
-    let foreign_sheet = foreign.refresh(&mut workspace, Refresh::Complete { previous: None, position: 1, absent: Departure::Delete }, iter::empty::<Result<_, RefreshError>>(), |_| MANUAL);
-    assert_matches!(foreign_sheet, Err(RefreshError::Model(ModelError::WrongField { sheet: INVENTORY, field: NAME })));
-    assert_eq!(foreign.position(), None);
-
-    let empty = source.refresh(&mut workspace, Refresh::Complete { previous: Some(1), position: 2, absent: Departure::Delete }, iter::empty::<Result<_, Failure>>(), |_| MANUAL)?;
-    assert_eq!(source.member(&"A"), None);
-    assert!(empty.removed.iter().copied().eq([id]));
-    assert!(workspace.rows(INVENTORY)?.eq([MANUAL]));
-    assert_eq!(workspace.rows(PEOPLE)?.collect::<Vec<_>>(), [PERSON]);
     Ok(())
 }

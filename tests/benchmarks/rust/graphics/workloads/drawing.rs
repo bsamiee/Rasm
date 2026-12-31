@@ -29,12 +29,12 @@ const PEN: Pen = Pen { width: as_const!(PositiveFinite, 0.25), color: INK, .. };
 const STEP: f64 = 10.0;
 
 const CHORDS: u32 = 16;
+const FIRST_ROW: f64 = ROW_PITCH / 2.0;
 const NOTCH: Rect = Rect::new(2.0, 4.0, 6.0, 8.0);
 const OFFSET: PositiveFinite = as_const!(PositiveFinite, 0.5);
 const PITCH: f64 = 12.0;
 const ROOM: Rect = Rect::new(0.0, 0.0, 8.0, 4.0);
 const ROW_PITCH: f64 = 0.5;
-const FIRST_ROW: f64 = ROW_PITCH / 2.0;
 
 const GROUP: u32 = 8;
 
@@ -50,20 +50,6 @@ enum Accuracy {
 struct Duplicates {
     elements: Vec<Element>,
     originals: Vec<[u64; 4]>,
-}
-
-#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
-#[strum(serialize_all = "kebab-case")]
-enum Phase {
-    Start,
-    Corners,
-}
-
-struct Dashing {
-    path: BezPath,
-    linetype: Linetype,
-    dashes: usize,
-    length: f64,
 }
 
 struct Notched {
@@ -88,6 +74,20 @@ impl Notched {
     fn chord_length(&self) -> f64 { f64::from(self.count) * ROOM.width().mul_add(NOTCH.y1, -NOTCH.area()) / ROW_PITCH }
 }
 
+#[derive(Clone, Copy, IntoStaticStr, VariantArray)]
+#[strum(serialize_all = "kebab-case")]
+enum Phase {
+    Start,
+    Corners,
+}
+
+struct Dashing {
+    path: BezPath,
+    linetype: Linetype,
+    dashes: usize,
+    length: f64,
+}
+
 struct Nested {
     elements: Vec<Element>,
     original: Vec<Point>,
@@ -107,6 +107,7 @@ fn points(elements: &[Element]) -> Vec<Point> {
             Element::Fill { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } => (),
         });
     }
+
     let mut path_points = Vec::new();
     visit(elements, &mut path_points);
     path_points

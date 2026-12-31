@@ -29,15 +29,6 @@ use tokio::time;
 use tokio_stream::wrappers::WatchStream;
 use tokio_util::sync::CancellationToken;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-async fn asked(context: RequestContext<RoleServer>, message: &str, schema: Value) -> Result<String, ErrorData> {
-    let requested_schema = serde_path_to_error::deserialize(schema).map_err(fail)?;
-    let params = ElicitRequestParams::FormElicitationParams { meta: None, message: message.to_owned(), requested_schema };
-    let answered = context.peer.create_elicitation(params).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
-    Ok(format!("Elicitation completed: action={:?}, content={:?}", answered.action, answered.content))
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 // --- [DATA]
@@ -117,8 +108,6 @@ pub(super) struct Everything {
 
     pub(super) watched: watch::Sender<()>,
 }
-
-impl Server for Everything {}
 
 #[tool_router(vis = "pub(super)")]
 #[prompt_router]
@@ -326,6 +315,8 @@ impl Everything {
     }
 }
 
+impl Server for Everything {}
+
 pub(super) async fn everything() -> Result<Arc<Hub<Router<Everything>>>, McpError> {
     let settings = Settings {
         instructions: Some("Everything server for the MCP suites".to_owned()),
@@ -372,4 +363,11 @@ pub(super) async fn everything() -> Result<Arc<Hub<Router<Everything>>>, McpErro
         })
     })
     .await
+}
+
+async fn asked(context: RequestContext<RoleServer>, message: &str, schema: Value) -> Result<String, ErrorData> {
+    let requested_schema = serde_path_to_error::deserialize(schema).map_err(fail)?;
+    let params = ElicitRequestParams::FormElicitationParams { meta: None, message: message.to_owned(), requested_schema };
+    let answered = context.peer.create_elicitation(params).await.map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+    Ok(format!("Elicitation completed: action={:?}, content={:?}", answered.action, answered.content))
 }

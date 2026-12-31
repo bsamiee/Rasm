@@ -10,8 +10,6 @@ use crate::TypstError;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [PIXEL_DIMENSIONS]
-
 pub(super) fn fit(size: Size, requested: f64, fit: Option<Axes<NonZero<u32>>>) -> (f64, Axes<u32>) {
     let points = size.map(Abs::to_pt);
     let native = points.map(f64::cast::<f32>);
@@ -50,8 +48,6 @@ pub(super) fn pixel_count(path: &VirtualPath, page: NonZero<usize>, Axes { x: wi
         .map(|_| pixels)
         .ok_or_else(|| TypstError::Raster { path: path.clone(), page, width, height })
 }
-
-// --- [PAGE_LENGTHS]
 
 pub(super) fn length(pixels: u32, density: f32) -> Option<Abs> {
     let points = (f64::from(pixels) / f64::from(density)).cast::<f32>();

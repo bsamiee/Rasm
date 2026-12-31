@@ -18,15 +18,16 @@ use strum::{IntoStaticStr, VariantArray};
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const LARGE: [usize; 2] = [1_000, 100_000];
+const MEDIUM: [usize; 2] = [100, 10_000];
+
 const WAVE_LAYERS: usize = 5;
 const WIDTH: usize = 10;
 
 const RING: usize = 10;
 const CLOSING: usize = RING - 1;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-// --- [ACYCLIC_GRAPHS]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -88,8 +89,6 @@ struct Critical {
     chain: usize,
 }
 
-// --- [CYCLIC_GRAPHS]
-
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Component {
@@ -106,10 +105,8 @@ struct Condensing {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    let large = [1_000_usize, 100_000];
-    let medium = [100_usize, 10_000];
-    Case::mutating(
-        iproduct!(Rewiring::VARIANTS, large),
+    let acyclic = Case::mutating(
+        iproduct!(Rewiring::VARIANTS, LARGE),
         |(&rewiring, count)| Id::count("connect", rewiring.into(), count, "edges"),
         |(&rewiring, count)| {
             let (inputs, offsets, replaced) = match rewiring {
@@ -140,7 +137,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         },
     )
     .chain(Case::new(
-        iproduct!(Spread::VARIANTS, large),
+        iproduct!(Spread::VARIANTS, LARGE),
         |(&spread, count)| Id::count("invalidation", spread.into(), count, "nodes"),
         |(&spread, count)| {
             let graph = spread.graph(count);
@@ -173,7 +170,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         },
     ))
     .chain(Case::new(
-        medium,
+        MEDIUM,
         |count| Id::count("transitive-reduction", "layered", count, "nodes"),
         |count| {
             let layers = count / WIDTH;
@@ -194,7 +191,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
         },
     ))
     .chain(Case::new(
-        large,
+        LARGE,
         |count| Id::count("critical-path", "layered", count, "nodes"),
         |count| {
             let layers = count / WIDTH;
@@ -213,9 +210,10 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::equal(zero, critical.chain, "the slot-zero chain holds every zero-float node")?;
             Ok(digest([makespan.to_le_bytes(), zero.to_le_bytes()]))
         },
-    ))
-    .chain(Case::new(
-        iproduct!(Component::VARIANTS, large),
+    ));
+
+    let cyclic = Case::new(
+        iproduct!(Component::VARIANTS, LARGE),
         |(&component, count)| Id::count("condensation", component.into(), count, "nodes"),
         |(&component, count)| {
             let members = match component {
@@ -252,9 +250,9 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             )?;
             Ok(digest([condensed.node_count(), condensed.edge_count()].map(usize::to_le_bytes)))
         },
-    ))
+    )
     .chain(Case::per_call(
-        medium,
+        MEDIUM,
         |count| Id::count("tear", "cyclic", count, "nodes"),
         |count| {
             let edges = (0..count)
@@ -279,5 +277,7 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::equal(count, nodes / RING, "one torn edge per ring")?;
             Ok(digest([count, evaluation.edge_count()].map(usize::to_le_bytes)))
         },
-    ))
+    ));
+
+    acyclic.chain(cyclic)
 }

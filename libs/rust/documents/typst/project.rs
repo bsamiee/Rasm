@@ -75,7 +75,6 @@ where L: FileLoader
     }
 
     pub fn dependencies(&mut self) -> (&L, impl Iterator<Item = FileId> + '_) { self.files.dependencies() }
-
     pub fn revise_files<R>(&mut self, edit: impl FnOnce(&mut L) -> R) -> R { self.files.revise(edit) }
 }
 
@@ -109,15 +108,12 @@ impl<F> Project<F> {
     pub fn at(&self, main: FileId) -> Project<&F> { Project { main, ..self.borrowed() } }
 
     pub(crate) fn borrowed(&self) -> Project<&F> { self.with_storage(&self.files) }
-
     pub(crate) fn with_storage<G>(&self, files: G) -> Project<G> { Project { library: self.library.clone(), fonts: self.fonts.clone(), files, main: self.main, now: self.now.clone() } }
 }
 
 impl<F> Project<F>
 where F: Storage
 {
-    // --- [EDITING]
-
     #[must_use]
     pub fn editor(&self) -> Project<Editor<&F>> { self.borrowed().into_editor() }
 
@@ -128,8 +124,6 @@ where F: Storage
     pub fn format_utf16(&self, file: FileId, selection: Option<core::ops::Range<usize>>, style: &typstyle_core::Typstyle) -> Result<Option<Change<'static>>, TypstError> {
         crate::ide::format_utf16(&self.files, file, selection, style)
     }
-
-    // --- [COMPILATION]
 
     pub fn compile<T>(&self) -> Result<Document<T>, TypstError>
     where T: Output {
@@ -154,8 +148,6 @@ where F: Storage
         (observed.map_storage(Observations::finish), result)
     }
 
-    // --- [RECORDS]
-
     pub fn records<T, R>(&self, mut configure: impl FnMut(&mut Project<Editor<&F>>, &R) -> Result<(), TypstError>) -> impl FnMut(R) -> (R, Result<Document<T>, TypstError>)
     where T: Output {
         move |record| {
@@ -175,15 +167,10 @@ impl<F> World for Project<F>
 where F: Storage
 {
     fn library(&self) -> &LazyHash<Library> { &self.library }
-
     fn book(&self) -> &LazyHash<FontBook> { self.fonts.book() }
-
     fn main(&self) -> FileId { self.main }
-
     fn source(&self, id: FileId) -> FileResult<Source> { self.files.source(id) }
-
     fn file(&self, id: FileId) -> FileResult<Bytes> { self.files.file(id) }
-
     fn font(&self, index: usize) -> Option<Font> { self.fonts.font(index) }
 
     fn today(&self, offset: Option<Duration>) -> Option<Datetime> {

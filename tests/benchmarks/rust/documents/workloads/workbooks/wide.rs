@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::Ledger;
 
-// --- [FIXTURE] -------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn accounts(width: u32) -> (Ledger, Workspace, FieldId, RecordId) {
     let mut ledger = Ledger::new((32, Some(16)));

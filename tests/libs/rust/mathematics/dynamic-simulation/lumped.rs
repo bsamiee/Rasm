@@ -25,7 +25,23 @@ use uom::si::time::second;
 use crate::errors::Failure;
 use crate::ode::grid;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+pub(super) fn thermal_network(nodes: impl IntoIterator<Item = Node>, edges: impl IntoIterator<Item = (usize, usize, f64)>) -> Result<Network, NEVec<DynamicsError>> {
+    let nodes = nodes.into_iter().map(|weight| Element::Node { weight });
+    let edges = edges.into_iter().map(|(source, target, conductance)| Element::Edge { source, target, weight: ThermalConductance::new::<watt_per_kelvin>(conductance) });
+    Network::new(UnGraph::from_elements(nodes.chain(edges)))
+}
+
+pub(super) fn rc_network(heat_capacity: f64, conductance: f64) -> Result<Network, NEVec<DynamicsError>> { thermal_network([Node::Boundary, capacity(heat_capacity)], [(0, 1, conductance)]) }
+pub(super) fn capacity(value: f64) -> Node { Node::Capacity(HeatCapacity::new::<joule_per_kelvin>(value)) }
+pub(super) fn temperatures<const N: usize>(values: [f64; N]) -> [ThermodynamicTemperature; N] { values.map(ThermodynamicTemperature::new::<kelvin>) }
+
+pub(super) fn precise() -> Options {
+    let tolerance = 1.0e-10;
+    let absolute = TemperatureInterval::new::<temperature_interval::kelvin>(tolerance);
+    Options { rtol: Some(tolerance), atol: Some(absolute), sens_rtol: Some(tolerance), sens_atol: Some(absolute), ..Options::default() }
+}
 
 fn rc_sweep(design: DMatrixView<'_, f64>) -> Result<Vec<Result<Trajectory, DynamicsError>>, Failure> {
     let network = rc_network(5.0, 2.0)?;
@@ -36,26 +52,6 @@ fn rc_sweep(design: DMatrixView<'_, f64>) -> Result<Vec<Result<Trajectory, Dynam
         |scenario| ode::trajectory(scenario, Method::Bdf, &grid),
         design,
     ))
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-pub(super) fn thermal_network(nodes: impl IntoIterator<Item = Node>, edges: impl IntoIterator<Item = (usize, usize, f64)>) -> Result<Network, NEVec<DynamicsError>> {
-    let nodes = nodes.into_iter().map(|weight| Element::Node { weight });
-    let edges = edges.into_iter().map(|(source, target, conductance)| Element::Edge { source, target, weight: ThermalConductance::new::<watt_per_kelvin>(conductance) });
-    Network::new(UnGraph::from_elements(nodes.chain(edges)))
-}
-
-pub(super) fn rc_network(heat_capacity: f64, conductance: f64) -> Result<Network, NEVec<DynamicsError>> { thermal_network([Node::Boundary, capacity(heat_capacity)], [(0, 1, conductance)]) }
-
-pub(super) fn capacity(value: f64) -> Node { Node::Capacity(HeatCapacity::new::<joule_per_kelvin>(value)) }
-
-pub(super) fn temperatures<const N: usize>(values: [f64; N]) -> [ThermodynamicTemperature; N] { values.map(ThermodynamicTemperature::new::<kelvin>) }
-
-pub(super) fn precise() -> Options {
-    let tolerance = 1.0e-10;
-    let absolute = TemperatureInterval::new::<temperature_interval::kelvin>(tolerance);
-    Options { rtol: Some(tolerance), atol: Some(absolute), sens_rtol: Some(tolerance), sens_atol: Some(absolute), ..Options::default() }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

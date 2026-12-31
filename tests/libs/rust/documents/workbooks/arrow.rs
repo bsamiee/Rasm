@@ -19,6 +19,7 @@ use rasm_workbooks::{Field, FieldId, FieldKind, Link, RecordId, Sheet, SheetId, 
 
 use crate::errors::Failure;
 use crate::fixtures::{choices, multi_select};
+use crate::ids;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

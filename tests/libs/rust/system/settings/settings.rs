@@ -25,6 +25,7 @@ enum Failure {
     Io(io::Error),
     Parse(toml::de::Error),
     Load(DocumentError),
+
     #[display("settings refused: {_0:?}")]
     Refused(#[error(not(source))] NEVec<DocumentError>),
     #[display("unexpectedly decoded out-of-range ports: {_0:?}")]

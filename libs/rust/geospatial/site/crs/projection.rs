@@ -55,8 +55,10 @@ pub struct Projection {
     horizontal: Object,
     geographic: Object,
     wgs84: Option<Object>,
+
     crs: Crs,
     axes: [Length; 3],
+
     semi_minor: f64,
     eccentricity_squared: f64,
     prime_meridian: f64,
@@ -206,13 +208,24 @@ struct Object {
 #[expect(unsafe_code, reason = "PROJ owns the opaque objects, and their reference-counted context outlives them")]
 impl Object {
     fn derive(&self, create: unsafe extern "C" fn(*mut PJ_CONTEXT, *const PJ) -> *mut PJ) -> Result<Self, ProjCreateError> { self.with(|ctx, object| unsafe { create(ctx, object) }) }
-
     fn with(&self, create: impl FnOnce(*mut PJ_CONTEXT, *const PJ) -> *mut PJ) -> Result<Self, ProjCreateError> { self.context.own(create(self.context.handle.as_ptr(), self.handle.as_ptr())) }
 
     fn rebase(&self, visual: &Self) -> Result<Self, ProjCreateError> {
         let hub = self.derive(proj_sys::proj_get_target_crs)?;
         let shift = self.derive(proj_sys::proj_crs_get_coordoperation)?;
         visual.with(|ctx, base| unsafe { proj_sys::proj_crs_create_bound_crs(ctx, base, hub.handle.as_ptr(), shift.handle.as_ptr()) })
+    }
+
+    fn between(&self, target: &Self, interest: Option<Area>) -> Result<Self, ProjCreateError> {
+        let area = interest
+            .map(|Area { west, south, east, north }| unsafe {
+                let area = NonNull::new(proj_sys::proj_area_create()).ok_or_else(|| self.context.refused())?;
+                proj_sys::proj_area_set_bbox(area.as_ptr(), west, south, east, north);
+                Ok::<_, ProjCreateError>(DropGuard::new(area, |area| proj_sys::proj_area_destroy(area.as_ptr())))
+            })
+            .transpose()?;
+        self.with(|ctx, from| unsafe { proj_sys::proj_create_crs_to_crs_from_pj(ctx, from, target.handle.as_ptr(), area.as_ref().map_or(ptr::null_mut(), |area| area.as_ptr()), ptr::null()) })?
+            .derive(proj_sys::proj_normalize_for_visualization)
     }
 
     fn grid_units(&self, height_crs: Option<&Self>) -> Result<[Length; 3], ProjCreateError> {
@@ -265,18 +278,6 @@ impl Object {
                 _ => rate,
             })
             .ok_or_else(|| self.context.refused())
-    }
-
-    fn between(&self, target: &Self, interest: Option<Area>) -> Result<Self, ProjCreateError> {
-        let area = interest
-            .map(|Area { west, south, east, north }| unsafe {
-                let area = NonNull::new(proj_sys::proj_area_create()).ok_or_else(|| self.context.refused())?;
-                proj_sys::proj_area_set_bbox(area.as_ptr(), west, south, east, north);
-                Ok::<_, ProjCreateError>(DropGuard::new(area, |area| proj_sys::proj_area_destroy(area.as_ptr())))
-            })
-            .transpose()?;
-        self.with(|ctx, from| unsafe { proj_sys::proj_create_crs_to_crs_from_pj(ctx, from, target.handle.as_ptr(), area.as_ref().map_or(ptr::null_mut(), |area| area.as_ptr()), ptr::null()) })?
-            .derive(proj_sys::proj_normalize_for_visualization)
     }
 
     fn run<T>(&self, transform: impl FnOnce(*mut PJ) -> T) -> Result<T, NonZero<i32>> {
@@ -337,7 +338,6 @@ impl NativeContext {
     fn own(self: &Rc<Self>, pointer: *mut PJ) -> Result<Object, ProjCreateError> { NonNull::new(pointer).map(|handle| Object { handle, context: self.clone() }).ok_or_else(|| self.refused()) }
 
     fn refused(&self) -> ProjCreateError { ProjCreateError::ProjError(self.message(unsafe { proj_sys::proj_context_errno(self.handle.as_ptr()) })) }
-
     fn conversion(&self, errno: i32) -> ProjError { ProjError::Conversion(self.message(errno)) }
 
     fn message(&self, errno: i32) -> String {

@@ -27,7 +27,6 @@ use crate::fixtures::{observation, place};
 static QUADRATURE: LazyLock<GaussLegendre> = LazyLock::new(|| GaussLegendre::new(const { NonZero::new(3).unwrap() }));
 
 fn start() -> Result<Timestamp, jiff::Error> { "2024-03-20T11:30:00Z".parse() }
-
 fn hour(start: Timestamp, offset: i64, seconds: i64) -> Result<Hour, jiff::Error> { observation(start.checked_add(SignedDuration::from_secs(offset))?, SignedDuration::from_secs(seconds)) }
 
 // --- [TESTS] ---------------------------------------------------------------------------

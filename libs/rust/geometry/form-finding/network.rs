@@ -37,6 +37,7 @@ impl Node {
 pub struct Network {
     pub mut(self) nodes: Vec<Node>,
     pub mut(self) edges: Vec<[usize; 2]>,
+
     pub(super) free: Vec<usize>,
     ranks: Vec<Option<NonZero<usize>>>,
     pub(super) laplacian: Arc<Laplacian>,
@@ -83,7 +84,6 @@ impl Network {
     }
 
     pub(super) fn positions(&self) -> Vec<Point3<f64>> { self.nodes.iter().map(Node::position).collect() }
-
     pub(super) fn rank(&self, node: usize) -> Option<usize> { self.ranks.get(node).copied().flatten().map(|rank| rank.get() - 1) }
 
     pub(super) fn edge_input(&self, input: Input, found: usize, invalid: impl Iterator<Item = usize>) -> Result<(), NEVec<FormError>> {

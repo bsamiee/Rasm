@@ -30,7 +30,6 @@ impl Xmp {
 
     #[must_use]
     pub fn xml(&self) -> (&Xot, Node) { (&self.tree, self.document) }
-
     pub fn serialize(&self) -> Result<String, PdfError> { Ok(self.tree.to_string(self.document)?) }
 
     pub(super) fn apply<T>(before: Option<&Self>, after: Option<&Self>, change: impl FnOnce(Option<Vec<u8>>) -> Result<T, PdfError>) -> Result<Option<T>, PdfError> {

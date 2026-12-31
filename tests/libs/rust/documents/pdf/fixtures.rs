@@ -26,6 +26,11 @@ use uom::si::linear_number_density::per_inch;
 
 use crate::errors::Failure;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+pub(crate) const RAW_SIZE: [f32; 2] = [200.0, 100.0];
+pub(crate) const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 0.05);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 pub(crate) fn has_name(dictionary: &Dictionary, key: &[u8], expected: &[u8]) -> bool { dictionary.get(key).and_then(Object::as_name).ok() == Some(expected) }
@@ -38,12 +43,7 @@ pub(crate) fn self_signed_credentials() -> Result<SigningCredentials, Failure> {
     Ok(SigningCredentials::new(cert.der().to_vec(), key.serialize_der()))
 }
 
-// --- [DRAWINGS]
-
-pub(crate) const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 0.05);
-
 pub(crate) fn simple_page(size: Size, layers: Vec<Layer>) -> Result<Page, Failure> { Ok(Page { size, unit: point_unit()?, layers, .. }) }
-
 pub(crate) fn point_unit() -> Result<PositiveLength, Failure> { Ok(PositiveLength::try_new(Length::new::<point_computer>(1.0))?) }
 
 pub(crate) fn filled_layer(name: Arc<str>, fills: impl IntoIterator<Item = (Rect, [f32; 3])>) -> Result<Layer, Failure> {
@@ -55,8 +55,6 @@ pub(crate) fn rect_fill(rect: Rect, rgb: [f32; 3]) -> Result<Element, Failure> {
     let region = Region::new(rect, FillRule::NonZero, TOLERANCE)?;
     Ok(Element::Fill { region, color: Color::Srgb(OpaqueColor::new(rgb)), .. })
 }
-
-// --- [OPTIONS]
 
 pub(crate) fn base_options() -> Result<&'static Options, Failure> {
     static OPTIONS: LazyLock<Result<Options, jiff::Error>> = LazyLock::new(|| {
@@ -125,12 +123,7 @@ pub(crate) fn cmyk_intent() -> Result<OutputIntent, Failure> {
 }
 
 pub(crate) fn raster(dpi: f64) -> Result<Raster, Failure> { Ok(Raster { resolution: Resolution::try_new(LinearNumberDensity::new::<per_inch>(dpi))?, .. }) }
-
 pub(crate) fn page_image(document: &Document, index: usize) -> Result<RgbaImage, Failure> { Ok(Renderer::new(document, &raster(72.0)?)?.render(index, None)?.image) }
-
-// --- [DOCUMENTS]
-
-pub(crate) const RAW_SIZE: [f32; 2] = [200.0, 100.0];
 
 pub(crate) fn raw_pdf<const N: usize>(streams: [&[u8]; N]) -> Result<Document, Failure> { configured_pdf(RAW_SIZE, streams, |_, _| {}) }
 

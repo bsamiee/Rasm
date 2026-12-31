@@ -56,7 +56,6 @@ where
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 pub(super) fn text(value: &str) -> LiteralValue { LiteralValue::Text(value.to_owned()) }
-
 pub(super) fn choices<'choice>(values: impl IntoIterator<Item = &'choice str>) -> LiteralValue { LiteralValue::Array(values.into_iter().map(|value| vec![text(value)]).collect()) }
 
 pub(super) fn multi_select<const N: usize>(name: &str, labels: [&str; N]) -> Field { Field::new(name, FieldKind::MultiSelect(labels.map(|label| (label.to_owned(), label.to_owned())).into())) }

@@ -106,17 +106,6 @@ struct Sections {
     heights: Vec<f64>,
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn produced(solid: &Result<Option<Solid>, MeshError>, fact: &'static str) -> Result<(TriMesh, isize), Refused> {
-    closed(solid.as_ref().or_refuse(fact)?.as_ref().or_refuse("result collapsed to no solid")?)
-}
-
-fn closed(solid: &Solid) -> Result<(TriMesh, isize), Refused> {
-    let (mesh, _) = solid.export().or_refuse("export refused")?;
-    closed_euler(&mesh, &[]).map(|euler| (mesh, euler))
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 fn cuboid([width, depth, height]: [f64; 3]) -> Solid { prism(&[[0.0, 0.0], [width, 0.0], [width, depth], [0.0, depth]], height) }
@@ -150,7 +139,6 @@ fn sphere([rings, longitude]: [u32; 2], seam: Option<f64>) -> TriMesh {
 fn faces([rings, longitude]: [u32; 2]) -> u64 { 2 * u64::from(rings) * u64::from(longitude) }
 
 fn imported(mesh: &TriMesh) -> Solid { must(must(Solid::new(mesh, Import { .. }, None, None)).ok_or("sphere import collapsed")) }
-
 fn placed(solid: &Solid, [x, y, z]: [f64; 3]) -> Solid { must(must(solid.transform(&nalgebra::convert(Translation3::new(x, y, z)), None)).ok_or("placed solid collapsed")) }
 
 fn divided(solid: &Solid, divisions: u16) -> Solid {
@@ -158,10 +146,21 @@ fn divided(solid: &Solid, divisions: u16) -> Solid {
     must(must(refine(solid, Refinement::Divisions(count, None), None)).ok_or("refined solid collapsed"))
 }
 
+fn produced(solid: &Result<Option<Solid>, MeshError>, fact: &'static str) -> Result<(TriMesh, isize), Refused> {
+    closed(solid.as_ref().or_refuse(fact)?.as_ref().or_refuse("result collapsed to no solid")?)
+}
+
+fn closed(solid: &Solid) -> Result<(TriMesh, isize), Refused> {
+    let (mesh, _) = solid.export().or_refuse("export refused")?;
+    closed_euler(&mesh, &[]).map(|euler| (mesh, euler))
+}
+
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    let booleans = Case::new(
+// --- [SOLIDS]
+
+fn booleans() -> impl Iterator<Item = Case> {
+    Case::new(
         iproduct!(Placement::VARIANTS, DIVISIONS),
         |(&placement, divisions)| Id::count("mesh-boolean", placement.into(), 12 * u64::from(divisions).pow(2), "triangles"),
         |(&placement, divisions)| {
@@ -182,9 +181,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::equal(euler, 2, "boolean Euler characteristic")?;
             Ok(digest([euler.to_le_bytes()]))
         },
-    );
+    )
+}
 
-    let imports = Case::new(
+fn imports() -> impl Iterator<Item = Case> {
+    Case::new(
         iproduct!(Tessellation::VARIANTS, SPHERES),
         |(&tessellation, tessellated)| Id::count("mesh-import", tessellation.into(), faces(tessellated), "faces"),
         |(&tessellation, tessellated)| {
@@ -210,9 +211,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             (None, Ok(_)) => Err(Refused::from("open seam imported as a solid")),
             (_, Err(error @ (MeshError::Kernel { .. } | MeshError::Invalid { .. } | MeshError::Mesh { .. }))) => Err(Refused::from(format!("import refused as {error}"))),
         },
-    );
+    )
+}
 
-    let dilations = Case::new(
+fn dilations() -> impl Iterator<Item = Case> {
+    Case::new(
         iproduct!(Body::VARIANTS, DIVISIONS),
         |(&body, divisions)| Id::count("minkowski", body.into(), 4 * (body.profile().0.len().strict_cast::<u64>() - 1) * u64::from(divisions).pow(2), "triangles"),
         |(&body, divisions)| {
@@ -226,9 +229,39 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::equal(euler, 2, "Minkowski sum Euler characteristic")?;
             Ok(digest([euler.to_le_bytes()]))
         },
-    );
+    )
+}
 
-    let reductions = Case::new(
+fn shells() -> impl Iterator<Item = Case> {
+    Case::new(
+        [2_u32, 20],
+        |side| Id::count("shell-decompose", "nested-voids", 2 * u64::from(side).pow(2), "shells"),
+        |side| {
+            let cells = iproduct!(0..side, 0..side).map(|(x, y)| [f64::from(x) * PITCH, f64::from(y) * PITCH, 0.0]);
+            let (outer, cavity) = (cuboid([OUTER; 3]), placed(&cuboid([CAVITY; 3]), [(OUTER - CAVITY) / 2.0; 3]));
+            let csg = Csg::op(
+                OpType::Subtract,
+                iter::once(Csg::op(OpType::Add, cells.clone().map(|corner| Csg::leaf(placed(&outer, corner))))).chain(cells.map(|corner| Csg::leaf(placed(&cavity, corner)))),
+            );
+            Shells { solid: must(must(csg.evaluate(None, None)).ok_or("hollow lattice collapsed")), bodies: side.pow(2).strict_cast::<usize>(), volume: OUTER.powi(3) - CAVITY.powi(3) }
+        },
+        |input| input.solid.decompose(),
+        |input, output| {
+            Refused::equal(output.len(), input.bodies, "one solid per body")?;
+            output.iter().try_for_each(|part| {
+                let (mesh, euler) = closed(part)?;
+                Refused::near(volume_and_centroid(&mesh).0, input.volume, 1.0e-8, "body volume net of its owned void")?;
+                Refused::equal(euler, 4, "body and its owned void as two sphere shells")
+            })?;
+            Ok(digest([output.len().strict_cast::<u64>().to_le_bytes()]))
+        },
+    )
+}
+
+// --- [REMESHING]
+
+fn reductions() -> impl Iterator<Item = Case> {
+    Case::new(
         [[125_u32, 200], [1_250, 2_000]],
         |tessellated| Id::count("mesh-reduce", "sphere", faces(tessellated), "faces"),
         |tessellated| Decimation { mesh: sphere(tessellated, None), triangles: (faces(tessellated) / 10).strict_cast::<usize>() },
@@ -242,8 +275,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::equal(closed_euler(mesh, pinched)?, 2, "reduced sphere Euler characteristic")?;
             Ok(digest([reduced.strict_cast::<u64>().to_le_bytes()]))
         },
-    );
-    let subdivisions = Case::new(
+    )
+}
+
+fn subdivisions() -> impl Iterator<Item = Case> {
+    Case::new(
         [2_u16, 20],
         |divisions| Id::count("mesh-refine", "sphere", faces(COARSE) * u64::from(divisions).pow(2), "faces"),
         |divisions| {
@@ -263,9 +299,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::unless((surface_area(&mesh) - SPHERE_AREA).abs() < input.deficit, "smoothed refinement area moves away from the sphere's")?;
             Ok(digest([mesh.indices().len().strict_cast::<u64>().to_le_bytes()]))
         },
-    );
+    )
+}
 
-    let sections = Case::new(
+// --- [ANALYSIS]
+
+fn sections() -> impl Iterator<Item = Case> {
+    Case::new(
         [10_u32, 1_000],
         |count| Id::count("mesh-section", "sphere", count, "planes"),
         |count| Sections { solid: imported(&sphere([125, 200], None)), heights: (0..count).map(|index| (f64::from(index) + 0.387).mul_add(1.6 / f64::from(count), -0.8)).collect() },
@@ -283,8 +323,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
                 })
                 .process_results(|lengths| digest(lengths))
         },
-    );
-    let curvatures = Case::new(
+    )
+}
+
+fn curvatures() -> impl Iterator<Item = Case> {
+    Case::new(
         SPHERES,
         |tessellated| Id::count("curvature", "sphere", faces(tessellated), "faces"),
         |tessellated| imported(&sphere(tessellated, None)),
@@ -307,31 +350,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             Refused::near(totals.z / totals.x, 2.0, 0.05, "area-weighted sum of principal curvatures 2/r")?;
             Ok(digest([mesh.vertices().len().strict_cast::<u64>().to_le_bytes()]))
         },
-    );
+    )
+}
 
-    let shells = Case::new(
-        [2_u32, 20],
-        |side| Id::count("shell-decompose", "nested-voids", 2 * u64::from(side).pow(2), "shells"),
-        |side| {
-            let cells = iproduct!(0..side, 0..side).map(|(x, y)| [f64::from(x) * PITCH, f64::from(y) * PITCH, 0.0]);
-            let (outer, cavity) = (cuboid([OUTER; 3]), placed(&cuboid([CAVITY; 3]), [(OUTER - CAVITY) / 2.0; 3]));
-            let csg = Csg::op(
-                OpType::Subtract,
-                iter::once(Csg::op(OpType::Add, cells.clone().map(|corner| Csg::leaf(placed(&outer, corner))))).chain(cells.map(|corner| Csg::leaf(placed(&cavity, corner)))),
-            );
-            Shells { solid: must(must(csg.evaluate(None, None)).ok_or("hollow lattice collapsed")), bodies: side.pow(2).strict_cast::<usize>(), volume: OUTER.powi(3) - CAVITY.powi(3) }
-        },
-        |input| input.solid.decompose(),
-        |input, output| {
-            Refused::equal(output.len(), input.bodies, "one solid per body")?;
-            output.iter().try_for_each(|part| {
-                let (mesh, euler) = closed(part)?;
-                Refused::near(volume_and_centroid(&mesh).0, input.volume, 1.0e-8, "body volume net of its owned void")?;
-                Refused::equal(euler, 4, "body and its owned void as two sphere shells")
-            })?;
-            Ok(digest([output.len().strict_cast::<u64>().to_le_bytes()]))
-        },
-    );
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-    booleans.chain(imports).chain(dilations).map(Case::pooled).chain(reductions).chain(subdivisions.chain(sections).chain(curvatures).chain(shells).map(Case::pooled))
+pub(crate) fn cases() -> impl Iterator<Item = Case> {
+    booleans().chain(imports()).chain(dilations()).map(Case::pooled).chain(reductions()).chain(subdivisions().chain(sections()).chain(curvatures()).chain(shells()).map(Case::pooled))
 }

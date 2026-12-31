@@ -17,6 +17,11 @@ mod proximity;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+fn surface_area(mesh: &TriMesh) -> f64 { mesh.triangles().map(|triangle| triangle.area()).sum() }
+fn volume_and_centroid(mesh: &TriMesh) -> (f64, Vector) { trimesh_signed_volume_and_center_of_mass(mesh.vertices(), mesh.indices()) }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
 fn closed_euler(mesh: &TriMesh, pinched: &[[u32; 2]]) -> Result<isize, Refused> {
     let faces = mesh.indices();
     let edges = faces
@@ -31,10 +36,6 @@ fn closed_euler(mesh: &TriMesh, pinched: &[[u32; 2]]) -> Result<isize, Refused> 
     )
     .map(|()| mesh.vertices().len().cast_signed() + faces.len().cast_signed() - (3 * faces.len() / 2).cast_signed())
 }
-
-fn surface_area(mesh: &TriMesh) -> f64 { mesh.triangles().map(|triangle| triangle.area()).sum() }
-
-fn volume_and_centroid(mesh: &TriMesh) -> (f64, Vector) { trimesh_signed_volume_and_center_of_mass(mesh.vertices(), mesh.indices()) }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

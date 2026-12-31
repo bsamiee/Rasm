@@ -95,6 +95,83 @@ fn native_inputs_supply_binary_assets_and_lengths_without_text_conversion() -> R
     Ok(())
 }
 
+#[test]
+fn retained_document_uses_the_source_and_page_from_its_own_revision() -> Result<(), Failure> {
+    let mut project = project("#include \"part.typ\"")?;
+    let part = file_id("part.typ")?;
+    let original = "\u{feff}Overview\n#pagebreak()\n#metadata(42) <key>";
+    project.revise_files(|files| files.overlay.extend([(part, Bytes::from_string(original))]));
+    let first = project.compile::<PagedDocument>()?;
+    project.revise_files(|files| files.overlay.extend([(part, Bytes::from_string("#metadata(7) <key>"))]));
+    let second = project.compile::<PagedDocument>()?;
+    let prior = first.query::<i64>("<key>").ok()?;
+    let current = second.query::<i64>("<key>").ok()?;
+    assert_matches!(&prior, deref!([item]) if item.value == 42 && item.span.id() == Some(part)
+        && matches!(&item.position, Some(DocumentPosition::Paged(position)) if position.page.get() == 2));
+    assert_matches!(&current, deref!([item]) if item.value == 7 && matches!(&item.position, Some(DocumentPosition::Paged(position)) if position.page.get() == 1));
+    assert_eq!(first.world.file(part)?.as_slice(), original.as_bytes());
+    assert_eq!(first.world.source(part)?.text(), original.trim_start_matches('\u{feff}'));
+    Ok(())
+}
+
+#[test]
+fn replacing_inputs_preserves_caller_bindings_in_sys_and_std() -> Result<(), Failure> {
+    let mut system = sys::module(Dict::new());
+    system.scope_mut().define("locale", "fa");
+    let mut library = Library::builder().build();
+    library.global.scope_mut().bind("sys".into(), Binding::detached(system));
+    let mut standard = library.global.clone();
+    let mut local = sys::module(Dict::new());
+    local.scope_mut().define("locale", "en");
+    standard.scope_mut().bind("sys".into(), Binding::detached(local));
+    standard.scope_mut().define("marker", "retained");
+    library.std = Binding::detached(standard);
+    let main = file_id("main.typ")?;
+    let source = "#metadata((sys.locale, std.sys.locale, sys.inputs.title, std.sys.inputs.title, std.marker)) <values>";
+    let files = Files { overlay: HashMap::from([(main, Bytes::from_string(source))]), ..Files::default() };
+    let mut project = Project::from_library(library, fonts::embedded(), FileStore::new(files), main, "2026-01-01T00:00Z[UTC]".parse()?);
+    project.set_inputs(inputs(&HashMap::from([("title", "Atlas")]))?);
+    let output = compile::<PagedDocument>(&project)?.output;
+    let results = query::<[String; 5]>(&output, &selector(&project, "<values>")?).collect::<Result<Vec<_>, _>>()?;
+    assert_matches!(&results, deref!([item]) if item.value == ["fa", "en", "Atlas", "Atlas", "retained"]);
+    Ok(())
+}
+
+#[test]
+fn native_bindings_are_scoped_to_revisions_and_available_through_std() -> Result<(), Failure> {
+    let mut project = project("#metadata((length-unit, std.length-unit, sys.inputs.precision)) <units>")?;
+    project.revise_scope(|scope| {
+        scope.define("length-unit", "mm");
+    });
+    project.set_inputs(inputs(&HashMap::from([("precision", 3)]))?);
+    let first = project.compile::<PagedDocument>()?;
+    project.revise_scope(|scope| {
+        scope.bind("length-unit".into(), Binding::detached("cm"));
+    });
+    let second = project.compile::<PagedDocument>()?;
+    let units = |document: &rasm_typst::Document<PagedDocument>| document.query::<(String, String, u8)>("<units>").ok();
+    assert_matches!(&units(&first)?, deref!([item]) if item.value == ("mm".into(), "mm".into(), 3));
+    assert_matches!(&units(&second)?, deref!([item]) if item.value == ("cm".into(), "cm".into(), 3));
+    Ok(())
+}
+
+#[test]
+fn invalid_input_encoding_is_refused_without_replacing_previous_inputs() -> Result<(), Failure> {
+    let mut project = project("#metadata(sys.inputs) <inputs>")?;
+    project.set_inputs(inputs(&HashMap::from([("revision", 42)]))?);
+    let [(_, result)] = [23].map(project.records::<PagedDocument, _>(|snapshot, record| {
+        snapshot.set_inputs(inputs(record)?);
+        Ok(())
+    }));
+    assert_matches!(result, Err(TypstError::Input { .. }));
+    let compiled = compile::<PagedDocument>(&project)?;
+    let queried = query::<HashMap<String, i64>>(&compiled.output, &selector(&project, "<inputs>")?).collect::<Result<Vec<_>, _>>()?;
+    assert_matches!(&queried, deref!([item]) if item.value == HashMap::from([("revision".into(), 42)]));
+    Ok(())
+}
+
+// --- [STREAMS]
+
 #[tokio::test]
 async fn asynchronous_preview_keeps_the_edited_revision_and_prepares_inputs_off_thread() -> Result<(), Failure> {
     let mut editor = project("#metadata(sys.inputs.title) <result>")?.map_storage(Arc::new).into_editor();
@@ -158,63 +235,6 @@ async fn stream_preserves_record_identity_through_failure_without_an_unpin_bound
     let files = final_result?.world.files.ids().collect::<HashSet<_>>();
     assert!(files.contains(&last) && !files.contains(&first));
     assert!(stream.next().await.is_none());
-    Ok(())
-}
-
-#[test]
-fn retained_document_uses_the_source_and_page_from_its_own_revision() -> Result<(), Failure> {
-    let mut project = project("#include \"part.typ\"")?;
-    let part = file_id("part.typ")?;
-    let original = "\u{feff}Overview\n#pagebreak()\n#metadata(42) <key>";
-    project.revise_files(|files| files.overlay.extend([(part, Bytes::from_string(original))]));
-    let first = project.compile::<PagedDocument>()?;
-    project.revise_files(|files| files.overlay.extend([(part, Bytes::from_string("#metadata(7) <key>"))]));
-    let second = project.compile::<PagedDocument>()?;
-    let prior = first.query::<i64>("<key>").ok()?;
-    let current = second.query::<i64>("<key>").ok()?;
-    assert_matches!(&prior, deref!([item]) if item.value == 42 && item.span.id() == Some(part)
-        && matches!(&item.position, Some(DocumentPosition::Paged(position)) if position.page.get() == 2));
-    assert_matches!(&current, deref!([item]) if item.value == 7 && matches!(&item.position, Some(DocumentPosition::Paged(position)) if position.page.get() == 1));
-    assert_eq!(first.world.file(part)?.as_slice(), original.as_bytes());
-    assert_eq!(first.world.source(part)?.text(), original.trim_start_matches('\u{feff}'));
-    Ok(())
-}
-
-#[test]
-fn replacing_inputs_preserves_caller_bindings_in_sys_and_std() -> Result<(), Failure> {
-    let mut system = sys::module(Dict::new());
-    system.scope_mut().define("locale", "fa");
-    let mut library = Library::builder().build();
-    library.global.scope_mut().bind("sys".into(), Binding::detached(system));
-    let mut standard = library.global.clone();
-    let mut local = sys::module(Dict::new());
-    local.scope_mut().define("locale", "en");
-    standard.scope_mut().bind("sys".into(), Binding::detached(local));
-    standard.scope_mut().define("marker", "retained");
-    library.std = Binding::detached(standard);
-    let main = file_id("main.typ")?;
-    let source = "#metadata((sys.locale, std.sys.locale, sys.inputs.title, std.sys.inputs.title, std.marker)) <values>";
-    let files = Files { overlay: HashMap::from([(main, Bytes::from_string(source))]), ..Files::default() };
-    let mut project = Project::from_library(library, fonts::embedded(), FileStore::new(files), main, "2026-01-01T00:00Z[UTC]".parse()?);
-    project.set_inputs(inputs(&HashMap::from([("title", "Atlas")]))?);
-    let output = compile::<PagedDocument>(&project)?.output;
-    let results = query::<[String; 5]>(&output, &selector(&project, "<values>")?).collect::<Result<Vec<_>, _>>()?;
-    assert_matches!(&results, deref!([item]) if item.value == ["fa", "en", "Atlas", "Atlas", "retained"]);
-    Ok(())
-}
-
-#[test]
-fn invalid_input_encoding_is_refused_without_replacing_previous_inputs() -> Result<(), Failure> {
-    let mut project = project("#metadata(sys.inputs) <inputs>")?;
-    project.set_inputs(inputs(&HashMap::from([("revision", 42)]))?);
-    let [(_, result)] = [23].map(project.records::<PagedDocument, _>(|snapshot, record| {
-        snapshot.set_inputs(inputs(record)?);
-        Ok(())
-    }));
-    assert_matches!(result, Err(TypstError::Input { .. }));
-    let compiled = compile::<PagedDocument>(&project)?;
-    let queried = query::<HashMap<String, i64>>(&compiled.output, &selector(&project, "<inputs>")?).collect::<Result<Vec<_>, _>>()?;
-    assert_matches!(&queried, deref!([item]) if item.value == HashMap::from([("revision".into(), 42)]));
     Ok(())
 }
 
@@ -368,23 +388,5 @@ fn template_refuses_unavailable_package_with_spec() -> Result<(), Failure> {
     let spec = "@local/does-not-exist:0.0.1".parse()?;
     let resolved = Project::from_package(Files { packages: Some(local_packages(None)), ..Files::default() }, &spec, "2026-05-01T00:00Z[UTC]".parse()?);
     assert_matches!(resolved, Err(TypstError::Template { spec: refused, source: FileError::Package(PackageError::NotFound(missing)) }) if refused == spec && missing == spec);
-    Ok(())
-}
-
-#[test]
-fn native_bindings_are_scoped_to_revisions_and_available_through_std() -> Result<(), Failure> {
-    let mut project = project("#metadata((length-unit, std.length-unit, sys.inputs.precision)) <units>")?;
-    project.revise_scope(|scope| {
-        scope.define("length-unit", "mm");
-    });
-    project.set_inputs(inputs(&HashMap::from([("precision", 3)]))?);
-    let first = project.compile::<PagedDocument>()?;
-    project.revise_scope(|scope| {
-        scope.bind("length-unit".into(), Binding::detached("cm"));
-    });
-    let second = project.compile::<PagedDocument>()?;
-    let units = |document: &rasm_typst::Document<PagedDocument>| document.query::<(String, String, u8)>("<units>").ok();
-    assert_matches!(&units(&first)?, deref!([item]) if item.value == ("mm".into(), "mm".into(), 3));
-    assert_matches!(&units(&second)?, deref!([item]) if item.value == ("cm".into(), "cm".into(), 3));
     Ok(())
 }

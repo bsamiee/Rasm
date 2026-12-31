@@ -27,7 +27,7 @@ use uom::si::linear_number_density::per_millimeter;
 use crate::errors::Failure;
 use crate::fixture::{Drafting, default_style, fill_region, glyph_texts, stroke_path};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[track_caller]
 fn assert_wiped(elements: &[Element], y: f64, expected: &[(f64, f64)]) {

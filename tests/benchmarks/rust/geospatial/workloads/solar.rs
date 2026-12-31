@@ -51,23 +51,6 @@ pub(super) enum Exposure {
     UrbanBlock,
 }
 
-struct Lot {
-    cells: Array2<Point3<f64>>,
-    edges: [[Point3<f64>; 2]; 4],
-    suns: [UnitVector3<f64>; 16],
-}
-
-struct Annual {
-    cells: Vec<Range<Timestamp>>,
-    lit: Vec<Range<Timestamp>>,
-    rule: GaussLegendre,
-    sun: Sun,
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-pub(super) fn place() -> Place { Place { position: position(), elevation: must(Elevation::try_new(Length::new::<meter>(100.0))), zone: TimeZone::UTC } }
-
 pub(super) struct Block {
     assembly: Assembly,
     translucent: HashMap<usize, NormalizedF64>,
@@ -107,6 +90,23 @@ impl Block {
         }
     }
 }
+
+struct Lot {
+    cells: Array2<Point3<f64>>,
+    edges: [[Point3<f64>; 2]; 4],
+    suns: [UnitVector3<f64>; 16],
+}
+
+struct Annual {
+    cells: Vec<Range<Timestamp>>,
+    lit: Vec<Range<Timestamp>>,
+    rule: GaussLegendre,
+    sun: Sun,
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+pub(super) fn place() -> Place { Place { position: position(), elevation: must(Elevation::try_new(Length::new::<meter>(100.0))), zone: TimeZone::UTC } }
 
 fn lowest_slope() -> f64 { 5.0_f64.to_radians().tan().recip() }
 

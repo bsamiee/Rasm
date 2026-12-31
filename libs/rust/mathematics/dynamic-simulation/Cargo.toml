@@ -19,6 +19,13 @@ test    = false
 doctest = false
 bench   = false
 
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+default = ["fmu", "ode"]
+fmu     = ["dep:enum-map", "dep:fmi", "dep:fmi-schema", "dep:fs-err", "dep:petgraph", "dep:rasm-graphs", "dep:validated"]
+ode     = ["dep:diffsol", "dep:diffsol-la", "dep:either", "dep:faer", "dep:petgraph", "dep:rasm-graphs", "dep:rayon", "dep:validated"]
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
@@ -41,13 +48,6 @@ rayon                 = { workspace = true, optional = true }
 thiserror.workspace   = true
 uom                   = { workspace = true, public = true }
 validated             = { workspace = true, optional = true }
-
-# --- [FEATURES] -------------------------------------------------------------------------
-
-[features]
-default = ["fmu", "ode"]
-fmu     = ["dep:fmi", "dep:fmi-schema", "dep:fs-err", "dep:enum-map", "dep:petgraph", "dep:rasm-graphs", "dep:validated"]
-ode     = ["dep:diffsol", "dep:diffsol-la", "dep:either", "dep:faer", "dep:rayon", "dep:petgraph", "dep:rasm-graphs", "dep:validated"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

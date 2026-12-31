@@ -116,7 +116,7 @@ impl Decay {
         })
     }
 
-    // --- [DECAY_METRICS]
+    // --- [MONAURAL_METRICS]
 
     #[must_use]
     pub fn centre(&self) -> Time { self.moment / self.total / *self.curve.series.rate }

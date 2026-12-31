@@ -24,23 +24,7 @@ use super::{Peer, RESPONSE_LIMIT};
 
 const CHUNK: usize = 4096;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-async fn write_pending(terminal: &AsyncFd<OwnedFd>, pending: &[u8]) -> io::Result<usize> {
-    terminal.async_io(Interest::WRITABLE, |fd| retry_on_intr(|| write(fd, pending)).map_err(io::Error::from)).await
-}
-
-async fn received(terminal: &AsyncFd<OwnedFd>, buffer: &mut [u8]) -> io::Result<usize> {
-    terminal
-        .async_io(Interest::READABLE, |fd| match retry_on_intr(|| read(fd, &mut *buffer)) {
-            Ok(0) | Err(Errno::IO) => Err(io::ErrorKind::UnexpectedEof.into()),
-            Ok(bytes) => Ok(bytes),
-            Err(error) => Err(error.into()),
-        })
-        .await
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Session {
     terminal: AsyncFd<OwnedFd>,
@@ -128,6 +112,22 @@ impl Session {
         };
         self.peer.runtime.block_on(async { timeout(RESPONSE_LIMIT, exchange).await? })
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+async fn write_pending(terminal: &AsyncFd<OwnedFd>, pending: &[u8]) -> io::Result<usize> {
+    terminal.async_io(Interest::WRITABLE, |fd| retry_on_intr(|| write(fd, pending)).map_err(io::Error::from)).await
+}
+
+async fn received(terminal: &AsyncFd<OwnedFd>, buffer: &mut [u8]) -> io::Result<usize> {
+    terminal
+        .async_io(Interest::READABLE, |fd| match retry_on_intr(|| read(fd, &mut *buffer)) {
+            Ok(0) | Err(Errno::IO) => Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(bytes) => Ok(bytes),
+            Err(error) => Err(error.into()),
+        })
+        .await
 }
 
 async fn ready(terminal: &AsyncFd<OwnedFd>) -> io::Result<()> {

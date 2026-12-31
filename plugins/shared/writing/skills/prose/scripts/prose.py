@@ -380,7 +380,7 @@ def _applied[D: (_Markdown, _Source)](doc: D, fix: Callable[[D], Iterable[_Edit]
 _ALIGNS: frozendict[str, tuple[str, str]] = frozendict({"Center": (":-:", "^"), "Right": ("-:", ">")})
 _BLOCK_STARTS = frozenset({"MetadataBlock", "CodeBlock", "HtmlBlock", "Heading", "Paragraph", "List", "BlockQuote", "Table"})
 _FENCE = re.compile(r"\s*[`~]{3,}\s*(?P<language>[+\w-]+)")
-_FENCE_SUFFIXES = frozendict({"bash": ".sh", "c++": ".cpp", "csharp": ".cs", "objcpp": ".mm", "objectivec": ".m", "objectivecpp": ".mm", "python": ".py", "rust": ".rs"})
+_FENCE_SUFFIXES = frozendict({"bash": ".sh", "c++": ".cpp", "csharp": ".cs", "objcpp": ".mm", "objectivec": ".m", "objectivecpp": ".mm", "python": ".py", "rust": ".rs", "typst": ".typ"})
 _LEADER = re.compile(r"(?P<chain>\[[^\]]*\](?:-\[[^\]]*\])*)(?:\((?P<path>[^)]*)\):|:?) ")
 _LEAF_KINDS: frozendict[str | None, _BlockKind] = frozendict({"Table": "table", "MetadataBlock": "front_matter", "HtmlBlock": "html_block", None: "hr"})
 _NUMBER = re.compile(r"\d+(?:\.\w+)+\.(?= )")
@@ -776,7 +776,7 @@ def _grammars() -> frozendict[str, _Grammar]:
         **dict.fromkeys((".cmake", "CMakeLists.txt", ".cfg", ".jq", ".mq"), _Grammar()),
         **dict.fromkeys((".editorconfig", ".gitattributes", ".gitignore", ".globalconfig"), _Grammar(prose=True)),
         ".xcconfig": code(prose=True),
-        ".modulemap": code(nested=True),
+        **dict.fromkeys((".modulemap", ".typ"), code(nested=True)),
         ".pkl": code(prose=True, gaps=(beside(r"\{$"),)),
         **dict.fromkeys(
             (".config", ".csproj", ".entitlements", ".plist", ".props", ".slnx", ".targets", ".xcscheme", ".xcworkspacedata", ".xml"),

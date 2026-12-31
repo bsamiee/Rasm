@@ -46,7 +46,6 @@ impl Domain {
     }
 
     pub(super) fn center(self) -> Point3<f64> { Point3::from(self.0.center()) }
-
     pub(super) fn half(self) -> Vector { self.0.half_extents() }
 
     pub(super) fn depth(self, size: f64) -> Result<u8, ImplicitError> {

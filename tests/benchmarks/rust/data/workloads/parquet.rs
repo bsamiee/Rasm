@@ -105,7 +105,6 @@ impl Memory {
 
 impl AsyncFileReader for Memory {
     fn get_bytes(&mut self, range: Range<u64>) -> BoxFuture<'_, Result<Bytes, ParquetError>> { Box::pin(async move { self.slice(range) }) }
-
     fn get_byte_ranges(&mut self, ranges: Vec<Range<u64>>) -> BoxFuture<'_, Result<Vec<Bytes>, ParquetError>> { Box::pin(async move { ranges.into_iter().map(|range| self.slice(range)).collect() }) }
 
     fn get_metadata<'metadata>(&'metadata mut self, options: Option<&'metadata ArrowReaderOptions>) -> BoxFuture<'metadata, Result<Arc<ParquetMetaData>, ParquetError>> {

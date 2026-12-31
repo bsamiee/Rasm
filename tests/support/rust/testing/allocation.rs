@@ -72,16 +72,6 @@ impl<A> CountingAlloc<A> {
         })
     }
 
-    fn finish(&self, index: u128) -> (Snapshot, i128) {
-        let Ledger { total, windows } = &mut *self.ledger.lock();
-        let position = windows.partition_point(|(key, _)| *key < index);
-        let observed = windows.range(position..).map(|&(_, peak)| peak).fold(total.live_bytes, i128::max);
-        _ = windows.remove(position);
-        windows.range_mut(..position).next_back().into_iter().for_each(|(_, previous)| *previous = (*previous).max(observed));
-        _ = windows.is_empty().then(|| self.active.store(false, Ordering::Release));
-        (*total, observed)
-    }
-
     fn allocated(&self, block: *mut u8, bytes: usize, replaced: Option<usize>) -> *mut u8 {
         _ = (!block.is_null()).then(|| {
             self.record(|total| {
@@ -103,6 +93,16 @@ impl<A> CountingAlloc<A> {
             });
         });
     }
+
+    fn finish(&self, index: u128) -> (Snapshot, i128) {
+        let Ledger { total, windows } = &mut *self.ledger.lock();
+        let position = windows.partition_point(|(key, _)| *key < index);
+        let observed = windows.range(position..).map(|&(_, peak)| peak).fold(total.live_bytes, i128::max);
+        _ = windows.remove(position);
+        windows.range_mut(..position).next_back().into_iter().for_each(|(_, previous)| *previous = (*previous).max(observed));
+        _ = windows.is_empty().then(|| self.active.store(false, Ordering::Release));
+        (*total, observed)
+    }
 }
 
 #[expect(unsafe_code, reason = "GlobalAlloc forwards valid pointers and layouts. Moving realloc copies the shared prefix and frees the old block only after allocation succeeds.")]
@@ -110,12 +110,6 @@ unsafe impl<A> GlobalAlloc for CountingAlloc<A>
 where A: GlobalAlloc
 {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 { self.allocated(unsafe { self.inner.alloc(layout) }, layout.size(), None) }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        self.record(|total| total.live_bytes -= layout.size().strict_cast::<i128>());
-        unsafe { self.inner.dealloc(ptr, layout) }
-    }
-
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 { self.allocated(unsafe { self.inner.alloc_zeroed(layout) }, layout.size(), None) }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
@@ -131,6 +125,11 @@ where A: GlobalAlloc
                 block
             }
         }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        self.record(|total| total.live_bytes -= layout.size().strict_cast::<i128>());
+        unsafe { self.inner.dealloc(ptr, layout) }
     }
 }
 

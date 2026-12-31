@@ -18,7 +18,23 @@ use tokio::time::timeout;
 use super::{BOUND, BUFFER, GRACE, peer};
 use crate::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+enum StandardStream {
+    Socket,
+    Pipe,
+    File,
+}
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+async fn records(input: impl AsyncRead + Unpin, limit: u64) -> Vec<String> {
+    let mut received = Vec::new();
+    lines(input, limit, |line| received.push(line.to_owned())).await;
+    received
+}
 
 async fn exchange(mut reader: impl AsyncRead + Unpin, mut writer: impl AsyncWrite + Unpin, input: &[u8]) -> io::Result<Vec<u8>> {
     let sending = async move {
@@ -31,22 +47,6 @@ async fn exchange(mut reader: impl AsyncRead + Unpin, mut writer: impl AsyncWrit
     };
     let (sent, received) = tokio::join!(sending, reading);
     sent.and(received)
-}
-
-async fn records(input: impl AsyncRead + Unpin, limit: u64) -> Vec<String> {
-    let mut received = Vec::new();
-    lines(input, limit, |line| received.push(line.to_owned())).await;
-    received
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-#[cfg(unix)]
-#[derive(Clone, Copy, Debug)]
-enum StandardStream {
-    Socket,
-    Pipe,
-    File,
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -8,6 +8,7 @@ use rasm_workbooks::{Field, FieldId, FieldKind, Link, ModelError, RecordId, Shee
 use uuid::Uuid;
 
 use crate::errors::Failure;
+use crate::ids;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

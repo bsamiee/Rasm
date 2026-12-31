@@ -15,7 +15,10 @@ use typed_floats::tf64::PositiveFinite;
 use super::graph;
 use crate::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const CATCHMENT: Catchment = Catchment { .. };
+const CONVERGENCE: Convergence = Convergence { max_iter: NonZero::new(1000), tol: Some(as_const!(StrictlyPositiveFinite, 1.0e-12)) };
 
 #[track_caller]
 fn assert_scores(actual: &BTreeMap<NodeIndex, Centrality>, expected: &[[f64; 4]]) {
@@ -24,12 +27,6 @@ fn assert_scores(actual: &BTreeMap<NodeIndex, Centrality>, expected: &[[f64; 4]]
         assert_abs_diff_eq!([got.reach, got.farness, got.gravity, got.betweenness].as_slice(), expected.as_slice(), epsilon = 1.0e-12);
     });
 }
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const CATCHMENT: Catchment = Catchment { .. };
-
-const CONVERGENCE: Convergence = Convergence { max_iter: NonZero::new(1000), tol: Some(as_const!(StrictlyPositiveFinite, 1.0e-12)) };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

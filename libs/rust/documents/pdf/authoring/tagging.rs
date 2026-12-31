@@ -74,7 +74,6 @@ impl<'structure> Marks<'structure> {
     }
 
     pub(super) fn element(&mut self, address: [usize; 3]) -> Option<&mut Option<Identifier>> { self.elements.get_mut(&address) }
-
     pub(super) fn link(&mut self, address: [usize; 2]) -> Option<(&'structure str, &mut Option<Identifier>)> { self.links.get_mut(&address).map(|(description, id)| (*description, id)) }
 
     // --- [TAG_TREE]

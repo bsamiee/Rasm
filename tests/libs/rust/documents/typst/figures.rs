@@ -24,7 +24,7 @@ use zink_d3::{scale, shape};
 use crate::errors::Failure;
 use crate::fixture::{frames, project};
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 #[derive(Debug)]
 struct Sounding {

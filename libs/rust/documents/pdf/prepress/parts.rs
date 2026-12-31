@@ -14,9 +14,9 @@ use crate::{Document, PdfError};
 // --- [VALUES] --------------------------------------------------------------------------
 
 pub(crate) const DPART: &[u8] = b"DPart";
+const DPARTS: &[u8] = b"DParts";
 pub(crate) const DPART_ROOT: &[u8] = b"DPartRoot";
 const DPART_ROOT_NODE: &[u8] = b"DPartRootNode";
-const DPARTS: &[u8] = b"DParts";
 const DPM: &[u8] = b"DPM";
 const END: &[u8] = b"End";
 const NODE_NAME_LIST: &[u8] = b"NodeNameList";
@@ -43,9 +43,7 @@ impl Parts {
     }
 
     pub fn level_mut(&mut self, target: usize) -> impl Iterator<Item = &mut Part> { nodes(slice::from_mut(&mut self.root).iter_mut(), target, |part| part.content.children_mut()) }
-
     pub fn records(&self) -> impl Iterator<Item = &Part> { self.record_level.into_iter().flat_map(|depth| self.level(depth)) }
-
     pub fn records_mut(&mut self) -> impl Iterator<Item = &mut Part> { self.record_level.map(move |depth| self.level_mut(depth)).into_iter().flatten() }
 
     pub(crate) fn values(&mut self) -> impl Iterator<Item = &mut Object> {
@@ -403,6 +401,19 @@ pub(crate) fn contains(source: &lopdf::Document, id: ObjectId) -> Result<bool, P
     .process_results(|mut ids| ids.any(|node| node == id))
 }
 
+fn page_ids(document: &Document) -> Result<Vec<ObjectId>, PdfError> { document.as_ref().pages().iter().map(page_id).collect::<Result<_, _>>().map_err(PdfError::from) }
+
+fn backlink(source: &lopdf::Document, updates: &mut lopdf::Document, page: ObjectId, part: Option<ObjectId>) -> Result<(), PdfError> {
+    let dictionary = source.get_dictionary(page)?;
+    let target = part.map(Object::Reference);
+    (dictionary.as_hashmap().get(DPART) != target.as_ref()).then(|| {
+        let mut dictionary = dictionary.clone();
+        place(&mut dictionary, DPART, target);
+        updates.set_object(page, dictionary);
+    });
+    Ok(())
+}
+
 // --- [HIERARCHY]
 
 fn nodes<I>(root: I, target: usize, children: impl Fn(I::Item) -> Option<I>) -> impl Iterator<Item = I::Item>
@@ -426,21 +437,6 @@ where I: Iterator {
 fn child_at(children: &NEVec<Part>, page: usize) -> Option<&Part> {
     let parts = children.iter().as_slice();
     parts.get(parts.partition_point(|child| child.boundary(NEVec::last).end <= page))
-}
-
-// --- [PAGE_REFERENCES]
-
-fn page_ids(document: &Document) -> Result<Vec<ObjectId>, PdfError> { document.as_ref().pages().iter().map(page_id).collect::<Result<_, _>>().map_err(PdfError::from) }
-
-fn backlink(source: &lopdf::Document, updates: &mut lopdf::Document, page: ObjectId, part: Option<ObjectId>) -> Result<(), PdfError> {
-    let dictionary = source.get_dictionary(page)?;
-    let target = part.map(Object::Reference);
-    (dictionary.as_hashmap().get(DPART) != target.as_ref()).then(|| {
-        let mut dictionary = dictionary.clone();
-        place(&mut dictionary, DPART, target);
-        updates.set_object(page, dictionary);
-    });
-    Ok(())
 }
 
 // --- [DICTIONARIES]
@@ -477,15 +473,11 @@ fn groups(refs: &[ObjectId]) -> Object {
     Object::Array(refs.chunks(CHILDREN_PER_ARRAY).map(|chunk| Object::Array(chunk.iter().copied().map(Object::Reference).collect())).collect())
 }
 
-// --- [LEVELS]
-
 fn record_level(source: &lopdf::Document, dictionary: &Dictionary) -> Result<Option<usize>, lopdf::Error> { decoded(source, dictionary, RECORD_LEVEL, |value| Ok(usize::try_from(value.as_i64()?)?)) }
 
 fn level_names(source: &lopdf::Document, dictionary: &Dictionary) -> Result<Option<Vec<String>>, PdfError> {
     listed(source, dictionary, NODE_NAME_LIST)?.map(|names| names.iter().map(|name| Ok(str::from_utf8(resolved(source, name)?.as_name()?)?.to_owned())).collect()).transpose()
 }
-
-// --- [METADATA]
 
 fn token(name: &str) -> bool { !name.is_empty() && name.chars().all(|character| character.is_xml_name()) }
 

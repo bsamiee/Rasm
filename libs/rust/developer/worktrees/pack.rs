@@ -25,6 +25,7 @@ pub struct Pack<'tree> {
     worktree: &'tree Worktree,
     head: ObjectId,
     history: History,
+
     pub mut(self) tips: Vec<ObjectId>,
     pub mut(self) references: Vec<Reference>,
     pub mut(self) shallow: Vec<ObjectId>,

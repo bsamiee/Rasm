@@ -23,6 +23,7 @@ use crate::fixtures::{chain_network, span_network};
 
 const COINCIDENT_FREE: Node = Node::Free { position: Point3::new(0.0, 0.0, 0.0), load: Vector3::new(0.0, 0.0, 0.0) };
 const COINCIDENT_SUPPORT: Node = Node::Support(Point3::new(0.0, 0.0, 0.0));
+
 const RELAXATION_TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-6);
 
 fn bounded_span() -> Result<(Network, NEBTreeMap<&'static str, Bounds>, Settings<'static>), Failure> {

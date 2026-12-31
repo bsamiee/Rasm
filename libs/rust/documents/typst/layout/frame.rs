@@ -8,8 +8,6 @@ use crate::fonts::glyph_bounds;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [TRAVERSAL]
-
 pub(crate) fn project_frames<'frame, S, T>(
     roots: impl IntoIterator<Item = (&'frame Frame, S)>,
     descend: impl Fn(S, &'frame GroupItem, Transform) -> S,
@@ -46,8 +44,6 @@ where
     })
     .flatten()
 }
-
-// --- [INK_BOUNDS]
 
 #[must_use]
 pub fn ink_bounds(frame: &Frame) -> Option<Rect> { project_frames([(frame, None)], Clip::descend, |clip, item, transform| item_ink(item, transform, clip.as_deref())).reduce(union) }

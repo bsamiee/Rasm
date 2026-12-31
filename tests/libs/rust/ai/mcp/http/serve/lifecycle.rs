@@ -17,13 +17,6 @@ use tokio_util::sync::CancellationToken;
 use super::{DRAIN, GRACE, LOOPBACK, assert_abandoned, observing};
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-async fn exchange(client: &Client, address: SocketAddr, path: &str) -> Result<(Version, StatusCode, Bytes), Failure> {
-    let response = client.get(format!("http://{address}{path}")).send().await?;
-    Ok((response.version(), response.status(), response.bytes().await?))
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const TIMER_RESOLUTION: Duration = Duration::from_millis(1);
@@ -73,6 +66,11 @@ fn client(version: Version) -> reqwest::Result<Client> {
         _ => builder.http1_only(),
     }
     .build()
+}
+
+async fn exchange(client: &Client, address: SocketAddr, path: &str) -> Result<(Version, StatusCode, Bytes), Failure> {
+    let response = client.get(format!("http://{address}{path}")).send().await?;
+    Ok((response.version(), response.status(), response.bytes().await?))
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

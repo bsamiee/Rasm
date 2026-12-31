@@ -248,26 +248,6 @@ impl Outlines<'_> {
     }
 }
 
-fn attach(structure: &mut lopdf::Document, id: ObjectId, mut item: Dictionary, children: &[(ObjectId, i64)]) -> Result<(ObjectId, i64), lopdf::Error> {
-    let link = |index: usize| children.get(index).map(|&(child, _)| Object::Reference(child));
-    let visible = children.iter().enumerate().try_fold(0_i64, |count, (index, &(child, descendants))| {
-        let node = structure.get_dictionary_mut(child)?;
-        node.set(PARENT, id);
-        place(node, PREV, index.checked_sub(1).and_then(link));
-        place(node, NEXT, link(index + 1));
-        Ok::<_, lopdf::Error>(count + descendants.max(0) + 1)
-    })?;
-    let count = match decoded(structure, &item, COUNT, Object::as_i64)? {
-        Some(..0) => -visible,
-        _ => visible,
-    };
-    place(&mut item, FIRST, link(0));
-    place(&mut item, LAST, children.last().map(|&(child, _)| child.into()));
-    place(&mut item, COUNT, (count != 0).then(|| count.into()));
-    structure.set_object(id, item);
-    Ok((id, count))
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [MERGING]
@@ -366,6 +346,26 @@ fn annotations(assembly: &mut Assembly, page: ObjectId, directory: &mut Director
     };
     let retained = annotations.map(|items| items.into_iter().map(translate).filter_map(Result::transpose).collect::<Result<Vec<_>, lopdf::Error>>()).transpose()?;
     retained.into_iter().try_for_each(|items| assembly.structure.get_dictionary_mut(page).map(|sheet| sheet.set(ANNOTS, items)))
+}
+
+fn attach(structure: &mut lopdf::Document, id: ObjectId, mut item: Dictionary, children: &[(ObjectId, i64)]) -> Result<(ObjectId, i64), lopdf::Error> {
+    let link = |index: usize| children.get(index).map(|&(child, _)| Object::Reference(child));
+    let visible = children.iter().enumerate().try_fold(0_i64, |count, (index, &(child, descendants))| {
+        let node = structure.get_dictionary_mut(child)?;
+        node.set(PARENT, id);
+        place(node, PREV, index.checked_sub(1).and_then(link));
+        place(node, NEXT, link(index + 1));
+        Ok::<_, lopdf::Error>(count + descendants.max(0) + 1)
+    })?;
+    let count = match decoded(structure, &item, COUNT, Object::as_i64)? {
+        Some(..0) => -visible,
+        _ => visible,
+    };
+    place(&mut item, FIRST, link(0));
+    place(&mut item, LAST, children.last().map(|&(child, _)| child.into()));
+    place(&mut item, COUNT, (count != 0).then(|| count.into()));
+    structure.set_object(id, item);
+    Ok((id, count))
 }
 
 // --- [DESTINATIONS_AND_ACTIONS]

@@ -26,19 +26,19 @@ pub struct Page {
 impl Page {
     pub fn cells(&self) -> impl Iterator<Item = Cell<'_>> { (0..self.locations.len()).map(|index| self.cell(index)) }
 
-    fn cell(&self, index: usize) -> Cell<'_> {
-        let Location { table, row, slot, column, bounds, ranges } = &self.locations[index];
-        let table = &self.tables[*table];
-        let tag = table.tagged.as_ref().and_then(|tagged| tagged.cells.get(*row)?.get(*slot));
-        Cell { page: self, table, source: &table.rows[*row].cells[*slot], tag, row: *row, column: *column, bounds: *bounds, ranges }
-    }
-
     pub fn selection(&self, area: Rect) -> impl Iterator<Item = Cell<'_>> {
         let area = area.abs().intersect(self.text.size.to_rect());
         let window = corners(area);
         self.cells().filter(move |cell| {
             cell.bounds.is_some_and(|bounds| !area.intersect(bounds).is_zero_area()) && (cell.table.tagged.is_none() || cell.ranges.is_empty() || cell.regions().any(|quad| intersects(quad, window)))
         })
+    }
+
+    fn cell(&self, index: usize) -> Cell<'_> {
+        let Location { table, row, slot, column, bounds, ranges } = &self.locations[index];
+        let table = &self.tables[*table];
+        let tag = table.tagged.as_ref().and_then(|tagged| tagged.cells.get(*row)?.get(*slot));
+        Cell { page: self, table, source: &table.rows[*row].cells[*slot], tag, row: *row, column: *column, bounds: *bounds, ranges }
     }
 }
 

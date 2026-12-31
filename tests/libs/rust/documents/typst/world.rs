@@ -31,6 +31,22 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use crate::errors::Failure;
 use crate::fixture::{file_id, local_package, project, tempdir};
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const COLLECTION: &[u8] = include_bytes!("fixtures/Cousine-test-collection.ttc");
+
+struct ObservedFont {
+    font: Font,
+    loads: Arc<AtomicUsize>,
+}
+
+impl FontSource for ObservedFont {
+    fn load(&self) -> Option<Font> {
+        self.loads.fetch_add(1, Ordering::Relaxed);
+        Some(self.font.clone())
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 // --- [FILES]
@@ -179,20 +195,6 @@ fn a_missing_registry_socket_remains_a_network_failure() -> Result<(), Failure> 
 }
 
 // --- [FONTS]
-
-const COLLECTION: &[u8] = include_bytes!("fixtures/Cousine-test-collection.ttc");
-
-struct ObservedFont {
-    font: Font,
-    loads: Arc<AtomicUsize>,
-}
-
-impl FontSource for ObservedFont {
-    fn load(&self) -> Option<Font> {
-        self.loads.fetch_add(1, Ordering::Relaxed);
-        Some(self.font.clone())
-    }
-}
 
 #[test]
 fn font_store_prefers_supplied_faces_and_loads_fallbacks_on_demand() -> Result<(), Failure> {

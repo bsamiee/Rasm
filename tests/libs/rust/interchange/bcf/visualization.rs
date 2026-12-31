@@ -22,7 +22,6 @@ use crate::fixtures::{perspective_camera_xml, viewpoint_fixture};
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 fn component(raw: u128) -> Component { Component { reference: guid_ref(raw), .. } }
-
 fn guid_ref(raw: u128) -> EitherOrBoth<IfcGuid, Text> { EitherOrBoth::Left(IfcGuid::from(Uuid::from_u128(raw))) }
 
 fn hints(size: RangeInclusive<usize>) -> impl Strategy<Value = Vec<Option<ViewSetupHint>>> {

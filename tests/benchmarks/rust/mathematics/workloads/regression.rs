@@ -34,9 +34,7 @@ const STARTS: usize = 4;
 
 const LAGS: NonZero<usize> = NonZero::new(8).unwrap();
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-// --- [POLYNOMIAL_MODELS]
+// --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -52,13 +50,6 @@ struct Surface {
     clean: DMatrix<f64>,
 }
 
-fn quadric(site: DVectorView<'_, f64>) -> f64 {
-    let (x, y, z) = (site[0], site[1], site[2]);
-    (0.25 * z).mul_add(z, (0.4 * x).mul_add(y, 0.1_f64.mul_add(z, 0.8_f64.mul_add(-y, 1.2_f64.mul_add(x, 2.0)))))
-}
-
-fn scattered(rng: &mut ChaCha8Rng, samples: usize) -> DMatrix<f64> { DMatrix::from_fn(DIMENSIONS, samples, |_, _| rng.random_range(-1.0..1.0)) }
-
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
 enum Sandwich {
@@ -71,8 +62,6 @@ struct Residuals {
     estimate: Estimate,
     expected: DMatrix<f64>,
 }
-
-// --- [NONLINEAR_MODELS]
 
 #[derive(Clone, Copy, IntoStaticStr, VariantArray)]
 #[strum(serialize_all = "kebab-case")]
@@ -109,6 +98,15 @@ struct Decay {
     observations: Observations,
     space: NEBTreeMap<usize, Bounds>,
 }
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn quadric(site: DVectorView<'_, f64>) -> f64 {
+    let (x, y, z) = (site[0], site[1], site[2]);
+    (0.25 * z).mul_add(z, (0.4 * x).mul_add(y, 0.1_f64.mul_add(z, 0.8_f64.mul_add(-y, 1.2_f64.mul_add(x, 2.0)))))
+}
+
+fn scattered(rng: &mut ChaCha8Rng, samples: usize) -> DMatrix<f64> { DMatrix::from_fn(DIMENSIONS, samples, |_, _| rng.random_range(-1.0..1.0)) }
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 

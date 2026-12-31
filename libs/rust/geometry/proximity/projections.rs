@@ -33,6 +33,31 @@ pub fn project(assembly: &Assembly, points: &[Point3<f64>], max_distance: Option
         .ok()
 }
 
+pub fn containing(assembly: &Assembly, points: &[Point3<f64>], tolerance: PositiveFinite) -> Result<Vec<Vec<Projection>>, ProximityError> {
+    let tolerance = tolerance.get();
+    bounded(points)?;
+    Ok(points
+        .par_iter()
+        .copied()
+        .map(Vector::from)
+        .map(|target| {
+            let mut projections = assembly
+                .candidates(|node| node.aabb().distance_to_local_point(target, true) <= tolerance)
+                .filter_map(|(element, pose, shape)| {
+                    let (distance, (projection, _)) = surface(shape, pose, target, f64::INFINITY, false)?;
+                    let inside = match shape.as_composite_shape() {
+                        Some(_) => shape.contains_point(pose, target),
+                        None => projection.is_inside,
+                    };
+                    (inside || distance <= tolerance).then(|| signed(element, projection, distance, inside))
+                })
+                .collect::<Vec<_>>();
+            projections.sort_unstable_by(|left, right| left.distance.total_cmp(&right.distance).then(left.element.cmp(&right.element)));
+            projections
+        })
+        .collect())
+}
+
 pub(super) fn nearest_surface(
     assembly: &Assembly,
     index: usize,
@@ -61,31 +86,6 @@ pub(super) fn nearest_surface(
             }
         })
         .transpose()
-}
-
-pub fn containing(assembly: &Assembly, points: &[Point3<f64>], tolerance: PositiveFinite) -> Result<Vec<Vec<Projection>>, ProximityError> {
-    let tolerance = tolerance.get();
-    bounded(points)?;
-    Ok(points
-        .par_iter()
-        .copied()
-        .map(Vector::from)
-        .map(|target| {
-            let mut projections = assembly
-                .candidates(|node| node.aabb().distance_to_local_point(target, true) <= tolerance)
-                .filter_map(|(element, pose, shape)| {
-                    let (distance, (projection, _)) = surface(shape, pose, target, f64::INFINITY, false)?;
-                    let inside = match shape.as_composite_shape() {
-                        Some(_) => shape.contains_point(pose, target),
-                        None => projection.is_inside,
-                    };
-                    (inside || distance <= tolerance).then(|| signed(element, projection, distance, inside))
-                })
-                .collect::<Vec<_>>();
-            projections.sort_unstable_by(|left, right| left.distance.total_cmp(&right.distance).then(left.element.cmp(&right.element)));
-            projections
-        })
-        .collect())
 }
 
 fn surface(shape: &SharedShape, pose: &DPose3, target: Vector, bound: f64, estimate_normal: bool) -> Option<(f64, (PointProjection, FeatureId))> {

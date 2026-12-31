@@ -13,21 +13,19 @@ use rstest::rstest;
 
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[track_caller]
-fn solved(quadratic: Option<&CscMatrix<f64>>, linear: &[f64], blocks: &[Block]) -> Result<DefaultSolution<f64>, Failure> {
-    let (base, remaining) = solve(DefaultSettings::default(), |_| false, quadratic, linear, blocks, &[])?.into_nonempty_iter().next();
-    assert_eq!(remaining.len(), 0, "a solve with no updates has only its base solution");
-    Ok(base?)
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 fn cone_coordinates(cone: SupportedConeT<f64>, dimensions: usize) -> Result<Block, OptimizeError> {
     let mut matrix = CscMatrix::identity(dimensions);
     matrix.negate();
     Block::new(cone, matrix, vec![0.0; dimensions])
+}
+
+#[track_caller]
+fn solved(quadratic: Option<&CscMatrix<f64>>, linear: &[f64], blocks: &[Block]) -> Result<DefaultSolution<f64>, Failure> {
+    let (base, remaining) = solve(DefaultSettings::default(), |_| false, quadratic, linear, blocks, &[])?.into_nonempty_iter().next();
+    assert_eq!(remaining.len(), 0, "a solve with no updates has only its base solution");
+    Ok(base?)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

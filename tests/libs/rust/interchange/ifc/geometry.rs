@@ -15,23 +15,6 @@ use serde_json::json;
 
 use crate::{Failure, composed, layer, links, node, object, objects, path, schemas};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[track_caller]
-fn point_cloud(model: &Model) -> Result<Arc<Points>, Failure> {
-    match single_instance(model, None)?.shape {
-        Shape::Points(points) => Ok(points),
-        Shape::Mesh(_) | Shape::Curve(_) => Err(Location::caller().into()),
-    }
-}
-
-#[track_caller]
-fn single_instance(model: &Model, scope: Option<&[Path]>) -> Result<Instance, Failure> {
-    let caller = Location::caller();
-    let [instance]: [Instance; 1] = instances(model, scope, TriMeshFlags::empty())?.try_into().map_err(|_| Failure::Missing(caller))?;
-    Ok(instance)
-}
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 fn geometry_model(id: &str, base64: DataType, pcd: DataType, nodes: Vec<Node>) -> Result<Model, Failure> {
@@ -46,6 +29,21 @@ fn geometry_model(id: &str, base64: DataType, pcd: DataType, nodes: Vec<Node>) -
         ("bsi::ifc::presentation::opacity", real),
     ]));
     composed(layer(id, definitions, nodes))
+}
+
+#[track_caller]
+fn point_cloud(model: &Model) -> Result<Arc<Points>, Failure> {
+    match single_instance(model, None)?.shape {
+        Shape::Points(points) => Ok(points),
+        Shape::Mesh(_) | Shape::Curve(_) => Err(Location::caller().into()),
+    }
+}
+
+#[track_caller]
+fn single_instance(model: &Model, scope: Option<&[Path]>) -> Result<Instance, Failure> {
+    let caller = Location::caller();
+    let [instance]: [Instance; 1] = instances(model, scope, TriMeshFlags::empty())?.try_into().map_err(|_| Failure::Missing(caller))?;
+    Ok(instance)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

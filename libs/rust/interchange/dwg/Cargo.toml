@@ -19,6 +19,12 @@ test    = false
 doctest = false
 bench   = false
 
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+default = ["drawing"]
+drawing = ["dep:almost", "dep:color", "dep:itertools", "dep:kurbo", "dep:linesweeper", "dep:parlance", "dep:rasm-drawing", "dep:stacksafe", "dep:strict-num", "dep:typed_floats", "dep:validated"]
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
@@ -40,12 +46,6 @@ thiserror.workspace    = true
 typed_floats           = { workspace = true, public = true, optional = true }
 uom                    = { workspace = true, public = true }
 validated              = { workspace = true, optional = true }
-
-# --- [FEATURES] -------------------------------------------------------------------------
-
-[features]
-default = ["drawing"]
-drawing = ["dep:almost", "dep:color", "dep:itertools", "dep:kurbo", "dep:linesweeper", "dep:parlance", "dep:rasm-drawing", "dep:stacksafe", "dep:strict-num", "dep:typed_floats", "dep:validated"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

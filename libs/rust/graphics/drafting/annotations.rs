@@ -42,7 +42,6 @@ pub struct Style {
 
 impl Style {
     pub(crate) fn mask(&self, shape: impl Shape) -> Result<Region, DraftingError> { Region::new(shape, FillRule::NonZero, self.tolerance).map_err(DraftingError::from) }
-
     pub(crate) fn stroke(&self, shape: impl Shape) -> Result<Element, DraftingError> { stroked(shape.into_path(self.tolerance.get()), &self.pen, None) }
 }
 

@@ -101,25 +101,6 @@ impl Pty {
         Ok(pty)
     }
 
-    async fn awaited(&mut self, description: &str, reached: impl Fn(&Screen) -> bool) -> io::Result<()> {
-        let stalled = |kind, screen: &Screen| io::Error::new(kind, format!("waiting for {description}; screen:\n{}", screen.contents()));
-        let reads = stream::try_unfold(&mut *self, async |pty| match pty.parser.screen() {
-            screen if reached(screen) => Ok(None),
-            _ => {
-                let size = pty.master.async_io(Interest::READABLE, |master| read(master, &mut pty.buffer).map_err(io::Error::from)).await?;
-                (size != 0).ok_or_else(|| stalled(io::ErrorKind::UnexpectedEof, pty.parser.screen()))?;
-                pty.record(size);
-                Ok(Some(((), pty)))
-            }
-        });
-        timeout(LIMIT, reads.try_collect::<()>()).await.map_err(|_| stalled(io::ErrorKind::TimedOut, self.parser.screen()))?
-    }
-
-    fn record(&mut self, size: usize) {
-        self.parser.process(&self.buffer[..size]);
-        self.transcript.extend_from_slice(&self.buffer[..size]);
-    }
-
     async fn send(&mut self, input: &[u8], description: &str, reached: impl Fn(&Screen) -> bool) -> io::Result<()> {
         let writes = stream::try_unfold(input, async |rest| match rest {
             [] => Ok::<_, io::Error>(None),
@@ -139,6 +120,25 @@ impl Pty {
             visible.iter().all(|&part| text.contains(part)) && absent.iter().all(|&part| !text.contains(part))
         })
         .await
+    }
+
+    async fn awaited(&mut self, description: &str, reached: impl Fn(&Screen) -> bool) -> io::Result<()> {
+        let stalled = |kind, screen: &Screen| io::Error::new(kind, format!("waiting for {description}; screen:\n{}", screen.contents()));
+        let reads = stream::try_unfold(&mut *self, async |pty| match pty.parser.screen() {
+            screen if reached(screen) => Ok(None),
+            _ => {
+                let size = pty.master.async_io(Interest::READABLE, |master| read(master, &mut pty.buffer).map_err(io::Error::from)).await?;
+                (size != 0).ok_or_else(|| stalled(io::ErrorKind::UnexpectedEof, pty.parser.screen()))?;
+                pty.record(size);
+                Ok(Some(((), pty)))
+            }
+        });
+        timeout(LIMIT, reads.try_collect::<()>()).await.map_err(|_| stalled(io::ErrorKind::TimedOut, self.parser.screen()))?
+    }
+
+    fn record(&mut self, size: usize) {
+        self.parser.process(&self.buffer[..size]);
+        self.transcript.extend_from_slice(&self.buffer[..size]);
     }
 
     async fn finished(mut self, input: &[u8], code: i32) -> io::Result<Vec<u8>> {

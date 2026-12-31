@@ -1,14 +1,14 @@
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #let (fit-variant, fit-text) = {
+
+  // --- [OPERATIONS] --------------------------------------------------------------------
+
   let finite(length) = not length.pt().is-infinite()
+
   let resolve(value, base) = {
     let relative = value + 0pt + 0%
     let length = relative.length.to-absolute()
     if finite(base) { length + relative.ratio * base } else { length }
   }
-
-  // --- [MEASUREMENT]
 
   let select(count, candidate, fallback, width, height, wrap) = layout(available => {
     let limit(requested, capacity) = {
@@ -37,8 +37,6 @@
     }
     within-width(fallback())
   })
-
-  // --- [CANDIDATES]
 
   let fit-variant(
     variants,
@@ -90,6 +88,8 @@
       html
     }
   }
+
+  // --- [EXPORTS] -----------------------------------------------------------------------
 
   (fit-variant, fit-text)
 }

@@ -97,10 +97,6 @@ pub enum Filter {
     Linked { field: FieldId, record: Option<RecordId> },
 }
 
-impl Default for Filter {
-    fn default() -> Self { Self::All(Vec::new()) }
-}
-
 impl Filter {
     pub(crate) const fn is_unrestricted(&self) -> bool { matches!(self, Self::All(filters) if filters.is_empty()) }
 
@@ -189,6 +185,10 @@ impl Filter {
             }
         }
     }
+}
+
+impl Default for Filter {
+    fn default() -> Self { Self::All(Vec::new()) }
 }
 
 // --- [ORDERING]
@@ -381,8 +381,6 @@ impl View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [ROWS]
-
 pub(super) fn ordered<'state, Rows>(state: &'state State, rows: Rows, sort: &[SortColumn<'_>]) -> impl Iterator<Item = Rows::Item> + use<'state, Rows>
 where Rows: Iterator<Item = (RecordId, &'state Record)> {
     match sort {
@@ -401,8 +399,6 @@ where Rows: Iterator<Item = (RecordId, &'state Record)> {
         }
     }
 }
-
-// --- [COMPARISONS]
 
 fn same_value(left: &LiteralValue, right: &LiteralValue) -> bool { scalar_order(left, right).map_or_else(|| left == right, Ordering::is_eq) }
 

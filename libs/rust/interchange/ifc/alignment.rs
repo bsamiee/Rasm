@@ -59,6 +59,7 @@ impl Alignment {
         where T: Attribute {
             segments.iter().filter_map(|segment| T::read(segment).transpose().map(|record| record.map(|record| (&segment.path, record)))).collect()
         }
+
         fn placed<T, U>(node: &Path, distance: f64, length: f64, geometry: Result<U, Fault>) -> Result<Segment<U>, IfcError>
         where T: Attribute {
             (length >= 0.0).ok_or(Fault::Range { value: length }).and(geometry).map(|geometry| Segment { distance, length, geometry }).map_err(|reason| IfcError::Attribute {
@@ -67,10 +68,12 @@ impl Alignment {
                 reason,
             })
         }
+
         fn ordered<U>(mut segments: Vec<Segment<U>>) -> Option<NEVec<Segment<U>>> {
             segments.sort_by(|left, right| left.distance.total_cmp(&right.distance));
             NEVec::try_from_vec(segments)
         }
+
         let curvature = |radius: f64| match radius {
             0.0 => 0.0,
             _ => radius.recip(),
@@ -216,6 +219,22 @@ impl Alignment {
         self.station(station).map(|frame| frame * Translation3::new(0.0, offset_lateral.get::<meter>(), offset_vertical.get::<meter>()))
     }
 
+    #[must_use]
+    pub fn projection(&self, point: Point3<f64>, chord: PositiveLength) -> Option<LinearReference> { self.project(point, self.samples(chord)) }
+
+    pub fn projections<I>(&self, chord: PositiveLength, points: I) -> impl Iterator<Item = Option<LinearReference>>
+    where I: IntoIterator<Item = Point3<f64>> {
+        let samples = LazyCell::new(move || self.samples(chord).collect::<Vec<_>>());
+        points.into_iter().map(move |point| self.project(point, samples.iter().copied()))
+    }
+
+    #[cfg(feature = "geometry")]
+    #[must_use]
+    pub fn polyline(&self, chord: PositiveLength) -> Option<Polyline> {
+        let vertices = self.samples(chord).map(|(_, point)| Vector::from_array(point.coords.into())).collect::<Vec<_>>();
+        matches!(&vertices, [_, _, ..]).then(|| Polyline::new(vertices, None))
+    }
+
     fn frame(&self, along: f64) -> Option<Isometry3<f64>> {
         let ((curve, run), (height, grade), [elevation, slope, cant]) = self.sections(along)?;
         let position = curve.position(run, &self.rule);
@@ -239,15 +258,6 @@ impl Alignment {
         Some((horizontal, (height, grade), cant))
     }
 
-    #[must_use]
-    pub fn projection(&self, point: Point3<f64>, chord: PositiveLength) -> Option<LinearReference> { self.project(point, self.samples(chord)) }
-
-    pub fn projections<I>(&self, chord: PositiveLength, points: I) -> impl Iterator<Item = Option<LinearReference>>
-    where I: IntoIterator<Item = Point3<f64>> {
-        let samples = LazyCell::new(move || self.samples(chord).collect::<Vec<_>>());
-        points.into_iter().map(move |point| self.project(point, samples.iter().copied()))
-    }
-
     fn project(&self, point: Point3<f64>, samples: impl Iterator<Item = (f64, Point3<f64>)>) -> Option<LinearReference> {
         let (seed, _) = samples.map(|(along, sample)| (along, nalgebra::distance_squared(&sample, &point))).min_by(|(_, left), (_, right)| left.total_cmp(right))?;
         let span = self.length().get::<meter>();
@@ -261,15 +271,9 @@ impl Alignment {
         })
     }
 
-    #[cfg(feature = "geometry")]
-    #[must_use]
-    pub fn polyline(&self, chord: PositiveLength) -> Option<Polyline> {
-        let vertices = self.samples(chord).map(|(_, point)| Vector::from_array(point.coords.into())).collect::<Vec<_>>();
-        matches!(&vertices, [_, _, ..]).then(|| Polyline::new(vertices, None))
-    }
-
     fn samples(&self, chord: PositiveLength) -> impl Iterator<Item = (f64, Point3<f64>)> {
         fn ends<T>(layout: &NEVec<Segment<T>>) -> impl Iterator<Item = f64> { layout.iter().flat_map(|segment| [segment.distance, segment.distance + segment.length]) }
+
         let span = 0.0..=self.length().get::<meter>();
         let mut breaks = ends(&self.horizontal).chain(self.vertical.iter().flat_map(ends)).chain(self.cant.iter().flat_map(ends)).filter(|along| span.contains(along)).collect::<Vec<_>>();
         breaks.sort_by(f64::total_cmp);
@@ -478,8 +482,6 @@ where
     <&str>::deserialize(deserializer).map(|name| name.parse().map_err(|_| Fault::Unknown))
 }
 
-// --- [LAYOUTS]
-
 fn superelevation(layout: &NEVec<Segment<Superelevation>>, along: f64, tolerance: f64) -> Option<[f64; 3]> {
     let (&Segment { length, geometry: Superelevation { elevation, cant, rise, twist, transition }, .. }, run) = at(layout, along, tolerance)?;
     let [_, shape, slope] = progress(transition, rate(run, length));
@@ -497,8 +499,6 @@ fn rate(change: f64, length: f64) -> f64 {
         _ => 0.0,
     }
 }
-
-// --- [TRANSITIONS]
 
 fn progress(transition: Transition, ratio: f64) -> [f64; 3] {
     let rest = 1.0 - ratio;

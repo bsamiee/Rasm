@@ -128,4 +128,6 @@ where S: BuildHasher + Sync
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 fn exposure(cosine: f64) -> f64 { f64::from(cosine > 0.0) }

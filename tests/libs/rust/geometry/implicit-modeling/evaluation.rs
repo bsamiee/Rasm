@@ -22,7 +22,9 @@ use rstest::rstest;
 use crate::errors::Failure;
 use crate::{at_origin, cancelled, centered_domain, sphere_tree};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(16).unwrap(), threads: None, .. };
 
 #[track_caller]
 fn assert_samples<const N: usize>(observed: &[(f64, Vector3<f64>)], expected: [(f64, Vector3<f64>); N]) -> Result<(), Failure> {
@@ -31,10 +33,6 @@ fn assert_samples<const N: usize>(observed: &[(f64, Vector3<f64>)], expected: [(
     assert_abs_diff_eq!(samples.map(components), expected.map(components), epsilon = 1.0e-5);
     Ok(())
 }
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(16).unwrap(), threads: None, .. };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -20,24 +20,16 @@ use typed_floats::as_const;
 
 use crate::{Failure, PROJECTION, drawing, exact_count, projected_elements, strokes};
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ARC_PROJECTION: Projection = Projection { tolerance: as_const!(StrictlyPositiveFinite, 1.0e-5), .. };
+const CURVE_PROJECTION: Projection = Projection { tolerance: as_const!(StrictlyPositiveFinite, 1.0e-4), .. };
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn fill_regions(entity: EntityType, projection: &Projection) -> Result<impl Iterator<Item = Region> + use<>, Failure> {
-    Ok(projected_elements(&mut drawing(entity)?, projection)?.filter_map(|element| match element {
-        Element::Fill { region, .. } => Some(region),
-        Element::Stroke { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
-    }))
-}
-
-#[track_caller]
-fn projected_stroke(entity: EntityType, projection: &Projection) -> Result<BezPath, Failure> { exact_count(strokes(&mut drawing(entity)?, projection)?).map(|[(path, _)]| path) }
 
 fn path_distance(path: &BezPath, point: Point) -> f64 { path.segments().map(|segment| segment.nearest(point, 1.0e-8).distance_sq).fold(f64::INFINITY, f64::min).sqrt() }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
-
-const ARC_PROJECTION: Projection = Projection { tolerance: as_const!(StrictlyPositiveFinite, 1.0e-5), .. };
-const CURVE_PROJECTION: Projection = Projection { tolerance: as_const!(StrictlyPositiveFinite, 1.0e-4), .. };
 
 fn quarter_circle(weights: [f64; 3]) -> Result<BezPath, Failure> {
     let poles = vec![Vector3::UNIT_X, Vector3::new(1.0, 1.0, 0.0), Vector3::UNIT_Y];
@@ -53,6 +45,16 @@ fn external_boundary(edges: impl IntoIterator<Item = BoundaryEdge>) -> BoundaryP
     edges.into_iter().for_each(|edge| path.add_edge(edge));
     path
 }
+
+fn fill_regions(entity: EntityType, projection: &Projection) -> Result<impl Iterator<Item = Region> + use<>, Failure> {
+    Ok(projected_elements(&mut drawing(entity)?, projection)?.filter_map(|element| match element {
+        Element::Fill { region, .. } => Some(region),
+        Element::Stroke { .. } | Element::Hatch { .. } | Element::Text { .. } | Element::Glyphs { .. } | Element::Placed { .. } | Element::Clip { .. } => None,
+    }))
+}
+
+#[track_caller]
+fn projected_stroke(entity: EntityType, projection: &Projection) -> Result<BezPath, Failure> { exact_count(strokes(&mut drawing(entity)?, projection)?).map(|[(path, _)]| path) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

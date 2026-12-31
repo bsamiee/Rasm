@@ -14,6 +14,8 @@ use crate::account::{EnvironmentUpgrade, StartWindow};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [CLASSIFICATION]
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumString)]
 #[strum(serialize_all = "snake_case")]
 pub enum BusyReason {
@@ -48,6 +50,7 @@ pub enum ErrorKind {
     #[strum(serialize = "concurrency_limit")]
     #[error("your organization's limit on sandboxes running at once is reached")]
     MemberLimit,
+
     #[error("the account needs a payment")]
     Billing,
     #[strum(serialize = "billing")]
@@ -56,17 +59,20 @@ pub enum ErrorKind {
     #[strum(serialize = "billing")]
     #[error("your organization usage cap is used")]
     MemberCap,
+
     #[error("not found")]
     NotFound,
     #[error("saving {name} failed{}", fmt::from_fn(|formatter| message.as_ref().map_or(Ok(()), |detail| write!(formatter, ": {detail}"))))]
     SaveFailed { name: String, message: Option<String> },
     #[error("the snapshot has no downloadable data at this path")]
     SnapshotUnavailable,
+
     #[strum(serialize = "provider_busy")]
     #[error("the sandbox is busy; retry shortly")]
     Busy { reason: BusyReason },
     #[error("the sandbox has no running machine")]
     NotRunning,
+
     #[error("the API key is missing or invalid")]
     Unauthorized,
     #[strum(serialize = "key_scope_forbidden")]
@@ -83,6 +89,7 @@ pub enum ErrorKind {
     OrganizationForbidden,
     #[error("the provider refused the request")]
     Forbidden,
+
     #[error("the request conflicts with the sandbox's state")]
     Conflict,
     #[error("the provider rejected the request")]
@@ -116,21 +123,7 @@ impl From<StatusCode> for ErrorKind {
     }
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum ProviderError {
-    #[error(transparent)]
-    Failure(#[from] ErrorKind),
-    #[error("{kind}")]
-    Http { kind: ErrorKind, source: reqwest::Error },
-    #[error("{}", ErrorKind::InvalidResponse)]
-    Decode(#[from] serde_path_to_error::Error<serde_json::Error>),
-    #[error("{}", ErrorKind::Transport)]
-    File(#[from] io::Error),
-    #[error("the sandbox environment upgrade failed: {0}")]
-    UpgradeRefused(Box<EnvironmentUpgrade>),
-    #[error(transparent)]
-    Refused(Box<Refusal>),
-}
+// --- [REFUSAL]
 
 #[derive(Debug, thiserror::Error)]
 pub enum RetryError {
@@ -149,10 +142,12 @@ pub struct Refusal {
     pub code: Option<String>,
     pub message: Option<String>,
     pub request_id: Option<String>,
+
     pub retry_after: Option<Duration>,
     pub next_start_at: Option<Timestamp>,
     pub retryable: Option<bool>,
     pub retry_error: Option<RetryError>,
+
     #[source]
     pub body_error: Option<reqwest::Error>,
 }
@@ -188,6 +183,24 @@ struct Fields {
 
 impl From<String> for Fields {
     fn from(value: String) -> Self { Self { code: Some(value), ..Self::default() } }
+}
+
+// --- [PROVIDER_ERROR]
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProviderError {
+    #[error(transparent)]
+    Failure(#[from] ErrorKind),
+    #[error("{kind}")]
+    Http { kind: ErrorKind, source: reqwest::Error },
+    #[error("{}", ErrorKind::InvalidResponse)]
+    Decode(#[from] serde_path_to_error::Error<serde_json::Error>),
+    #[error("{}", ErrorKind::Transport)]
+    File(#[from] io::Error),
+    #[error("the sandbox environment upgrade failed: {0}")]
+    UpgradeRefused(Box<EnvironmentUpgrade>),
+    #[error(transparent)]
+    Refused(Box<Refusal>),
 }
 
 impl ProviderError {
@@ -281,10 +294,6 @@ impl ProviderError {
         retryable.unwrap_or_else(|| self.is_transient() || *self.kind() == ErrorKind::NotRunning || waiting)
     }
 
-    fn server_or_transport_failure(&self) -> bool { *self.kind() == ErrorKind::Server || matches!(self, Self::Http { kind: ErrorKind::Transport, .. }) }
-
-    pub(super) fn is_indeterminate(&self) -> bool { *self.kind() == ErrorKind::InvalidResponse || self.server_or_transport_failure() }
-
     #[must_use]
     pub fn retry_create<Key>(&self, key: Key, next_key: impl FnOnce() -> Key) -> Option<Key> {
         let refusal = self.refusal().map(|refusal| &refusal.kind);
@@ -294,6 +303,10 @@ impl ProviderError {
 
     #[must_use]
     pub fn is_missing(&self) -> bool { self.refusal().is_some_and(|refusal| refusal.status == StatusCode::NOT_FOUND) }
+
+    pub(super) fn is_indeterminate(&self) -> bool { *self.kind() == ErrorKind::InvalidResponse || self.server_or_transport_failure() }
+
+    fn server_or_transport_failure(&self) -> bool { *self.kind() == ErrorKind::Server || matches!(self, Self::Http { kind: ErrorKind::Transport, .. }) }
 }
 
 impl From<&ProviderError> for &'static str {

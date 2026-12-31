@@ -147,17 +147,7 @@ pub struct FieldOfView(Angle);
 
 impl Simple for FieldOfView {
     fn decode(text: &str) -> Result<Self, BcfError> { f64::decode(text).and_then(|angle| Self::try_new(Angle::new::<degree>(angle))) }
-
     fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.into_inner().get::<degree>().to_string()) }
-}
-
-impl Simple for StrictlyPositiveFinite {
-    fn decode(text: &str) -> Result<Self, BcfError> {
-        let ratio = f64::decode(text)?;
-        Self::new(ratio).map_err(|source| BcfError::AspectRatio { ratio, source })
-    }
-
-    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.get().to_string()) }
 }
 
 // --- [PRESENTATION]
@@ -217,48 +207,10 @@ pub struct Component {
     pub reference: EitherOrBoth<IfcGuid, Text>,
 }
 
-impl Codec for EitherOrBoth<IfcGuid, Text> {
-    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> { sides(reader, reader.attribute(node, &[], IFC_GUID), reader.element(node, &[], AUTHORING_TOOL_ID), IFC_GUID) }
-
-    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
-        self.as_ref().right().into_iter().try_for_each(|tool| writer.element(node, &[], AUTHORING_TOOL_ID, tool))?;
-        self.as_ref().left().into_iter().try_for_each(|identity| writer.attribute(node, &[], IFC_GUID, identity))
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Coloring {
     pub color: AlphaColor<Srgb>,
     pub components: NEVec<Component>,
-}
-
-impl Simple for AlphaColor<Srgb> {
-    fn decode(text: &str) -> Result<Self, BcfError> {
-        let encoding = &HEXUPPER_PERMISSIVE;
-        let error = |source| BcfError::Encoded { alphabet: Alphabet::Hex, text: text.into(), source };
-        let length = encoding.decode_len(text.len()).map_err(error)?;
-        let mut channels = [0; 4];
-        let bytes = match channels.get_mut(..length) {
-            Some(output) => {
-                let written = encoding.decode_mut(text.as_bytes(), output).map_err(|partial| error(partial.error))?;
-                Cow::Borrowed(&output[..written])
-            }
-            None => Cow::Owned(encoding.decode(text.as_bytes()).map_err(error)?),
-        };
-        match bytes[..] {
-            [r, g, b] => Ok(Self::from_rgb8(r, g, b)),
-            [alpha, r, g, b] => Ok(Self::from_rgba8(r, g, b, alpha)),
-            _ => Err(BcfError::Constrained(Constraint::Color(bytes.len()))),
-        }
-    }
-
-    fn encode(&self) -> Cow<'_, str> {
-        let Rgba8 { r, g, b, a: alpha } = self.to_rgba8();
-        Cow::Owned(match alpha {
-            u8::MAX => HEXUPPER.encode(&[r, g, b]),
-            _ => HEXUPPER.encode(&[alpha, r, g, b]),
-        })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -294,18 +246,6 @@ pub enum ViewSetupHint {
     Openings,
 }
 
-impl Codec for BTreeSet<ViewSetupHint> {
-    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
-        ViewSetupHint::VARIANTS
-            .iter()
-            .map(|&hint| reader.attribute::<Option<bool>>(node, &[], hint.into()).map(|shown| shown.unwrap_or_default().then_some(hint)))
-            .collect::<Validated<Vec<_>, _>>()
-            .map(|hints| hints.into_iter().flatten().collect())
-    }
-
-    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.iter().try_for_each(|&hint| writer.attribute(node, &[], hint.into(), &true)) }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Presentation {
     pub selected: bool,
@@ -324,37 +264,6 @@ pub struct Line {
 pub struct ClippingPlane {
     pub location: Point3<f64>,
     pub direction: Unit<Vector3<f64>>,
-}
-
-impl Codec for Vector3<f64> {
-    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
-        let [x, y, z] = AXES.map(|axis| reader.element(node, &[], axis));
-        x.map3(y, z, Self::new)
-    }
-
-    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { iter::zip(AXES, self.iter()).try_for_each(|(axis, value)| writer.element(node, &[], axis, value)) }
-}
-
-impl Codec for Unit<Vector3<f64>> {
-    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
-        Vector3::read(reader, node).and_then(|vector| Validated::from(unit(vector).ok_or_else(|| reader.element_error(node, |element| reader.refused(element, None)))))
-    }
-
-    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.as_ref().write(writer, node) }
-}
-
-impl Codec for Point3<f64> {
-    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> { Vector3::read(reader, node).map(Self::from) }
-
-    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.coords.write(writer, node) }
-}
-
-impl Simple for PositiveLength {
-    fn decode(text: &str) -> Result<Self, BcfError> {
-        f64::decode(text).and_then(|length| Self::try_new(Length::new::<meter>(length)).map_err(|PositiveLengthError::PredicateViolated| BcfError::Constrained(Constraint::Length(length))))
-    }
-
-    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.get::<meter>().to_string()) }
 }
 
 // --- [IMAGES]
@@ -424,6 +333,95 @@ impl Codec for Image {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+impl Simple for StrictlyPositiveFinite {
+    fn decode(text: &str) -> Result<Self, BcfError> {
+        let ratio = f64::decode(text)?;
+        Self::new(ratio).map_err(|source| BcfError::AspectRatio { ratio, source })
+    }
+
+    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.get().to_string()) }
+}
+
+impl Codec for EitherOrBoth<IfcGuid, Text> {
+    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> { sides(reader, reader.attribute(node, &[], IFC_GUID), reader.element(node, &[], AUTHORING_TOOL_ID), IFC_GUID) }
+
+    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
+        self.as_ref().right().into_iter().try_for_each(|tool| writer.element(node, &[], AUTHORING_TOOL_ID, tool))?;
+        self.as_ref().left().into_iter().try_for_each(|identity| writer.attribute(node, &[], IFC_GUID, identity))
+    }
+}
+
+impl Simple for AlphaColor<Srgb> {
+    fn decode(text: &str) -> Result<Self, BcfError> {
+        let encoding = &HEXUPPER_PERMISSIVE;
+        let error = |source| BcfError::Encoded { alphabet: Alphabet::Hex, text: text.into(), source };
+        let length = encoding.decode_len(text.len()).map_err(error)?;
+        let mut channels = [0; 4];
+        let bytes = match channels.get_mut(..length) {
+            Some(output) => {
+                let written = encoding.decode_mut(text.as_bytes(), output).map_err(|partial| error(partial.error))?;
+                Cow::Borrowed(&output[..written])
+            }
+            None => Cow::Owned(encoding.decode(text.as_bytes()).map_err(error)?),
+        };
+        match bytes[..] {
+            [r, g, b] => Ok(Self::from_rgb8(r, g, b)),
+            [alpha, r, g, b] => Ok(Self::from_rgba8(r, g, b, alpha)),
+            _ => Err(BcfError::Constrained(Constraint::Color(bytes.len()))),
+        }
+    }
+
+    fn encode(&self) -> Cow<'_, str> {
+        let Rgba8 { r, g, b, a: alpha } = self.to_rgba8();
+        Cow::Owned(match alpha {
+            u8::MAX => HEXUPPER.encode(&[r, g, b]),
+            _ => HEXUPPER.encode(&[alpha, r, g, b]),
+        })
+    }
+}
+
+impl Codec for BTreeSet<ViewSetupHint> {
+    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
+        ViewSetupHint::VARIANTS
+            .iter()
+            .map(|&hint| reader.attribute::<Option<bool>>(node, &[], hint.into()).map(|shown| shown.unwrap_or_default().then_some(hint)))
+            .collect::<Validated<Vec<_>, _>>()
+            .map(|hints| hints.into_iter().flatten().collect())
+    }
+
+    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.iter().try_for_each(|&hint| writer.attribute(node, &[], hint.into(), &true)) }
+}
+
+impl Codec for Vector3<f64> {
+    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
+        let [x, y, z] = AXES.map(|axis| reader.element(node, &[], axis));
+        x.map3(y, z, Self::new)
+    }
+
+    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { iter::zip(AXES, self.iter()).try_for_each(|(axis, value)| writer.element(node, &[], axis, value)) }
+}
+
+impl Codec for Unit<Vector3<f64>> {
+    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
+        Vector3::read(reader, node).and_then(|vector| Validated::from(unit(vector).ok_or_else(|| reader.element_error(node, |element| reader.refused(element, None)))))
+    }
+
+    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.as_ref().write(writer, node) }
+}
+
+impl Codec for Point3<f64> {
+    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> { Vector3::read(reader, node).map(Self::from) }
+    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.coords.write(writer, node) }
+}
+
+impl Simple for PositiveLength {
+    fn decode(text: &str) -> Result<Self, BcfError> {
+        f64::decode(text).and_then(|length| Self::try_new(Length::new::<meter>(length)).map_err(|PositiveLengthError::PredicateViolated| BcfError::Constrained(Constraint::Length(length))))
+    }
+
+    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.get::<meter>().to_string()) }
+}
 
 fn placement(reader: &Reader<'_>, node: Node, [location, direction, up]: [&'static str; 3]) -> Validated<Isometry3<f64>, BcfError> {
     reader

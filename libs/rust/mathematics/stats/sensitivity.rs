@@ -166,31 +166,6 @@ impl<'space, K> Morris<'space, K> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn select_trajectories(pool: &DMatrix<f64>, width: usize, trajectories: NonZero<u16>) -> impl Iterator<Item = usize> + use<> {
-    let count = pool.ncols() / width;
-    let squared = |left: usize, right: usize| {
-        let [left, right] = cmp::minmax(left, right).map(|group| pool.columns(group * width, width));
-        left.column_iter().cartesian_product(right.column_iter()).map(|(point, other)| point.metric_distance(&other)).sum::<f64>().powi(2)
-    };
-    let mut scores = DVector::<f64>::zeros(count);
-    let mut distances = Vec::with_capacity(count - 1);
-    (1..count).for_each(|right| {
-        (0..right).into_par_iter().map(|left| squared(left, right)).collect_into_vec(&mut distances);
-        scores[right] = distances.iter().sum();
-        iter::zip(scores.iter_mut(), &distances).for_each(|(score, distance)| *score += distance);
-    });
-
-    (1..trajectories.get()).for_each(|round| {
-        let pick = scores.argmax().0;
-        (round == 1).then(|| scores.fill(0.0));
-        scores[pick] = f64::NEG_INFINITY;
-        scores.as_mut_slice().par_iter_mut().enumerate().filter(|(_, score)| !matches!(**score, f64::NEG_INFINITY)).for_each(|(group, score)| *score += squared(group, pick));
-    });
-    let last = scores.argmax().0;
-    scores[last] = f64::NEG_INFINITY;
-    Vec::from(scores.data).into_iter().positions(|score| matches!(score, f64::NEG_INFINITY))
-}
-
 fn grouped<'space, K, E>(
     points: usize,
     outputs: DMatrixView<'_, f64>,
@@ -217,4 +192,29 @@ where
             },
         )
         .collect())
+}
+
+fn select_trajectories(pool: &DMatrix<f64>, width: usize, trajectories: NonZero<u16>) -> impl Iterator<Item = usize> + use<> {
+    let count = pool.ncols() / width;
+    let squared = |left: usize, right: usize| {
+        let [left, right] = cmp::minmax(left, right).map(|group| pool.columns(group * width, width));
+        left.column_iter().cartesian_product(right.column_iter()).map(|(point, other)| point.metric_distance(&other)).sum::<f64>().powi(2)
+    };
+    let mut scores = DVector::<f64>::zeros(count);
+    let mut distances = Vec::with_capacity(count - 1);
+    (1..count).for_each(|right| {
+        (0..right).into_par_iter().map(|left| squared(left, right)).collect_into_vec(&mut distances);
+        scores[right] = distances.iter().sum();
+        iter::zip(scores.iter_mut(), &distances).for_each(|(score, distance)| *score += distance);
+    });
+
+    (1..trajectories.get()).for_each(|round| {
+        let pick = scores.argmax().0;
+        (round == 1).then(|| scores.fill(0.0));
+        scores[pick] = f64::NEG_INFINITY;
+        scores.as_mut_slice().par_iter_mut().enumerate().filter(|(_, score)| !matches!(**score, f64::NEG_INFINITY)).for_each(|(group, score)| *score += squared(group, pick));
+    });
+    let last = scores.argmax().0;
+    scores[last] = f64::NEG_INFINITY;
+    Vec::from(scores.data).into_iter().positions(|score| matches!(score, f64::NEG_INFINITY))
 }

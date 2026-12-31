@@ -98,7 +98,6 @@ fn view(bodies: Vec<Body>, bays: u32) -> View {
 }
 
 fn projection(bays: u32) -> Projection { Projection::Parallel { volume: Orthographic3::new(-1.0, BAY * f64::from(ROW), -1.0, BAY * f64::from(bays.div_ceil(ROW)), 1.0, 32.0), .. } }
-
 fn crease() -> Deflection { must(Deflection::try_new(Angle::new::<radian>(0.35))) }
 
 fn panels(bays: u32, layers: u32, inset: f64) -> impl Iterator<Item = (u32, Panel)> + Clone {

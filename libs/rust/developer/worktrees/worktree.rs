@@ -60,6 +60,23 @@ impl Worktree {
         Ok(entry.map(|entry| repo.find_blob(entry.object_id()).map(|mut blob| blob.take_data())).transpose()?)
     }
 
+    pub fn has_commit(&self, id: ObjectId) -> Result<bool, GitError> { Ok(self.repo.to_thread_local().try_find_header(id)?.is_some_and(|header| header.kind().is_commit())) }
+
+    pub fn tracked_matches(&self, commit: ObjectId) -> Result<bool, GitError> {
+        Ok(attempt(run(&mut self.git(&["--no-optional-locks", "diff", "--quiet", "--end-of-options", &commit.to_string(), "--"])))?.is_continue())
+    }
+
+    pub fn changes(&self, from: Option<ObjectId>, to: ObjectId, pathspecs: Option<&[String]>) -> Result<TreeChanges, GitError> {
+        let from = from.unwrap_or_else(|| to.kind().empty_tree());
+        match pathspecs {
+            Some([]) => Ok(TreeChanges::default()),
+            paths => {
+                let diff = ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--end-of-options", &from.to_string(), &to.to_string(), "--"];
+                Ok(TreeChanges { bytes: run(self.git(&diff).args(paths.unwrap_or_default()))? })
+            }
+        }
+    }
+
     #[must_use]
     pub fn identity(&self) -> [Option<String>; 2] {
         let repo = self.repo.to_thread_local();
@@ -113,23 +130,6 @@ impl Worktree {
             })
             .collect::<Result<_, _>>()?;
         Ok((default_tip, references))
-    }
-
-    pub fn has_commit(&self, id: ObjectId) -> Result<bool, GitError> { Ok(self.repo.to_thread_local().try_find_header(id)?.is_some_and(|header| header.kind().is_commit())) }
-
-    pub fn tracked_matches(&self, commit: ObjectId) -> Result<bool, GitError> {
-        Ok(attempt(run(&mut self.git(&["--no-optional-locks", "diff", "--quiet", "--end-of-options", &commit.to_string(), "--"])))?.is_continue())
-    }
-
-    pub fn changes(&self, from: Option<ObjectId>, to: ObjectId, pathspecs: Option<&[String]>) -> Result<TreeChanges, GitError> {
-        let from = from.unwrap_or_else(|| to.kind().empty_tree());
-        match pathspecs {
-            Some([]) => Ok(TreeChanges::default()),
-            paths => {
-                let diff = ["diff-tree", "-r", "-z", "--raw", "--no-renames", "--end-of-options", &from.to_string(), &to.to_string(), "--"];
-                Ok(TreeChanges { bytes: run(self.git(&diff).args(paths.unwrap_or_default()))? })
-            }
-        }
     }
 
     pub(super) fn lock(&self, namespace: &str) -> Result<File, GitError> {

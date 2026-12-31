@@ -21,6 +21,12 @@ mod lifetime;
 mod reap;
 mod streams;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const BOUND: Duration = Duration::from_secs(8);
+const BUFFER: NonZero<usize> = NonZero::new(4096).unwrap();
+const GRACE: Duration = Duration::from_millis(100);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 #[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
@@ -34,7 +40,14 @@ enum Failure {
     Missing(#[error(not(source))] &'static core::panic::Location<'static>),
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn peer(mode: Mode) -> io::Result<(TempDir, Command)> {
+    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let mut command = mode.command(isolated(env!("CARGO_BIN_EXE_proc-peer"), folder.path())?)?;
+    command.stderr(Stdio::null());
+    Ok((folder, command))
+}
 
 async fn greeting(stream: Option<ChildStdout>) -> Result<(String, BufReader<ChildStdout>), Failure> {
     let mut reader = BufReader::new(stream.ok_or(core::panic::Location::caller())?);
@@ -47,17 +60,4 @@ async fn ready_reader(stream: Option<ChildStdout>) -> Result<BufReader<ChildStdo
     let (started, reader) = greeting(stream).await?;
     assert_eq!(started, "ready\n");
     Ok(reader)
-}
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const BOUND: Duration = Duration::from_secs(8);
-const BUFFER: NonZero<usize> = NonZero::new(4096).unwrap();
-const GRACE: Duration = Duration::from_millis(100);
-
-fn peer(mode: Mode) -> io::Result<(TempDir, Command)> {
-    let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR"))?;
-    let mut command = mode.command(isolated(env!("CARGO_BIN_EXE_proc-peer"), folder.path())?)?;
-    command.stderr(Stdio::null());
-    Ok((folder, command))
 }

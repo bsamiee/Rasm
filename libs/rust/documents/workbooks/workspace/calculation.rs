@@ -190,7 +190,6 @@ impl Schema {
     // --- [FIELDS]
 
     pub(super) fn sheet(&self, sheet: SheetId) -> Result<&Sheet, ModelError> { self.sheets.get(&sheet).map(|book| &self.books[book].sheets[&sheet]).ok_or(ModelError::MissingSheet(sheet)) }
-
     pub(super) fn field(&self, sheet: SheetId, field: FieldId) -> Result<&Field, ModelError> { self.sheet(sheet)?.fields.get(&field).ok_or(ModelError::WrongField { sheet, field }) }
 
     pub(super) fn locate(&self, field: FieldId) -> Result<(SheetId, &Field), ModelError> {
@@ -208,7 +207,6 @@ impl Schema {
     }
 
     pub(super) fn required(&self, sheet: SheetId) -> impl Iterator<Item = FieldId> + '_ { self.rules[&sheet].required.iter().copied() }
-
     pub(super) fn calculated(&self, sheet: SheetId) -> impl Iterator<Item = FieldId> + '_ { self.rules[&sheet].calculated.iter().copied() }
 
     pub(super) fn output<'schema>(&'schema self, origin: FieldId, definition: &'schema Field) -> Output<'schema> {

@@ -41,6 +41,8 @@ enum SheetField {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [PROJECTION]
+
 pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets: Option<(&SheetSetDatabase, &str)>) -> Result<Vec<(Arc<str>, Page)>, NEVec<CadError>> {
     let model = projection.insertion_unit(document)?;
     let space = document.header.model_space_block_handle;
@@ -186,6 +188,8 @@ pub fn project_pages(document: &mut CadDocument, projection: &Projection, sheets
         .collect::<Validated<Vec<_>, _>>()
         .ok()
 }
+
+// --- [AUTHORING]
 
 pub fn author_pages(pages: impl IntoIterator<Item = (Arc<str>, Page)>, authoring: &Authoring) -> Result<CadDocument, NEVec<CadError>> {
     let mut document = authoring.document();

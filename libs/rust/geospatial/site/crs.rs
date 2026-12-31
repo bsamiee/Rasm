@@ -94,7 +94,6 @@ impl Crs {
     fn proj(&self) -> Result<Proj, SiteError> { Proj::new(self.as_ref()).map_err(self.refused()) }
 
     fn refused(&self) -> impl Fn(ProjCreateError) -> SiteError + Copy { move |source| SiteError::Create { operation: Operation::Crs(self.clone()), source } }
-
     fn failed(&self) -> impl Fn(ProjError) -> SiteError { move |source| SiteError::Proj { operation: Operation::Crs(self.clone()), source } }
 }
 

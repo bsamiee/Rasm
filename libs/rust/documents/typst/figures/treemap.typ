@@ -1,15 +1,19 @@
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 #let (treemap-layout, treemap) = {
+
+  // --- [OPERATIONS] --------------------------------------------------------------------
+
+  // --- [GEOMETRY]
+
   let absolute(value) = if value.em == 0em { value.abs } else { value.to-absolute() }
+  let visible(bounds) = bounds != none and bounds.width > 0pt and bounds.height > 0pt
+  let no-inset(_) = (:)
+
   let resolve(value, size) = {
     let relative = value + 0pt + 0%
     absolute(relative.length) + relative.ratio * size
   }
-  let visible(bounds) = bounds != none and bounds.width > 0pt and bounds.height > 0pt
-  let no-inset(_) = (:)
 
-  // --- [WEIGHTS]
+  // --- [LAYOUT]
 
   let hierarchy(records, weight, children) = {
     let descend(records, parent) = records.enumerate().map(((index, record)) => {
@@ -25,8 +29,6 @@
     })
     descend(records, ())
   }
-
-  // --- [TILE_LAYOUT]
 
   let squarify(nodes, bounds, ratio) = {
     let positions = nodes.map(_ => none)
@@ -166,5 +168,8 @@
       })
     } else if has-area { layout(canvas) }
   }
+
+  // --- [EXPORTS] -----------------------------------------------------------------------
+
   (treemap-layout, treemap)
 }

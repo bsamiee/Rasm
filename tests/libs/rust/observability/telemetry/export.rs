@@ -23,6 +23,7 @@ use rstest::rstest;
 use tokio::runtime::Builder;
 use tokio::time::Instant;
 use tracing::subscriber;
+use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt as _;
 
 use crate::errors::Failure;
@@ -35,7 +36,6 @@ struct Blocked(Arc<OnceLock<()>>);
 
 impl LogProcessor for Blocked {
     fn emit(&self, _: &mut SdkLogRecord, _: &InstrumentationScope) {}
-
     fn force_flush(&self) -> OTelSdkResult { Ok(()) }
 
     fn shutdown_with_timeout(&self, _: Duration) -> OTelSdkResult {
@@ -47,23 +47,20 @@ impl LogProcessor for Blocked {
 impl MetricReader for Blocked {
     fn register_pipeline(&self, _: std::sync::Weak<Pipeline>) {}
 
-    fn collect(&self, _: &mut ResourceMetrics) -> OTelSdkResult { Ok(()) }
+    fn temporality(&self, _: InstrumentKind) -> Temporality { Temporality::Cumulative }
 
+    fn collect(&self, _: &mut ResourceMetrics) -> OTelSdkResult { Ok(()) }
     fn force_flush(&self) -> OTelSdkResult { Ok(()) }
 
     fn shutdown_with_timeout(&self, _: Duration) -> OTelSdkResult {
         self.0.wait();
         Ok(())
     }
-
-    fn temporality(&self, _: InstrumentKind) -> Temporality { Temporality::Cumulative }
 }
 
 impl SpanProcessor for Blocked {
     fn on_start(&self, _: &mut Span, _: &opentelemetry::Context) {}
-
     fn on_end(&self, _: SpanData) {}
-
     fn force_flush(&self) -> OTelSdkResult { Ok(()) }
 
     fn shutdown_with_timeout(&self, _: Duration) -> OTelSdkResult {
@@ -150,7 +147,6 @@ fn exporter_keeps_delta_exponential_histograms_without_minimum_or_maximum() -> R
 
 #[test]
 fn diagnostics_deduplicate_sdk_per_callsite_not_per_message_or_non_sdk_events() -> Result<(), Failure> {
-    use tracing_subscriber::Layer as _;
     let output = Arc::new(Capture::default());
     subscriber::with_default(tracing_subscriber::registry().with(output.layer().with_filter(export::diagnostics())), || {
         (0..3).for_each(|index| {

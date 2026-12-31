@@ -32,7 +32,6 @@ trait Span: ParamCurve + Shape {
 
 impl Span for Line {
     fn span_length(&self, _: f64) -> f64 { self.length() }
-
     fn direction(&self, _: f64) -> Vec2 { (self.p1 - self.p0).normalize() }
 }
 
@@ -168,101 +167,9 @@ pub struct Dimension {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [RENDERING]
+
 pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement: Placement, dimension: &Dimension) -> Result<Graphics, NEVec<DraftingError>> {
-    fn written<D, N, V>(
-        style: &crate::Style,
-        dimension: &Dimension,
-        symbol: Option<&dyn fmt::Display>,
-        tolerancing: Option<&Tolerancing<Quantity<D, SI<f64>, f64>>>,
-        measured: Quantity<D, SI<f64>, f64>,
-        nominal: impl Fn(Quantity<D, SI<f64>, f64>) -> N,
-        deviation: impl Fn(Quantity<D, SI<f64>, f64>, Sign) -> V,
-    ) -> [Option<Label>; 4]
-    where
-        D: si::Dimension + ?Sized,
-        D::Kind: marker::Add + marker::Neg,
-        N: fmt::Display,
-        V: fmt::Display,
-    {
-        let ordered = |[first, second]: [Quantity<D, SI<f64>, f64>; 2]| cmp::minmax_by(first, second, |left, right| left.value.total_cmp(&right.value));
-        let framed = |content: String| Label { content: content.into(), frame: dimension.frame, .. };
-        let plain = |content: Arc<str>| Label { content, .. };
-        let nominal = &nominal;
-        let base = || fmt::from_fn(move |formatter| write!(formatter, "{}{}", symbol.iter().format(""), dimension.stated.as_deref().map_or_else(|| Either::Right(nominal(measured)), Either::Left)));
-        let (head, stack) = match tolerancing {
-            None => (Some(framed(base().to_string())), None),
-            Some(Tolerancing::Deviations(deviations)) => match ordered(*deviations) {
-                [lower, upper] if upper == -lower && upper.value > 0.0 => (Some(framed(format!("{} ±{}", base(), deviation(upper, Sign::Negative)))), None),
-                [lower, upper] => (
-                    Some(framed(base().to_string())),
-                    Some(Label {
-                        content: format!("{}\n{}", deviation(upper, Sign::Explicit), deviation(lower, Sign::Explicit)).into(),
-                        lettering: style.dimension.stack_size.map(|size| Lettering { size, ..style.lettering.clone() }),
-                        ..
-                    }),
-                ),
-            },
-            Some(Tolerancing::Limits(deviations)) => {
-                let [lower, upper] = ordered(*deviations);
-                (symbol.map(|symbol| plain(symbol.to_string().into())), Some(framed(format!("{}\n{}", nominal(measured + upper), nominal(measured + lower)))))
-            }
-        };
-        [dimension.prefix.clone().map(plain), head, stack, dimension.suffix.clone().map(plain)]
-    }
-
-    fn spanned<C>(typesetter: &mut Typesetter, style: &crate::Style, labels: &[Option<Label>], curve: &C, double_ended: bool, position: Option<Point>) -> Result<Graphics, NEVec<DraftingError>>
-    where C: Span {
-        let accuracy = style.tolerance.get();
-        let settings = &style.dimension;
-        let [size, overshoot] = [settings.terminator.size, settings.overshoot].each_ref().map(PositiveFinite::get);
-        let length = curve.span_length(accuracy);
-        (length.is_finite() && length > 0.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
-        let opening = double_ended.then_some((0.0, -1.0));
-        let arrow_count = opening.map_or(1.0_f64, |_| 2.0);
-        let along = curve.direction(0.5);
-        let strip = row(typesetter, style, labels)?;
-        let (width, place) = text_basis(&strip, settings.orientation, along);
-        let text_inside = width <= length;
-        let tail = (size + overshoot) / length;
-        let overrun = settings.overrun.map_or_default(|overrun| overrun.get() / length);
-        let (turn, head, extent) = match settings.substitute {
-            _ if arrow_count.mul_add(size, width) <= length => (1.0, settings.terminator.head, overrun),
-            Some(substitute) => (1.0, substitute, overrun),
-            None => (-1.0, settings.terminator.head, tail),
-        };
-        let before = opening.map_or_default(|_| extent);
-        let end = 1.0 + extent;
-        let middle = curve.eval(0.5);
-
-        let (basis, underline) = match position {
-            Some(at) => (place(at, Anchor::Middle), None),
-            None if text_inside => (place(middle, Anchor::Middle), None),
-            None => {
-                let outer = curve.eval(end);
-                let closing = curve.direction(end);
-                let (outside_width, place_outside) = text_basis(&strip, settings.orientation, closing);
-                (place_outside(outer, Anchor::Start), (settings.orientation == Orientation::Aligned).then_some(PathEl::LineTo(outer + closing * outside_width)))
-            }
-        };
-        let text = strip.transformed(basis)?;
-
-        let crossing = position.is_some() || text_inside && settings.orientation == Orientation::Unidirectional;
-        let mask = crossing.then(|| Region::union(&text.masks, style.tolerance)).transpose().map_err(DraftingError::from)?;
-        let mut path = curve.subsegment(-before..end).into_path(accuracy);
-        path.extend(underline);
-        let line = style.stroke(path);
-        let (plain, last) = match position {
-            Some(at) => (Some(line), style.stroke(Line::new(middle, at))),
-            None => (None, line),
-        };
-        let last = last.map(|element| match mask {
-            Some(region) => Element::Clip { region, keep: Side::Outside, elements: vec![element].into() },
-            None => element,
-        });
-        let heads = iter::chain(opening, [(1.0, 1.0)]).map(|(at, sign)| terminated(&settings.terminator, head, curve.eval(at), curve.direction(at) * (sign * turn), style.tolerance));
-        joined(iter::chain(plain, [last]).chain(heads), [Ok(text)])
-    }
-
     let nominal = |length: Length| {
         fmt::from_fn(move |formatter| {
             write!(formatter, "{}", notation::linear(&style.linear, length, Sign::Negative))?;
@@ -462,6 +369,102 @@ pub(crate) fn draw(typesetter: &mut Typesetter, style: &crate::Style, placement:
             symbols::draw(typesetter, style, placement, instance, instance.at, Some((slot, &content)))
         }
     }
+}
+
+fn spanned<C>(typesetter: &mut Typesetter, style: &crate::Style, labels: &[Option<Label>], curve: &C, double_ended: bool, position: Option<Point>) -> Result<Graphics, NEVec<DraftingError>>
+where C: Span {
+    let accuracy = style.tolerance.get();
+    let settings = &style.dimension;
+    let [size, overshoot] = [settings.terminator.size, settings.overshoot].each_ref().map(PositiveFinite::get);
+    let length = curve.span_length(accuracy);
+    (length.is_finite() && length > 0.0).ok_or(DraftingError::Geometry(Geometry::Coincident))?;
+    let opening = double_ended.then_some((0.0, -1.0));
+    let arrow_count = opening.map_or(1.0_f64, |_| 2.0);
+    let along = curve.direction(0.5);
+    let strip = row(typesetter, style, labels)?;
+    let (width, place) = text_basis(&strip, settings.orientation, along);
+    let text_inside = width <= length;
+    let tail = (size + overshoot) / length;
+    let overrun = settings.overrun.map_or_default(|overrun| overrun.get() / length);
+    let (turn, head, extent) = match settings.substitute {
+        _ if arrow_count.mul_add(size, width) <= length => (1.0, settings.terminator.head, overrun),
+        Some(substitute) => (1.0, substitute, overrun),
+        None => (-1.0, settings.terminator.head, tail),
+    };
+    let before = opening.map_or_default(|_| extent);
+    let end = 1.0 + extent;
+    let middle = curve.eval(0.5);
+
+    let (basis, underline) = match position {
+        Some(at) => (place(at, Anchor::Middle), None),
+        None if text_inside => (place(middle, Anchor::Middle), None),
+        None => {
+            let outer = curve.eval(end);
+            let closing = curve.direction(end);
+            let (outside_width, place_outside) = text_basis(&strip, settings.orientation, closing);
+            (place_outside(outer, Anchor::Start), (settings.orientation == Orientation::Aligned).then_some(PathEl::LineTo(outer + closing * outside_width)))
+        }
+    };
+    let text = strip.transformed(basis)?;
+
+    let crossing = position.is_some() || text_inside && settings.orientation == Orientation::Unidirectional;
+    let mask = crossing.then(|| Region::union(&text.masks, style.tolerance)).transpose().map_err(DraftingError::from)?;
+    let mut path = curve.subsegment(-before..end).into_path(accuracy);
+    path.extend(underline);
+    let line = style.stroke(path);
+    let (plain, last) = match position {
+        Some(at) => (Some(line), style.stroke(Line::new(middle, at))),
+        None => (None, line),
+    };
+    let last = last.map(|element| match mask {
+        Some(region) => Element::Clip { region, keep: Side::Outside, elements: vec![element].into() },
+        None => element,
+    });
+    let heads = iter::chain(opening, [(1.0, 1.0)]).map(|(at, sign)| terminated(&settings.terminator, head, curve.eval(at), curve.direction(at) * (sign * turn), style.tolerance));
+    joined(iter::chain(plain, [last]).chain(heads), [Ok(text)])
+}
+
+// --- [LABELS]
+
+fn written<D, N, V>(
+    style: &crate::Style,
+    dimension: &Dimension,
+    symbol: Option<&dyn fmt::Display>,
+    tolerancing: Option<&Tolerancing<Quantity<D, SI<f64>, f64>>>,
+    measured: Quantity<D, SI<f64>, f64>,
+    nominal: impl Fn(Quantity<D, SI<f64>, f64>) -> N,
+    deviation: impl Fn(Quantity<D, SI<f64>, f64>, Sign) -> V,
+) -> [Option<Label>; 4]
+where
+    D: si::Dimension + ?Sized,
+    D::Kind: marker::Add + marker::Neg,
+    N: fmt::Display,
+    V: fmt::Display,
+{
+    let ordered = |[first, second]: [Quantity<D, SI<f64>, f64>; 2]| cmp::minmax_by(first, second, |left, right| left.value.total_cmp(&right.value));
+    let framed = |content: String| Label { content: content.into(), frame: dimension.frame, .. };
+    let plain = |content: Arc<str>| Label { content, .. };
+    let nominal = &nominal;
+    let base = || fmt::from_fn(move |formatter| write!(formatter, "{}{}", symbol.iter().format(""), dimension.stated.as_deref().map_or_else(|| Either::Right(nominal(measured)), Either::Left)));
+    let (head, stack) = match tolerancing {
+        None => (Some(framed(base().to_string())), None),
+        Some(Tolerancing::Deviations(deviations)) => match ordered(*deviations) {
+            [lower, upper] if upper == -lower && upper.value > 0.0 => (Some(framed(format!("{} ±{}", base(), deviation(upper, Sign::Negative)))), None),
+            [lower, upper] => (
+                Some(framed(base().to_string())),
+                Some(Label {
+                    content: format!("{}\n{}", deviation(upper, Sign::Explicit), deviation(lower, Sign::Explicit)).into(),
+                    lettering: style.dimension.stack_size.map(|size| Lettering { size, ..style.lettering.clone() }),
+                    ..
+                }),
+            ),
+        },
+        Some(Tolerancing::Limits(deviations)) => {
+            let [lower, upper] = ordered(*deviations);
+            (symbol.map(|symbol| plain(symbol.to_string().into())), Some(framed(format!("{}\n{}", nominal(measured + upper), nominal(measured + lower)))))
+        }
+    };
+    [dimension.prefix.clone().map(plain), head, stack, dimension.suffix.clone().map(plain)]
 }
 
 fn row(typesetter: &mut Typesetter, style: &crate::Style, labels: &[Option<Label>]) -> Result<Graphics, NEVec<DraftingError>> {

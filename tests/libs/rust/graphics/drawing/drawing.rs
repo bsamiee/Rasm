@@ -27,9 +27,11 @@ mod regions;
 mod strokes;
 mod views;
 
-// --- [FIXTURES] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 const TOLERANCE: StrictlyPositiveFinite = as_const!(StrictlyPositiveFinite, 1.0e-4);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn line_path(start: impl Into<Point>, end: impl Into<Point>) -> Result<Path, linesweeper::Error> { Path::try_new(Line::new(start, end).to_path(TOLERANCE.get())) }
 
@@ -39,7 +41,6 @@ fn horizontal_pattern(target: Target) -> Result<Pattern, Failure> {
 }
 
 fn pen(rgb: [f32; 3]) -> Pen { Pen { width: as_const!(PositiveFinite, 0.25), color: srgb(rgb), .. } }
-
 const fn srgb(rgb: [f32; 3]) -> Color { Color::Srgb(OpaqueColor::new(rgb)) }
 
 fn sample_glyph_run(target: Target, placement: Placement) -> GlyphRun {

@@ -168,6 +168,48 @@ where
 
 fn t_eval(instants: &[Time]) -> Vec<f64> { instants.iter().map(Time::get::<second>).collect() }
 
+fn recorded<M>(
+    grid: &Grid,
+    reason: OdeSolverStopReason<f64>,
+    mut values: M,
+    sensitivities: impl IntoIterator<Item = M>,
+    terminal_output: impl FnOnce(&mut M, usize),
+) -> Result<(Trajectory, Vec<DMatrix<f64>>), DynamicsError>
+where
+    M: DenseMatrix<T = f64>,
+{
+    let (times, stop) = match reason {
+        OdeSolverStopReason::RootFound(root, function) => {
+            let root = Time::new::<second>(root);
+            let instants: &[Time] = grid.as_ref();
+            let requested = &instants[..instants.partition_point(|&instant| instant <= root)];
+            let added = Some(root).filter(|&root| requested.last().copied() != Some(root)).inspect(|_| terminal_output(&mut values, requested.len()));
+            (requested.iter().copied().chain(added).collect(), Some(Stop::Root { function }))
+        }
+        OdeSolverStopReason::InternalTimestep | OdeSolverStopReason::TstopReached => (grid.as_ref().clone(), None),
+    };
+    let rows = values.nrows() * values.context().nbatch();
+    let mut column = M::V::zeros(values.nrows(), values.context().clone());
+    let mut selected = |matrix: M, invalid: &mut usize| {
+        let mut data = Vec::with_capacity(rows * times.len());
+        (0..times.len()).for_each(|index| {
+            column.copy_from_view(&matrix.column(index));
+            let start = data.len();
+            column.for_each_batch_host([], |lane, [], _| data.extend_from_slice(lane));
+            *invalid = match *invalid {
+                first if index < first && !data[start..].iter().copied().all(f64::is_finite) => index,
+                first => first,
+            };
+        });
+        DMatrix::from_vec(rows, times.len(), data)
+    };
+    let mut invalid = times.len();
+    let values = selected(values, &mut invalid);
+    let sensitivities = sensitivities.into_iter().map(|matrix| selected(matrix, &mut invalid)).collect();
+    times.get(invalid).map_or(Ok(()), |&time| Err(DynamicsError::Diverged { time: Some(time) }))?;
+    Ok((Trajectory { times, values, stop }, sensitivities))
+}
+
 // --- [PARAMETER_SWEEPS]
 
 #[must_use]
@@ -210,48 +252,4 @@ where
             },
         )
         .collect()
-}
-
-// --- [OUTPUTS]
-
-fn recorded<M>(
-    grid: &Grid,
-    reason: OdeSolverStopReason<f64>,
-    mut values: M,
-    sensitivities: impl IntoIterator<Item = M>,
-    terminal_output: impl FnOnce(&mut M, usize),
-) -> Result<(Trajectory, Vec<DMatrix<f64>>), DynamicsError>
-where
-    M: DenseMatrix<T = f64>,
-{
-    let (times, stop) = match reason {
-        OdeSolverStopReason::RootFound(root, function) => {
-            let root = Time::new::<second>(root);
-            let instants: &[Time] = grid.as_ref();
-            let requested = &instants[..instants.partition_point(|&instant| instant <= root)];
-            let added = Some(root).filter(|&root| requested.last().copied() != Some(root)).inspect(|_| terminal_output(&mut values, requested.len()));
-            (requested.iter().copied().chain(added).collect(), Some(Stop::Root { function }))
-        }
-        OdeSolverStopReason::InternalTimestep | OdeSolverStopReason::TstopReached => (grid.as_ref().clone(), None),
-    };
-    let rows = values.nrows() * values.context().nbatch();
-    let mut column = M::V::zeros(values.nrows(), values.context().clone());
-    let mut selected = |matrix: M, invalid: &mut usize| {
-        let mut data = Vec::with_capacity(rows * times.len());
-        (0..times.len()).for_each(|index| {
-            column.copy_from_view(&matrix.column(index));
-            let start = data.len();
-            column.for_each_batch_host([], |lane, [], _| data.extend_from_slice(lane));
-            *invalid = match *invalid {
-                first if index < first && !data[start..].iter().copied().all(f64::is_finite) => index,
-                first => first,
-            };
-        });
-        DMatrix::from_vec(rows, times.len(), data)
-    };
-    let mut invalid = times.len();
-    let values = selected(values, &mut invalid);
-    let sensitivities = sensitivities.into_iter().map(|matrix| selected(matrix, &mut invalid)).collect();
-    times.get(invalid).map_or(Ok(()), |&time| Err(DynamicsError::Diverged { time: Some(time) }))?;
-    Ok((Trajectory { times, values, stop }, sensitivities))
 }

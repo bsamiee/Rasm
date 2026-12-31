@@ -28,13 +28,7 @@ impl Root {
         Ok(Self { path, directory })
     }
 
-    pub(super) fn subdirectory(&self, path: &VirtualPath) -> FileResult<Self> {
-        let directory = self.at(path, |directory, relative| directory.open_dir(relative))?;
-        Ok(Self { path: FsRoot::new(self.path.resolve(path)?), directory })
-    }
-
     pub fn read(&self, path: &VirtualPath) -> FileResult<Bytes> { self.at(path, |directory, relative| directory.read(relative)).map(Bytes::new) }
-
     pub fn resolve(&self, path: &VirtualPath) -> FileResult<PathBuf> { self.at(path, |directory, relative| directory.canonicalize(relative)).map(|real| self.path.path().join(real)) }
 
     pub fn paths(&self) -> FileResult<impl Iterator<Item = FileResult<VirtualPath>> + '_> {
@@ -63,6 +57,11 @@ impl Root {
             })
         })
         .flatten())
+    }
+
+    pub(super) fn subdirectory(&self, path: &VirtualPath) -> FileResult<Self> {
+        let directory = self.at(path, |directory, relative| directory.open_dir(relative))?;
+        Ok(Self { path: FsRoot::new(self.path.resolve(path)?), directory })
     }
 
     pub(super) fn at<T>(&self, path: &VirtualPath, operation: impl FnOnce(&Dir, &Path) -> io::Result<T>) -> FileResult<T> {

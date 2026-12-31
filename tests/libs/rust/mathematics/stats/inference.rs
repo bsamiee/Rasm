@@ -13,13 +13,11 @@ use rstest::rstest;
 
 use crate::errors::Failure;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn mean(draws: &mut [f64]) -> f64 { draws.iter().sum::<f64>() / draws.len() as f64 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-// --- [CONFIDENCE]
 
 #[rstest]
 #[case::zero(0.0, OpenUnitIntervalError::GreaterViolated)]
@@ -29,8 +27,6 @@ fn mean(draws: &mut [f64]) -> f64 { draws.iter().sum::<f64>() / draws.len() as f
 fn confidence_excludes_the_closed_boundary(#[case] value: f64, #[case] expected: OpenUnitIntervalError) {
     assert_matches!(OpenUnitInterval::try_new(value), Err(error) if error == expected, "confidence {value}");
 }
-
-// --- [STUDENT_INTERVALS]
 
 #[rstest]
 #[case::empty(&[])]
@@ -50,8 +46,6 @@ fn student_interval_uses_tabulated_four_degree_of_freedom_critical_values(#[case
     assert_abs_diff_eq!(actual.last, critical.mul_add(2.0_f64.sqrt(), 6.0), epsilon = 1.0e-8);
     Ok(())
 }
-
-// --- [BOOTSTRAP]
 
 #[test]
 fn a_constant_sample_has_no_bca_interval_width() -> Result<(), Failure> {

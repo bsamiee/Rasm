@@ -20,7 +20,6 @@ fn signed_magnitude(text: &str) -> (f64, &str) { text.strip_prefix('-').map_or((
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 fn denom(value: u16) -> Result<Denominator, Failure> { Ok(Denominator::try_new(NonZero::new(value).ok_or(core::panic::Location::caller())?)?) }
-
 fn inc(mantissa: i64, scale: u32) -> Result<Increment, Failure> { Ok(Increment::try_new(rust_decimal::Decimal::new(mantissa, scale))?) }
 
 // --- [TESTS] ---------------------------------------------------------------------------

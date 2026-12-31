@@ -17,7 +17,7 @@ use typed_floats::tf64::NonNaNFinite;
 use crate::errors::Failure;
 use crate::fixtures::{EPSILON, circle, linear, rect};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn holed_square_cut_lengths(y: f64) -> Result<(f64, [f64; 3]), PlanarError> {
     let plate = Region::new([(rect(0.0, 0.0, 10.0, 10.0)?, [rect(3.0, 3.0, 7.0, 7.0)?])], EPSILON)?;

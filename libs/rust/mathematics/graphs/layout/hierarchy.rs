@@ -93,6 +93,15 @@ impl Hierarchy {
 
     pub(super) fn cluster(&self, member: NodeIndex) -> Option<&RangeInclusive<usize>> { self.subtrees.get(&member).filter(|range| range.start() != range.end()) }
 
+    pub(super) fn titled(&self) -> impl Iterator<Item = ((NodeIndex, Extent), (NodeIndex, Extent))> {
+        (!self.titles.is_empty())
+            .then_some(&self.nodes)
+            .into_iter()
+            .flatten()
+            .filter_map(move |(&member, &Node { extent, .. })| self.titles.get(&member).copied().or_else(|| self.cluster(member).is_none().then_some(extent)).map(|extent| (member, extent)))
+            .flat_map(move |(member, extent)| self.ancestors(member).filter_map(move |cluster| self.titles.get(&cluster).map(|&title| ((cluster, title), (member, extent)))))
+    }
+
     pub(super) fn aggregate<V>(&self, values: impl IntoIterator<Item = (NodeIndex, V)>, join: impl Fn(&V, V) -> V) -> HashMap<NodeIndex, V>
     where V: Copy {
         let mut values = HashMap::from_iter(values);
@@ -103,15 +112,6 @@ impl Hierarchy {
             });
         });
         values
-    }
-
-    pub(super) fn titled(&self) -> impl Iterator<Item = ((NodeIndex, Extent), (NodeIndex, Extent))> {
-        (!self.titles.is_empty())
-            .then_some(&self.nodes)
-            .into_iter()
-            .flatten()
-            .filter_map(move |(&member, &Node { extent, .. })| self.titles.get(&member).copied().or_else(|| self.cluster(member).is_none().then_some(extent)).map(|extent| (member, extent)))
-            .flat_map(move |(member, extent)| self.ancestors(member).filter_map(move |cluster| self.titles.get(&cluster).map(|&title| ((cluster, title), (member, extent)))))
     }
 
     // --- [EDGES]

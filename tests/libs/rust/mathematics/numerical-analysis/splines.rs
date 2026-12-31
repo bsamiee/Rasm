@@ -161,7 +161,7 @@ fn spline_refuses_unordered_sites_bad_period_invalid_weights_and_outside_sites()
     Ok(())
 }
 
-// --- [GRID_SURFACES]
+// --- [GRIDS]
 
 #[test]
 fn two_dimensional_grid_spline_reproduces_bilinear_surface_derivatives_and_integral() -> Result<(), Failure> {

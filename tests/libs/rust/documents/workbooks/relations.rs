@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use crate::errors::Failure;
 use crate::fixtures::{roundtrip, text};
+use crate::ids;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

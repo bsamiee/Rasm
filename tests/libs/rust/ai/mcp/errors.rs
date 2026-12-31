@@ -40,6 +40,7 @@ pub(super) enum Failure {
     Signal(tokio::sync::mpsc::error::SendError<()>),
     Initialize(Box<ServerInitializeError>),
     Join(JoinError),
+
     #[display("server quit: {_0:?}")]
     Peer(#[error(not(source))] QuitReason),
     #[display("missing expected value at {_0}")]

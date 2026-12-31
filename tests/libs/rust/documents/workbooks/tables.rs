@@ -13,17 +13,18 @@ use uuid::Uuid;
 
 use crate::errors::Failure;
 
-// --- [FIXTURES] -------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 struct Output(Sender<Vec<u8>>);
 
 impl Write for Output {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> { self.0.send(buf.to_vec()).map(|()| buf.len()).map_err(io::Error::other) }
-
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [TABLES]
 
 #[test]
 fn table_places_runtime_records_with_native_columns_totals_and_print_area() -> Result<(), Failure> {
@@ -119,6 +120,25 @@ fn native_rejection_discards_worksheet_draft_and_keeps_published_sheet(
 }
 
 #[test]
+fn table_consumes_workspace_projection_and_preserves_missing_record_identity() -> Result<(), Failure> {
+    let sheet = SheetId(Uuid::from_u128(1));
+    let stock = FieldId(Uuid::from_u128(2));
+    let [known, missing] = [3, 4].map(|id| RecordId(Uuid::from_u128(id)));
+    let model = rasm_workbooks::Workbook::new("Inventory", [(sheet, Sheet::new("Counts", [(stock, Field::new("Stock", FieldKind::Integer))]))]);
+    let mut data = Workspace::new([(WorkbookId(Uuid::from_u128(5)), model)])?;
+    data.edit(|draft| draft.insert(sheet, known, [(stock, LiteralValue::Int(19))]))?;
+    let columns = Columns::new(&data, sheet, [stock])?;
+    let definitions = columns.headers().map(|name| TableColumn::new().set_header(name)).collect::<Vec<_>>();
+    let candidate = table(Worksheet::new(), (3, 2), (Table::new(), &definitions), columns.rows([known, missing], Cell::to_data)).map(|(_, placed)| placed);
+    assert_matches!(candidate,
+        Err(RowError::Source { row: 5, source: ConversionError::Model(ModelError::MissingRecord(record)) }) if record == missing
+    );
+    Ok(())
+}
+
+// --- [ROWS]
+
+#[test]
 fn streaming_rows_extend_native_headers_and_column_formats_on_write_only_output() -> Result<(), Failure> {
     let (output, chunks) = mpsc::channel();
     let mut workbook = Workbook::new();
@@ -163,22 +183,5 @@ fn row_source_failure_keeps_position_and_does_not_consume_following_rows() -> Re
     let saved = crate::fixtures::xlsx_sheet(workbook.save_to_buffer()?)?;
     assert_eq!(saved.get_value((7, 6)), Some(&Data::Float(11.0)));
     assert_eq!(saved.get_value((8, 6)), None);
-    Ok(())
-}
-
-#[test]
-fn table_consumes_workspace_projection_and_preserves_missing_record_identity() -> Result<(), Failure> {
-    let sheet = SheetId(Uuid::from_u128(1));
-    let stock = FieldId(Uuid::from_u128(2));
-    let [known, missing] = [3, 4].map(|id| RecordId(Uuid::from_u128(id)));
-    let model = rasm_workbooks::Workbook::new("Inventory", [(sheet, Sheet::new("Counts", [(stock, Field::new("Stock", FieldKind::Integer))]))]);
-    let mut data = Workspace::new([(WorkbookId(Uuid::from_u128(5)), model)])?;
-    data.edit(|draft| draft.insert(sheet, known, [(stock, LiteralValue::Int(19))]))?;
-    let columns = Columns::new(&data, sheet, [stock])?;
-    let definitions = columns.headers().map(|name| TableColumn::new().set_header(name)).collect::<Vec<_>>();
-    let candidate = table(Worksheet::new(), (3, 2), (Table::new(), &definitions), columns.rows([known, missing], Cell::to_data)).map(|(_, placed)| placed);
-    assert_matches!(candidate,
-        Err(RowError::Source { row: 5, source: ConversionError::Model(ModelError::MissingRecord(record)) }) if record == missing
-    );
     Ok(())
 }

@@ -193,7 +193,7 @@ fn bounded(z: f64, bounds: Bounds, log_span: f64) -> (f64, f64, f64) {
     (x.clamp(bounds.start.next_up(), bounds.last.next_down()), log_span - log_denominator.mul_add(2.0, magnitude), (-0.5 * z).tanh())
 }
 
-// --- [CHAIN_DIAGNOSTICS]
+// --- [DIAGNOSTICS]
 
 pub fn convergence<'space, K>(space: &'space NEBTreeMap<K, Bounds>, traces: &[Trace]) -> Result<NEBTreeMap<&'space K, Convergence>, StatsError>
 where K: Ord {
@@ -332,8 +332,6 @@ fn add_power(fft: &dyn Fft<f64>, pair: &[f64], buffer: &mut [Complex64], power: 
     fft.process_with_scratch(buffer, scratch);
     iter::zip(power, buffer).for_each(|(sum, sample)| sum.re += sample.norm_sqr());
 }
-
-// --- [GOODNESS_OF_FIT]
 
 pub fn fit(pairs: impl IntoIterator<Item = (f64, f64)>, parameters: u32) -> Result<Fit, StatsError> {
     let inspected = Cell::new(0_u64);

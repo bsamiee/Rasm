@@ -16,16 +16,6 @@ use rstest::rstest;
 use crate::errors::Failure;
 use crate::{at_origin, cancelled, centered_domain, sphere_tree};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[track_caller]
-fn assert_closed_oriented(surface: &TriMesh) {
-    let uses = directed_edges(surface).counts();
-    assert!(uses.iter().all(|(&[first, second], &count)| first != second && count == 1 && uses.get(&[second, first]) == Some(&1)), "every directed triangle edge must have exactly one opposite");
-}
-
-fn directed_edges(surface: &TriMesh) -> impl Iterator<Item = [u32; 2]> { surface.indices().iter().flat_map(|&[first, middle, last]| [[first, middle], [middle, last], [last, first]]) }
-
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(64).unwrap(), threads: None, .. };
@@ -34,6 +24,14 @@ const EVALUATION: Evaluation<'static> = Evaluation { batch: NonZero::new(64).unw
 fn mesh_in_cube(tree: Tree, evaluation: &Evaluation<'_>, size: f64, boundary: Boundary) -> Result<Option<Surface>, Failure> {
     mesh(&at_origin(tree), evaluation, size, boundary, centered_domain(Point3::origin(), Vector3::repeat(1.0))?).map_err(Failure::from)
 }
+
+#[track_caller]
+fn assert_closed_oriented(surface: &TriMesh) {
+    let uses = directed_edges(surface).counts();
+    assert!(uses.iter().all(|(&[first, second], &count)| first != second && count == 1 && uses.get(&[second, first]) == Some(&1)), "every directed triangle edge must have exactly one opposite");
+}
+
+fn directed_edges(surface: &TriMesh) -> impl Iterator<Item = [u32; 2]> { surface.indices().iter().flat_map(|&[first, middle, last]| [[first, middle], [middle, last], [last, first]]) }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

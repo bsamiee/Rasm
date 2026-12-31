@@ -30,7 +30,7 @@ use typst_svg::SvgOptions;
 use crate::errors::Failure;
 use crate::fixture::tempdir;
 
-// --- [ARTWORK] -------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
 fn point(x: i32, y: i32) -> Point { Point::new(Abs::pt(x.into()), Abs::pt(y.into())) }
 
@@ -58,7 +58,7 @@ fn signatures(source: &PagedDocument, inner: Size, insert: impl IntoIterator<Ite
     })
 }
 
-// --- [SIGNATURES] ----------------------------------------------------------------------
+// --- [TESTS] ---------------------------------------------------------------------------
 
 #[test]
 fn imposed_vectors_follow_duplex_turn_creep_and_clipped_bleed_on_each_stock() -> Result<(), Failure> {
@@ -113,8 +113,6 @@ fn duplex_grid_reports_the_common_imageable_area_when_only_the_front_fits() {
     assert_matches!(sheets, Err(LayoutError::Fit { required, area })
         if required == Rect::new(point(10, 6), point(90, 54)) && area == Rect::new(point(14, 0), point(86, 60)));
 }
-
-// --- [REPRINTS] ------------------------------------------------------------------------
 
 #[test]
 fn interrupted_reprint_resumes_completed_proofs_before_retiring_the_last_signature() -> Result<(), Failure> {

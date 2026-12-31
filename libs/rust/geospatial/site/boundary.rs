@@ -108,24 +108,6 @@ impl From<&Boundary> for proj::Area {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn wrapped_extent(geometry: &MultiPolygon<f64>, bounds: Rect<f64>) -> [f64; 4] {
-    let (min, max) = (bounds.min(), bounds.max());
-    let (west, east) = match max.x - min.x {
-        width if width <= half_turn() => (min.x, max.x),
-        width => {
-            let seam_gap = Angle::FULL_TURN.get::<degree>() - width;
-            let span = geometry.iter().filter_map(BoundingRect::bounding_rect).map(|rect| [rect.min().x, rect.max().x]);
-            union(span)
-                .tuple_windows()
-                .map(|([_, east], [west, _])| (west, east))
-                .filter(|&(west, east)| west - east > seam_gap)
-                .max_by(|&(left, after), &(right, before)| (left - after).total_cmp(&(right - before)))
-                .unwrap_or((min.x, max.x))
-        }
-    };
-    [west, min.y, east, max.y]
-}
-
 fn meridian(line: &Line<f64>) -> bool { line.start.x.total_cmp(&line.end.x).is_eq() && line.start.x.abs().total_cmp(&half_turn()).is_eq() }
 
 fn unshared(line: Line<f64>, opposite: &[[f64; 2]]) -> impl Iterator<Item = Line<f64>> {
@@ -147,6 +129,24 @@ fn unshared(line: Line<f64>, opposite: &[[f64; 2]]) -> impl Iterator<Item = Line
         })
         .flatten()
         .map(move |(start, end)| Line::new((line.start.x, sign * start), (line.start.x, sign * end)))
+}
+
+fn wrapped_extent(geometry: &MultiPolygon<f64>, bounds: Rect<f64>) -> [f64; 4] {
+    let (min, max) = (bounds.min(), bounds.max());
+    let (west, east) = match max.x - min.x {
+        width if width <= half_turn() => (min.x, max.x),
+        width => {
+            let seam_gap = Angle::FULL_TURN.get::<degree>() - width;
+            let span = geometry.iter().filter_map(BoundingRect::bounding_rect).map(|rect| [rect.min().x, rect.max().x]);
+            union(span)
+                .tuple_windows()
+                .map(|([_, east], [west, _])| (west, east))
+                .filter(|&(west, east)| west - east > seam_gap)
+                .max_by(|&(left, after), &(right, before)| (left - after).total_cmp(&(right - before)))
+                .unwrap_or((min.x, max.x))
+        }
+    };
+    [west, min.y, east, max.y]
 }
 
 fn union(spans: impl IntoIterator<Item = [f64; 2]>) -> impl Iterator<Item = [f64; 2]> {

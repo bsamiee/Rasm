@@ -19,6 +19,12 @@ test    = false
 doctest = false
 bench   = false
 
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+solar          = ["dep:gauss-quad", "dep:ndarray", "dep:parry3d-f64", "dep:solar-positioning"]
+solar-exposure = ["solar", "dep:rasm-proximity", "dep:rayon", "dep:strict-num", "dep:typed_floats"]
+
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
@@ -47,12 +53,6 @@ thiserror.workspace        = true
 typed_floats               = { workspace = true, public = true, optional = true }
 uom                        = { workspace = true, public = true }
 validated.workspace        = true
-
-# --- [FEATURES] -------------------------------------------------------------------------
-
-[features]
-solar          = ["dep:gauss-quad", "dep:ndarray", "dep:parry3d-f64", "dep:solar-positioning"]
-solar-exposure = ["solar", "dep:rasm-proximity", "dep:rayon", "dep:strict-num", "dep:typed_floats"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

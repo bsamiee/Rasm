@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::errors::Failure;
 use crate::fixtures::{choices, multi_select, roundtrip, text};
+use crate::ids;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -53,6 +54,8 @@ fn jobs() -> Result<Workspace, Failure> {
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [SELECTION]
 
 #[test]
 fn relabeling_choices_preserves_ids_and_updates_linked_displays() -> Result<(), Failure> {
@@ -159,6 +162,8 @@ fn empty_list_and_blank_each_keep_their_group_key_and_member() -> Result<(), Fai
     assert_eq!(selection.groups.get(&group).map(Vec::as_slice), Some([FOURTH].as_slice()));
     Ok(())
 }
+
+// --- [RELATIONS]
 
 #[test]
 fn link_fields_can_be_projected_and_require_a_lookup_for_scalar_sorting() -> Result<(), Failure> {
@@ -272,6 +277,8 @@ fn related_sort_fields_change_lookup_and_rollup_without_changing_links_or_projec
     assert_matches!(View::default().select_related(&workspace, EXTERNAL, &invalid), Err(ModelError::WrongField { sheet: JOBS, field: RELATED }));
     Ok(())
 }
+
+// --- [CANDIDATES]
 
 #[test]
 fn origin_dependent_predicate_powers_link_picker_and_calculated_fields_across_workbooks() -> Result<(), Failure> {

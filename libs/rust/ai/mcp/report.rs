@@ -46,17 +46,14 @@ impl Row {
     pub fn new(head: impl IntoIterator<Item: fmt::Display>) -> Self { Self { head: head.into_iter().join(" "), .. } }
 
     pub fn value(self, value: impl fmt::Display) -> Self { Self { value: Some(value.to_string()), ..self } }
+    pub fn call(self, call: Call) -> Self { Self { call: Some(call), ..self } }
+    pub fn rows(self, rows: impl IntoIterator<Item = Self>) -> Self { Self { rows: rows.into_iter().collect(), ..self } }
+    pub fn cut(self, level: usize) -> Self { Self { cut: Some(level), ..self } }
 
     pub fn facts(mut self, facts: impl IntoIterator<Item: fmt::Display>) -> Self {
         self.facts.extend(facts.into_iter().map(|fact| fact.to_string()));
         self
     }
-
-    pub fn call(self, call: Call) -> Self { Self { call: Some(call), ..self } }
-
-    pub fn rows(self, rows: impl IntoIterator<Item = Self>) -> Self { Self { rows: rows.into_iter().collect(), ..self } }
-
-    pub fn cut(self, level: usize) -> Self { Self { cut: Some(level), ..self } }
 
     pub fn page<K>(self, budget: usize, rows: impl IntoIterator<Item = (K, Self)>, next: impl Fn(Option<&K>) -> Call) -> (Self, Option<K>) {
         let (shown, cursor, _) = rows

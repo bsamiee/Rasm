@@ -16,7 +16,6 @@ impl Relocation {
     }
 
     pub(crate) fn target(&self, source: ObjectId) -> Option<ObjectId> { self.0.get(&source).copied() }
-
     pub(crate) fn ids(&self) -> impl Iterator<Item = (ObjectId, ObjectId)> + '_ { self.0.iter().map(|(&source, &target)| (source, target)) }
 
     pub(crate) fn remap(&self, mut object: Object) -> Object {

@@ -21,6 +21,7 @@ pub struct Snapshot<'tree> {
     pub mut(self) branch: Option<BString>,
     pub mut(self) tree: ObjectId,
     pub mut(self) commit: ObjectId,
+
     added: Vec<u8>,
     excludes: [Vec<u8>; 2],
 }
@@ -54,12 +55,6 @@ impl<'tree> Snapshot<'tree> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn exclusions(repo: &Repository, root: &Path) -> Result<[Vec<u8>; 2], GitError> {
-    let global = repo.config_snapshot().trusted_path(Core::EXCLUDES_FILE)?.or_else(|| env::xdg_config("ignore", &mut |key| env::var(key).filter(|path| !path.is_empty())));
-    let read = |path: &Path| rasm_files::optional(fs_err::read(path)).map(Option::unwrap_or_default).map_err(GitError::io("reading Git exclusions"));
-    Ok([global.map(|path| root.join(path)).as_deref().map(read).transpose()?.unwrap_or_default(), read(&repo.common_dir().join("info/exclude"))?])
-}
 
 fn capture_index(worktree: &Worktree, base: &Commit<'_>) -> Result<(ObjectId, Vec<u8>), GitError> {
     let repo = base.repo();
@@ -95,6 +90,12 @@ fn merge_shared_index(repo: &Repository, original: &Path, index: &Path, id: Obje
     rasm_files::optional(copy(repo.git_dir().join(&name))).and_then(|copied| copied.map_or_else(|| copy(original.with_file_name(name)), Ok)).map_err(GitError::io("copying the shared Git index"))?;
     let mut merged = gix_index::File::at(index, id.kind(), false, gix_index::decode::Options::default())?;
     Ok(merged.write(gix_index::write::Options::default(), repo.refs.shared_repository_permissions)?)
+}
+
+fn exclusions(repo: &Repository, root: &Path) -> Result<[Vec<u8>; 2], GitError> {
+    let global = repo.config_snapshot().trusted_path(Core::EXCLUDES_FILE)?.or_else(|| env::xdg_config("ignore", &mut |key| env::var(key).filter(|path| !path.is_empty())));
+    let read = |path: &Path| rasm_files::optional(fs_err::read(path)).map(Option::unwrap_or_default).map_err(GitError::io("reading Git exclusions"));
+    Ok([global.map(|path| root.join(path)).as_deref().map(read).transpose()?.unwrap_or_default(), read(&repo.common_dir().join("info/exclude"))?])
 }
 
 fn record(worktree: &Worktree, base: &Commit<'_>, namespace: &str, tree: ObjectId) -> Result<ObjectId, GitError> {

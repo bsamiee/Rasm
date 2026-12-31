@@ -75,6 +75,11 @@ where T: Output {
     })
 }
 
+pub fn inputs<I>(record: &I) -> Result<Dict, TypstError>
+where I: Serialize + ?Sized {
+    serde_path_to_error::serialize(record, serde_content::Serializer::new()).map_err(|source| TypstError::Serialize { source }).and_then(encoding::input)
+}
+
 pub(crate) fn virtual_file(main: FileId, name: &str) -> Result<FileId, EcoString> {
     let path = main.vpath();
     let base = path.parent().unwrap_or_else(|| path.clone());
@@ -85,11 +90,6 @@ pub(crate) fn virtual_file(main: FileId, name: &str) -> Result<FileId, EcoString
 pub(crate) fn with_diagnostics<T>(world: &dyn DiagnosticWorld, Warned { output, warnings }: Warned<SourceResult<T>>) -> Result<Warned<T>, TypstError> {
     let output = output.map_err(|errors| typst_error(Some(world), iter::chain(&errors, &warnings)))?;
     Ok(Warned { output, warnings })
-}
-
-pub fn inputs<I>(record: &I) -> Result<Dict, TypstError>
-where I: Serialize + ?Sized {
-    serde_path_to_error::serialize(record, serde_content::Serializer::new()).map_err(|source| TypstError::Serialize { source }).and_then(encoding::input)
 }
 
 // --- [EVALUATION]

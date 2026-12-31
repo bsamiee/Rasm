@@ -82,6 +82,5 @@ impl fmt::Display for IfcGuid {
 
 impl Simple for IfcGuid {
     fn decode(text: &str) -> Result<Self, BcfError> { text.parse() }
-
     fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.to_string()) }
 }

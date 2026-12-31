@@ -63,45 +63,7 @@ fn configured() -> Result<Document, Failure> {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-#[test]
-fn a_nested_visibility_expression_uses_reference_identity_and_leaves_the_source_intact() -> Result<(), Failure> {
-    let mut pdf = Pdf::new();
-    pdf.set_version(2, 0);
-    let mut ids = Ref::new(1);
-    let (optional, [left, right]) = optional_content(&mut pdf, &mut ids, [("Display", Visibility::Visible); 2]);
-    let membership = ids.bump();
-    let mut member = pdf.indirect(membership).dict();
-    member.pair(Name(b"Type"), Name(b"OCMD")).pair(Name(b"P"), Name(b"AnyOn"));
-    member.insert(Name(b"OCGs")).array().items([left, right]);
-    let mut expression = member.insert(Name(b"VE")).array();
-    expression.item(Name(b"And")).item(left);
-    expression.push().array().item(Name(b"Not")).item(right);
-    drop(expression);
-    drop(member);
-
-    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"/OC /Variant BDC 1 0 0 rg 10 50 40 40 re f EMC"], |_, page| {
-        page.resources().insert(Name(b"Properties")).dict().pair(Name(b"Variant"), membership);
-    })?;
-    pdf.catalog(ids.bump()).pages(tree).pair(Name(b"OCProperties"), optional);
-    let document = Document::new(pdf.finish(), None)?;
-    let mut variants = Session::new(&document)?.ok_or(Location::caller())?;
-    let [first_id, second_id] = variants.inventory.groups.as_array::<2>().ok_or(Location::caller())?.each_ref().map(|group| group.id);
-    let both = variants.preview(Event::View)?;
-    variants.show(second_id, Visibility::Hidden)?;
-    let first = variants.preview(Event::View)?;
-    variants.show(first_id, Visibility::Hidden)?;
-    let neither = variants.preview(Event::View)?;
-    let sample = |projected| -> Result<_, Failure> {
-        let image = page_image(projected, 0)?;
-        Ok(image.get_pixel(30, 30).0)
-    };
-    assert_eq!([&both, &first, &neither].try_map(sample)?, [[255; 4], [255, 0, 0, 255], [255; 4]]);
-
-    let original = document.structure()?;
-    assert_eq!(original.get_dictionary((u32::try_from(membership.get())?, 0))?.get(b"P")?.as_name()?, b"AnyOn");
-    assert!(original.get_dictionary((u32::try_from(membership.get())?, 0))?.has(b"VE"));
-    Ok(())
-}
+// --- [CONFIGURATIONS]
 
 #[test]
 fn page_subset_keeps_named_configurations_and_remaps_only_surviving_controls() -> Result<(), Failure> {
@@ -190,6 +152,48 @@ fn merged_controls_distinguish_cleared_lists_from_inheritance_and_scope_automati
     assert_eq!(ids.map(|id| session.visibility(id)), [Visibility::Visible, Visibility::Hidden, Visibility::Hidden, Visibility::Visible].map(Some));
     session.select(1)?;
     assert_eq!(ids.map(|id| session.visibility(id)), [Visibility::Hidden, Visibility::Visible, Visibility::Hidden, Visibility::Visible].map(Some));
+    Ok(())
+}
+
+// --- [SESSIONS]
+
+#[test]
+fn a_nested_visibility_expression_uses_reference_identity_and_leaves_the_source_intact() -> Result<(), Failure> {
+    let mut pdf = Pdf::new();
+    pdf.set_version(2, 0);
+    let mut ids = Ref::new(1);
+    let (optional, [left, right]) = optional_content(&mut pdf, &mut ids, [("Display", Visibility::Visible); 2]);
+    let membership = ids.bump();
+    let mut member = pdf.indirect(membership).dict();
+    member.pair(Name(b"Type"), Name(b"OCMD")).pair(Name(b"P"), Name(b"AnyOn"));
+    member.insert(Name(b"OCGs")).array().items([left, right]);
+    let mut expression = member.insert(Name(b"VE")).array();
+    expression.item(Name(b"And")).item(left);
+    expression.push().array().item(Name(b"Not")).item(right);
+    drop(expression);
+    drop(member);
+
+    let (tree, _) = raw_pages(&mut pdf, &mut ids, RAW_SIZE, [b"/OC /Variant BDC 1 0 0 rg 10 50 40 40 re f EMC"], |_, page| {
+        page.resources().insert(Name(b"Properties")).dict().pair(Name(b"Variant"), membership);
+    })?;
+    pdf.catalog(ids.bump()).pages(tree).pair(Name(b"OCProperties"), optional);
+    let document = Document::new(pdf.finish(), None)?;
+    let mut variants = Session::new(&document)?.ok_or(Location::caller())?;
+    let [first_id, second_id] = variants.inventory.groups.as_array::<2>().ok_or(Location::caller())?.each_ref().map(|group| group.id);
+    let both = variants.preview(Event::View)?;
+    variants.show(second_id, Visibility::Hidden)?;
+    let first = variants.preview(Event::View)?;
+    variants.show(first_id, Visibility::Hidden)?;
+    let neither = variants.preview(Event::View)?;
+    let sample = |projected| -> Result<_, Failure> {
+        let image = page_image(projected, 0)?;
+        Ok(image.get_pixel(30, 30).0)
+    };
+    assert_eq!([&both, &first, &neither].try_map(sample)?, [[255; 4], [255, 0, 0, 255], [255; 4]]);
+
+    let original = document.structure()?;
+    assert_eq!(original.get_dictionary((u32::try_from(membership.get())?, 0))?.get(b"P")?.as_name()?, b"AnyOn");
+    assert!(original.get_dictionary((u32::try_from(membership.get())?, 0))?.has(b"VE"));
     Ok(())
 }
 

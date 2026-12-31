@@ -29,20 +29,12 @@ use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
 use typst_svg::SvgOptions;
 
-// --- [SAILINGS] ------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd, derive_more::Display)]
-#[display("{pier}, {}", at.strftime("%H:%M"))]
-struct Call {
-    at: Time,
-    pier: &'static str,
-}
-
-#[derive(Clone, Copy)]
-struct Booking {
-    route: [Call; 4],
-    passengers: u16,
-}
+const SERIF: &str = "Libertinus Serif";
+const MONO: &str = "DejaVu Sans Mono";
+const TITLE: &str = "Night crossings";
+const GOLD: u32 = 0xFAC5_75FF;
 
 const BOOKINGS: [Booking; 4] = {
     let early = Call { pier: "Stone Quay", at: time(19, 35, 0, 0) };
@@ -62,12 +54,22 @@ const BOOKINGS: [Booking; 4] = {
     ]
 };
 
-// --- [TYPE AND INK] --------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const SERIF: &str = "Libertinus Serif";
-const MONO: &str = "DejaVu Sans Mono";
-const TITLE: &str = "Night crossings";
-const GOLD: u32 = 0xFAC5_75FF;
+#[derive(Debug, Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd, derive_more::Display)]
+#[display("{pier}, {}", at.strftime("%H:%M"))]
+struct Call {
+    at: Time,
+    pier: &'static str,
+}
+
+#[derive(Clone, Copy)]
+struct Booking {
+    route: [Call; 4],
+    passengers: u16,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn lettering(value: impl Display, family: &str, size: f64, color: Color) -> Content {
     TextElem::packed(value.to_string())
@@ -93,8 +95,6 @@ fn moon(width: Abs, paper: &Color, sky: &Color) -> Frame {
     }));
     frame
 }
-
-// --- [ROUTES] --------------------------------------------------------------------------
 
 fn crossings(project: &Project, calls: &BTreeMap<Call, (ShapeContourHint, Color)>, bookings: &Flows<Call, u16>, sky: &Color, paper: &Color) -> Result<Frame, Box<dyn Error>> {
     let (panels, links) = layout::with_context(project, &EmptyIntrospector, &Context::none(), |layout| {
@@ -140,8 +140,6 @@ fn crossings(project: &Project, calls: &BTreeMap<Call, (ShapeContourHint, Color)
     Ok(network.draw(|graph| graph.direction = Direction::Right, &options)?.frame)
 }
 
-// --- [PLATE] ---------------------------------------------------------------------------
-
 fn plate(layout: &mut layout::Layout<'_, '_>, routes: Frame, image: ImageElem, passengers: u32, sky: &Color, paper: &Color) -> SourceResult<Frame> {
     let margin = Abs::pt(36.0);
     let width = routes.width().max(Abs::pt(530.0));
@@ -169,7 +167,7 @@ fn plate(layout: &mut layout::Layout<'_, '_>, routes: Frame, image: ImageElem, p
     Ok(page)
 }
 
-// --- [PUBLICATION] ---------------------------------------------------------------------
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 fn main() -> Result<(), Box<dyn Error>> {
     let directory = env::args_os().nth(1).ok_or("expected an output directory")?;

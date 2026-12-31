@@ -42,8 +42,8 @@ pub enum WorkbooksError {
     #[cfg(feature = "editing")]
     #[error(transparent)]
     Workbook(#[from] umya_spreadsheet::XlsxError),
-    #[error(transparent)]
     #[cfg(feature = "xlsx")]
+    #[error(transparent)]
     Preservation(#[from] xlsx_intact::Error),
     #[cfg(feature = "xlsx")]
     #[error(transparent)]

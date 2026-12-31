@@ -21,17 +21,15 @@ use crate::directory;
 use crate::errors::Failure;
 use crate::logs::{bodies, ndjson};
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const FIXTURE: &str = env!("CARGO_BIN_EXE_telemetry-fixture");
+const EMISSIONS: [&str; 6] = ["visible before reload", "external warning", "fixed error", "visible after reload", "reported filter", "inside request"];
 
 #[track_caller]
 fn assert_success(output: &Output) {
     assert!(output.status.success(), "fixture status {}; stderr {}", output.status, String::from_utf8_lossy(&output.stderr));
 }
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const FIXTURE: &str = env!("CARGO_BIN_EXE_telemetry-fixture");
-const EMISSIONS: [&str; 6] = ["visible before reload", "external warning", "fixed error", "visible after reload", "reported filter", "inside request"];
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

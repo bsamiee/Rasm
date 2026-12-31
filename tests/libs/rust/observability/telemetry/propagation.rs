@@ -1,13 +1,24 @@
 use core::panic::Location;
+use core::time::Duration;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::process::Command;
 use std::sync::LazyLock;
 
-use opentelemetry::propagation::Injector as _;
+use opentelemetry::propagation::{Injector as _, TextMapPropagator as _};
+use opentelemetry::trace::{SpanId, Status, TraceId, TracerProvider as _};
+use opentelemetry::{InstrumentationScope, KeyValue, global};
+use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
+use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
+use opentelemetry_sdk::propagation::TraceContextPropagator;
+use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
 use proptest::test_runner::TestCaseError;
 use proptest::{prop_assert, prop_assert_eq, property_test};
 use rasm_telemetry::propagation::Environment;
+use rasm_telemetry::spans::{Call, duration};
 use rstest::rstest;
+use tracing::Instrument as _;
+use tracing_subscriber::layer::SubscriberExt as _;
 
 use crate::errors::Failure;
 
@@ -39,20 +50,6 @@ fn every_injected_key_is_a_portable_variable_and_value_is_unchanged(key: String,
 
 #[tokio::test(start_paused = true)]
 async fn call_propagates_w3c_parent_and_records_elapsed_seconds_and_failure_labels() -> Result<(), Failure> {
-    use core::time::Duration;
-    use std::collections::{BTreeMap, HashMap};
-
-    use opentelemetry::propagation::TextMapPropagator as _;
-    use opentelemetry::trace::{SpanId, Status, TraceId, TracerProvider as _};
-    use opentelemetry::{InstrumentationScope, KeyValue, global};
-    use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
-    use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
-    use opentelemetry_sdk::propagation::TraceContextPropagator;
-    use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
-    use rasm_telemetry::spans::{Call, duration};
-    use tracing::Instrument as _;
-    use tracing_subscriber::layer::SubscriberExt as _;
-
     let spans = InMemorySpanExporter::default();
     let metrics = InMemoryMetricExporter::default();
     let tracer = SdkTracerProvider::builder().with_simple_exporter(spans.clone()).build();

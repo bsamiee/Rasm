@@ -67,6 +67,7 @@ async fn stop_lets_term_handler_finish_or_kills_after_grace(
     #[case] expected: &str,
 ) -> Result<(), Failure> {
     use std::os::unix::process::ExitStatusExt as _;
+
     let (_folder, mut command) = peer(mode)?;
     command.stdout(Stdio::piped());
     let mut child = Group::spawn(command, GRACE)?;

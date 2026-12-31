@@ -4,16 +4,12 @@
 
 // --- [MODULES] -------------------------------------------------------------------------
 
-// --- [WORKSPACE]
-
 pub mod formulas;
 pub mod grid;
 mod schema;
 pub mod sync;
 pub mod views;
 mod workspace;
-
-// --- [INTERCHANGE]
 
 #[cfg(feature = "arrow")]
 pub mod arrow;

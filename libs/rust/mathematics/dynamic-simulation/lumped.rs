@@ -35,6 +35,8 @@ mod equations;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [NETWORK]
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Node {
     Capacity(HeatCapacity),
@@ -87,8 +89,6 @@ impl Network {
         Ok(Self { graph, rows, states, differential, links, structure: Arc::default() })
     }
 
-    // --- [TOPOLOGY]
-
     pub fn parameters(&self) -> impl Iterator<Item = (Parameter, f64)> {
         self.graph.edge_references().map(|edge| (Parameter::Conductance(edge.id()), edge.weight().get::<watt_per_kelvin>())).chain(self.differential.iter().filter_map(|&row| {
             let node = NodeIndex::new(self.states[row]);
@@ -98,14 +98,6 @@ impl Network {
             }
         }))
     }
-
-    fn row(&self, node: NodeIndex) -> Option<usize> { self.rows[node.index()] }
-
-    fn free<'values, Value>(&self, values: &'values [Value]) -> impl ExactSizeIterator<Item = &'values Value> { self.states.iter().map(|&node| &values[node]) }
-
-    fn structure(&self) -> Result<&Arc<Structure>, DynamicsError> { self.structure.get_or_try_init(|| Structure::new(self).map(Arc::new)).map_err(DynamicsError::from) }
-
-    // --- [SOLVERS]
 
     pub fn steady(&self, time: Time, temperature: impl Fn(Time, &mut [ThermodynamicTemperature]), heat: impl Fn(Time, &mut [Power])) -> Result<Vec<ThermodynamicTemperature>, DynamicsError> {
         let conductance = |edge: usize| self.graph.raw_edges()[edge].weight.get::<watt_per_kelvin>();
@@ -147,11 +139,13 @@ impl Network {
         transient(network, initial, start, Box::new(temperature), Box::new(heat), options)
     }
 
-    // --- [EQUATIONS]
+    fn row(&self, node: NodeIndex) -> Option<usize> { self.rows[node.index()] }
+    fn free<'values, Value>(&self, values: &'values [Value]) -> impl ExactSizeIterator<Item = &'values Value> { self.states.iter().map(|&node| &values[node]) }
 
     fn readings(&self, sensors: &[NodeIndex]) -> impl Iterator<Item = (usize, usize)> { sensors.iter().enumerate().filter_map(|(sensor, &node)| Some((sensor, self.row(node)?))) }
-
     fn temperature(&self, node: usize, state: &impl Fn(usize) -> f64, prescribed: &[ThermodynamicTemperature]) -> f64 { self.rows[node].map_or_else(|| prescribed[node].get::<kelvin>(), state) }
+
+    fn structure(&self) -> Result<&Arc<Structure>, DynamicsError> { self.structure.get_or_try_init(|| Structure::new(self).map(Arc::new)).map_err(DynamicsError::from) }
 
     fn conduct(&self, conductance: impl Fn(usize) -> f64, temperature: impl Fn(usize) -> f64, inflows: &mut [f64]) {
         self.links.iter().for_each(|&(edge, source, target)| {
@@ -197,6 +191,8 @@ impl Scratch {
         iter::zip(&mut self.nets, network.free(&self.heats)).for_each(|(net, heat)| *net += heat.get::<watt>());
     }
 }
+
+// --- [INSTANCES]
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, derive_more::Display)]
 #[display(rename_all = "lowercase")]

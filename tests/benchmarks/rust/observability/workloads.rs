@@ -194,7 +194,6 @@ struct Sink(Mutex<Vec<u8>>);
 
 impl io::Write for &Sink {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> { io::Write::write(&mut *self.0.lock(), buf) }
-
     fn flush(&mut self) -> io::Result<()> { Ok(()) }
 }
 

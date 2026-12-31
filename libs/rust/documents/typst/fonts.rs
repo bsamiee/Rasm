@@ -45,8 +45,6 @@ impl<'document> Run<'document> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [LOADING]
-
 #[must_use]
 #[comemo::memoize]
 pub fn embedded() -> Arc<FontStore> {
@@ -94,8 +92,6 @@ where T: Send {
         .collect()
 }
 
-// --- [TEXT_RUNS]
-
 pub fn runs(document: &PagedDocument) -> impl Iterator<Item = Run<'_>> { runs_with(document, |(), _, _| ()).map(|(run, ())| run) }
 
 pub(crate) fn runs_with<'document, S>(document: &'document PagedDocument, descend: impl Fn(S, &'document GroupItem, Transform) -> S) -> impl Iterator<Item = (Run<'document>, S)>
@@ -109,8 +105,6 @@ where S: Clone + Default {
         },
     )
 }
-
-// --- [GLYPH_BOUNDS]
 
 pub(crate) fn glyph_bounds(text: &TextItem, glyphs: &[Glyph], pen: &mut Point, project: impl Fn(Rect) -> Option<Rect>) -> Option<Rect> {
     glyphs

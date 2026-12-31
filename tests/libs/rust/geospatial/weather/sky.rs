@@ -31,17 +31,42 @@ use uom::si::time::second;
 use crate::errors::Failure;
 use crate::fixtures::place;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-#[track_caller]
-fn assert_distribution(sky: &Matrix, expected: [f64; 3]) {
-    let radiance = &sky.radiance;
-    assert_eq!(radiance.dim(), (146, 1));
-    let zenith = radiance[(145, 0)];
-    assert_abs_diff_eq!([1, 16, 97].map(|patch| radiance[(patch, 0)] / zenith), expected, epsilon = 3.0e-6);
+const CIE_UNIFORM: Model = Model::Cie(BoundedU8::const_new::<5>());
+
+const DIFFUSE: f64 = 100.0;
+
+const RADIANCE_PEREZ_NREL_RATIOS: [[f64; 3]; 8] = [
+    [0.613_943_477, 0.671_376_159, 0.938_937_720],
+    [1.465_822_601, 3.921_915_149, 4.812_266_165],
+    [1.739_957_878, 4.122_440_717, 6.281_521_916],
+    [1.600_109_056, 4.292_284_046, 6.414_681_451],
+    [1.500_990_821, 4.032_856_227, 6.287_152_204],
+    [3.303_354_464, 7.738_217_710, 7.246_728_534],
+    [3.032_374_347, 6.252_710_123, 6.739_397_949],
+    [3.842_497_224, 6.053_031_291, 6.884_284_433],
+];
+
+const SPA_UNREFRACTED_ZENITH: f64 = 50.127_954;
+
+fn golden() -> Result<Sun, Failure> { Sun::new(place(39.742_476, -105.1786, 1830.14)?, None, Some(SignedDuration::from_secs(67))).map_err(Into::into) }
+fn interval() -> Result<Range<Timestamp>, Failure> { Ok(Range { start: "2003-10-17T19:00:30Z".parse()?, end: "2003-10-17T20:00:30Z".parse()? }) }
+
+fn stated(sun: &Sun, interval: Range<Timestamp>, diffuse: f64, normal: f64) -> Result<(Hour, f64), Failure> {
+    let (_, at_midpoint) = sun.position(at(interval, 0.5)?)?;
+    let global = normal.mul_add(at_midpoint.elevation_angle().to_radians().sin().max(0.0), diffuse);
+    let hour = Hour {
+        interval,
+        precipitable_water: Some(Length::new::<centimeter>(1.5)),
+        albedo: Some(Ratio::new::<ratio>(0.25)),
+        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(global)),
+        direct_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(normal)),
+        diffuse_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(diffuse)),
+        ..
+    };
+    Ok((hour, global))
 }
-
-fn clearness_to_dni(clearness: f64, diffuse: f64) -> f64 { (clearness - 1.0) * 1.041_f64.mul_add(SPA_UNREFRACTED_ZENITH.to_radians().powi(3), 1.0) * diffuse }
 
 fn golden_matrix(diffuse: f64, normal: f64, sky: Sky) -> Result<(Vec<(u8, Time)>, Matrix, f64), Failure> {
     let sun = golden()?;
@@ -51,6 +76,8 @@ fn golden_matrix(diffuse: f64, normal: f64, sky: Sky) -> Result<(Vec<(u8, Time)>
 }
 
 fn hour_matrix(sun: Sun, hour: Hour, sky: Sky) -> Result<(Vec<(u8, Time)>, Matrix), Failure> { matrix(&Hours::try_new(sun, vec![hour])?, sky, |_, _| Some(0)).map_err(Into::into) }
+
+fn clearness_to_dni(clearness: f64, diffuse: f64) -> f64 { (clearness - 1.0) * 1.041_f64.mul_add(SPA_UNREFRACTED_ZENITH.to_radians().powi(3), 1.0) * diffuse }
 
 fn diffuse_horizontal(sky: &Matrix, column: usize) -> f64 {
     sky.radiance
@@ -74,42 +101,12 @@ fn horizontal_received(sky: &Matrix) -> Result<Vec<f64>, Failure> {
     }
 }
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const CIE_UNIFORM: Model = Model::Cie(BoundedU8::const_new::<5>());
-
-const DIFFUSE: f64 = 100.0;
-
-const RADIANCE_PEREZ_NREL_RATIOS: [[f64; 3]; 8] = [
-    [0.613_943_477, 0.671_376_159, 0.938_937_720],
-    [1.465_822_601, 3.921_915_149, 4.812_266_165],
-    [1.739_957_878, 4.122_440_717, 6.281_521_916],
-    [1.600_109_056, 4.292_284_046, 6.414_681_451],
-    [1.500_990_821, 4.032_856_227, 6.287_152_204],
-    [3.303_354_464, 7.738_217_710, 7.246_728_534],
-    [3.032_374_347, 6.252_710_123, 6.739_397_949],
-    [3.842_497_224, 6.053_031_291, 6.884_284_433],
-];
-
-const SPA_UNREFRACTED_ZENITH: f64 = 50.127_954;
-
-fn golden() -> Result<Sun, Failure> { Sun::new(place(39.742_476, -105.1786, 1830.14)?, None, Some(SignedDuration::from_secs(67))).map_err(Into::into) }
-
-fn interval() -> Result<Range<Timestamp>, Failure> { Ok(Range { start: "2003-10-17T19:00:30Z".parse()?, end: "2003-10-17T20:00:30Z".parse()? }) }
-
-fn stated(sun: &Sun, interval: Range<Timestamp>, diffuse: f64, normal: f64) -> Result<(Hour, f64), Failure> {
-    let (_, at_midpoint) = sun.position(at(interval, 0.5)?)?;
-    let global = normal.mul_add(at_midpoint.elevation_angle().to_radians().sin().max(0.0), diffuse);
-    let hour = Hour {
-        interval,
-        precipitable_water: Some(Length::new::<centimeter>(1.5)),
-        albedo: Some(Ratio::new::<ratio>(0.25)),
-        global_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(global)),
-        direct_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(normal)),
-        diffuse_irradiance: Some(HeatFluxDensity::new::<watt_per_square_meter>(diffuse)),
-        ..
-    };
-    Ok((hour, global))
+#[track_caller]
+fn assert_distribution(sky: &Matrix, expected: [f64; 3]) {
+    let radiance = &sky.radiance;
+    assert_eq!(radiance.dim(), (146, 1));
+    let zenith = radiance[(145, 0)];
+    assert_abs_diff_eq!([1, 16, 97].map(|patch| radiance[(patch, 0)] / zenith), expected, epsilon = 3.0e-6);
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------

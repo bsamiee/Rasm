@@ -170,44 +170,6 @@ where S: AsRef<Place>
             .collect())
     }
 
-    fn daily<K, T>(&self, key: impl Fn(civil::Date) -> Option<K>, measure: impl Fn(WeightedMean) -> T, combine: impl Fn(T, T) -> T) -> Result<Vec<(K, T)>, WeatherError>
-    where T: Copy {
-        fn parts(zone: &TimeZone, interval: Range<Timestamp>) -> impl Iterator<Item = (civil::Date, f64)> {
-            let day = Span::new().days(1);
-            let transitions = zone.following(interval.start).map(|change| change.timestamp()).take_while(move |&at| at < interval.end);
-            iter::chain([interval.start], transitions).chain([interval.end]).array_windows::<2>().flat_map(move |[start, end]| {
-                let offset = zone.to_offset(start);
-                let [first, last] = [start, end].map(|at| offset.to_datetime(at));
-                first.date().series(day).take_while(move |&date| date <= last.date()).filter_map(move |date| {
-                    let covered_start = civil::DateTime::from(date).max(first);
-                    let covered_end = match date {
-                        date if date < last.date() => civil::DateTime::from(date + day),
-                        _ => last,
-                    };
-                    let duration = covered_end.duration_since(covered_start);
-                    duration.is_positive().then_some((date, duration.as_secs_f64()))
-                })
-            })
-        }
-        let zone = &self.site.as_ref().zone;
-        let mut days = BTreeMap::new();
-        let missing = self.records.iter().enumerate().flat_map(|(index, hour)| parts(zone, hour.interval).map(move |(date, elapsed)| (date, elapsed, index, hour.dry_bulb))).filter_map(
-            |(date, elapsed, index, temperature)| {
-                let (_, readings) = days.entry(date).or_insert_with(|| key(date).map(|group| (group, None))).as_mut()?;
-                match temperature {
-                    Some(temperature) => {
-                        let reading = measure(WeightedMean { value: temperature.value, time: elapsed });
-                        *readings = Some(readings.map_or(reading, |prior| combine(prior, reading)));
-                        None
-                    }
-                    None => Some(Refusal::Hour { index, defect: HourDefect::Incomplete }),
-                }
-            },
-        );
-        refused(missing.dedup())?;
-        Ok(days.into_values().flatten().filter_map(|(group, reading)| reading.map(|value| (group, value))).collect())
-    }
-
     pub fn typical(&self, year: i16, candidates: NonZero<usize>) -> Result<(Self, Vec<Period>), WeatherError>
     where S: Clone {
         const WEEK: usize = 7;
@@ -336,6 +298,44 @@ where S: AsRef<Place>
             )
             .into_iter()
             .collect())
+    }
+
+    fn daily<K, T>(&self, key: impl Fn(civil::Date) -> Option<K>, measure: impl Fn(WeightedMean) -> T, combine: impl Fn(T, T) -> T) -> Result<Vec<(K, T)>, WeatherError>
+    where T: Copy {
+        fn parts(zone: &TimeZone, interval: Range<Timestamp>) -> impl Iterator<Item = (civil::Date, f64)> {
+            let day = Span::new().days(1);
+            let transitions = zone.following(interval.start).map(|change| change.timestamp()).take_while(move |&at| at < interval.end);
+            iter::chain([interval.start], transitions).chain([interval.end]).array_windows::<2>().flat_map(move |[start, end]| {
+                let offset = zone.to_offset(start);
+                let [first, last] = [start, end].map(|at| offset.to_datetime(at));
+                first.date().series(day).take_while(move |&date| date <= last.date()).filter_map(move |date| {
+                    let covered_start = civil::DateTime::from(date).max(first);
+                    let covered_end = match date {
+                        date if date < last.date() => civil::DateTime::from(date + day),
+                        _ => last,
+                    };
+                    let duration = covered_end.duration_since(covered_start);
+                    duration.is_positive().then_some((date, duration.as_secs_f64()))
+                })
+            })
+        }
+        let zone = &self.site.as_ref().zone;
+        let mut days = BTreeMap::new();
+        let missing = self.records.iter().enumerate().flat_map(|(index, hour)| parts(zone, hour.interval).map(move |(date, elapsed)| (date, elapsed, index, hour.dry_bulb))).filter_map(
+            |(date, elapsed, index, temperature)| {
+                let (_, readings) = days.entry(date).or_insert_with(|| key(date).map(|group| (group, None))).as_mut()?;
+                match temperature {
+                    Some(temperature) => {
+                        let reading = measure(WeightedMean { value: temperature.value, time: elapsed });
+                        *readings = Some(readings.map_or(reading, |prior| combine(prior, reading)));
+                        None
+                    }
+                    None => Some(Refusal::Hour { index, defect: HourDefect::Incomplete }),
+                }
+            },
+        );
+        refused(missing.dedup())?;
+        Ok(days.into_values().flatten().filter_map(|(group, reading)| reading.map(|value| (group, value))).collect())
     }
 }
 

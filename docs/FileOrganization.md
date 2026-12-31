@@ -107,6 +107,7 @@ Classify declarations by role. A function bound with `const`, a function object 
 - Keep setup, exercise and cleanup in execution order. Group cases by behavior and benchmarks by operation
 - Organize sample programs and shared support libraries by their own declarations. Reserve `[TESTS]` for suites and cases their runner executes
 - Classify Objective-C class extensions and `@implementation` blocks as types, and categories on SDK classes as operations
+- Place Typst template `#set` and `#show` rules in `[COMPOSITION]` and document markup in `[ENTRY_POINTS]`
 - Match companion declarations and annotations to the groups and order of the interface they describe
 - Alphabetize interchangeable names within a group. Preserve precedence, pipeline stages, positional data and observable iteration order
 
@@ -160,10 +161,11 @@ Keep visibility on declarations. Use a closing section for a separate export lis
 |  [05]   | C, Objective-C and C++ headers | Declare the API in headers. Keep linkage, symbol visibility and module map exports distinct |
 |  [06]   | Swift, C# and Java             | Apply access modifiers to declarations. Java exports packages in its module descriptor      |
 |  [07]   | Metal                          | End with kernel, stage, visible and stitchable functions, instantiations after templates    |
+|  [08]   | Typst                          | Bind public names at top level, or scope private bindings and end with `[EXPORTS]`          |
 
 Preserve evaluation order for imports, re-exports and default expressions. Keep textual includes in the global module fragment of a C++ module.
 
-Bash `export` sets the environment for child processes. Place it before the commands that need it. In jq and mq, put definitions before their callers and the main filter last. SQL defines objects in a schema. Order DuckDB macros, queries and writes by their dependencies.
+Bash `export` sets the environment for child processes. Place it before the commands that need it. In jq, mq and Typst, put definitions before their callers, with the main filter or exported binding last. SQL defines objects in a schema. Order DuckDB macros, queries and writes by their dependencies.
 
 ## [11]-[CONFIGURATION]
 

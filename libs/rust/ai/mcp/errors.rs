@@ -75,16 +75,6 @@ impl From<McpError> for ErrorData {
     fn from(value: McpError) -> Self { ToolError(value).into() }
 }
 
-#[derive(Serialize, derive_more::Display)]
-#[display(bound(E: Error))]
-#[display("{}{}", Report::new(error), fmt::from_fn(|formatter| next.as_ref().map_or(Ok(()), |next| write!(formatter, "\nnext: {next}"))))]
-struct Failure<'error, E> {
-    #[serde(flatten)]
-    error: &'error E,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    next: Option<Next>,
-}
-
 #[derive(Debug, derive_more::From)]
 pub struct ToolError<E>(pub E);
 
@@ -107,6 +97,16 @@ where E: Remedy
         let failure = Failure { error: &self.0, next: self.0.next() };
         Ok(CallToolResult::error(vec![ContentBlock::text(failure.to_string())]).into())
     }
+}
+
+#[derive(Serialize, derive_more::Display)]
+#[display(bound(E: Error))]
+#[display("{}{}", Report::new(error), fmt::from_fn(|formatter| next.as_ref().map_or(Ok(()), |next| write!(formatter, "\nnext: {next}"))))]
+struct Failure<'error, E> {
+    #[serde(flatten)]
+    error: &'error E,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next: Option<Next>,
 }
 
 // --- [STDIO]

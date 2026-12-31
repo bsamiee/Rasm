@@ -15,6 +15,8 @@ use crate::{Input, OptimizeError};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+// --- [PROBLEM_DATA]
+
 #[derive(Debug, Clone)]
 pub struct Block {
     pub mut(self) cone: SupportedConeT<f64>,
@@ -75,6 +77,8 @@ pub struct Update {
     pub linear: Vec<f64> = Vec::new(),
     pub blocks: Vec<Block> = Vec::new(),
 }
+
+// --- [SOLVING]
 
 #[derive(derive_more::Debug)]
 pub struct Problem<'blocks> {
@@ -178,8 +182,6 @@ impl<'blocks> Problem<'blocks> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SOLVING]
-
 pub fn solve(
     settings: DefaultSettings<f64>,
     termination: impl FnMut(&DefaultInfo<f64>) -> bool + Send + Sync + 'static,
@@ -210,8 +212,6 @@ pub fn solve(
     let remaining = updates.iter().enumerate().map(|(index, update)| outcome(index + 1, Some(update))).collect();
     Ok(NEVec::from((base, remaining)))
 }
-
-// --- [PROBLEM_DATA]
 
 fn triangle(variables: usize, quadratic: &CscMatrix<f64>) -> Result<Cow<'_, CscMatrix<f64>>, NEVec<OptimizeError>> {
     sparse_format(quadratic).map_err(OptimizeError::from)?;

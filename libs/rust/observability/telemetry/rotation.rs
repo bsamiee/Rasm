@@ -177,8 +177,6 @@ fn opened(path: &Utf8Path, #[cfg(windows)] now: Option<Timestamp>, #[cfg(not(win
 #[cfg(unix)]
 fn inode(metadata: &Metadata) -> FileId { FileId::new_inode(metadata.dev(), metadata.ino()) }
 
-// --- [RETENTION]
-
 fn retained(path: &Utf8Path, rotation: Rotation, shift: usize, now: Timestamp) -> io::Result<Vec<(usize, DirEntry)>> {
     let last = rotation.files.map_or(usize::MAX, NonZero::get).saturating_sub(shift);
     archives(path.as_std_path())?

@@ -1,9 +1,14 @@
-// --- [OPERATIONS] ----------------------------------------------------------------------
+#let states = {
+  import "syntax.typ": label, orientation, quoted, source, styling
 
-#let states(nodes, transitions, direction: auto, ..options) = {
-  import "syntax.typ": source, quoted, label, orientation, styling
+  // --- [VALUES] ------------------------------------------------------------------------
 
-  let transition-label = transition => {
+  let markers = (choice: "<<choice>>", fork: "<<fork>>", join: "<<join>>")
+  let sides = (left: "left", right: "right")
+
+  // --- [OPERATIONS] --------------------------------------------------------------------
+
+  let transition-label(transition) = {
     let caption = transition.at("label", default: none)
     if caption != none { str(caption) } else {
       let (trigger, guard, effect) = ("trigger", "guard", "effect").map(key => transition.at(key, default: none))
@@ -17,7 +22,7 @@
 
   let render(nodes, transitions, scope) = {
     let ids = nodes.keys().enumerate().map(((index, key)) => (key, scope + "s" + str(index))).to-dict()
-    let endpoint = key => if key == none { "[*]" } else { ids.at(key) }
+    let endpoint(key) = if key == none { "[*]" } else { ids.at(key) }
     let declarations = nodes.pairs().map(((key, node)) => {
       let state = if type(node) == dictionary { node } else { (label: node) }
       let id = ids.at(key)
@@ -25,7 +30,6 @@
       let regions = state.at("regions", default: ())
       let header = "state " + quoted(state.at("label", default: key)) + " as " + id
       let declaration = if kind != none {
-        let markers = (choice: "<<choice>>", fork: "<<fork>>", join: "<<join>>")
         "state " + id + " " + markers.at(kind)
       } else if regions.len() == 0 {
         header
@@ -45,7 +49,6 @@
         declaration,
         if note != none {
           let settings = if type(note) == dictionary { note } else { (text: note) }
-          let sides = (left: "left", right: "right")
           "note " + sides.at(settings.at("side", default: "right")) + " of " + id + " : " + label(settings.text)
         },
         styling("style", id, state.at("style", default: (:))),
@@ -59,5 +62,11 @@
     (declarations, links)
   }
 
-  source("stateDiagram-v2", (orientation(direction), render(nodes, transitions, "")), ..options)
+  let states(nodes, transitions, direction: auto, ..options) = {
+    source("stateDiagram-v2", (orientation(direction), render(nodes, transitions, "")), ..options)
+  }
+
+  // --- [EXPORTS] -----------------------------------------------------------------------
+
+  states
 }

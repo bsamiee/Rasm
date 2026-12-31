@@ -236,7 +236,6 @@ fn numbers<const N: usize>(source: &lopdf::Document, data: &Object, error: fn() 
 }
 
 fn values(source: &lopdf::Document, data: &[Object]) -> Result<Vec<f64>, lopdf::Error> { data.iter().map(|value| resolved(source, value)?.as_float_f64()).collect() }
-
 fn controls(source: &lopdf::Document, fields: &Dictionary) -> Result<[Vec<f64>; 2], lopdf::Error> { [b"LPTS", b"GPTS"].try_map(|key| values(source, array(source, fields, key)?)) }
 
 fn system(source: &lopdf::Document, fields: &Dictionary, key: &[u8]) -> Result<Option<CoordinateSystem>, RegistrationError> {

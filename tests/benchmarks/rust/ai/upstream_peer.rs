@@ -25,8 +25,6 @@ enum Failure {
     Join(#[from] JoinError),
 }
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
 #[derive(Deserialize, JsonSchema)]
 struct Echo {
     text: String,

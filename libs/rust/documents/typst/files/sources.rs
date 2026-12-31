@@ -51,7 +51,6 @@ impl Sources {
 
     #[must_use]
     pub fn dependency(&self, id: FileId) -> Option<Dependency<'_>> { self.get(id).map(File::dependency) }
-
     pub fn dependencies(&self) -> impl ExactSizeIterator<Item = (FileId, Dependency<'_>)> + '_ { self.0.iter().map(|(id, file)| (*id, file.dependency())) }
 
     pub fn changes<'sources>(&'sources self, next: &'sources dyn Storage) -> impl Iterator<Item = (FileId, FileChange)> + 'sources {
@@ -69,7 +68,6 @@ impl Sources {
 
 impl Storage for Sources {
     fn source(&self, id: FileId) -> FileResult<Source> { self.get(id).ok_or_else(|| missing(id))?.slot.parse(id) }
-
     fn file(&self, id: FileId) -> FileResult<Bytes> { self.get(id).ok_or_else(|| missing(id))?.slot.bytes.clone() }
 
     fn source_file(&self, id: FileId) -> (FileResult<Source>, FileResult<Bytes>) {
@@ -91,12 +89,12 @@ struct File {
     slot: Slot,
 }
 
-impl From<Slot> for File {
-    fn from(value: Slot) -> Self { Self { read_source: value.source.get().is_some(), slot: value } }
-}
-
 impl File {
     fn dependency(&self) -> Dependency<'_> { Dependency { bytes: &self.slot.bytes, source: self.slot.source.get().filter(|_| self.read_source), read_bytes: self.slot.read_bytes.get().is_some() } }
+}
+
+impl From<Slot> for File {
+    fn from(value: Slot) -> Self { Self { read_source: value.source.get().is_some(), slot: value } }
 }
 
 // --- [FILE_READS]

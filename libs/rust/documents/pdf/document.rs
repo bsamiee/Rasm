@@ -108,20 +108,6 @@ impl Document {
         self.authenticate(PdfDocument::from_bytes(bytes)?)
     }
 
-    fn authenticate(&self, engine: PdfDocument) -> Result<PdfDocument, PdfError> {
-        engine.authenticate(self.0.password.as_ref().map_or(&[], |secret| secret.expose_secret().as_bytes()))?.then_some(engine).ok_or_else(|| pdf_oxide::Error::EncryptedPdf.into())
-    }
-
-    pub(crate) fn reader(&self) -> Result<&PdfDocument, PdfError> {
-        self.0
-            .reader
-            .get_or_try_init(|| {
-                let bytes = self.0.memory.upgrade().unwrap_or_else(|| Arc::new(self.bytes().to_vec()));
-                self.authenticate(PdfDocument::from_bytes(bytes)?).map(Box::new)
-            })
-            .map(Box::as_ref)
-    }
-
     pub fn is_encrypted(&self) -> Result<bool, PdfError> {
         self.0
             .encrypted
@@ -135,6 +121,16 @@ impl Document {
             .map_err(PdfError::from)
     }
 
+    pub(crate) fn reader(&self) -> Result<&PdfDocument, PdfError> {
+        self.0
+            .reader
+            .get_or_try_init(|| {
+                let bytes = self.0.memory.upgrade().unwrap_or_else(|| Arc::new(self.bytes().to_vec()));
+                self.authenticate(PdfDocument::from_bytes(bytes)?).map(Box::new)
+            })
+            .map(Box::as_ref)
+    }
+
     pub(crate) fn editor(&self) -> Result<DocumentEditor, PdfError> {
         let source = self.decrypted()?.map_or_else(|| self.engine(), |plain| Ok(PdfDocument::from_bytes(plain)?))?;
         Ok(DocumentEditor::from_document(source)?)
@@ -143,6 +139,10 @@ impl Document {
     pub(crate) fn embedded(&self) -> Result<pdf::PdfDocument, PdfError> {
         let source = self.decrypted()?.map_or_else(|| pdf::Pdf::new(Arc::new(self.0.pdf.data().clone())), pdf::Pdf::new).map_err(|_| PdfError::Load(LoadPdfError::Invalid))?;
         Ok(pdf::PdfDocument::new(Arc::new(source)))
+    }
+
+    fn authenticate(&self, engine: PdfDocument) -> Result<PdfDocument, PdfError> {
+        engine.authenticate(self.0.password.as_ref().map_or(&[], |secret| secret.expose_secret().as_bytes()))?.then_some(engine).ok_or_else(|| pdf_oxide::Error::EncryptedPdf.into())
     }
 
     fn decrypted(&self) -> Result<Option<Vec<u8>>, PdfError> { self.is_encrypted()?.then(|| serialize(self.structure()?.clone())).transpose() }
@@ -188,6 +188,25 @@ impl Document {
         Ok((updated.unwrap_or_else(|| self.clone()), result))
     }
 
+    pub(crate) fn update(&self, edit: impl FnOnce(&lopdf::Document, &mut lopdf::Document) -> Result<(), PdfError>) -> Result<Self, PdfError> { self.revise(edit).map(|(document, ())| document) }
+
+    pub(crate) fn sealed(&self, bytes: Vec<u8>) -> Result<Self, PdfError> {
+        let plain = self.is_encrypted()?.then(|| lopdf::Document::load_mem(&bytes)).transpose()?;
+        plain.map_or_else(|| Self::new(bytes, None), |document| self.rebuilt(document))
+    }
+
+    pub(crate) fn rebuilt(&self, mut structure: lopdf::Document) -> Result<Self, PdfError> {
+        let source = self.structure()?;
+        match &source.encryption_state {
+            None => Self::from_structure(structure),
+            Some(state) => {
+                source.trailer.as_hashmap().get(ID).into_iter().for_each(|id| structure.trailer.set(ID, id.clone()));
+                structure.encrypt(state)?;
+                self.reopen(serialize(structure)?)
+            }
+        }
+    }
+
     fn append(&self, prior: &lopdf::Document, mut delta: lopdf::Document) -> Result<Self, PdfError> {
         (prior.xref_start == 0)
             .then(|| {
@@ -210,26 +229,7 @@ impl Document {
         self.reopen(bytes)
     }
 
-    pub(crate) fn update(&self, edit: impl FnOnce(&lopdf::Document, &mut lopdf::Document) -> Result<(), PdfError>) -> Result<Self, PdfError> { self.revise(edit).map(|(document, ())| document) }
-
     fn reopen(&self, bytes: Vec<u8>) -> Result<Self, PdfError> { Self::new(bytes, self.0.password.as_ref()) }
-
-    pub(crate) fn sealed(&self, bytes: Vec<u8>) -> Result<Self, PdfError> {
-        let plain = self.is_encrypted()?.then(|| lopdf::Document::load_mem(&bytes)).transpose()?;
-        plain.map_or_else(|| Self::new(bytes, None), |document| self.rebuilt(document))
-    }
-
-    pub(crate) fn rebuilt(&self, mut structure: lopdf::Document) -> Result<Self, PdfError> {
-        let source = self.structure()?;
-        match &source.encryption_state {
-            None => Self::from_structure(structure),
-            Some(state) => {
-                source.trailer.as_hashmap().get(ID).into_iter().for_each(|id| structure.trailer.set(ID, id.clone()));
-                structure.encrypt(state)?;
-                self.reopen(serialize(structure)?)
-            }
-        }
-    }
 }
 
 impl AsRef<Pdf> for Document {

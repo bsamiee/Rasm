@@ -48,7 +48,6 @@ impl<const CLOSURE: Closure> Polyline<CLOSURE> {
     pub fn signed_area(&self) -> f64 { signed_area(&self.outline.polyline) }
 
     pub fn vertices(&self) -> impl Iterator<Item = (Point2<f64>, f64)> { self.outline.polyline.iter_vertexes().map(|vertex| (Point2::new(vertex.x, vertex.y), vertex.bulge)) }
-
     pub fn points(&self, tolerance: StrictlyPositiveFinite) -> Result<Vec<Point2<f64>>, PlanarError> { flattened(&self.outline.polyline, tolerance).map(|points| points.map(Point2::from).collect()) }
 
     pub fn to_line_string(&self, tolerance: StrictlyPositiveFinite) -> Result<LineString<f64>, PlanarError> {
@@ -434,11 +433,6 @@ fn sliced<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, [from, to]: [f64
 
 pub(crate) fn segment(path: &polyline::Polyline<f64>, index: usize) -> (PlineVertex<f64>, PlineVertex<f64>) { (path.at(index), path.at(path.next_wrapping_index(index))) }
 
-fn chord_frame(chord: Vector2<f64>, relative: Vector2<f64>) -> (Vector2<f64>, Vector2<f64>, f64) {
-    let span = chord.x.abs().max(chord.y.abs());
-    (Vector2::new(chord.x / span, chord.y / span), Vector2::new(relative.x / span, relative.y / span), span)
-}
-
 pub(crate) fn segment_closest(start: PlineVertex<f64>, end: PlineVertex<f64>, at: Vector2<f64>, reach: f64) -> Vector2<f64> {
     let chord = end.pos() - start.pos();
     let (axis, target, span) = chord_frame(chord, at - start.pos());
@@ -446,6 +440,11 @@ pub(crate) fn segment_closest(start: PlineVertex<f64>, end: PlineVertex<f64>, at
         _ if start.bulge_is_zero() => start.pos() + chord.scale((target.dot(axis) / axis.length_squared()).clamp(0.0, 1.0)),
         bulge => start.pos() + polyline::seg_closest_point(PlineVertex::new(0.0, 0.0, bulge), PlineVertex::from_vector2(axis, end.bulge), target, reach / span).scale(span),
     }
+}
+
+fn chord_frame(chord: Vector2<f64>, relative: Vector2<f64>) -> (Vector2<f64>, Vector2<f64>, f64) {
+    let span = chord.x.abs().max(chord.y.abs());
+    (Vector2::new(chord.x / span, chord.y / span), Vector2::new(relative.x / span, relative.y / span), span)
 }
 
 fn point_on_segment(start: PlineVertex<f64>, end: PlineVertex<f64>, fraction: f64) -> Vector2<f64> {

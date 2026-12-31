@@ -84,9 +84,7 @@ pub(crate) fn stroked(shape: BezPath, pen: &Pen, linetype: Option<Linetype>) -> 
 }
 
 pub(crate) fn located(placement: Placement, at: Point, angle: Angle) -> (Point, Vec2) { (*placement * at, directed(*placement, Vec2::from_angle(angle.get::<radian>()))) }
-
 pub(crate) fn directed(affine: Affine, direction: Vec2) -> Vec2 { (affine.with_translation(Vec2::ZERO) * direction.to_point()).to_vec2() }
-
 pub(crate) fn oriented(origin: Point, direction: Vec2) -> Affine { Affine::rotate(direction.atan2()).then_translate(origin.to_vec2()) }
 
 pub(crate) fn readable(direction: Vec2) -> Vec2 {

@@ -55,9 +55,7 @@ impl Frame {
     // --- [PROJECTION]
 
     pub(super) fn project(&self, point: &Point3<f64>) -> Option<Point> { self.picture(self.clip(point)) }
-
     pub(super) fn clip(&self, point: &Point3<f64>) -> Vector4<f64> { self.clip * point.to_homogeneous() }
-
     pub(super) fn clip_direction(&self, direction: &Vector3<f64>) -> Vector4<f64> { self.clip * direction.push(0.0) }
 
     pub(super) fn picture(&self, clip: Vector4<f64>) -> Option<Point> {

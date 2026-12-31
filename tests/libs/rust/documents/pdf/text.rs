@@ -10,6 +10,12 @@ use rasm_pdf::{Document, PdfError};
 use crate::errors::Failure;
 use crate::fixtures::{RAW_SIZE, configured_pdf, raw_pages, raw_pdf};
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+fn positioned(document: &Document, order: ReadingOrder) -> Result<Text, Failure> { Ok(pages(document, [0], order)?.next().ok_or(Location::caller())??) }
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
 #[test]
 fn search_resolves_unicode_and_wraps_in_original_byte_ranges() -> Result<(), Failure> {
     let mut pdf = Pdf::new();
@@ -99,7 +105,3 @@ fn text_pages_keep_requested_identity_and_page_errors() -> Result<(), Failure> {
         again.as_ref() == second.as_ref() && matches!(error.source, PdfError::Page { index: 5, count: 2 }));
     Ok(())
 }
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-fn positioned(document: &Document, order: ReadingOrder) -> Result<Text, Failure> { Ok(pages(document, [0], order)?.next().ok_or(Location::caller())??) }

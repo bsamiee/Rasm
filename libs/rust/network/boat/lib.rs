@@ -1,6 +1,17 @@
 #![feature(mut_restriction)]
 
-// --- [MACROS] --------------------------------------------------------------------------
+// --- [MODULES] -------------------------------------------------------------------------
+
+pub mod access;
+pub mod account;
+mod client;
+pub mod command;
+pub mod errors;
+pub mod lifecycle;
+pub mod snapshots;
+mod wait;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 macro_rules! payload {
     ($field:ident) => {{
@@ -13,16 +24,7 @@ macro_rules! payload {
     }};
 }
 
-// --- [MODULES] -------------------------------------------------------------------------
-
-pub mod access;
-pub mod account;
-mod client;
-pub mod command;
-pub mod errors;
-pub mod lifecycle;
-pub mod snapshots;
-mod wait;
+pub(crate) use payload;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

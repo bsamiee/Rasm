@@ -8,8 +8,6 @@ use crate::layout::curve::curve;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [MEASUREMENT]
-
 pub(super) fn fit(hint: ShapeContourHint, body: merman_layout_shoal::Size, minimum: merman_layout_shoal::Size) -> merman_layout_shoal::Size {
     let width = minimum.width.max(body.width);
     let height = minimum.height.max(body.height);
@@ -58,8 +56,6 @@ pub(super) fn oriented(spec: &NodeSpec, groups: &[GroupSpec], solved: &[GroupGeo
     (hint, transpose)
 }
 
-// --- [PORTS]
-
 pub(super) fn contact(rect: merman_layout_shoal::Rect, hint: ShapeContourHint, side: Side, offset: f64) -> RoutePoint {
     let center = rect.center();
     let inset = hint.inset_at(merman_layout_shoal::Size { width: rect.width, height: rect.height }, side, offset);
@@ -71,8 +67,6 @@ pub(super) fn contact(rect: merman_layout_shoal::Rect, hint: ShapeContourHint, s
     };
     RoutePoint::new(x, y, side.axis())
 }
-
-// --- [SHAPES]
 
 pub(super) fn contour(hint: ShapeContourHint, size: Size) -> Geometry {
     let (width, height) = (size.x.to_pt(), size.y.to_pt());

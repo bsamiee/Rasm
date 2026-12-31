@@ -39,35 +39,12 @@ async fn numeric_authority_binds_the_requested_ip_with_actual_endpoint(#[case] a
 }
 
 #[tokio::test]
-async fn reserved_invalid_domain_is_a_resolution_failure() -> Result<(), Failure> {
-    let authority: Authority = "no-such-name.invalid".parse()?;
-    let result = bind(authority.clone(), 0).await;
-    assert_matches!(&result, Err(ServeError::Resolve { authority: refused, .. }) if *refused == authority);
-    assert_matches!(result.map_err(ExitCode::from), Err(ExitCode::NoHost));
-    Ok(())
-}
-
-#[tokio::test]
 async fn embedded_zero_port_overrides_occupied_default_port() -> Result<(), Failure> {
     let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let fallback = occupied.local_addr()?;
     let bound = bind("127.0.0.1:0".parse()?, fallback.port()).await?;
     assert_ne!(bound.first().0.port(), fallback.port(), "explicit zero selects a free ephemeral port instead of the occupied fallback");
     assert_eq!(bound.first().0, bound.first().1.local_addr()?);
-    Ok(())
-}
-
-#[rstest]
-#[case::fallback(|address: SocketAddr| ("127.0.0.1".to_owned(), address.port()))]
-#[case::embedded(|address: SocketAddr| (address.to_string(), 0))]
-#[tokio::test]
-async fn occupied_port_is_refused_with_address_in_use(#[case] destination: fn(SocketAddr) -> (String, u16)) -> Result<(), Failure> {
-    let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-    let address = occupied.local_addr()?;
-    let (authority, fallback) = destination(address);
-    let result = bind(authority.parse()?, fallback).await;
-    assert_matches!(&result, Err(ServeError::Endpoint { stage: Stage::Listen, address: refused, source }) if *refused == address && source.kind() == ErrorKind::AddrInUse);
-    assert_matches!(result.map_err(ExitCode::from), Err(ExitCode::Unavailable));
     Ok(())
 }
 
@@ -83,5 +60,28 @@ async fn successful_bind_announces_the_actual_listening_endpoint() -> Result<(),
         1 => Ok(()),
         count => Err(format!("{count} listening events for {address}, expected one")),
     });
+    Ok(())
+}
+
+#[tokio::test]
+async fn reserved_invalid_domain_is_a_resolution_failure() -> Result<(), Failure> {
+    let authority: Authority = "no-such-name.invalid".parse()?;
+    let result = bind(authority.clone(), 0).await;
+    assert_matches!(&result, Err(ServeError::Resolve { authority: refused, .. }) if *refused == authority);
+    assert_matches!(result.map_err(ExitCode::from), Err(ExitCode::NoHost));
+    Ok(())
+}
+
+#[rstest]
+#[case::fallback(|address: SocketAddr| ("127.0.0.1".to_owned(), address.port()))]
+#[case::embedded(|address: SocketAddr| (address.to_string(), 0))]
+#[tokio::test]
+async fn occupied_port_is_refused_with_address_in_use(#[case] destination: fn(SocketAddr) -> (String, u16)) -> Result<(), Failure> {
+    let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let address = occupied.local_addr()?;
+    let (authority, fallback) = destination(address);
+    let result = bind(authority.parse()?, fallback).await;
+    assert_matches!(&result, Err(ServeError::Endpoint { stage: Stage::Listen, address: refused, source }) if *refused == address && source.kind() == ErrorKind::AddrInUse);
+    assert_matches!(result.map_err(ExitCode::from), Err(ExitCode::Unavailable));
     Ok(())
 }

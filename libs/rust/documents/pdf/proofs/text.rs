@@ -33,7 +33,6 @@ pub struct Passage<'text> {
 impl<'text> Passage<'text> {
     #[must_use]
     pub fn text(&self) -> Option<&'text str> { self.page.as_ref().get(self.bytes.clone()) }
-
     pub fn regions(&self) -> impl Iterator<Item = [Point; 4]> { self.page.regions(self.bytes.clone()) }
 }
 
