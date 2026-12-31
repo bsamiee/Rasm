@@ -196,8 +196,9 @@ internal import Testing
         let caller = Task<Void, any Error> {
             try await withService { ready in
                 ready(())
-                defer { closed.store(true, ordering: .releasing) }
-                try await Task.waitForCancellation()
+                _ = await Result(catching: Task.waitForCancellation)
+                closed.store(true, ordering: .releasing)
+                try Task.checkCancellation()
             } _: { () in
                 entered.resolve()
                 try await Task.waitForCancellation()

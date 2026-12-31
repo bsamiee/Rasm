@@ -81,13 +81,13 @@ private let limits: [(executable: Int?, explicit: Duration?, limit: Duration?)] 
                 ClosureService {
                     try await gracefulShutdown()
                     drain.yield()
-                    _ = await releases.first { _ in true }
+                    _ = await releases.first { @Sendable _ in true }
                     log.append("client")
                 }, ClosureService { try (refusal.map(Result<Void, Refusal>.failure) ?? .success(())).get() }
             ]
         }
         let run = Task { @MainActor in await failure(of: running) }
-        _ = await drains.first { _ in true }
+        _ = await drains.first { @Sendable _ in true }
         expectNoDifference(log.elements, [])
         release.yield()
         let ended = await run.value
@@ -134,10 +134,10 @@ private let limits: [(executable: Int?, explicit: Duration?, limit: Duration?)] 
         host.applicationDidFinishLaunching?(notice)
         host.applicationWillFinishLaunching?(notice)
         host.applicationDidFinishLaunching?(notice)
-        _ = await launches.first { _ in true }
+        _ = await launches.first { @Sendable _ in true }
         #expect(delegate.attach(group))
         let running = Task { try await group.run() }
-        _ = await starts.first { _ in true }
+        _ = await starts.first { @Sendable _ in true }
         #expect(host.applicationShouldHandleReopen?(.shared, hasVisibleWindows: false) == true)
         expectNoDifference([delegate.shouldTerminate(), delegate.shouldTerminate()], [.terminateLater, .terminateLater])
         #expect(host.applicationShouldHandleReopen?(.shared, hasVisibleWindows: false) == false)
