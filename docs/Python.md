@@ -32,7 +32,7 @@ Generated paths, which Git ignores:
 | [INDEX] | [PATH]                                         | [HOLDS]                                                                |
 | :-----: | :--------------------------------------------- | :--------------------------------------------------------------------- |
 |  [01]   | `.venv`, `libs/python/blender/.venv`           | Synced environment of each uv root, `.nix` interpreter GC root         |
-|  [02]   | `$XDG_CACHE_HOME/uv-abi/<abi>`                 | `uv` cache per hash of interpreters, compiler, SDK, native prefix      |
+|  [02]   | `$XDG_CACHE_HOME/uv-abi/<store-name>`          | `uv` cache shared by shells using the same native Python build          |
 |  [03]   | `.cache/.build/{ruff,mypy,pytest}`             | Checker caches, under `nx/` per uv root for mypy, per suite for pytest |
 |  [04]   | `$XDG_CACHE_HOME/blender/wheels`               | Registry wheels every `pack` shares, named by SHA-256                  |
 |  [05]   | `.cache/editor-tools`                          | Nix `ruff` and `ty` the editor runs                                    |
@@ -79,12 +79,12 @@ Nix and uv ownership:
 - Shells of the Blender root add the repository root's interpreter as `python<minor>` alone, which PEP 723 scripts and `vendored.py` run on
 - Shells put `.venv/bin` ahead of Nix tools: terminals, hk, and Nx run the lock's `ty`, and the editor runs Forge's `ty` from `editor-tools`
 - Forge's native uv sets `CC`, `CXX`, `SDKROOT`, `MACOSX_DEPLOYMENT_TARGET`, `CMAKE_PREFIX_PATH`, `CPATH`, `LDFLAGS`, `PKG_CONFIG_PATH`, `HDF5_DIR`
-- Sdists build against `pythonNative` or `blenderNative`, with flake LLVM and the nixpkgs Apple SDK on macOS and the nixpkgs compiler on Linux
+- Both roots use the native libraries in `pythonBuild`. The default shell adds the font and geospatial libraries
 - Forge wraps each interpreter with the native prefix on `DYLD_FALLBACK_LIBRARY_PATH` or `LD_LIBRARY_PATH`, and extension modules load flake libraries
-- `UV_CACHE_DIR` ends in a hash of interpreters, compiler, SDK, deployment target, and native prefix, as source-built wheels hold store paths
-- Native builds share `$XDG_CACHE_HOME/uv-abi` across flakes. `redeploy clean` drops folders no environment names
-- Setup steps `uv` and `blender` sync each root's `.venv` through `uv sync --locked --no-active --all-packages` on the shell interpreter
-- Each step links `.venv/.nix` to its interpreter as a garbage collection root. Use `dev-setup uv` at the root
+- Native wheels can embed store paths. Forge keys `UV_CACHE_DIR` by the wrapped interpreter’s Nix store name, which includes the compiler, SDK, deployment target and native library identity
+- `dev-setup uv` and `dev-setup blender` recreate the environment when the shell selects a different interpreter path, then run `uv sync --locked --no-active --all-packages`
+- Each step registers `.venv/.nix` with Nix for the interpreter that `.venv/bin/python` actually runs. Removing the environment releases that root
+- In a sandbox, Forge derives one setup step per uv root from its lock, workspace manifests and shell inputs
 - Run `flakenv exec --dev-shell blender -- dev-setup blender` for Blender from the workspace root
 - Steps sync only where the shell interpreter matches the root's `tool.uv.environments`, and ARM Linux gets interpreters and uv without `.venv`
 - Changes to a root's `pyproject.toml` evaluate its shell again, and members of its uv workspace enter that shell

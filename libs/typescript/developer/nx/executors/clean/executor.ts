@@ -1,6 +1,8 @@
+import { rmdir } from 'node:fs/promises';
 import { posix } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
 import { getOutputs } from '@nx/devkit/internal';
+import { systemError } from '@rasm/errors/system-error';
 import { runProcess } from '@rasm/process/run';
 import { Array, Console, Effect, FileSystem, Function, Glob, Option, Order, Path, Result, Schema, String } from 'effect';
 import { expandOutputs } from 'nx/src/native';
@@ -44,9 +46,13 @@ const cleanExecutor = executor(
         const [, unremoved] = yield* Effect.partition(removed, (file) => (dryRun ? Console.log(`would remove: ${file}`) : Effect.andThen(fs.remove(path.resolve(root, file), { recursive: true, force: true }), Console.log(`removed: ${file}`))), { concurrency: 'unbounded' });
         const projectDir = path.resolve(root, project.data.root);
         const parents = dryRun ? [] : Array.dedupe(removed.flatMap(parentDirs)).filter((file) => path.resolve(root, file) !== projectDir && Option.isSome(path.resolveWithin(projectDir, path.relative(projectDir, path.resolve(root, file)))));
-        const [, unpruned] = yield* Effect.partition(Array.sort(parents, Order.flip(Order.String)), (parent) =>
-            Effect.when(fs.remove(path.join(root, parent), { recursive: true }).pipe(Effect.andThen(Console.log(`removed: ${parent}, empty`))), Effect.map(fs.readDirectory(path.join(root, parent)), Array.isReadonlyArrayEmpty)).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void)),
-        );
+        const [, unpruned] = yield* Effect.partition(Array.sort(parents, Order.flip(Order.String)), (parent) => {
+            const folder = path.join(root, parent);
+            return Effect.tryPromise({ try: () => rmdir(folder), catch: systemError({ module: 'FileSystem', method: 'rmdir', pathOrDescriptor: folder }) }).pipe(
+                Effect.andThen(Console.log(`removed: ${parent}, empty`)),
+                Effect.catchReasons('PlatformError', { NotFound: () => Effect.void, DirectoryNotEmpty: () => Effect.void }),
+            );
+        });
         yield* Effect.fromResult(Result.liftPredicate([...unremoved, ...unpruned], Array.isReadonlyArrayEmpty, Function.identity));
     },
 );

@@ -19,16 +19,6 @@
         variables.HDF5_DIR = "@native@";
       }
       // lib.optionalAttrs isDarwin { compiler = llvmPackages.stdenv.cc; };
-      uvSteps = {
-        default = {
-          name = "uv";
-          project = ".";
-        };
-        blender = {
-          name = "blender";
-          inherit (config.devEnvs.blender.python) project;
-        };
-      };
     in
     {
       # --- [FORMATTER]
@@ -552,18 +542,7 @@
                 git -C ../Rasm-Assets pull --ff-only
               '';
             }
-          ]
-          ++ lib.mapAttrsToList (shell: step: {
-            name = "${step.name}-members";
-            key_files = [
-              ".config/nix/shells.nix"
-              "flake.lock"
-            ]
-            ++ map (
-              member: lib.removePrefix "/" (toString (/. + "/${step.project}/${member}/pyproject.toml"))
-            ) (lib.importTOML (../.. + "/${step.project}/pyproject.toml")).tool.uv.workspace.members;
-            run = "flakenv exec --dev-shell ${shell} -- dev-setup ${step.name}";
-          }) uvSteps;
+          ];
         };
       };
 
