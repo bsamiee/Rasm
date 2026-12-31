@@ -56,14 +56,15 @@ struct DisplayTests {
 
     // --- [SYSTEM_TILING]
 
-    @Test(arguments: [
-        (true, [:], [:], [.edges, .top, .optionKey, .missionControlAtTop]),
-        (false, [:], [:], .missionControlAtTop),
-        (true, ["EnableTilingByEdgeDrag": false], [:], [.top, .optionKey, .missionControlAtTop]),
-        (true, ["EnableTopTilingByEdgeDrag": false], [:], [.edges, .optionKey, .missionControlAtTop]),
-        (true, ["EnableTilingOptionAccelerator": false], [:], [.edges, .top, .missionControlAtTop]),
-        (true, [:], ["enterMissionControlByTopWindowDrag": false], [.edges, .top, .optionKey])
-    ] as [(Bool, [String: Bool], [String: Bool], Display.SystemTiling)]) func eachSettingAffectsOnlyItsOwnEdgeAndDomain(separateSpaces: Bool, windowManager: [String: Bool], dock: [String: Bool], expected: Display.SystemTiling) throws {
+    @Test(
+        arguments: [
+            (true, [:], [:], [.edges, .top, .optionKey, .missionControlAtTop]), (false, [:], [:], .missionControlAtTop),
+            (true, ["EnableTilingByEdgeDrag": false], [:], [.top, .optionKey, .missionControlAtTop]), (true, ["EnableTopTilingByEdgeDrag": false], [:], [.edges, .optionKey, .missionControlAtTop]),
+            (true, ["EnableTilingOptionAccelerator": false], [:], [.edges, .top, .missionControlAtTop]), (true, [:], ["enterMissionControlByTopWindowDrag": false], [.edges, .top, .optionKey])
+        ] as [(Bool, [String: Bool], [String: Bool], Display.SystemTiling)]) func eachSettingAffectsOnlyItsOwnEdgeAndDomain(
+            separateSpaces: Bool, windowManager: [String: Bool], dock: [String: Bool], expected: Display.SystemTiling
+        ) throws
+    {
         let manager = try #require(StoredDefaults(windowManager))
         let dock = try #require(StoredDefaults(dock))
         expectNoDifference(Display.SystemTiling(windowManager: manager, dock: dock, separateSpaces: separateSpaces), expected)
@@ -164,11 +165,12 @@ struct DisplayTests {
 
     @Test(
         arguments: [
-            (300, 1300, 763..<949, [300..<763, 949..<1300], 300..<763), (500, 1300, 763..<949, [500..<763, 949..<1300], 949..<1300),
-            (900, 1300, 763..<949, [949..<1300], 949..<1300), (500, 800, 763..<949, [500..<763], 500..<763),
-            (500, 1300, nil, [500..<1300], 500..<1300), (1400, 1300, nil, [], nil)
-        ] as [(Double, Double, Range<Double>?, [Range<Double>], Range<Double>?)])
-    func theMenuBarOffersTheWidestUnoccupiedSpan(left: Double, right: Double, notch: Range<Double>?, spans: [Range<Double>], widest: Range<Double>?) {
+            (300, 1300, 763..<949, [300..<763, 949..<1300], 300..<763), (500, 1300, 763..<949, [500..<763, 949..<1300], 949..<1300), (900, 1300, 763..<949, [949..<1300], 949..<1300),
+            (500, 800, 763..<949, [500..<763], 500..<763), (500, 1300, nil, [500..<1300], 500..<1300), (1400, 1300, nil, [], nil)
+        ] as [(Double, Double, Range<Double>?, [Range<Double>], Range<Double>?)]) func theMenuBarOffersTheWidestUnoccupiedSpan(
+            left: Double, right: Double, notch: Range<Double>?, spans: [Range<Double>], widest: Range<Double>?
+        )
+    {
         let bounds = CGRect(x: 0, y: 0, width: 1512, height: 982)
         let clearance = MenuBarClearance(displayID: 1, displayBounds: bounds, menuBarHeight: 32, leftOccupiedMaxX: left, rightOccupiedMinX: right, notch: notch)
         expectNoDifference(clearance.clearSpans, spans)

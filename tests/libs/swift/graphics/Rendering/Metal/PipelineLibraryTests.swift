@@ -108,7 +108,9 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
 
     @Test func eachRunAddsThePipelinesItMadeToTheArchivesOfTheRunsBefore() async {
         await #expect(processExitsWith: .success) {
-            try await ExitTest.current?.withoutShaderValidation { gpu in try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await expectArchiveOfEachRun(on: gpu.device, in: folder.url) } }
+            try await ExitTest.current?.withoutShaderValidation { gpu in
+                try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await expectArchiveOfEachRun(on: gpu.device, in: folder.url) }
+            }
         }
     }
 

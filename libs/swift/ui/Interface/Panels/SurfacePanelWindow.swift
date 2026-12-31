@@ -134,11 +134,8 @@ open class SurfacePanelWindow: NSPanel {
     private func leavesTextInput(at point: NSPoint) -> Bool {
         switch (firstResponder, contentView) {
         case (let editor as NSTextView, let content?) where editor.isEditable && (unsafe editor.window) === self:
-            let location = (unsafe content.superview)?.convert(point, from: nil) ?? point
             return editingRegion?.contains(content.topLeftPoint(content.convert(point, from: nil))) != true
-                && content.hitTest(location).map { hit in
-                    sequence(first: hit) { view in unsafe view.superview }.contains { view in view is any NSTextInputClient || (view as? NSTextField)?.isEditable == true }
-                } != true
+                && content.hitTest(windowPoint: point)?.ancestry.contains { view in view is any NSTextInputClient || (view as? NSTextField)?.isEditable == true } != true
         default: return false
         }
     }

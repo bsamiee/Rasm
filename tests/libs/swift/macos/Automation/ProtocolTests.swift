@@ -54,8 +54,7 @@ private func pagedInspection(withReferenceErrors: Bool = false) throws -> Interf
     let children = AttributeValue<Int>.list(values: [.element(id: 1), .element(id: 8), .malformed])
     let page = ElementSnapshot<Int>.Field(name: .children, observation: .value(children), count: 10, offset: 2, referenceErrors: withReferenceErrors ? [1: .absent] : [:])
     let edge = InterfaceQuery.Results.Field(page, limit: 3).bind(bindings)
-    switch withReferenceErrors {
-    case true:
+    func unresolved() -> InterfaceQuery.Results {
         let nested = AttributeValue<Int>.list(values: [.element(id: 1), .null, .malformed, .element(id: 8)])
         let rows = ElementSnapshot<Int>.Field(name: .rows, observation: .value(.list(values: [nested])), count: 10, offset: 9, referenceErrors: [3: .notOpen])
         let text = AttributeValue<Int>.attributedText(value: .init("Visit", runs: [.init(range: 0..<5, attributes: ["AXDetails": .truncated])]))
@@ -65,26 +64,29 @@ private func pagedInspection(withReferenceErrors: Bool = false) throws -> Interf
             reference: root, depth: 0, source: .element, frame: nil, attributes: [InterfaceQuery.Results.Field(rows, limit: 3).bind(bindings)], edges: [edge], actions: nil,
             parameterizedAttributes: nil, limits: [.array], error: nil)
         return .init(matches: [match], visited: 1, limits: [.array], inspection: .init(root: root, nodes: [node], unbound: 0, xml: nil))
-    case false: break
     }
-    let fields: [(NSAccessibility.Attribute, AttributeValue<Int>)] = [
-        (.parent, .element(id: 7)), (.init(rawValue: "AXIndex"), .integer(value: Int.max)),
-        (.value, .attributedText(value: .init("Visit", runs: [.init(range: 0..<5, attributes: ["AXAttachment": .element(id: 8), "AXDetails": .truncated])])))
-    ]
-    let metadata = ElementMetadata(
-        actions: .success([.press, .showMenu]), descriptions: [.press: .success(nil), .showMenu: .failure(.unanswered)], attributeNames: .success([.children, .value]),
-        writability: [.value: .success(false)])
-    let match = InterfaceQuery.Results.Match(
-        reference: root, attributes: fields.map { name, value in InterfaceQuery.Results.Field<Int>(.init(name: name, observation: .value(value)), limit: 3).bind(bindings) }, metadata: metadata)
-    let nodes: [InterfaceQuery.Inspection.Result.Node] = [
-        .init(
-            reference: root, depth: 0, source: .element, frame: nil, attributes: match.attributes, edges: [edge], actions: match.actions,
-            parameterizedAttributes: EncodedResult(Result<[String], AutomationError>.failure(.refused)), limits: [.array], error: nil, attributeNames: match.attributeNames, writability: match.writability),
-        .init(
-            reference: child, depth: 1, source: .recovered, frame: nil, attributes: [.init(name: "AXValue", observation: .read(.malformed))], edges: [], actions: nil, parameterizedAttributes: nil,
-            limits: [], error: nil)
-    ]
-    return .init(matches: [], visited: 2, limits: [.results, .array], inspection: .init(root: root, nodes: nodes, unbound: 2, xml: #"<hierarchy root="0" visited="2"/>"#))
+    func inspected() -> InterfaceQuery.Results {
+        let fields: [(NSAccessibility.Attribute, AttributeValue<Int>)] = [
+            (.parent, .element(id: 7)), (.init(rawValue: "AXIndex"), .integer(value: Int.max)),
+            (.value, .attributedText(value: .init("Visit", runs: [.init(range: 0..<5, attributes: ["AXAttachment": .element(id: 8), "AXDetails": .truncated])])))
+        ]
+        let metadata = ElementMetadata(
+            actions: .success([.press, .showMenu]), descriptions: [.press: .success(nil), .showMenu: .failure(.unanswered)], attributeNames: .success([.children, .value]),
+            writability: [.value: .success(false)])
+        let match = InterfaceQuery.Results.Match(
+            reference: root, attributes: fields.map { name, value in InterfaceQuery.Results.Field<Int>(.init(name: name, observation: .value(value)), limit: 3).bind(bindings) }, metadata: metadata)
+        let nodes: [InterfaceQuery.Inspection.Result.Node] = [
+            .init(
+                reference: root, depth: 0, source: .element, frame: nil, attributes: match.attributes, edges: [edge], actions: match.actions,
+                parameterizedAttributes: EncodedResult(Result<[String], AutomationError>.failure(.refused)), limits: [.array], error: nil, attributeNames: match.attributeNames,
+                writability: match.writability),
+            .init(
+                reference: child, depth: 1, source: .recovered, frame: nil, attributes: [.init(name: "AXValue", observation: .read(.malformed))], edges: [], actions: nil, parameterizedAttributes: nil,
+                limits: [], error: nil)
+        ]
+        return .init(matches: [], visited: 2, limits: [.results, .array], inspection: .init(root: root, nodes: nodes, unbound: 2, xml: #"<hierarchy root="0" visited="2"/>"#))
+    }
+    return withReferenceErrors ? unresolved() : inspected()
 }
 
 private func performedAction(for steps: [ActionStep]) -> ApplicationSession.PerformedAction {
@@ -107,10 +109,12 @@ private func performedAction(for steps: [ActionStep]) -> ApplicationSession.Perf
 }
 
 func observedControl(
-    ref: Int, named name: String, in container: Locator, kind: Control.Kind, role: NSAccessibility.Role, frame: CGRect? = nil, value: AttributeValue<Int>? = nil, options: [Control.Option]? = nil, shortcut: KeyChord? = nil
+    ref: Int, named name: String, in container: Locator, kind: Control.Kind, role: NSAccessibility.Role, frame: CGRect? = nil, value: AttributeValue<Int>? = nil, options: [Control.Option]? = nil,
+    shortcut: KeyChord? = nil
 ) -> Control {
     Control(
-        ref: ref, locator: container.appending(.init(role: .element(role), key: .identifier(value: name))), kind: kind, role: role, subrole: nil, presentation: .init(label: nil, labels: nil, section: nil, help: nil, frame: frame),
+        ref: ref, locator: container.appending(.init(role: .element(role), key: .identifier(value: name))), kind: kind, role: role, subrole: nil,
+        presentation: .init(label: nil, labels: nil, section: nil, help: nil, frame: frame),
         interaction: .init(
             value: value, valueDescription: nil, composing: nil, enabled: nil, focused: nil, selected: nil, options: options, range: nil, orientation: nil, opens: nil, opensPopup: nil, popup: nil,
             expanded: nil, actions: nil, alternateUIVisible: nil, invalid: nil, required: nil, current: nil), menu: .init(mark: nil, shortcut: shortcut, separated: nil, alternate: nil),
@@ -122,9 +126,9 @@ func observedContainer(
     ref: Int, locator: Locator, kind: Container.Kind, document: URL? = nil, frame: CGRect? = nil, modal: Bool = false, parent: Int? = nil, truncated: Bool = false, controls: [Control] = []
 ) -> Container {
     Container(
-        ref: ref, locator: locator, kind: kind, title: document?.lastPathComponent, help: nil, document: document, edited: nil, fullScreen: nil, minimized: nil, loaded: nil, loadingProgress: nil, window: nil, frame: frame,
-        layer: nil, closed: false, modal: modal, prompting: kind == .sheet && modal, focused: nil, parent: parent, default: nil, cancel: nil, close: nil, windowButtons: nil, text: [], textSources: [], runs: nil,
-        truncated: truncated, opaque: false, controls: controls)
+        ref: ref, locator: locator, kind: kind, title: document?.lastPathComponent, help: nil, document: document, edited: nil, fullScreen: nil, minimized: nil, loaded: nil, loadingProgress: nil,
+        window: nil, frame: frame, layer: nil, closed: false, modal: modal, prompting: kind == .sheet && modal, focused: nil, parent: parent, default: nil, cancel: nil, close: nil, windowButtons: nil,
+        text: [], textSources: [], runs: nil, truncated: truncated, opaque: false, controls: controls)
 }
 
 private func written(_ value: some Encodable) throws -> String {
@@ -137,8 +141,7 @@ private func read<Value: Decodable>(_: Value.Type, _ text: String) throws -> Val
 private func replyToDecodedRequest(_ method: String, params: JSONValue?, request: AutomationRequest) throws -> Server.Response {
     switch (method, request) {
     case ("subscribe", .subscribe), ("installations", .installations(name: "Finder")), ("pasteboard", .pasteboard(content: true)): break
-    case ("release", .release(let process)), ("activate", .activate(let process)), ("watch", .watch(let process, mode: .active)):
-        expectNoDifference(process.rawValue, "42@1700000000")
+    case ("release", .release(let process)), ("activate", .activate(let process)), ("watch", .watch(let process, mode: .active)): expectNoDifference(process.rawValue, "42@1700000000")
     case ("interface", .interface(let process, scope: .rows(ref: 3, from: 0, count: 25), known: let known?)):
         expectNoDifference(process.rawValue, "42@1700000000")
         expectNoDifference(known.build, "2026.1")
@@ -256,11 +259,10 @@ struct ProtocolTests {
 
     @Test(.temporaryFolder) func aListingRetriesOnlyIncompleteAndChangedCopiesAndDropsDepartedOnes() async throws {
         let (canvas, easel, ink) = try (installation("Canvas"), installation("Easel"), installation("Ink"))
-        let excluded = try installation("Other", malformedClaim: true)
         let copies = [canvas, easel, ink]
-        func listing(_ revision: UInt64) -> Installation.Listing {
-            Installation.Listing(installations: copies + [excluded], unreadable: [], refreshes: [canvas.url: 1, easel.url: revision, ink.url: 1]).filter { $0.identifier != excluded.identifier }
-        }
+        let unreadable = try installation("Other", malformedClaim: true)
+        let opening = Installation.Listing(installations: copies + [unreadable], unreadable: [])
+        let updated = Installation.Listing(installations: copies, unreadable: [], refreshes: [easel.url: 3])
         let ready = Dictionary(uniqueKeysWithValues: copies.map { copy in (copy.url, Deferred<Void, Never>()) })
         let (summaries, details) = (Recorded<URL>(), Recorded<URL>())
         let intents: [Installation.AppIntent] = [
@@ -269,16 +271,14 @@ struct ProtocolTests {
         ]
         let origin = try #require(URL(string: "https://example.com/downloads"))
         let data = try #require(URL(string: "https://cdn.example.com/TextEdit.dmg"))
-        let quarantine = Quarantine(
-            type: .webDownload, agentName: "Safari", agentBundleIdentifier: "com.apple.Safari", timeStamp: Date(timeIntervalSince1970: 1_775_044_800), originURL: origin, dataURL: data)
+        let quarantine = Recorded<Quarantine>()
         @Sendable func metadata(_ copy: Installation, _ detail: Bool) async throws(ApplicationError) -> Installation.Metadata {
             _ = await ready[copy.url]?.wait()
             (detail ? details : summaries).append(copy.url)
             return .init(
-                installation: copy, scriptable: copy == ink ? .failure(.refused) : .success(copy == canvas ? nil : false),
-                quarantine: .success(copy == easel ? quarantine : nil), appIntents: detail ? .success(intents) : nil)
+                installation: copy, scriptable: copy == ink ? .failure(.refused) : .success(copy == canvas ? nil : false), quarantine: .success(copy == easel ? quarantine.elements.last : nil),
+                appIntents: detail ? .success(intents) : nil)
         }
-        let opening = listing(1)
         let executor = ManualExecutor()
         let load = Task(executorPreference: executor) { try await ClaimedInstallation.summaries(opening, defaultURL: easel.url, read: metadata) }
         executor.runUntilIdle()
@@ -290,16 +290,20 @@ struct ProtocolTests {
         let first = try await load.value
         expectNoDifference(first.installations.map(\.metadata.installation), copies)
         expectNoDifference(first.preferred, easel.url)
-        #expect(first.unreadable.isEmpty)
+        #expect(first.unreadable.map { error in error.is(\.foundation) } == [true])
+        expectNoDifference(first.reusable[easel.url]?.metadata.quarantine, .success(nil))
         expectNoDifference(first.installations.map(\.metadata.scriptable), [.success(nil), .success(false), .failure(.refused)])
         expectNoDifference(Set(first.reusable.keys), [canvas.url, easel.url])
         expectNoDifference(summaries.elements.map(\.absoluteString).sorted(), copies.map(\.url.absoluteString))
         #expect(details.elements.isEmpty)
-        let again = try await ClaimedInstallation.summaries(listing(2), defaultURL: easel.url, reusing: first.reusable, read: metadata)
+        quarantine.append(
+            .init(type: .webDownload, agentName: "Safari", agentBundleIdentifier: "com.apple.Safari", timeStamp: Date(timeIntervalSince1970: 1_775_044_800), originURL: origin, dataURL: data))
+        let again = try await ClaimedInstallation.summaries(updated, defaultURL: easel.url, reusing: first.reusable, read: metadata)
         expectNoDifference(again.installations.map(\.metadata.installation), copies)
+        #expect(again.unreadable.isEmpty)
         expectNoDifference(summaries.elements.dropFirst(copies.count).map(\.absoluteString).sorted(), [easel.url.absoluteString, ink.url.absoluteString])
         let listed = summaries.elements
-        let remaining = try await ClaimedInstallation.summaries(listing(2).filter { $0 != easel }, defaultURL: easel.url, reusing: again.reusable, read: metadata)
+        let remaining = try await ClaimedInstallation.summaries(updated.filter { $0 != easel }, defaultURL: easel.url, reusing: again.reusable, read: metadata)
         #expect(remaining.preferred == nil)
         expectNoDifference(remaining.installations.map(\.metadata.installation), [canvas, ink])
         expectNoDifference(Set(remaining.reusable.keys), [canvas.url])
@@ -314,8 +318,8 @@ struct ProtocolTests {
         try FileManager.default.removeItem(at: easel.url)
         expectNoDifference(try JSONValue(encoding: detail, using: encoder), encoded)
         #expect(try JSONValue(encoding: easel)["scriptable"] == nil)
-        #expect(try JSONValue(encoding: opening)["refreshes"] == nil)
-        let rows = try #require(JSONValue(encoding: first.installations, using: encoder).array)
+        #expect(try JSONValue(encoding: updated)["refreshes"] == nil)
+        let rows = try #require(JSONValue(encoding: again.installations, using: encoder).array)
         #expect(rows.allSatisfy { row in row["appIntents"] == nil })
         let stored = try #require(rows.first { $0["identifier"] == .string(easel.identifier) })
         expectNoDifference(stored["quarantine"], source)
@@ -327,8 +331,7 @@ struct ProtocolTests {
 
     enum Interruption: CaseIterable { case cancelled, replaced, moved }
 
-    @Test(.temporaryFolder, .timeLimit(.minutes(1)), arguments: Interruption.allCases)
-    func aListingCannotPublishMetadataAfterCancellationReplacementOrMove(_ interruption: Interruption) async throws {
+    @Test(.temporaryFolder, .timeLimit(.minutes(1)), arguments: Interruption.allCases) func aListingCannotPublishMetadataAfterCancellationReplacementOrMove(_ interruption: Interruption) async throws {
         let copy = try installation("Held")
         let listing = Installation.Listing(installations: [copy], unreadable: [])
         let (entered, release) = (Deferred<Void, Never>(), Deferred<Void, Never>())
@@ -409,12 +412,9 @@ struct ProtocolTests {
     }
 
     @Test(arguments: [
-        #""annotationStyle":{"fontSize":0}"#, #""annotationStyle":{"fillColor":{"red":1,"green":0,"blue":0,"alpha":2}}"#,
-        #""annotationStyle":{"textColor":{"red":1,"blue":1}}"#, #""labelPolicy":{"margin":-1}"#, #""labelPolicy":{"maxConcurrent":0}"#
-    ])
-    func refusesInvalidStillOptions(_ field: String) {
-        #expect(throws: DecodingError.self) { try read(AutomationRequest.CaptureMode.self, #"{"_tag":"still","annotations":[],\#(field)}"#) }
-    }
+        #""annotationStyle":{"fontSize":0}"#, #""annotationStyle":{"fillColor":{"red":1,"green":0,"blue":0,"alpha":2}}"#, #""annotationStyle":{"textColor":{"red":1,"blue":1}}"#,
+        #""labelPolicy":{"margin":-1}"#, #""labelPolicy":{"maxConcurrent":0}"#
+    ]) func refusesInvalidStillOptions(_ field: String) { #expect(throws: DecodingError.self) { try read(AutomationRequest.CaptureMode.self, #"{"_tag":"still","annotations":[],\#(field)}"#) } }
 
     @Test(arguments: [
         (#"{"_tag":"files","urls":["file:///Users/jane/a.png"]}"#, Automation::Pasteboard.Content.files(urls: [URL(filePath: "/Users/jane/a.png", directoryHint: .notDirectory)])),
@@ -492,14 +492,11 @@ struct ProtocolTests {
     private func snapshot(partial: Bool) throws -> ApplicationSession.SessionSnapshot {
         let mainLocator = try Locator().appending(.window, matching: .identifier("main"))
         let ok = observedControl(
-            ref: 1, named: "ok", in: mainLocator, kind: .action, role: .button,
-            frame: CGRect(x: 110, y: 220, width: 80, height: 28), shortcut: KeyChord(.code(Key.unmappedCode), [.command]))
-        let show = observedControl(
-            ref: 2, named: "show", in: mainLocator, kind: .toggle, role: .checkBox, value: .bool(value: true),
-            shortcut: KeyChord(.code(Key.unmappedCode), []))
+            ref: 1, named: "ok", in: mainLocator, kind: .action, role: .button, frame: CGRect(x: 110, y: 220, width: 80, height: 28), shortcut: KeyChord(.code(Key.unmappedCode), [.command]))
+        let show = observedControl(ref: 2, named: "show", in: mainLocator, kind: .toggle, role: .checkBox, value: .bool(value: true), shortcut: KeyChord(.code(Key.unmappedCode), []))
         let units = observedControl(
-            ref: 3, named: "units", in: mainLocator, kind: .choice, role: .popUpButton,
-            value: .text(value: "Millimeters"), options: [.init(label: "Inches", ref: 10, help: nil), .init(label: "Millimeters", ref: 11, help: nil)])
+            ref: 3, named: "units", in: mainLocator, kind: .choice, role: .popUpButton, value: .text(value: "Millimeters"),
+            options: [.init(label: "Inches", ref: 10, help: nil), .init(label: "Millimeters", ref: 11, help: nil)])
         let saveLocator = try mainLocator.appending(.sheet, matching: .identifier("save"))
         let firstDocument = URL(filePath: "/tmp/work/draft.canvas", directoryHint: .notDirectory)
         let secondDocument = URL(filePath: "/tmp/work/Blue Harbor.CANVAS", directoryHint: .notDirectory)
@@ -507,7 +504,8 @@ struct ProtocolTests {
         let openedAt = Date(timeIntervalSince1970: 1_775_044_800)
 
         let main = observedContainer(
-            ref: 0, locator: mainLocator, kind: .window, document: firstDocument, frame: CGRect(x: 100, y: 200, width: 800, height: 600), modal: partial, truncated: partial, controls: [ok, show, units])
+            ref: 0, locator: mainLocator, kind: .window, document: firstDocument, frame: CGRect(x: 100, y: 200, width: 800, height: 600), modal: partial, truncated: partial,
+            controls: [ok, show, units])
         let other = observedContainer(ref: 1, locator: try Locator().appending(.window, matching: .identifier("other")), kind: .window, document: secondDocument)
         let preview = observedContainer(ref: 2, locator: try Locator().appending(.window, matching: .identifier("preview")), kind: .window, document: remoteDocument)
         let copy = observedContainer(ref: 3, locator: try Locator().appending(.window, matching: .identifier("copy")), kind: .window, document: firstDocument)
@@ -532,9 +530,7 @@ struct ProtocolTests {
     }
 
     private static let process = ProcessInstance(pid: 42, started: 1_700_000_000)
-    private static let events = changes.enumerated().map { index, change in
-        ApplicationSession.Message.event(InstanceEvent(instance: process, sequence: index + 1, at: eventDate, change: change))
-    }
+    private static let events = changes.enumerated().map { index, change in ApplicationSession.Message.event(InstanceEvent(instance: process, sequence: index + 1, at: eventDate, change: change)) }
 
     @Test func writesEachScopedChangeAndObservationAsTheClientReadsIt() throws {
         let batch = try notifications(observations: [false, true], changes: Self.events + [.failure(.disabled)])
@@ -546,10 +542,7 @@ struct ProtocolTests {
 
     @Test(.timeLimit(.minutes(1))) func writesSubscriptionItemsInWireOrderAndFinishesWithNull() async throws {
         let batches: [[any Encodable & Sendable]] = [
-            [
-                LoginSession(onConsole: true, locked: false, asleep: false, secureInput: .init(frontmostWhenEnabled: 4242)),
-                LoginSession(onConsole: false, locked: true, asleep: false)
-            ],
+            [LoginSession(onConsole: true, locked: false, asleep: false, secureInput: .init(frontmostWhenEnabled: 4242)), LoginSession(onConsole: false, locked: true, asleep: false)],
             try notifications(observations: [false], changes: [.failure(.disabled), Self.events[0]])
         ]
         let (requests, request) = AsyncStream<Data>.makeStream()
@@ -572,7 +565,9 @@ struct ProtocolTests {
         let recorded = try RecordedMessages.recorded.get()
         let events = recorded.notifications("changed")
         let ordered = try [#require(events.last), #require(events.first), #require(recorded.notifications("observed").first)]
-        let sessions = try read(JSONValue.self, #"""
+        let sessions = try read(
+            JSONValue.self,
+            #"""
             [
               {"onConsole":true,"locked":false,"asleep":false,"secureInput":{"frontmostWhenEnabled":4242}},
               {"onConsole":false,"locked":true,"asleep":false}
@@ -584,15 +579,15 @@ struct ProtocolTests {
         var frames = replies.makeAsyncIterator()
         request.yield(Data(subscribe.utf8))
         try await [sessions, .array(ordered)].async.forEach { result in
-            let chunk = try #require(await frames.next())
+            let chunk = try #require(await frames.next(isolation: #isolation))
             expectNoDifference(try decoder.decode(JSONValue.self, from: chunk), .object(["jsonrpc": .string("2.0"), "id": .string("sub-1"), "chunk": .bool(true), "result": result]))
             request.yield(Data(acknowledge.utf8))
         }
-        let completion = try #require(await frames.next())
+        let completion = try #require(await frames.next(isolation: #isolation))
         expectNoDifference(try decoder.decode(JSONValue.self, from: completion), .object(["jsonrpc": .string("2.0"), "id": .string("sub-1"), "result": .null]))
         request.finish()
         try await serving
-        #expect(await frames.next() == nil)
+        #expect(await frames.next(isolation: #isolation) == nil)
     }
 
     // --- [FAILURES]

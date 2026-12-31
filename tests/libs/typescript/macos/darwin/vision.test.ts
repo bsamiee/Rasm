@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import type { CallbackFunctionFromSignature } from 'node:ffi';
 import { closeSync } from 'node:fs';
 import { constants } from 'node:os';
 import { assert, layer, vi } from '@effect/vitest';
@@ -44,11 +45,12 @@ const CONTAINER = { text: TEXT, bounds: BOUNDS, paragraphs: [], tables: [], list
 
 const textRequest = { languages: [ENGLISH], words: [], level: 'Fast' } as const;
 
-const mockVision = Effect.fnUntraced(function* (reply: unknown, status: number = darwin_vision_status_ready, complete: (writer: number) => void = closeSync, output: 'null' | 'json' | 'malformed' = 'json') {
+const mockVision = Effect.fnUntraced(function* (reply: unknown, { status = darwin_vision_status_ready, writers, output }: { readonly status?: number; readonly writers?: DisposableStack; readonly output?: 'null' | 'json' | 'malformed' | 'unreadable' } = {}) {
     const [{ ffi, functions, createValue }, stack] = yield* Effect.all([Ffi, Ffi.scopedStack]);
     const { functions: libc } = yield* Effect.acquireDisposable(Effect.sync(() => ffi.dlopen(null, { pipe: { arguments: ['pointer'], return: 'i32' } })));
     const job = yield* Effect.fromResult(createValue(output === 'malformed' ? '{"lines":' : yield* encodeReply(reply), stack));
-    const start: (...args: Parameters<typeof functions.darwin_vision_text_start>) => bigint = (_image, _input, _length, completion) => {
+    const complete = writers === undefined ? closeSync : (writer: number) => writers.adopt(writer, closeSync);
+    const start: CallbackFunctionFromSignature<typeof sdk.functions.darwin_vision_text_start> = (_image, _input, _length, completion) => {
         assertInstanceOf(completion, Int32Array);
         const descriptors = Int32Array.of(-1, -1);
         assert.strictEqual(libc.pipe(descriptors), 0);
@@ -140,9 +142,7 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
         'copies the reply once after the completion pipe closes',
         Effect.fnUntraced(function* () {
             const writers = yield* Ffi.scopedStack;
-            const { vision, copied, closed, job } = yield* mockVision([LINE], darwin_vision_status_ready, (writer) => {
-                writers.adopt(writer, closeSync);
-            });
+            const { vision, copied, closed, job } = yield* mockVision([LINE], { writers });
             const pending = yield* vision.recognizeText(IMAGE, textRequest).pipe(Effect.forkChild({ startImmediately: true }));
             assertUndefined(pending.pollUnsafe());
             assert.strictEqual(copied.mock.calls.length, 0);
@@ -176,15 +176,15 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
     );
 
     suite.effect.each([
-        { name: 'an unsupported request', reply: { $error: { _tag: 'DarwinExportsError', reason: 'unsupported', values: ['tlh'], message: 'unsupported language' } }, status: darwin_vision_status_ready, tag: 'BadArgument' },
-        { name: 'a setting Vision holds outside its limits', reply: { $error: { _tag: 'DarwinExportsError', reason: 'malformed', values: [], message: '0 lies outside 1...10' } }, status: darwin_vision_status_ready, tag: 'BadArgument' },
-        { name: 'a Vision failure', reply: { $error: { _tag: 'DarwinExportsError', reason: 'vision', values: [], message: 'vision failed' } }, status: darwin_vision_status_ready, tag: 'Unknown' },
-        { name: 'a reply of another shape', reply: [{ text: 'Cell' }], status: darwin_vision_status_ready, tag: 'InvalidData' },
+        { name: 'an unsupported request', reply: { $error: { _tag: 'DarwinExportsError', reason: 'unsupported', values: ['tlh'], message: 'unsupported language' } }, tag: 'BadArgument' },
+        { name: 'a setting Vision holds outside its limits', reply: { $error: { _tag: 'DarwinExportsError', reason: 'malformed', values: [], message: '0 lies outside 1...10' } }, tag: 'BadArgument' },
+        { name: 'a Vision failure', reply: { $error: FAILED }, tag: 'Unknown' },
+        { name: 'a reply of another shape', reply: [{ text: 'Cell' }], tag: 'InvalidData' },
     ])(
         'reports $name as $tag and closes the request',
-        Effect.fnUntraced(function* ({ reply, status, tag }) {
-            const { vision, closed, job } = yield* mockVision(reply, status);
-            const failed = yield* Effect.flip(vision.recognizeText(IMAGE, { languages: [ENGLISH], words: [], level: 'Accurate' }));
+        Effect.fnUntraced(function* ({ reply, tag }) {
+            const { vision, closed, job } = yield* mockVision(reply);
+            const failed = yield* Effect.flip(vision.recognizeText(IMAGE, textRequest));
             assert.strictEqual(failed.reason._tag, tag);
             assert.deepStrictEqual(closed.mock.calls, [[job]]);
         }),
@@ -202,16 +202,20 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
         'rejects $output for status $status after EOF and balances the transferred retain',
         Effect.fnUntraced(function* ({ status, output }) {
             const { functions } = yield* Ffi;
-            const { vision, job, copied, closed } = yield* mockVision([], status, closeSync, output === 'unreadable' ? 'json' : output);
+            const { vision, job, copied, closed } = yield* mockVision([], { status, output });
             const retained = vi.spyOn(functions, 'CFRetain');
             const released = vi.spyOn(functions, 'CFRelease');
-            const convert = functions.CFStringCreateExternalRepresentation;
-            vi.spyOn(functions, 'CFStringCreateExternalRepresentation').mockImplementation(output === 'unreadable' ? () => 0n : convert);
+            const decode = vi.spyOn(functions, 'CFStringCreateExternalRepresentation');
+            const conversion = output === 'unreadable' ? decode.mockReturnValueOnce(0n) : decode;
             const failed = yield* Effect.flip(vision.recognizeText(IMAGE, textRequest));
             assert.strictEqual(failed.reason._tag, 'InvalidData');
             assert.strictEqual(copied.mock.calls.length, 1);
             assert.deepStrictEqual(closed.mock.calls, [[job]]);
-            const transfers = output === 'null' ? [] : [[job]];
+            const transfers: [bigint][] = output === 'null' ? [] : [[job]];
+            assert.deepStrictEqual(
+                conversion.mock.calls.filter(([, text]) => text === job).map(([, text]) => [text]),
+                transfers,
+            );
             assert.deepStrictEqual(
                 retained.mock.calls.filter(([ref]) => ref === job),
                 transfers,
@@ -242,9 +246,7 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
             const writers = yield* Ffi.scopedStack;
             const { functions } = yield* Ffi;
             const imaged = vi.spyOn(functions, 'CGImageCreate');
-            const { vision, text, document, copied, closed, job } = yield* mockVision([LINE], darwin_vision_status_ready, (writer) => {
-                writers.adopt(writer, closeSync);
-            });
+            const { vision, text, document, copied, closed, job } = yield* mockVision([LINE], { writers });
             const earlier = yield* vision.recognizeText(IMAGE, textRequest).pipe(Effect.forkChild({ startImmediately: true }));
             const waiting = yield* vision.recognizeDocument(IMAGE, { timeout: '1 second' }).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
             yield* TestClock.adjust('1 second');
@@ -261,7 +263,7 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
         'interrupts its caller when Vision cancels the request',
         Effect.fnUntraced(function* () {
             const { vision } = yield* mockVision({ $error: { _tag: 'DarwinExportsError', reason: 'cancelled', values: [], message: 'cancelled' } });
-            const exit = yield* Effect.exit(vision.recognizeText(IMAGE, { languages: [ENGLISH], words: [], level: 'Accurate' }));
+            const exit = yield* Effect.exit(vision.recognizeText(IMAGE, textRequest));
             Assert.hasInterruptsOnly(exit);
         }),
     );
@@ -270,9 +272,7 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
         'closes a request still pending at its deadline',
         Effect.fnUntraced(function* () {
             const writers = yield* Ffi.scopedStack;
-            const { vision, closed, job, copied } = yield* mockVision([], darwin_vision_status_pending, (writer) => {
-                writers.adopt(writer, closeSync);
-            });
+            const { vision, closed, job, copied } = yield* mockVision([], { status: darwin_vision_status_pending, writers });
             const pending = yield* vision.recognizeText(IMAGE, { ...textRequest, timeout: '1 second' }).pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
             yield* TestClock.adjust('999 millis');
             assertUndefined(pending.pollUnsafe());

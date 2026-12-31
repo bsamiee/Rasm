@@ -123,9 +123,7 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.MainActorMessage {
                 }
             },
             running: {
-                (includesRunning ? RunningApplication.listed : []).compactMap { app in
-                    !app.isTerminated && app.activationPolicy == .regular && app.bundleIdentifier != nil ? app.bundleURL : nil
-                }
+                (includesRunning ? RunningApplication.listed : []).compactMap { app in !app.isTerminated && app.activationPolicy == .regular && app.bundleIdentifier != nil ? app.bundleURL : nil }
             })
         observations = [
             NotificationCenter.default.addObserver(of: query, for: .didFinishGathering) { [weak self] _ in await self?.gather() },
@@ -166,8 +164,7 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.MainActorMessage {
 
     func receive(_ change: Result<FileEvent.Batch, FileError>) {
         switch change {
-        case .success(let batch):
-            receive(Dictionary(batch.events.lazy.map { ($0.path, $0.flags) }, uniquingKeysWith: { earlier, later in earlier.union(later) }), needsRescan: batch.needsRescan)
+        case .success(let batch): receive(Dictionary(batch.events.lazy.map { ($0.path, $0.flags) }, uniquingKeysWith: { earlier, later in earlier.union(later) }), needsRescan: batch.needsRescan)
         case .failure(let error):
             fileFailure = .init(url: nil, failure: .file(error))
             receive([:], needsRescan: true)
@@ -201,11 +198,11 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.MainActorMessage {
             var disk: [URL: [Result<URL, Installation.Listing.Unreadable>]] = [:]
             await changes.stream.forEach { _ in
                 let events = exchange(&pending, with: [:])
-                let lost = exchange(&needsRescan, with: false) || fileFailure != nil
+                let lost = exchange(&needsRescan, with: false)
                 updates = lost ? nil : updates?.union(events.keys)
-                let ready = files == nil || lost || !disk.isEmpty || !events.isEmpty
-                let roots = lost || (disk.isEmpty && ready) ? directories : affectedRoots(in: disk, by: events)
-                let pass = ready ? gathered.result : nil
+                let rescan = lost || fileFailure != nil || disk.isEmpty && (files == nil || !events.isEmpty)
+                let roots = rescan ? directories : affectedRoots(in: disk, by: events)
+                let pass = rescan || !disk.isEmpty ? gathered.result : nil
                 let paths = pass == nil ? nil : exchange(&updates, with: [])
                 let scans = await roots.concurrentMap { root in await Installation.applicationsOnDisk(in: [root]) }
                 disk.merge(zip(roots, scans), uniquingKeysWith: { _, latest in latest })
@@ -223,12 +220,12 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.MainActorMessage {
 
     private func affectedRoots(in disk: [URL: [Result<URL, Installation.Listing.Unreadable>]], by events: [FilePath: FileEvent.Flags]) -> [URL] {
         let moves = events.compactMap { path, flags in flags.changesApplications ? path : nil }
-        return moves.isEmpty ? [] : directories.filter { directory in
-            let packages = Set((disk[directory] ?? []).compactMap { $0.success.flatMap(FilePath.init) })
-            return FilePath(directory).map { root in
-                moves.contains { path in path.starts(with: root) && !path.ancestors.dropFirst().contains(where: packages.contains) }
-            } ?? true
-        }
+        return moves.isEmpty
+            ? []
+            : directories.filter { directory in
+                let packages = Set((disk[directory] ?? []).compactMap { $0.success.flatMap(FilePath.init) })
+                return FilePath(directory).map { root in moves.contains { path in path.starts(with: root) && !path.ancestors.dropFirst().contains(where: packages.contains) } } ?? true
+            }
     }
 
     private func compose(disk: [Result<URL, Installation.Listing.Unreadable>], changes: Set<FilePath>?) async throws(ApplicationError) -> Installation.Listing {
@@ -313,8 +310,8 @@ extension Installation {
     }
 
     @MainActor public static func search(named name: String? = nil, in scope: SearchScope = .computer, configuration: SearchConfiguration = .init()) -> some AsyncSequence<Listing, Never> & Sendable {
-        ApplicationQuery(named: name, in: scope, includingRunningApplications: configuration.includesRunningApplications)
-            .search(bufferCapacity: configuration.bufferCapacity, fileEventLatency: configuration.fileEventLatency, observingRunning: configuration.includesRunningApplications)
+        ApplicationQuery(named: name, in: scope, includingRunningApplications: configuration.includesRunningApplications).search(
+            bufferCapacity: configuration.bufferCapacity, fileEventLatency: configuration.fileEventLatency, observingRunning: configuration.includesRunningApplications)
     }
 
     @concurrent static func applicationsOnDisk(

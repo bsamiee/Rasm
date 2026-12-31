@@ -22,9 +22,6 @@ const descriptorType = code(4);
 const named = { name: Schema.String };
 const descriptors = Schema.TaggedUnion({ type: named, enumerator: named, date: { date: Timestamp }, file: { url: Schema.String.check(Schema.isPattern(/^file:/iv)) }, opaque: { type: descriptorType, data: Schema.String.check(Schema.isBase64()), value: Schema.optionalKey(Schema.String) } });
 const Form = Schema.Literals(['property', 'index', 'name', 'id', 'relative', 'range', 'test', 'whose']);
-const member = Schema.suspend((): Schema.Codec<AppleEventValue> => AppleEventValue);
-const Arguments = Schema.Record(Schema.String, member);
-const record = Schema.StructWithRest(Schema.Struct({ _tag: Schema.optionalKey(Schema.Null) }), [Arguments]);
 
 type AppleEventValue =
     | null
@@ -37,20 +34,23 @@ type AppleEventValue =
     | { readonly _tag: 'record'; readonly type: string; readonly fields: Readonly<Record<string, AppleEventValue>> }
     | { readonly _tag: 'specifier'; readonly class: string; readonly form: typeof Form.Type; readonly key: AppleEventValue; readonly container?: AppleEventValue };
 
-const AppleEventValue = Object.assign(
-    Schema.Union([
-        Schema.Null,
-        Schema.Boolean,
-        Schema.Finite,
-        Schema.String,
-        Schema.Array(member),
-        descriptors,
-        Schema.TaggedStruct('record', { type: descriptorType, fields: Arguments }),
-        Schema.TaggedStruct('specifier', { class: Schema.String, form: Form, key: member, container: Schema.optionalKey(member) }),
-        record,
-    ]),
-    { Arguments, EventCode: code(8) },
-);
+const AppleEventValue = Schema.suspend((): Schema.Codec<AppleEventValue> => AppleEventValue).pipe((member) => {
+    const Arguments = Schema.Record(Schema.String, member);
+    return Object.assign(
+        Schema.Union([
+            Schema.Null,
+            Schema.Boolean,
+            Schema.Finite,
+            Schema.String,
+            Schema.Array(member),
+            descriptors,
+            Schema.TaggedStruct('record', { type: descriptorType, fields: Arguments }),
+            Schema.TaggedStruct('specifier', { class: Schema.String, form: Form, key: member, container: Schema.optionalKey(member) }),
+            Schema.StructWithRest(Schema.Struct({ _tag: Schema.optionalKey(Schema.Null) }), [Arguments]),
+        ]),
+        { Arguments, EventCode: code(8) },
+    );
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

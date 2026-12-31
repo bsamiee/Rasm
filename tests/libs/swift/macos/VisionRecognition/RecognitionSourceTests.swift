@@ -51,7 +51,9 @@ private func thousandths(_ point: CGPoint) -> CGPoint {
 
     // --- [PICTURES]
 
-    @Test(.temporaryFolder, arguments: [(nil, .right, CGSize(width: 800, height: 600)), (.up, .up, CGSize(width: 600, height: 800))] as [(CGImagePropertyOrientation?, CGImagePropertyOrientation, CGSize)])
+    @Test(
+        .temporaryFolder,
+        arguments: [(nil, .right, CGSize(width: 800, height: 600)), (.up, .up, CGSize(width: 600, height: 800))] as [(CGImagePropertyOrientation?, CGImagePropertyOrientation, CGSize)])
     func thePrimaryPictureTurnsAsItSaysUnlessTheCallerSaysOtherwise(stated: CGImagePropertyOrientation?, applied: CGImagePropertyOrientation, expected: CGSize) async throws {
         let data = NSMutableData()
         let destination = try #require(CGImageDestinationCreateWithData(data, UTType.heic.identifier as CFString, 2, nil))
@@ -85,7 +87,7 @@ private func thousandths(_ point: CGPoint) -> CGPoint {
     @Test func pixelsStayAliveThroughTheSuspendedRequestAndLeaveWithIt() async throws {
         let format = CVPixelFormatType(rawValue: kCVPixelFormatType_32BGRA)
         var pixels: CVReadOnlyPixelBuffer? = try CVReadOnlyPixelBuffer(CVMutablePixelBuffer(.init(pixelFormatType: format, size: .init(width: 16, height: 32))))
-        weak var held = pixels
+        weak let held = pixels
         let (calls, suspend) = Call<CGSize, Void>.held()
         let responder = Task {
             let call = try #require(await calls.first { _ in true })

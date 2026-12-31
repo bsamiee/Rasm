@@ -130,7 +130,9 @@ private struct Host: Sendable {
         defer { hold.send() }
         let accepted = Deferred<Void, Never>()
         let child = Configuration.shell(#"IFS= read -r -n 1 _ && echo accepted >&2 && read -r _ < "$1""#, hold.path.string)
-        let connection = Connection(to: .process(child, exitGrace: .zero) { _ in accepted.resolve() }, options: .init(timeout: callLimit, clock: HeldClock.passing([callLimit], after: accepted)))
+        let connection = Connection(
+            to: .process(child, exitGrace: .zero) { line in (line == "accepted" ? accepted : nil)?.resolve() },
+            options: .init(timeout: callLimit, clock: HeldClock.passing([callLimit], after: accepted)))
         async let running = Result(catching: connection.run)
         let refused = await #expect(throws: JSONRPCError.self) { try await connection.request(RemoteMethod<String, Int>("ask"), String(repeating: "x", count: 1 << 22), within: timeout) }
         let ended = await running
@@ -211,21 +213,25 @@ private struct Host: Sendable {
         let ready = Deferred<Void, Never>()
         let script = #"(trap '' TERM; exec 3> "$1"; echo ready >&2; read -r _ < "$2") & read -r _ < "$3""#
         let child = Configuration.shell(script, held.path.string, descendant.path.string, leader.path.string, options: options)
-        let connection = Connection(to: .process(child, exitGrace: .milliseconds(20)) { _ in ready.resolve() })
+        let connection = Connection(to: .process(child, exitGrace: .milliseconds(20)) { line in (line == "ready" ? ready : nil)?.resolve() })
         let running = Task { await Result(catching: connection.run) }
         defer {
             running.cancel()
             _ = await running.value
         }
-        _ = await ready.outcome()
-        var byte = UInt8.zero
-        #expect(throws: Errno.wouldBlock) { try fileCall { unsafe Darwin.read(held.descriptor.rawValue, &byte, 1) } }
+        try await ready.value()
+        @Sendable func read() throws(Errno) -> Int {
+            var byte = UInt8.zero
+            return try fileCall(retryingInterrupts: true) { unsafe Darwin.read(held.descriptor.rawValue, &byte, 1) }
+        }
+        try #require(throws: Errno.wouldBlock) { try read() }
         leaderExits ? leader.send() : connection.close()
         let ended = await running.value
         try (leaderExits ? ended : nil)?.get()
-        let chunks = held.descriptor.chunks()
-        let departure = try await Task.withDeadline(in: .seconds(2)) { try await chunks.first { _ in true } }
-        #expect(departure == .some(nil))
+        let departure = try await Task.withDeadline(in: .seconds(2)) {
+            do { return try read() } catch Errno.wouldBlock { return try await held.descriptor.chunks(ofSize: 1).first { _ in true }?.count ?? 0 }
+        }
+        expectNoDifference(departure, 0)
     }
 
     @Test func aGroupItWasGivenOutlivesItsChild() async throws {
@@ -244,7 +250,7 @@ private struct Host: Sendable {
             options.teardownSequence = [.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: .milliseconds(20))]
             let ready = Deferred<Void, Never>()
             let child = Configuration.shell(#"trap '' TERM; echo ready >&2; read -r _ < "$1""#, path, options: options)
-            let connection = Connection(to: .process(child, exitGrace: .milliseconds(20)) { _ in ready.resolve() })
+            let connection = Connection(to: .process(child, exitGrace: .milliseconds(20)) { line in (line == "ready" ? ready : nil)?.resolve() })
             async let running = Result(catching: connection.run)
             _ = await ready.outcome()
             connection.close()

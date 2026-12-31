@@ -227,58 +227,73 @@ extension HIDConnection {
         }
 
         fileprivate func wait<Value: Sendable>(
-            _ result: Deferred<Value, DeviceError>, on subject: Target? = nil, until limit: ContinuousClock.Instant? = nil, expiring expiry: Result<Value, DeviceError> = .failure(.deadline)
+            _ result: Deferred<Value, DeviceError>, on subject: Target? = nil, until limit: ContinuousClock.Instant? = nil, expiring expiry: Result<Value, DeviceError> = .failure(.deadline),
+            starting start: () -> Void = {}
         ) async throws(DeviceError) -> Value {
             try await connection.queue.bounded(result, for: subject ?? target, restoring: restoring, until: limit ?? deadline, expiring: expiry) { () throws(DeviceError) in
                 try with(on: subject) { _ in () }
+                start()
             }
         }
 
         // --- [CALLS]
 
         private func call<Value: Sendable>(
-            to subject: Target? = nil, admitting admit: @escaping @Sendable (inout HIDDiscovery.Registry.State, inout State) throws(DeviceError) -> Void = { _, _ in },
+            to subject: Target? = nil, reserving records: [Reservation] = [],
+            admitting admit: @escaping @Sendable (inout HIDDiscovery.Registry.State, inout State) throws(DeviceError) -> Void = { _, _ in },
             _ body: @escaping @Sendable (Transport, @Sendable () throws(DeviceError) -> Duration) async throws(DeviceError) -> Value
         ) async throws(DeviceError) -> Value {
-            log.withLock { $0.handoff = .pending }
-            let transport = try with(on: subject) { state throws(DeviceError) in try DeviceError.require(state.transport, or: .closed) }
-            let result = Deferred<Value, DeviceError>()
-            let waiting = connection.state.withLock { state in
-                state.capture.waiting = state.capture.arrivals.isEmpty ? nil : Deferred<Void, DeviceError>()
-                return state.capture.waiting
-            }
-            switch waiting {
-            case let waiting?: try await wait(waiting, on: subject)
-            case nil: ()
-            }
-            log.withLock { log in
-                log.activeCall = Task {
-                    let outcome = await Result { () async throws(DeviceError) in
-                        let value = try await body(transport) { () throws(DeviceError) in
-                            try connection.watch.registry.state.withLock { registry throws(DeviceError) in
-                                try registry.admit(connection.attachment.key)
-                                return try with(on: subject) { state throws(DeviceError) in
-                                    try self.log.withLock { log throws(DeviceError) in
-                                        try DeviceError.require(!result.isResolved, .cancelled)
-                                        log.handoff = state.capture.arrivals.isEmpty ? .pending : .held
-                                        try DeviceError.require(log.handoff != .held, .busy)
-                                        let remaining = connection.watch.now().duration(to: deadline)
-                                        try DeviceError.require(remaining > .zero, .deadline)
-                                        try admit(&registry, &state)
-                                        log.handoff = .completed
-                                        return remaining
-                                    }
-                                }
-                            }
-                        }
-                        try DeviceError.require(connection.watch.now() < deadline, .deadline)
-                        return value
+            func nextAttempt() throws(DeviceError) -> (Transport, Deferred<Void, DeviceError>?)? {
+                try with(on: subject) { state in
+                    state.transport.map { transport in
+                        state.capture.waiting = state.capture.arrivals.isEmpty ? nil : Deferred<Void, DeviceError>()
+                        return (transport, state.capture.waiting)
                     }
-                    self.log.withLock { $0.activeCall = nil }
-                    result.resolve(with: outcome)
                 }
             }
-            do throws(DeviceError) { return try await wait(result, on: subject) } catch .busy where log.withLock({ $0.handoff == .held }) { return try await call(to: subject, admitting: admit, body) }
+            log.withLock { $0.handoff = .pending }
+            while let (transport, waiting) = try nextAttempt() {
+                switch waiting {
+                case let waiting?: try await wait(waiting, on: subject)
+                case nil: ()
+                }
+                let result = Deferred<Value, DeviceError>()
+                let accepts = try records.isEmpty ? nil : connection.watch.registry.state.withLock(\.replies).admission(for: records)
+                let handoff: @Sendable () throws(DeviceError) -> Duration = { [self] () throws(DeviceError) in
+                    try connection.watch.registry.state.withLock { registry throws(DeviceError) in
+                        try registry.admit(connection.attachment.key)
+                        return try with(on: subject) { state throws(DeviceError) in
+                            try log.withLock { log throws(DeviceError) in
+                                try DeviceError.require(!result.isResolved, .cancelled)
+                                log.handoff = state.capture.arrivals.isEmpty && accepts?(registry.replies) != false ? .pending : .held
+                                try DeviceError.require(log.handoff != .held, .busy)
+                                let remaining = connection.watch.now().duration(to: deadline)
+                                try DeviceError.require(remaining > .zero, .deadline)
+                                try admit(&registry, &state)
+                                registry.replies.reserve(records)
+                                log.handoff = .completed
+                                return remaining
+                            }
+                        }
+                    }
+                }
+                do throws(DeviceError) {
+                    return try await wait(result, on: subject) {
+                        log.withLock { log in
+                            log.activeCall = Task {
+                                let outcome = await Result { () async throws(DeviceError) in
+                                    let value = try await body(transport, handoff)
+                                    try DeviceError.require(connection.watch.now() < deadline, .deadline)
+                                    return value
+                                }
+                                self.log.withLock { $0.activeCall = nil }
+                                result.resolve(with: outcome)
+                            }
+                        }
+                    }
+                } catch .busy where log.withLock({ $0.handoff == .held }) { log.withLock { $0.handoff = .pending } }
+            }
+            throw .closed
         }
 
         func report(_ type: HIDReportType, id: HIDReportID?) async throws(DeviceError) -> (report: HIDReport, reservation: Reservation?) {
@@ -320,13 +335,13 @@ extension HIDConnection {
             let operation = restoring && purpose.operation == .edit ? .restore : purpose.operation
             try descriptor.require(request)
             try DeviceError.require(request.type != .input, .unsupportedReport)
-            let admit: @Sendable (inout HIDDiscovery.Registry.State, inout State) throws(DeviceError) -> Void = { [restoring] registry, state throws(DeviceError) in
-                try DeviceError.require(!registry.replies.blocks(expected, from: origin), .ambiguousReply)
+            let admit: @Sendable (inout HIDDiscovery.Registry.State, inout State) throws(DeviceError) -> Void = { [restoring, connection] _, state throws(DeviceError) in
+                let inputs = expected.lazy.filter(\.awaitsInput).flatMap(\.alternatives)
+                try DeviceError.require(connection.attachment.key.isCollection || inputs.allSatisfy { state.capture.selection?.contains($0.id) == true }, .unsupportedRoute)
                 try state.admit(request, for: purpose, to: subject, restoring: restoring)
-                registry.replies.reserve(records)
             }
             let sent = await Result { () async throws(DeviceError) in
-                try await call(to: subject, admitting: admit) { transport, admit async throws(DeviceError) in
+                try await call(to: subject, reserving: records, admitting: admit) { transport, admit async throws(DeviceError) in
                     try await transport.send(request, admit)
                     return Submission(target: subject, operation: operation, report: request, completedAt: self.connection.watch.now())
                 }
@@ -345,9 +360,8 @@ extension HIDConnection {
         }
 
         private func answer(to exchange: Exchange, expecting expected: [Expectation], after sent: Result<Submission, DeviceError>) async -> Result<(report: HIDReport, event: Event?), DeviceError>? {
-            let awaitsInput = expected.contains { $0.isSample || $0.isRequired && $0.delay == nil }
             let input: Result<(report: HIDReport, event: Event?), DeviceError>? =
-                switch (awaitsInput, sent) {
+                switch (expected.contains(where: \.awaitsInput), sent) {
                 case (false, _): nil
                 case (true, .success): await Result { () async throws(DeviceError) in try await wait(exchange.answer, on: exchange.target) }
                 case (true, .failure): exchange.answer.result ?? .failure(.unanswered)
@@ -423,6 +437,8 @@ extension HIDConnection {
             try DeviceError.require(!answers.isEmpty && !refusals.contains { answers.contains(where: $0.intersects) }, .ambiguousReply)
             let known = try await turn.replies(to: report, isExplicit: target != nil)
             try DeviceError.require(known.contains { $0.path == .interrupt }, .unsupportedRoute)
+            let descriptor = self.descriptor
+            try DeviceError.require(replies.allSatisfy { descriptor.wireLength(.input, id: $0.id) == $0.length }, .unsupportedReport)
             let selected = try known.filter { reply in
                 reply.path == .interrupt && (reply.alternatives.isEmpty || reply.alternatives.contains { pattern in replies.contains(where: pattern.intersects) })
             }.map { reply throws(DeviceError) in try reply.selecting(replies) }

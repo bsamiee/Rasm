@@ -53,8 +53,8 @@ internal import ShadingLayout
         let (beside, pixel) = (beside, frame.pixelSize)
         func drawn<Record: BitwiseCopyable>(_ record: Record, _ members: [FieldMember<Record>] = [], refusal: RenderingError? = nil) -> EffectDraw {
             EffectDraw(
-                record, members: members, payload: RecordRows(bytes: rows), palette: colors, picture: beside.picture, reach: pixel.covering(.square(reach.read)), spread: pixel.covering(.square(reach.thrown)),
-                refusal: beside.refusal ?? refusal, refusals: refusals)
+                record, members: members, payload: RecordRows(bytes: rows), palette: colors, picture: beside.picture, reach: pixel.covering(.square(reach.read)),
+                spread: pixel.covering(.square(reach.thrown)), refusal: beside.refusal ?? refusal, refusals: refusals)
         }
         var draw =
             switch unsafe (finish(over: body, in: frame), surface) {
@@ -118,7 +118,7 @@ internal import ShadingLayout
         return unsafe Pass.Plan(
             effect_layer_plan, reading: .pictures([effect_layer_role.layer: source, .beside: picture]), writing: [effect_layer_role.picture: .texture(target)], library: EffectLibrary.planLibrary
         ) { storage in
-            storage.keep(arena)
+            unsafe storage.keep(arena)
             return unsafe drawing
         }
     }

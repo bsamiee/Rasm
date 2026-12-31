@@ -280,7 +280,7 @@ public struct ImageEffectChain: ComputeEffect, EffectGroup, Equatable {
         let imports = !stages.isEmpty && (input.encoding != light.encoding || input.alpha != light.alpha)
         let isBlocked = !target.allows(.shaderWrite) || StorageIdentity.overlaps(source, target) && !imports && stages.count == 1
         let exports = !stages.isEmpty && (output.encoding != light.encoding || highlights != nil || isBlocked)
-        let pictures = try textures.path(from: source, passes: max(1, stages.count + (imports ? 1 : 0) + (exports ? 1 : 0))) { count throws(RenderingError) in
+        let pictures = try textures.path(from: source, passes: stages.count + (imports ? 1 : 0) + (exports ? 1 : 0)) { count throws(RenderingError) in
             let format = target.pixelFormat.working(on: target.device)
             return try (0..<count).map { index throws(RenderingError) in
                 try graph.effectTexture(like: target, format: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])

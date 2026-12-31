@@ -194,14 +194,30 @@ private struct FocusTrapRepresentable<Root: View>: NSViewRepresentable {
         FocusRestoreStack.unwrapResponder(responder).map { view in view === root || view.isDescendant(of: root) } ?? false
     }
 
-    public static func keyViews(inside root: NSView) -> [NSView] {
-        sequence(state: Array(root.subviews.reversed())) { views -> NSView? in
+    static func inputWindow(for root: NSView) -> NSWindow? {
+        (unsafe root.window).flatMap { window in
+            let ready = window.isKeyWindow && !window.isBlockedByModalInput && !root.isHiddenOrHasHiddenAncestor && !root.bounds.isEmpty
+            return ready && FocusModalityTracker.attached(to: window)?.activeTrap(in: window).map { containsResponder(root, inside: $0) } != false ? window : nil
+        }
+    }
+
+    static func restoreResponder(_ responder: NSView?, inside root: NSView, in window: NSWindow) -> Bool {
+        responder.map { view in
+            (view === root || view.isDescendant(of: root)) && FocusRestoreStack.canRestore(view, in: window) && window.makeFirstResponder(view)
+                && containsResponder(window.firstResponder, inside: root)
+        } ?? false
+    }
+
+    static func views(in root: NSView, stoppingAt boundary: @escaping @MainActor (NSView) -> Bool = { _ in false }) -> some Sequence<NSView> {
+        sequence(state: [root]) { views -> NSView? in
             views.popLast().map { view in
-                views.append(contentsOf: view.subviews.reversed())
+                views.append(contentsOf: (boundary(view) ? [] : view.subviews).reversed())
                 return view
             }
-        }.filter(isEligibleKeyView)
+        }
     }
+
+    public static func keyViews(inside root: NSView) -> [NSView] { views(in: root).dropFirst().filter(isEligibleKeyView) }
 
     public static func isEligibleKeyView(_ view: NSView) -> Bool { view.canBecomeKeyView && accepts(view) && !view.visibleRect.isEmpty }
 

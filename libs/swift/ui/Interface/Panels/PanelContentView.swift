@@ -1,5 +1,6 @@
 public import AppKit
 internal import ColorUI
+internal import Desktop
 internal import MemberwiseInit
 private import QuartzCore
 public import SwiftUI
@@ -191,16 +192,13 @@ private final class RegionHostingView<Content: View>: NSHostingView<Content> {
     // --- [CONFIGURING]
 
     func configure(for profile: PanelProfile, ignoringPointer ignoresPointer: Bool) {
-        switch profile.styleMask {
-        case window.styleMask: ()
-        default: window.styleMask = profile.styleMask
-        }
-        window.level = profile.level
-        window.collectionBehavior = profile.collectionPolicy
+        window.assign(profile.styleMask, to: \.styleMask)
+        window.assign(profile.level, to: \.level)
+        window.assign(profile.collectionPolicy, to: \.collectionBehavior)
         window.allowsKeyFocus = profile.keyFocus != .never
         window.becomesKeyOnlyIfNeeded = profile.keyFocus != .whenShown
         window.allowsMainFocus = profile.allowsMainWindow
-        self.ignoresPointer = ignoresPointer
+        window.assign(ignoresPointer, to: \.ignoresMouseEvents)
         window.hidesOnDeactivate = profile.hidesOnDeactivate
         window.worksWhenModal = profile.worksWhenModal
         window.allowsToolTipsWhenApplicationIsInactive = profile.allowsInactiveToolTips
@@ -234,20 +232,10 @@ private final class RegionHostingView<Content: View>: NSHostingView<Content> {
 
     // --- [POINTER]
 
-    var ignoresPointer: Bool {
-        get { window.ignoresMouseEvents }
-        set {
-            switch newValue {
-            case window.ignoresMouseEvents: ()
-            default: window.ignoresMouseEvents = newValue
-            }
-        }
-    }
-
-    func admitPointer(where admits: (CGPoint, CGRect) -> Bool) {
+    func admitsPointer(where admits: (CGPoint, CGRect) -> Bool) -> Bool {
         let point = NSEvent.mouseLocation
         let local = hosting.topLeftPoint(hosting.convert(window.convertPoint(fromScreen: point), from: nil))
-        ignoresPointer = !window.frame.contains(point) || !admits(local, CGRect(origin: .zero, size: hosting.bounds.size))
+        return window.frame.contains(point) && admits(local, CGRect(origin: .zero, size: hosting.bounds.size))
     }
 
     // --- [ENDING]
@@ -269,7 +257,7 @@ private final class RegionHostingView<Content: View>: NSHostingView<Content> {
     }
 }
 
-private final class PanelShell: NSView {
+final class PanelShell: NSView {
     private(set) var chrome: PanelChromeConfiguration
     private(set) var glass: NSGlassEffectView?
     var onCornersChange: (@MainActor (SurfaceCornerRadii?) -> Void)?
@@ -375,25 +363,20 @@ private final class PanelShell: NSView {
     }
 
     private func updateOutline() {
-        switch (glass, corners?.resolved(in: .leftToRight)) {
-        case (let glass?, let corners?):
+        glass.map { glass in
+            let corners = corners?.resolved(in: .leftToRight) ?? RectangleCornerRadii()
             let radius = min(corners.topLeading, corners.topTrailing, corners.bottomLeading, corners.bottomTrailing)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            glass.cornerRadius = radius
-            switch max(corners.topLeading, corners.topTrailing, corners.bottomLeading, corners.bottomTrailing) {
-            case radius: glass.layer?.mask = nil
-            default:
-                let drawn = glass.isFlipped ? corners : corners.upsideDown
-                outlineMask.frame = CGRect(origin: .zero, size: bounds.size)
-                outlineMask.path = UnevenRoundedRectangle(cornerRadii: drawn, style: .continuous).path(in: outlineMask.frame).cgPath
-                glass.layer?.mask = outlineMask
+            CATransaction.withoutActions {
+                glass.assign(radius, to: \.cornerRadius)
+                switch max(corners.topLeading, corners.topTrailing, corners.bottomLeading, corners.bottomTrailing) {
+                case radius: glass.layer?.mask = nil
+                default:
+                    let drawn = glass.isFlipped ? corners : corners.upsideDown
+                    outlineMask.frame = CGRect(origin: .zero, size: bounds.size)
+                    outlineMask.path = UnevenRoundedRectangle(cornerRadii: drawn, style: .continuous).path(in: outlineMask.frame).cgPath
+                    glass.layer?.mask = outlineMask
+                }
             }
-            CATransaction.commit()
-        case (let glass?, nil):
-            glass.cornerRadius = 0
-            glass.layer?.mask = nil
-        case (nil, _): ()
         }
     }
 }

@@ -7,19 +7,28 @@ private import Synchronization
 
 public final class DedicatedRunLoopThread: Sendable {
     package final class Startup: Sendable {
+        private enum Phase { case open, closing, stopped }
+
         fileprivate let ready = Deferred<CFRunLoop, Never>()
         private let enqueue: @Sendable ((@Sendable () -> Void)?) -> Void
 
         package init(name: String, qualityOfService: QualityOfService = .userInitiated, stackSize: Int? = nil) {
-            let pending = Mutex((work: SerialQueue<@Sendable () -> Void>(suspended: true), closing: false))
+            let pending = Mutex((work: SerialQueue<@Sendable () -> Void>(suspended: true), phase: Phase.open))
+            @Sendable func finish() {
+                pending.withLock { $0.phase = .stopped }
+                let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, .max) { _, _ in CFRunLoopStop(CFRunLoopGetCurrent()) }
+                CFRunLoopAddObserver(CFRunLoopGetCurrent(), observer, .commonModes)
+                CFRunLoopStop(CFRunLoopGetCurrent())
+            }
             @Sendable func schedule(on loop: CFRunLoop, starting: Bool) { sequence(state: starting) { owns in pending.withLock { $0.work.next(&owns) } }.forEach(loop.perform) }
             enqueue = { [ready] work in
                 pending.withLock { held in
-                    switch work {
-                    case _ where held.closing: break
-                    default:
-                        held.closing = work == nil
-                        held.work.append(work ?? Self.stopCurrent)
+                    switch (held.phase, work) {
+                    case (.open, let operation?): held.work.append(operation)
+                    case (.open, nil):
+                        held.phase = .closing
+                        held.work.append(finish)
+                    case (.closing, _), (.stopped, _): break
                     }
                 }
                 ready.result.map { loop in schedule(on: loop.get(), starting: false) }
@@ -31,7 +40,7 @@ public final class DedicatedRunLoopThread: Sendable {
                 let source = RunLoopSource(source: unsafe CFRunLoopSourceCreate(nil, 0, &context), runLoop: loop)
                 ready.resolve(loop)
                 schedule(on: loop, starting: true)
-                withExtendedLifetime(source) { repeat { CFRunLoopRun() } while !Thread.current.isCancelled }
+                withExtendedLifetime(source) { while pending.withLock({ $0.phase != .stopped }) { CFRunLoopRun() } }
             }
             (thread.name, thread.qualityOfService) = (name, qualityOfService)
             stackSize.flatMap { size in
@@ -46,12 +55,6 @@ public final class DedicatedRunLoopThread: Sendable {
         package func perform(_ work: @escaping @Sendable () -> Void) { enqueue(work) }
         package func stop() { enqueue(nil) }
 
-        private static func stopCurrent() {
-            Thread.current.cancel()
-            let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, .max) { _, _ in CFRunLoopStop(CFRunLoopGetCurrent()) }
-            CFRunLoopAddObserver(CFRunLoopGetCurrent(), observer, .commonModes)
-            CFRunLoopStop(CFRunLoopGetCurrent())
-        }
     }
 
     private let startup: Startup

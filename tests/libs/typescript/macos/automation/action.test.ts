@@ -98,9 +98,17 @@ describe('Action.Outcome', () => {
     ])('tells apart $name in the free memory of a diagnosis', ({ load, percentage }) => {
         const { diagnosis } = Result.getOrThrow(readOutcome(loaded(load)));
         assertDefined(diagnosis);
-        const { processorsIdle, vmStatistics, end } = Result.getOrThrow(diagnosis.load);
+        const {
+            processorsIdle,
+            vmStatistics,
+            end: { memoryFreePercentage, ...end },
+        } = Result.getOrThrow(diagnosis.load);
         assert.deepStrictEqual({ processorsIdle, vmStatistics }, { processorsIdle: [0.5, null], vmStatistics: { free_count: -4 } });
-        assert.deepStrictEqual({ ...end, memoryFreePercentage: Result.mapError(end.memoryFreePercentage, (failure) => failure.message) }, { vmStatistics: { free_count: 12 }, swapUsage: { xsu_used: 0 }, loadAverage: [1.5, 1, 0.5], memoryFreePercentage: percentage });
+        assert.deepStrictEqual(end, { vmStatistics: { free_count: 12 }, swapUsage: { xsu_used: 0 }, loadAverage: [1.5, 1, 0.5] });
+        assert.deepStrictEqual<Result.Result<number, string>>(
+            Result.mapError(memoryFreePercentage, (failure) => failure.message),
+            percentage,
+        );
     });
 
     it('preserves the failure of the entire sampling interval', () => {

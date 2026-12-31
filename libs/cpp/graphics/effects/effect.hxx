@@ -85,10 +85,6 @@ struct Canvas {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [EXTENTS]
-
-inline auto pixel_share(packed_float2 extent, packed_float2 texel = {1.0F, 1.0F}) -> float { return std::max(texel.x, texel.y) / std::max(std::min(extent.x, extent.y), 1.0e-4F); }
-
 // --- [CHAINS]
 
 inline auto follower_of(const scheduling::Field_view& fields, std::size_t control) -> std::optional<std::span<const std::byte>> {

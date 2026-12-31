@@ -161,7 +161,8 @@ MEANING("Width of what falls from the width of the water in it. Graupel weighs n
 #ifndef __METAL_VERSION__
 
 [[gnu::nothrow]]
-MEANING("Passes that draw rain, sleet or snow over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw") size_t effect_precipitation_plan(const effect_precipitation_scene* _Nonnull scene, SCHEDULING_OUTPUT);
+MEANING("Passes that draw rain, sleet or snow over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw") size_t effect_precipitation_plan(
+    const effect_precipitation_scene* _Nonnull scene, SCHEDULING_OUTPUT);
 
 #endif
 

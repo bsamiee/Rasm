@@ -125,34 +125,32 @@ const container = {
 };
 
 const option = { ref: Ref, label: Schema.String, ...Struct.map(Struct.pick(description, ['help', 'shortcut']), Schema.optionalKey) };
-const children = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<InterfaceElement, Schema.Json> => InterfaceElement)), []);
 
-interface Branch<Tag extends string> {
-    readonly _tag: Tag;
-    readonly children: readonly InterfaceElement[];
-}
+type Branch<Tag extends string, Fields extends Schema.Struct.Fields> = Schema.TaggedStruct<Tag, Fields>['Type'] & { readonly children: readonly InterfaceElement[] };
+type InterfaceElement = Branch<'container', typeof container> | Branch<'control', typeof control> | Branch<'option', typeof option>;
 
-type InterfaceElement = (Schema.Struct.Type<typeof container> & Branch<'container'>) | (Schema.Struct.Type<typeof control> & Branch<'control'>) | (Schema.Struct.Type<typeof option> & Branch<'option'>);
-
-const InterfaceElement = Object.assign(Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } }), {
-    AttributeValue,
-    attributeValue,
-    Description: Schema.Struct(description),
-    Frame,
-    intersects: ([[x, y], [width, height]]: typeof Frame.Type, [[left, top], [wide, high]]: typeof Frame.Type) => Math.max(x, left) < Math.min(x + width, left + wide) && Math.max(y, top) < Math.min(y + height, top + high),
-    Locator,
-    Point,
-    Ref,
-    Scalar,
-    TextRange,
-    Unsigned,
-    textOf: Match.type<typeof AttributeValue.Type | undefined>().pipe(
-        Match.when({ _tag: 'text' }, ({ value }) => Option.some(value)),
-        Match.when({ _tag: 'attributedText' }, ({ value }) => Option.some(value.text)),
-        Match.orElse(() => Option.none<string>()),
-    ),
-    WindowNumber,
-});
+const InterfaceElement = Object.assign(
+    omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<InterfaceElement, Schema.Json> => InterfaceElement)), []).pipe((children) => Schema.TaggedUnion({ container: { ...container, children }, control: { ...control, children }, option: { ...option, children } })),
+    {
+        AttributeValue,
+        attributeValue,
+        Description: Schema.Struct(description),
+        Frame,
+        intersects: ([[x, y], [width, height]]: typeof Frame.Type, [[left, top], [wide, high]]: typeof Frame.Type) => Math.max(x, left) < Math.min(x + width, left + wide) && Math.max(y, top) < Math.min(y + height, top + high),
+        Locator,
+        Point,
+        Ref,
+        Scalar,
+        TextRange,
+        Unsigned,
+        textOf: Match.type<typeof AttributeValue.Type | undefined>().pipe(
+            Match.when({ _tag: 'text' }, ({ value }) => Option.some(value)),
+            Match.when({ _tag: 'attributedText' }, ({ value }) => Option.some(value.text)),
+            Match.orElse(() => Option.none<string>()),
+        ),
+        WindowNumber,
+    },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

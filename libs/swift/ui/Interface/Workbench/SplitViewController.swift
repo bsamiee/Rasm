@@ -26,7 +26,6 @@ private final class WorkbenchContainerView: NSView {
 final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: View>: NSViewController {
     fileprivate struct Look: Equatable {
         var sizes: [Pane: WorkbenchPaneSize] = [:]
-        var motion = Motion()
         var divider = SplitDividerStyle()
     }
 
@@ -42,11 +41,16 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         self?.needsInitialLayout == false
     }
 
-    private let initialSize: CGSize
-    private var look = Look()
+    fileprivate var look = Look() {
+        didSet {
+            switch look {
+            case oldValue: ()
+            default: applySplitPositions(refreshing: look)
+            }
+        }
+    }
     private var rootController: NSViewController?
     private var animation: FramePacer? { didSet { oldValue?.stop() } }
-    private var motionPolicy = Motion.Policy.system
     private var renderActivity = RenderActivity.active
     private var needsInitialLayout = false
     private var isPositioning = false
@@ -55,7 +59,6 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
     init(tree: SplitTree<Pane>, environment: EnvironmentValues = EnvironmentValues(), @ContentBuilder content: @escaping @MainActor (Pane) -> Content) {
         self.tree = tree
         self.environment = environment
-        initialSize = environment.theme.panels.fallbackSize
         contentBuilder = content
         super.init(nibName: nil, bundle: nil)
     }
@@ -69,7 +72,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
     // --- [MOUNTING]
 
     override func loadView() {
-        let root = WorkbenchContainerView(frame: NSRect(origin: .zero, size: initialSize))
+        let root = WorkbenchContainerView(frame: NSRect(origin: .zero, size: environment.theme.panels.fallbackSize))
         root.onAttach = { [weak self] window in self?.attach(to: window) }
         view = root
         rebuildHierarchy()
@@ -102,17 +105,6 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
     }
 
     // --- [HIERARCHY]
-
-    fileprivate func configure(_ next: Look) {
-        let previous = look
-        look = next
-        switch rootSplit {
-        case let split? where previous.sizes != next.sizes || previous.divider != next.divider:
-            updateBranches(split, in: tree.root)
-            applySplitPositions()
-        case .some, nil: ()
-        }
-    }
 
     private func rebuildHierarchy() {
         animation = nil
@@ -148,21 +140,6 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
             commit: { [weak self, id = split.id] controller, placement in self?.commitDivider(id, at: placement, in: controller) })
     }
 
-    private func updateBranches(_ controller: SplitBranchController, in node: SplitTree<Pane>.Node) {
-        controller.divider.style = look.divider
-        switch node {
-        case .split(let split):
-            zip(controller.splitViewItems, [split.first, split.second]).forEach { item, child in
-                update(item, for: child)
-                switch item.viewController {
-                case let nested as SplitBranchController: updateBranches(nested, in: child)
-                default: ()
-                }
-            }
-        case .empty, .leaf: ()
-        }
-    }
-
     private func update(_ item: NSSplitViewItem, for node: SplitTree<Pane>.Node) {
         let size = node.leaf.flatMap { pane in look.sizes[pane] }
         item.minimumThickness = size?.minimum ?? NSSplitViewItem.unspecifiedDimension
@@ -190,14 +167,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         bridge(options, to: active)
     }
 
-    private func bridge(_ options: NSHostingSceneBridgingOptions, to active: Pane?) {
-        liveHosts.forEach { pane, host in
-            switch pane == active ? options : [] {
-            case host.sceneBridgingOptions: ()
-            case let next: host.sceneBridgingOptions = next
-            }
-        }
-    }
+    private func bridge(_ options: NSHostingSceneBridgingOptions, to active: Pane?) { liveHosts.forEach { pane, host in host.assign(pane == active ? options : [], to: \.sceneBridgingOptions) } }
 
     fileprivate func neighbor(of pane: Pane, toward direction: MoveCommandDirection) -> Pane? {
         let frames = OrderedDictionary(uniqueKeysWithValues: tree.visiblePanes.compactMap { candidate in frame(of: candidate).map { (candidate, $0) } })
@@ -214,10 +184,9 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
 
     // --- [LAYOUT]
 
-    func applyTree(_ updated: SplitTree<Pane>, motionPolicy: Motion.Policy = .system, animated: Bool = false) {
-        self.motionPolicy = motionPolicy
+    func applyTree(_ updated: SplitTree<Pane>, animated: Bool = false) {
         switch updated {
-        case tree where motionPolicy == .disabled: settle()
+        case tree where environment.motionPolicy == .disabled: settle()
         case tree: ()
         default: replaceTree(with: updated, animated: animated)
         }
@@ -227,7 +196,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         switch tree.equalized(splitID) {
         case tree: ()
         case let next:
-            applyTree(next, motionPolicy: motionPolicy, animated: animated)
+            applyTree(next, animated: animated)
             onTreeChanged?(next)
         }
     }
@@ -235,7 +204,9 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
     override func viewDidLayout() {
         super.viewDidLayout()
         switch animation {
-        case nil where needsInitialLayout && !isPositioning && rootSplit?.splitView.bounds.isEmpty != true: placeInitially()
+        case nil where needsInitialLayout && !isPositioning && rootSplit?.splitView.bounds.isEmpty != true:
+            needsInitialLayout = false
+            applySplitPositions()
         case .some, nil: ()
         }
         focus.layoutChanged()
@@ -256,17 +227,12 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         animation = nil
         focus.retain(retained, visible: next.visiblePanes, keepsHierarchy: keepsHierarchy)
         tree = next
-        Set(liveHosts.keys).subtracting(retained).forEach { pane in liveHosts.removeValue(forKey: pane)?.sceneBridgingOptions = [] }
+        Set(liveHosts.keys).subtracting(retained).forEach { pane in liveHosts.removeValue(forKey: pane)?.assign([], to: \.sceneBridgingOptions) }
         switch (isViewLoaded, keepsHierarchy) {
         case (true, true): resolvePositions(from: previous, animated: animated)
         case (true, false): rebuildHierarchy()
         case (false, _): ()
         }
-    }
-
-    private func placeInitially() {
-        needsInitialLayout = false
-        applySplitPositions()
     }
 
     private func settle() {
@@ -277,7 +243,7 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
     }
 
     private func resolvePositions(from previous: SplitTree<Pane>, animated: Bool) {
-        let motion = look.motion
+        let (motion, motionPolicy) = (environment.theme.motion, environment.motionPolicy)
         let duration = motionPolicy == .reduced ? motion.reducedDuration : look.divider.metrics.duration(or: motion.panelOpenDuration)
         switch animated && motionPolicy != .disabled && !renderActivity.isPaused && duration > 0 ? (unsafe view.window)?.screen : nil {
         case let screen?:
@@ -295,27 +261,29 @@ final class WorkbenchSplitViewController<Pane: Hashable & Sendable, Content: Vie
         }
     }
 
-    private func applySplitPositions(from previous: SplitTree<Pane>? = nil, progress: Double = 1) {
+    private func applySplitPositions(from previous: SplitTree<Pane>? = nil, progress: Double = 1, refreshing look: Look? = nil) {
+        func position(_ node: SplitTree<Pane>.Node, previous: SplitTree<Pane>.Node?, in controller: NSViewController) {
+            switch (node, controller as? SplitBranchController) {
+            case (.split(let split), let host?):
+                let prior = previous?.split.flatMap { $0.id == split.id ? $0 : nil }
+                let start = prior?.ratio ?? split.ratio
+                let branches = zip(host.splitViewItems, [(split.first, prior?.first), (split.second, prior?.second)])
+                look.map { appearance in
+                    host.divider.style = appearance.divider
+                    branches.forEach { item, branch in update(item, for: branch.0) }
+                }
+                host.position(at: start + (split.ratio - start) * progress, collapsing: split.collapsedBranch.map { $0 == .first ? 0 : 1 })
+                host.prefer(split.ratio)
+                branches.forEach { item, branch in position(branch.0, previous: branch.1, in: item.viewController) }
+            case (_, _): ()
+            }
+        }
         switch rootSplit {
         case let controller? where !isPositioning:
             isPositioning = true
-            position(tree.root, previous: previous?.root, in: controller, progress: progress)
+            position(tree.root, previous: previous?.root, in: controller)
             isPositioning = false
         case .some, nil: ()
-        }
-    }
-
-    private func position(_ node: SplitTree<Pane>.Node, previous: SplitTree<Pane>.Node?, in controller: NSViewController, progress: Double) {
-        switch (node, controller as? SplitBranchController) {
-        case (.split(let split), let host?):
-            let prior = previous?.split.flatMap { $0.id == split.id ? $0 : nil }
-            let start = prior?.ratio ?? split.ratio
-            host.position(at: start + (split.ratio - start) * progress, collapsing: split.collapsedBranch.map { $0 == .first ? 0 : 1 })
-            host.prefer(split.ratio)
-            zip(host.splitViewItems, [(split.first, prior?.first), (split.second, prior?.second)]).forEach { item, branch in
-                position(branch.0, previous: branch.1, in: item.viewController, progress: progress)
-            }
-        case (_, _): ()
         }
     }
 
@@ -369,11 +337,10 @@ struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewC
         controller.environment = environment
         controller.environment.workbenchSceneBridging = hostsTabs ? requested : []
         controller.updateActivity(environment.renderActivity)
-        controller.configure(
-            .init(
-                sizes: sizes, motion: theme.motion,
-                divider: SplitDividerStyle(metrics: environment.workbenchMetrics.divider, resting: resting.color(in: environment), active: active.color(in: environment), locale: environment.locale)))
-        controller.applyTree(tree, motionPolicy: environment.motionPolicy, animated: transaction.animation != nil && !transaction.disablesAnimations)
+        controller.look = .init(
+            sizes: sizes,
+            divider: SplitDividerStyle(metrics: environment.workbenchMetrics.divider, resting: resting.color(in: environment), active: active.color(in: environment), locale: environment.locale))
+        controller.applyTree(tree, animated: transaction.animation != nil && !transaction.disablesAnimations)
         controller.refreshVisibleHosts(bridging: hostsTabs ? [] : requested, of: activePane, transaction: transaction)
         switch activePane {
         case controller.focus.requested: ()
@@ -425,37 +392,21 @@ struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewC
         remembered = remembered.filter { pane, _ in panes.contains(pane) }
     }
 
-    func layoutChanged() {
-        switch pending {
-        case .some: schedule()
-        case nil: ()
-        }
-    }
+    func layoutChanged() { pending.map { _ in schedule() } }
 
-    func schedule() {
-        task =
-            task
-            ?? window.map { _ in
-                Task { @MainActor [weak self] in
-                    try Task.checkCancellation()
-                    self?.reconcile()
-                }
-            }
-    }
+    func schedule() { task = task ?? window.map { _ in Task.queued { [weak self] in self?.reconcile() } } }
 
     // --- [RESOLUTION]
 
     private func reconcile() {
         task = nil
         let roots = roots()
-        let target = pending.flatMap { pane in roots[pane].map { (pane: pane, root: $0) } }
         var current = focused(in: roots)
-        switch (window, target) {
-        case (let window?, let target?) where isSettled() && accepts(target.root, in: window):
-            let restored = current == target.pane || restore(target.pane, in: target.root, of: window)
-            current = restored ? target.pane : focused(in: roots)
-            pending = current == nil ? target.pane : nil
-        case (_, _): ()
+        switch (window, pending, pending.flatMap { roots[$0] }) {
+        case (let window?, let pane?, let root?) where isSettled() && FocusTrap.inputWindow(for: root) === window:
+            current = current == pane || restore(pane, in: root, of: window) ? pane : focused(in: roots)
+            pending = current == nil ? pane : nil
+        default: ()
         }
         (current ?? requested).flatMap { roots[$0] }.map(Self.tabSlots)?.forEach { slot in slot.scheduleFocus() }
         switch current {
@@ -464,10 +415,6 @@ struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewC
             onChange?(pane)
         case .some, nil: ()
         }
-    }
-
-    private func accepts(_ root: NSView, in window: NSWindow) -> Bool {
-        window.isKeyWindow && window.attachedSheet == nil && (unsafe root.window) === window && !root.isHiddenOrHasHiddenAncestor && !root.bounds.isEmpty
     }
 
     private func restore(_ pane: Pane, in root: NSView, of window: NSWindow) -> Bool {
@@ -484,13 +431,8 @@ struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>: NSViewC
         }
     }
 
-    private static func tabSlots(in root: NSView) -> [WorkbenchTabSlotView] {
-        sequence(state: [root]) { pending -> NSView? in
-            pending.popLast().map { view in
-                pending.append(contentsOf: view is WorkbenchTabSlotView ? [] : view.subviews.reversed())
-                return view
-            }
-        }.compactMap { $0 as? WorkbenchTabSlotView }
+    private static func tabSlots(in root: NSView) -> some Sequence<WorkbenchTabSlotView> {
+        FocusTrap.views(in: root, stoppingAt: { $0 is WorkbenchTabSlotView }).lazy.compactMap { $0 as? WorkbenchTabSlotView }
     }
 }
 
@@ -740,13 +682,4 @@ extension View {
     public func workbenchDividers(_ resting: AdaptiveColor? = nil, active: AdaptiveColor? = nil) -> some View { environment(\.workbenchDividerColors, (resting, active)) }
 
     public func workbenchSceneBridging(_ options: NSHostingSceneBridgingOptions) -> some View { environment(\.workbenchSceneBridging, options) }
-}
-
-extension FocusTrap {
-    static func restoreResponder(_ responder: NSView?, inside root: NSView, in window: NSWindow) -> Bool {
-        responder.map { view in
-            (view === root || view.isDescendant(of: root)) && FocusRestoreStack.canRestore(view, in: window) && window.makeFirstResponder(view)
-                && containsResponder(window.firstResponder, inside: root)
-        } ?? false
-    }
 }

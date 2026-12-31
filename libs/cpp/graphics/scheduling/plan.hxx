@@ -28,6 +28,7 @@
 #include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/overloaded.hxx"
 #include "data/parameters/vectors.h"
+#include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/kernel.h"
 
@@ -428,8 +429,8 @@ private:
         auto store(std::span<const std::byte> bytes, std::size_t alignment) -> std::span<std::byte> {
             const auto before = used_;
             const auto padding = (alignment - before % alignment) % alignment;
-            std::size_t first{};
-            __builtin_add_overflow(before, padding, &first) || __builtin_add_overflow(first, bytes.size(), &used_) ? throw std::bad_alloc{} : void();
+            const auto remaining = std::numeric_limits<std::size_t>::max() - before;
+            used_ = padding > remaining || bytes.size() > remaining - padding ? throw std::bad_alloc{} : before + padding + bytes.size();
             const auto room = used_ <= room_.size() ? room_.subspan(before, used_ - before) : std::span<std::byte>{};
             const auto place = room.last(std::min(room.size(), bytes.size()));
             std::ranges::fill(room.first(room.size() - place.size()), std::byte{});
@@ -794,7 +795,16 @@ struct Field_view {
     auto size() const -> std::size_t { return std::max(bytes.size(), sizeof(header)) + header.pictures * sizeof(std::uint64_t); }
 
     auto fits(std::uint32_t first_role, Control_name control = "fields") const -> std::expected<void, scheduling_refusal> {
-        return within(control, header.pictures, 0.0, std::numeric_limits<std::uint64_t>::digits - first_role);
+        const auto loaded = [&](std::size_t offset, auto value) {
+            std::ranges::copy(bytes.subspan(offset, sizeof(value)), std::as_writable_bytes(std::span{&value, 1UZ}).begin());
+            return value;
+        };
+        const auto step = [&](std::uint32_t offset) { return loaded(offset, field_step{}); };
+        const auto follower = [&](std::uint32_t offset) { return loaded(offset, field_follower{}); };
+        const bool empty = bytes.empty() && header.steps == 0U && header.pictures == 0U;
+        return within(control, header.pictures, 0.0, std::saturating_sub(std::uint32_t{std::numeric_limits<std::uint64_t>::digits}, first_role)).and_then([&] {
+            return within(control, empty || (header.bytes == bytes.size() && field_chain_fits(header, step, follower)), true, true);
+        });
     }
 
     auto form() const -> scheduling_constant;
@@ -836,9 +846,8 @@ auto tile_rows(std::span<const scheduling_region> boxes, std::array<std::size_t,
                 return std::views::iota(first / tile[axis], last / tile[axis] + 1U);
             };
             const auto across = along(0U);
-            std::ranges::for_each(along(2U), [&](std::size_t z) {
-                rows.append_range(along(1U) | std::views::transform([&](std::size_t y) { return std::array{z, y, across.front(), across.back() + 1U}; }));
-            });
+            std::ranges::for_each(
+                along(2U), [&](std::size_t z) { rows.append_range(along(1U) | std::views::transform([&](std::size_t y) { return std::array{z, y, across.front(), across.back() + 1U}; })); });
         });
         std::ranges::sort(rows);
         std::size_t offset{};
@@ -1011,11 +1020,8 @@ auto inside_whole(const auto& shown, const scheduling_request& request) -> std::
 }
 
 template <auto Planner>
-inline constexpr scheduling_planner planner_of =
-    []<typename Settings>(std::size_t (*)(const Settings* _Nonnull, SCHEDULING_OUTPUT)) static -> scheduling_planner {
-    return [](const void* settings, SCHEDULING_OUTPUT) static {
-        return Planner(static_cast<const Settings*>(settings), request, storage, size, refusal);
-    };
+inline constexpr scheduling_planner planner_of = []<typename Settings>(std::size_t (*)(const Settings* _Nonnull, SCHEDULING_OUTPUT)) static -> scheduling_planner {
+    return [](const void* settings, SCHEDULING_OUTPUT) static { return Planner(static_cast<const Settings*>(settings), request, storage, size, refusal); };
 }(Planner);
 
 inline auto answered(const std::expected<void, scheduling_refusal>& found, std::optional<scheduling_refusal&> refusal) noexcept -> bool {

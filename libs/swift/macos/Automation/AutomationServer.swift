@@ -43,8 +43,7 @@ struct ClaimedInstallation: Encodable, Sendable {
     private let refresh: UInt64?
 
     init(
-        _ installation: Installation, includingAppIntents: Bool = false, refresh: UInt64? = nil,
-        read: (@Sendable (Installation, Bool) async throws(ApplicationError) -> Installation.Metadata)? = nil
+        _ installation: Installation, includingAppIntents: Bool = false, refresh: UInt64? = nil, read: (@Sendable (Installation, Bool) async throws(ApplicationError) -> Installation.Metadata)? = nil
     ) async throws(ApplicationError) {
         claim = try ServerClaim.declared(by: installation)
         self.refresh = refresh
@@ -70,11 +69,8 @@ struct ClaimedInstallation: Encodable, Sendable {
         let refreshes = listing.refreshes
         let reads: [Result<Self, ApplicationError>] = await listing.installations.concurrentMap(
             reusing: { installation in
-                previous[installation.url].flatMap { row in
-                    row.isComplete && row.refresh == refreshes[installation.url] && row.metadata.installation == installation ? .success(row) : nil
-                }
-            },
-            { installation in await Result { () async throws(ApplicationError) in try await Self(installation, refresh: refreshes[installation.url], read: read) } })
+                previous[installation.url].flatMap { row in row.isComplete && row.refresh == refreshes[installation.url] && row.metadata.installation == installation ? .success(row) : nil }
+            }, { installation in await Result { () async throws(ApplicationError) in try await Self(installation, refresh: refreshes[installation.url], read: read) } })
         try ApplicationError.checkCancellation()
         let installations = reads.compactMap(\.success)
         let preferred = defaultURL.flatMap { url in installations.contains { $0.metadata.installation.url == url } ? url : nil }

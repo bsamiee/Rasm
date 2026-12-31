@@ -1,6 +1,7 @@
 public import AppKit
 internal import Concurrency
 internal import Containers
+internal import Desktop
 internal import Encoding
 public import Foundation
 internal import Host
@@ -274,11 +275,10 @@ public final class MetalSurfaceView<State: Equatable & Sendable>: NSView {
         case let held? where held !== device: release()
         case .some, nil: break
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        (settings != shown || layer.device !== device || capabilities != display ? layer : nil)?.show(settings, on: device, headroom: headroom)
-        (layer.frame != bounds || layer.contentsScale != scale || drawableSize != pixels ? layer : nil)?.place(in: bounds, at: scale, holding: pixels)
-        CATransaction.commit()
+        CATransaction.withoutActions {
+            (settings != shown || layer.device !== device || capabilities != display ? layer : nil)?.show(settings, on: device, headroom: headroom)
+            (layer.frame != bounds || layer.contentsScale != scale || drawableSize != pixels ? layer : nil)?.place(in: bounds, at: scale, holding: pixels)
+        }
         (capabilities, shown, drawableSize, drawnSize) = (display, settings, pixels, drawn)
     }
 

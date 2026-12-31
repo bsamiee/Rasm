@@ -203,7 +203,7 @@ public struct TouchRecognizer: Sendable {
                     case .pinch: abs(scale - 1)
                     case .rotation: abs(rotation ?? 0)
                     case .swipe: distance
-                }
+                    }
                 let proposal = extent >= configuration.threshold(for: gesture) ? event(gesture, .began) : nil
                 return proposal.flatMap { admitting($0) ? $0 : nil }
             }

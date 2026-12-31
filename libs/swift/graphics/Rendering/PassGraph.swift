@@ -63,7 +63,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         reserved.withLock { reserved in reserved.append(retained) }
     }
 
-    public mutating func buffer<Element: BitwiseCopyable>(of _: Element.Type, count: Int, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
+    public mutating func buffer<Element>(of _: Element.Type, count: Int, label: String? = nil) throws(RenderingError) -> any MTLBuffer {
         let (length, overflows) = count.multipliedReportingOverflow(by: MemoryLayout<Element>.stride)
         let buffer = try slot.transients.buffer(length: overflows ? .max : length, label: label)
         residency.retain(buffer)

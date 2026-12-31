@@ -68,7 +68,7 @@ internal import SwiftUI
 
     func follows(_ anchor: NSView?) -> Bool { anchor.map { anchor in anchor === view && (unsafe anchor.window) === window && Self.clips(around: anchor).map(ObjectIdentifier.init) == clips } == true }
 
-    private static func clips(around view: NSView) -> [NSClipView] { sequence(first: view) { view in unsafe view.superview }.compactMap { $0 as? NSClipView } }
+    private static func clips(around view: NSView) -> [NSClipView] { view.ancestry.compactMap { $0 as? NSClipView } }
 }
 
 @MainActor final class PanelInput {
@@ -85,10 +85,7 @@ internal import SwiftUI
 
     func checkFocus(_ perform: @escaping @MainActor () -> Void) {
         check?.cancel()
-        check = Task { @MainActor in
-            try Task.checkCancellation()
-            perform()
-        }
+        check = Task.queued(perform)
     }
 
     func keepFocus() { check.take()?.cancel() }

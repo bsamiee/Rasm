@@ -82,6 +82,28 @@ snapshots:
       style: secondary
       start: 0
       end: 82
+  "import Testing; @Test func reads() { let file = URL(filePath: #filePath) }":
+    labels:
+    - source: "URL(filePath: #filePath)"
+      style: primary
+      start: 48
+      end: 72
+    - source: URL
+      style: secondary
+      start: 48
+      end: 51
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: "import Testing; @Test func reads() { let file = URL(filePath: #filePath) }"
+      style: secondary
+      start: 0
+      end: 74
   "import Testing; @Test func shows() { let screen = NSScreen.main }":
     labels:
     - source: NSScreen.main
@@ -156,6 +178,40 @@ snapshots:
       style: secondary
       start: 0
       end: 85
+  "import Testing; @Test func waits() async throws { try await ContinuousClock().sleep(for: .seconds(1)) }":
+    labels:
+    - source: try await ContinuousClock().sleep
+      style: primary
+      start: 50
+      end: 83
+    - source: ContinuousClock
+      style: secondary
+      start: 60
+      end: 75
+    - source: ContinuousClock()
+      style: secondary
+      start: 60
+      end: 77
+    - source: await ContinuousClock()
+      style: secondary
+      start: 54
+      end: 77
+    - source: try await ContinuousClock()
+      style: secondary
+      start: 50
+      end: 77
+    - source: Testing
+      style: secondary
+      start: 7
+      end: 14
+    - source: import Testing
+      style: secondary
+      start: 0
+      end: 14
+    - source: "import Testing; @Test func waits() async throws { try await ContinuousClock().sleep(for: .seconds(1)) }"
+      style: secondary
+      start: 0
+      end: 103
   "import Testing; @Test func waits() async throws { try await Task.sleep(for: .seconds(1)) }":
     labels:
     - source: Task.sleep

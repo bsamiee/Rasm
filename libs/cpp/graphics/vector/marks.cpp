@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <iterator>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -176,10 +177,11 @@ extern "C" auto vector_paths_clear(const vector_paths* paths, vector_clearance c
             .and_then([&] { return scheduling::within("count", count, 1U, count - count % map.width); })
             .transform([&] {
                 Path_record made{};
-                std::ranges::for_each(drawn.contours, [&](const vector_contour& row) {
-                    const Measured_contour line{drawn, row};
-                    line.curves.empty() ? void() : map.cut(made, line);
-                });
+                const auto measured = [&](const vector_contour& row) {
+                    Measured_contour line{drawn, row};
+                    return line.curves.empty() ? std::nullopt : std::optional{std::move(line)};
+                };
+                std::ranges::for_each(drawn.contours | std::views::transform(measured) | std::views::join, [&](const Measured_contour& line) { map.cut(made, line); });
                 return made;
             });
     };

@@ -9,10 +9,7 @@ import { FakeApplication } from '#/fake-application';
 
 const formatIssue = SchemaIssue.makeFormatterStandardSchemaV1();
 const refusedAt = (decode: Effect.Effect<unknown, SchemaIssue.Issue>, path: readonly PropertyKey[]) =>
-    Effect.match(decode, {
-        onFailure: (issue) => expect(formatIssue(issue).issues.map((error) => error.path)).toContainEqual(path),
-        onSuccess: () => assert.fail(`Accepted an invalid value at ${JSON.stringify(path)}`),
-    });
+    Effect.match(decode, { onFailure: (issue) => expect(formatIssue(issue).issues.map((error) => error.path)).toContainEqual(path), onSuccess: () => assert.fail(`Accepted an invalid value at ${path.map(String).join('.')}`) });
 const encodeApplications = Schema.encodeEffect(AutomationTools.tools.applications.successSchema);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -39,7 +36,7 @@ const drawing = Effect.fnUntraced(function* (client: NonNullable<Parameters<type
 
 // --- [DECODING]
 
-it.effect.each([{ steps: [], path: ['steps'] }, ...[[1], [1, 2, 3, 4], [1, 2, 3, 4, 5, 6]].map((pointer) => ({ steps: [{ pointer }], path: ['steps', 0, 'pointer'] })), { steps: [{ modifiers: [], hold: 50 }], path: ['steps', 0, 'modifiers'] }, { steps: [{ key: 65_535 }], path: ['steps', 0, 'key'] }])(
+it.effect.each([{ steps: [], path: ['steps'] }, ...[[1], [1, 2, 3, 4], [1, 2, 3, 4, 5, 6]].map((pointer) => ({ steps: [{ pointer }], path: ['steps', 0, 'pointer'] })), { steps: [{ modifiers: [], hold: 50 }], path: ['steps', 0, 'modifiers', 0] }, { steps: [{ key: 65_535 }], path: ['steps', 0, 'key'] }])(
     'refuses $steps at $path',
     ({ steps, path }) => refusedAt(act.decodeUnknownEffect({ steps }), path),
 );

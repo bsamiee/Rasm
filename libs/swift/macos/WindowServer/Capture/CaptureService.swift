@@ -154,7 +154,7 @@ package import Rendering
         return (Screenshot(image: composed, hdrImage: nil), viewport)
     }
 
-    @concurrent public func capture(
+    public func capture(
         _ regions: [(filter: SCContentFilter, frame: CGRect)], in frame: CGRect, options: CaptureOptions = CaptureOptions(), fallbackDisplays: [SCDisplay] = [], requiring required: [SCWindow] = []
     ) async throws(WindowServerError) -> Screenshot {
         try WindowServerError.checkCancellation()

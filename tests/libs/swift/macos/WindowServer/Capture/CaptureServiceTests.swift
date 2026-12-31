@@ -20,14 +20,17 @@ struct CaptureServiceTests {
             requested.append(source)
             return try reply.get()
         }
-        let result = await Result { () async throws(WindowServerError) in try await CaptureService.first(try capture(.backingStore, window), or: try capture(.screenCaptureKit, screen)) { $0 == .noBackingStore } }
+        let result = await Result { () async throws(WindowServerError) in
+            try await CaptureService.first(try capture(.backingStore, window), or: try capture(.screenCaptureKit, screen)) { $0 == .noBackingStore }
+        }
         expectNoDifference(result, expected)
         expectNoDifference(requested.elements, calls)
     }
 
     @Test(arguments: [true, false]) func cancellationStopsTheAlternateCapture(beforeAttempt: Bool) async {
         let result = await Task {
-            (beforeAttempt ? Task.cancelCurrent : nil)?()
+            let cancel = beforeAttempt ? Task.cancelCurrent : nil
+            cancel?()
             func attempt() throws(WindowServerError) -> Int {
                 Task.cancelCurrent()
                 throw .noBackingStore

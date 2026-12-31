@@ -184,9 +184,10 @@ typedef struct SUBJECT(light) effect_volume_scene {
     uint32_t volume_count PARAMETER(
         parameter_unit_one, 0, effect_volume_most, "Volumes in the scene, which may overlap. Up to 8 hold matter and the rest are flames of up to 8 kinds, as candles of one kind are measured once");
     const effect_volume* _Nullable COUNTED_BY(volume_count) volumes;
-    const shading_light* _Nullable COUNTED_BY(lamp_count) lamps MEANING("Lamps, screens, softboxes and the sun, as they light a surface. The handles of a picture and a profile hold their numbers among the pictures the "
-                                                 "caller gives, counted from 1, 0 for none. "
-                                                 "Their own masks stay empty, as those below stand before them all");
+    const shading_light* _Nullable COUNTED_BY(lamp_count) lamps
+        MEANING("Lamps, screens, softboxes and the sun, as they light a surface. The handles of a picture and a profile hold their numbers among the pictures the "
+                "caller gives, counted from 1, 0 for none. "
+                "Their own masks stay empty, as those below stand before them all");
     const shading_light_mask* _Nullable COUNTED_BY(mask_count) masks
         MEANING("Windows, blinds, leaves and dark cards that cut shafts, as a light rig holds them. Each hides every lamp behind it. The handle of a picture holds its "
                 "number as that of a lamp does, 0 for a card");
@@ -223,7 +224,8 @@ effect_volume_bent(const shading_camera_lens lens, const float backdrop, const p
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Passes that light and draw volumes, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a scene it cannot draw") size_t effect_volume_plan(const effect_volume_scene* scene, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that light and draw volumes, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a scene it cannot draw") size_t effect_volume_plan(
+    const effect_volume_scene* scene, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Slices the froxels of that plan are cut into, which their reader takes") effect_froxels effect_volume_froxels(const effect_volume_scene* scene);
 

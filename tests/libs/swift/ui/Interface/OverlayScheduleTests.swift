@@ -95,8 +95,9 @@ struct OverlayScheduleTests {
         #expect(stage.phases(shown, update) == [.dismissing(.dismissed(.programmatic)), late])
     }
 
-    @Test(arguments: [(Overlay.Handoff.crossfade, true, true), (.cut, true, false), (.ownTransitions, false, false)])
-    func replacementStatesHowBothCardsChangeOver(_ handoff: Overlay.Handoff, animated: Bool, expected: Bool) {
+    @Test(arguments: [(Overlay.Handoff.crossfade, true, true), (.cut, true, false), (.ownTransitions, false, false)]) func replacementStatesHowBothCardsChangeOver(
+        _ handoff: Overlay.Handoff, animated: Bool, expected: Bool
+    ) {
         let shown = stage.show(.toast)
         let next = OverlaySchedule.Request(Overlay(.toast) { $0.handoff = handoff }, replaces: shown, animated: animated)
         stage.send(.submit(next))
@@ -489,8 +490,8 @@ struct OverlayScheduleTests {
         let id = stage.show(overlay(.dialog) { $0.requiresTwoStageEscape = true })
         let front = OverlaySchedule.Request(.toast)
         let interruptions: [[OverlaySchedule.Input]] = [
-            [.disarm(id)], [.host(.init(isAttached: true, exposure: .hidden)), .host(visible)],
-            [.exposed(id, .hidden), .exposed(id, visible.exposure)], [.submit(front), .dismiss(front.id, .programmatic, animated: false), .removed(front.id)]
+            [.disarm(id)], [.host(.init(isAttached: true, exposure: .hidden)), .host(visible)], [.exposed(id, .hidden), .exposed(id, visible.exposure)],
+            [.submit(front), .dismiss(front.id, .programmatic, animated: false), .removed(front.id)]
         ]
         interruptions.forEach { inputs in
             #expect(stage.send(.escape(nil)) == [.announceEscape])
@@ -528,9 +529,8 @@ struct OverlayScheduleTests {
         #expect(stage.phase(id) == .finished(.dismissed(.programmatic)))
     }
 
-    @Test(arguments: [
-        (DismissReason.escape, false), (.backdrop, false), (.gesture, false), (.outsideClick, false), (.programmatic, true), (.resignedKey, true), (.closed, true)
-    ]) func lockedOverlayLeavesForItsOwnerAlone(_ reason: DismissReason, closes: Bool) {
+    @Test(arguments: [(DismissReason.escape, false), (.backdrop, false), (.gesture, false), (.outsideClick, false), (.programmatic, true), (.resignedKey, true), (.closed, true)])
+    func lockedOverlayLeavesForItsOwnerAlone(_ reason: DismissReason, closes: Bool) {
         let id = stage.show(Overlay(.dialog) { $0.allowsInteractiveDismissal = false })
         stage.send(.dismiss(id, reason, animated: true))
         #expect(stage.phase(id) == (closes ? .dismissing(.dismissed(reason)) : .presented))

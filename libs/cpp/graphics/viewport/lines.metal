@@ -86,7 +86,7 @@ struct Line_source {
             const auto covers = [&](const uint face) {
                 const uint at = 3U * face;
                 return face < faces && face <= (~0U - 2U) / 3U && body.draws(face) && body.triangles != nullptr && topology.sides != nullptr
-                    && metal::max3(body.triangles[at], body.triangles[at + 1U], body.triangles[at + 2U]) < vertices;
+                       && metal::max3(body.triangles[at], body.triangles[at + 1U], body.triangles[at + 2U]) < vertices;
             };
             const auto beside = [&] {
                 const viewport_edge held = topology.edges[place];

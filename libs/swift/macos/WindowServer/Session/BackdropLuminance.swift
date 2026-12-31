@@ -1,6 +1,7 @@
 public import AppKit
 internal import AsyncAlgorithms
 internal import Concurrency
+internal import Desktop
 internal import MacOSSPI
 internal import Synchronization
 

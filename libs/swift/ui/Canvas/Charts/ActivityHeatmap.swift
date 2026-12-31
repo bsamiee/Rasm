@@ -312,9 +312,9 @@ private struct ActivityMarks: View {
         let side = max(theme.spacing.sm, heatmap.cellSize * CGFloat(theme.typography.scale?.rawValue ?? 1) * heatmap.legendSwatchScale)
         let shape = RoundedRectangle(cornerRadius: min(theme.radii.control, side * heatmap.legendSwatchCornerRatio), style: .continuous)
         return HStack(spacing: theme.spacing.xxs) {
-            Text(heatmap.lowerLabel ?? LocalizedStringResource("Less", bundle: .module))
+            Text(chartStyle.labels.lowerIntensity ?? LocalizedStringResource("Less", bundle: .module))
             ForEach(ramp.enumerated(), id: \.offset) { _, style in shape.fill(style).frame(width: side, height: side) }
-            Text(heatmap.upperLabel ?? LocalizedStringResource("More", bundle: .module))
+            Text(chartStyle.labels.upperIntensity ?? LocalizedStringResource("More", bundle: .module))
         }.font(theme.typography.caption2).accessibilityHidden(true)
     }
 }

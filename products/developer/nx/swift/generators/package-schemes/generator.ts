@@ -1,11 +1,10 @@
 import { dirname, extname, join, relative } from 'node:path';
 import { globAsync, readJson, readNxJson, type Tree, updateJson } from '@nx/devkit';
 import type { SyncGeneratorResult } from '@nx/devkit/internal';
-import { Plugin } from '@rasm/nx/plugin';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cache, Cause, Effect, Equal, Option, Order, Predicate, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Cache, Cause, Effect, Equal, Order, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { SwiftPackage } from '#/swift-package';
 import { XcodeTestPlan } from '#/test-plan';
@@ -25,10 +24,9 @@ const ContainerPath = Schema.TemplateLiteralParser(['container:', Schema.String]
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeBuildableReferences = Schema.decodeUnknownOption(Schema.Array(Schema.Struct({ attributes: Schema.Struct({ BlueprintIdentifier: Schema.String, ReferencedContainer: ContainerPath }) })));
+const decodeBuildableReference = Schema.decodeUnknownResult(Schema.Tuple([Schema.Struct({ attributes: Schema.Struct({ BlueprintIdentifier: Schema.String, ReferencedContainer: ContainerPath }) })]));
 const decodeProject = Schema.decodeEffect(Schema.Struct({ packages: NxWorkspace.listOf(Schema.Struct({ path: Schema.optionalKey(Schema.String) })) }));
 
-const decodeEvents = (text: string) => Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.runCollect);
 const selectEvents = (events: readonly Xml.Event[], ...path: readonly string[]) => Stream.fromIterable(events).pipe(Stream.pipeThroughChannel(Xml.elements(path)), Stream.runCollect);
 const serializeEvents = (list: readonly Xml.Event[]) => Stream.fromIterable(list).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString);
 const withBuildForFlags = (entry: Xml.Element, flags: Record.ReadonlyRecord<string, string>): Xml.Element => ({ ...entry, attributes: { ...entry.attributes, ...flags } });
@@ -36,12 +34,14 @@ const withBuildForFlags = (entry: Xml.Element, flags: Record.ReadonlyRecord<stri
 const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) => Effect.Effect<SwiftPackage, E>, file: string) {
     const base = join(file, '..', '..', '..', '..');
     const text = yield* Effect.fromNullishOr(tree.read(file, 'utf-8'));
-    const events = yield* decodeEvents(text);
+    const events = yield* Stream.make(text).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.runCollect);
     const entries = yield* selectEvents(events, 'Scheme', 'BuildAction', 'BuildActionEntries', 'BuildActionEntry');
-    const references = decodeBuildableReferences(yield* selectEvents(events, 'Scheme', 'BuildAction', 'BuildActionEntries', 'BuildActionEntry', 'BuildableReference'));
-    const members = Iterator.zip([entries, Option.getOrElse(references, Array.empty)])
-        .map(([entry, { attributes }]) => ({ entry, id: join(base, attributes.ReferencedContainer[1], attributes.BlueprintIdentifier), container: attributes.ReferencedContainer.join(''), folder: join(base, attributes.ReferencedContainer[1]) }))
-        .toArray();
+    const members = Array.filterMap(entries, (entry) =>
+        Result.map(decodeBuildableReference(Xml.children(entry, 'BuildableReference')), ([{ attributes }]) => {
+            const folder = join(base, attributes.ReferencedContainer[1]);
+            return { entry, folder, id: join(folder, attributes.BlueprintIdentifier), container: attributes.ReferencedContainer.join('') };
+        }),
+    );
     return yield* Array.isReadonlyArrayNonEmpty(members) && members.length === entries.length && members.every(({ folder }) => tree.exists(join(folder, 'Package.swift')))
         ? Effect.gen(function* () {
               const [head] = members;
@@ -55,26 +55,19 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) 
               const template = withBuildForFlags(members.find(({ id }) => built.has(id))?.entry ?? withBuildForFlags(head.entry, MODULE_FLAGS), SUITE_BUILT);
               const templateFlags = Record.fromIterableWith(BUILD_FOR_ATTRIBUTES, (key) => [key, template.attributes[key] ?? 'YES'] as const);
               const entriesById = new Map(members.map(({ id, entry }) => [id, entry]));
-              const buildTargets = packageTargets
-                  .filter(({ type }) => type === 'regular' || type === 'executable')
-                  .map(({ id, name, container }) => {
-                      const existing = entriesById.get(id);
-                      const entry = !built.has(id)
-                          ? withBuildForFlags(existing ?? template, TEST_ONLY_FLAGS)
-                          : Option.fromUndefinedOr(existing).pipe(
-                                Option.map((heldEntry) => (BUILD_FOR_ATTRIBUTES.every((key) => heldEntry.attributes[key] === TEST_ONLY_FLAGS[key]) ? withBuildForFlags(heldEntry, templateFlags) : withBuildForFlags(heldEntry, SUITE_BUILT))),
-                                Option.getOrElse(() => template),
-                            );
-                      return { id, name, container, entry };
-                  });
               const start = events.findIndex((event) => event._tag === 'StartElement' && event.name === 'BuildActionEntries') + 1;
               const end = events.findIndex((event) => event._tag === 'EndElement' && event.name === 'BuildActionEntries');
               const lead = events.slice(start, start + 1).filter(Predicate.isTagged('Text'));
               const trail = events.slice(end - 1, end).filter(Predicate.isTagged('Text'));
-              const entryEvents = buildTargets.flatMap(({ name, container, entry }) => [
-                  ...lead,
-                  ...Xml.toEvents(entry).map((event) => (event._tag === 'StartElement' && event.name === 'BuildableReference' ? { ...event, attributes: { ...event.attributes, BlueprintIdentifier: name, BuildableName: name, BlueprintName: name, ReferencedContainer: container } } : event)),
-              ]);
+              const entryEvents = packageTargets
+                  .filter(({ type }) => type === 'regular' || type === 'executable')
+                  .flatMap(({ id, name, container }) => {
+                      const existing = entriesById.get(id) ?? template;
+                      const restored = BUILD_FOR_ATTRIBUTES.every((key) => existing.attributes[key] === TEST_ONLY_FLAGS[key]) ? templateFlags : SUITE_BUILT;
+                      const entry = withBuildForFlags(existing, built.has(id) ? restored : TEST_ONLY_FLAGS);
+                      const reference = { BlueprintIdentifier: name, BuildableName: name, BlueprintName: name, ReferencedContainer: container };
+                      return [...lead, ...Xml.toEvents(entry).map((event) => (event._tag === 'StartElement' && event.name === 'BuildableReference' ? { ...event, attributes: { ...event.attributes, ...reference } } : event))];
+                  });
               const schemeEvents = [...events.slice(0, start), ...entryEvents, ...trail, ...events.slice(end), line].flatMap((event): readonly Xml.Event[] => (event._tag === 'Declaration' ? [event, line] : [event]));
               const planReferences = yield* selectEvents(events, 'Scheme', 'TestAction', 'TestPlans', 'TestPlanReference');
               const plans = yield* Effect.forEach(XcodeTestPlan.references(base, planReferences), (plan) => Effect.map(XcodeTestPlan.decode(readJson<object>(tree, plan.file)), ({ testTargets }) => ({ ...plan, targets: XcodeTestPlan.targets(base, testTargets) })));
@@ -107,14 +100,8 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) 
 const syncWorkspace = Effect.fnUntraced(function* (tree: Tree, { workspace, folders, projects }: { readonly workspace: string; readonly folders: ReadonlySet<string>; readonly projects: readonly { readonly container: string; readonly folders: readonly string[] }[] }) {
     const file = join(workspace, 'contents.xcworkspacedata');
     const locations = [...folders, ...projects.filter((project) => project.folders.some((folder) => folders.has(folder))).map(Struct.get('container'))].map((path) => `group:${relative(dirname(workspace), path)}`);
-    const currentLocations = yield* Option.match(Option.fromNullOr(tree.read(file, 'utf-8')), {
-        onNone: () => Effect.succeed(Array.empty<string>()),
-        onSome: (text) =>
-            decodeEvents(text).pipe(
-                Effect.flatMap((events) => selectEvents(events, 'Workspace', 'FileRef')),
-                Effect.map(Array.map(({ attributes }) => attributes['location'] ?? '')),
-            ),
-    });
+    const text = tree.read(file, 'utf-8');
+    const currentLocations = text === null ? [] : Xml.children(yield* Effect.fromResult(Xml.parse(text)), 'FileRef').map(({ attributes }) => attributes['location'] ?? '');
     const document: Xml.Element = { name: 'Workspace', attributes: { version: '1.0' }, children: [...locations.flatMap((location) => ['\n    ', { name: 'FileRef', attributes: { location }, children: [] }]), '\n'] };
     const stale = !Equal.equals(currentLocations, locations);
     yield* stale ? serializeEvents([{ _tag: 'Declaration', version: '1.0' }, line, ...Xml.toEvents(document), line]).pipe(Effect.map((next) => tree.write(file, next))) : Effect.void;
@@ -131,7 +118,7 @@ const writePackageSchemes = (tree: Tree) =>
                 catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate shared Xcode schemes, Xcode projects, and Swift packages'),
             });
             const { '.swift': manifests = [], '.xcproj': projectFiles = [], '.xcscheme': files = [] } = Array.groupBy(matches, extname);
-            const reader = yield* SwiftPackage.open({ workspaceRoot: tree.root, cacheRoot: NxWorkspace.cacheRoot(tree.root, readNxJson(tree) ?? {}), answers: (spec) => Plugin.answers(tree.root, spec) }, manifests);
+            const reader = yield* SwiftPackage.open({ workspaceRoot: tree.root, cacheRoot: NxWorkspace.cacheRoot(tree.root, readNxJson(tree) ?? {}) }, manifests);
             const cache = yield* Cache.make({ capacity: Number.POSITIVE_INFINITY, lookup: (folder: string) => reader.read(join(folder, 'Package.swift')) });
             const schemeResults = yield* Effect.forEach(files.toSorted(Order.String), (file) =>
                 Effect.map(
@@ -142,15 +129,11 @@ const writePackageSchemes = (tree: Tree) =>
             const projects = yield* Effect.forEach(projectFiles.toSorted(Order.String), (projectFile) =>
                 Effect.map(decodeProject(readJson<object>(tree, projectFile)), ({ packages }) => ({ container: dirname(projectFile), folders: packages.flatMap(({ path }) => Array.fromNullishOr(path).map((packagePath) => join(dirname(dirname(projectFile)), packagePath))) })),
             );
-            const workspaceFiles = yield* Effect.forEach(
-                Record.toEntries(
-                    Array.groupBy(
-                        schemeResults.filter(({ workspace, folders }) => extname(workspace) === '.xcworkspace' && folders.length > 0),
-                        Struct.get('workspace'),
-                    ),
-                ),
-                ([workspace, rows]) => syncWorkspace(tree, { workspace, folders: new Set(rows.flatMap(Struct.get('folders'))), projects }),
+            const workspaces = Map.groupBy(
+                schemeResults.filter(({ workspace, folders }) => extname(workspace) === '.xcworkspace' && folders.length > 0),
+                Struct.get('workspace'),
             );
+            const workspaceFiles = yield* Effect.forEach(workspaces, ([workspace, rows]) => syncWorkspace(tree, { workspace, folders: new Set(rows.flatMap(Struct.get('folders'))), projects }));
             return { outOfSyncMessage: 'Schemes, test plans, or workspace file references list other members than swift package dump-package and the Xcode projects using each package', outOfSyncDetails: [...schemeResults.flatMap(Struct.get('writtenFiles')), ...workspaceFiles.flat()] } satisfies SyncGeneratorResult;
         }),
     );

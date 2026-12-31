@@ -166,7 +166,10 @@ private func history(of devices: HIDDiscovery) async -> (changes: [Presence], fa
         var reader = try #require(devices?.makeAsyncIterator())
         var rival = try #require(devices?.makeAsyncIterator())
         devices = nil
-        await #expect(throws: DeviceError.busy) { try await rival.next() }
+        do {
+            _ = try await rival.next()
+            Issue.record("A second iterator acquired the same watch")
+        } catch { expectNoDifference(error as? DeviceError, .busy) }
         let refused = try await rival.next()
         #expect(refused == nil)
         let first = try await reader.next().map(Presence.init)

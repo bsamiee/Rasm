@@ -49,7 +49,7 @@ private func pixel() throws -> CGImage {
 }
 
 private func reply(_ call: (UnsafeMutablePointer<CFString?>) -> RecognitionStatus) -> (status: RecognitionStatus, text: String?) {
-    unsafe withUnsafeTemporaryAllocation(of: CFString?.self, capacity: 1) { slot in
+    withUnsafeTemporaryAllocation(of: CFString?.self, capacity: 1) { slot in
         let result = unsafe slot.baseAddress.unsafelyUnwrapped
         let status = unsafe call(result)
         return unsafe (status, result.move() as String?)
@@ -71,7 +71,7 @@ private func waitForCompletion(_ descriptor: CInt, until deadline: ContinuousClo
     switch count {
     case -1 where errno == EINTR: try waitForCompletion(descriptor, until: deadline)
     default:
-        try #require(count == 1)
+        try #require(count == CInt(1))
         try #require(event.revents & Int16(POLLIN | POLLHUP) != 0)
     }
 }
@@ -79,7 +79,7 @@ private func waitForCompletion(_ descriptor: CInt, until deadline: ContinuousClo
 private func expectEnd(_ descriptor: CInt) throws {
     let flags = fcntl(descriptor, F_GETFL)
     try #require(flags >= 0)
-    try #require(fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0)
+    try #require(fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == CInt.zero)
     var byte: UInt8 = 0
     expectNoDifference(unsafe read(descriptor, &byte, 1), 0)
 }
@@ -110,7 +110,7 @@ struct DarwinExportsTests {
             var token: CInt = 0
             var descriptor: CInt = -1
             let status = unsafe notify_register_file_descriptor(name, &descriptor, 0, &token)
-            try #require(status == 0)
+            try #require(status == UInt32(NOTIFY_STATUS_OK))
             defer { _ = notify_cancel(token) }
             func receive() throws {
                 try waitForCompletion(descriptor)
@@ -119,7 +119,7 @@ struct DarwinExportsTests {
                 try #require(count == MemoryLayout<CInt>.size)
             }
             var bytes = name.utf8CString
-            unsafe bytes.withUnsafeMutableBufferPointer { buffer in unsafe DarwinExportsABI.relayNotification(buffer.baseAddress) }
+            bytes.withUnsafeMutableBufferPointer { buffer in unsafe DarwinExportsABI.relayNotification(buffer.baseAddress) }
             try receive()
             let observation = unsafe DarwinExportsABI.observeLowPowerMode(notification: name)
             let retained = try unsafe #require(observation)
@@ -145,7 +145,7 @@ struct DarwinExportsTests {
         expectNoDifference(unsafe DarwinExportsABI.observeLowPowerMode(notification: invalid) == nil, true)
         expectNoDifference(unsafe DarwinExportsABI.observeLowPowerMode(notification: "") == nil, true)
         DarwinExportsABI.closeUnifiedLog(nil)
-        unsafe DarwinExportsABI.relayNotification(nil)
+        DarwinExportsABI.relayNotification(nil)
     }
 
     // --- [OPTIONS]
@@ -159,8 +159,8 @@ struct DarwinExportsTests {
     @Test(arguments: [false, true]) func zeroCountIgnoresTheAddress(hasAddress: Bool) throws {
         let image = try pixel()
         let bytes = Array(#"{"languages":[],"words":[]}"#.utf8)
-        let replies = unsafe bytes.withUnsafeBufferPointer { buffer in
-            let pointer = unsafe hasAddress ? buffer.baseAddress : nil
+        let replies = bytes.withUnsafeBufferPointer { buffer in
+            let pointer = hasAddress ? buffer.baseAddress : nil
             return unsafe [
                 reply { result in unsafe DarwinExportsABI.recognizeText(in: image, options: pointer, count: 0, result: result) },
                 reply { result in unsafe DarwinExportsABI.recognizeDocument(in: image, options: pointer, count: 0, result: result) }
@@ -191,7 +191,7 @@ struct DarwinExportsTests {
 
     @Test(arguments: [false, true], [false, true]) func aRequestAnswersBeforeItsDescriptorEndsAndAgainAfterwards(document: Bool, closesReader: Bool) throws {
         var completion: CInt = -1
-        let started = try autoreleasepool {
+        let started = try unsafe autoreleasepool {
             let (image, options) = (try pixel(), document ? Array("{".utf8) : [])
             return unsafe document
                 ? DarwinExportsABI.startDocumentRecognition(in: image, options: options.span, completion: &completion)
@@ -205,14 +205,14 @@ struct DarwinExportsTests {
             defer { _ = close(reader) }
             let closed = closesReader ? close(completion) : 0
             try #require(reader >= 0)
-            try #require(closed == 0)
+            try #require(closed == CInt.zero)
             #expect(flags >= 0)
             #expect(flags & FD_CLOEXEC != 0)
             func copy() -> (status: RecognitionStatus, text: String?) { unsafe reply { result in unsafe DarwinExportsABI.copyRecognitionResult(of: request, to: result) } }
             let early = copy()
             try waitForCompletion(reader)
             let first = copy()
-            try #require(first.status == .ready)
+            try #require(first.status == RecognitionStatus.ready)
             expectNoDifference(early.status, early.text == nil ? .pending : .ready)
             expectNoDifference(early.text, early.status == .pending ? nil : first.text)
             try expectEnd(reader)
@@ -254,8 +254,8 @@ struct DarwinExportsTests {
                 case nil: ()
                 }
             }
-            try #require(restored == 0)
-            try #require(lowered == 0)
+            try #require(restored == CInt.zero)
+            try #require(lowered == CInt.zero)
             expectNoDifference(unsafe request == nil, true)
             expectNoDifference([completion, code], [-1, EMFILE])
         }

@@ -1,6 +1,5 @@
 internal import AppKit
 @unsafe @preconcurrency package import ApplicationServices.HIServices
-internal import CasePathsCore
 package import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 package import Dispatch
@@ -250,7 +249,7 @@ package final class ProcessRequests: Sendable {
                 let destroyed = Self.schedule.withLock { $0.active[context.id]?.destroyed.contains(AXElementHandle(element)) == true }
                 return destroyed ? nil : setTimeout(.zero, on: element)
             } ?? []
-        let failure = outcome[case: \.failure]?.cause
+        let failure = outcome.failure?.cause
         let isSilent = request?.reply == nil && (failure == .unanswered || failure == .unansweredMayHaveRun)
         let isUnresponsive = request?.isUnresponsive == true || isSilent && (Self.isSlow(elapsed, within: deadline.map { start.duration(to: $0) }) || hasMeasuredStall)
         record(isUnresponsive ? .unanswered : nil)

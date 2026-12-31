@@ -33,7 +33,13 @@ public import SwiftUI
 
     func releasePin() { pin.take()?.invalidate() }
 
-    func holdLane(_ isHeld: Bool, in overlays: OverlayController) { lane = isHeld ? lane ?? overlays.reserve(.notch, priority: .max) : nil }
+    func holdLane(_ isHeld: Bool, in overlays: OverlayController) {
+        switch (isHeld, lane == nil) {
+        case (true, true): lane = overlays.reserve(.notch, priority: .max)
+        case (false, _): lane = nil
+        case (true, false): ()
+        }
+    }
 
     func finish() { sequence(state: self) { $0.afterward.popFirst() }.forEach { $0() } }
 }
@@ -660,7 +666,7 @@ public import SwiftUI
         let unpinned = isPinned ? [didChangePin, onPinChanged] : []
         phase = .leaving(showing, reason)
         box.isPinned = false
-        mount?.ignoresPointer = true
+        mount?.window.assign(true, to: \.ignoresMouseEvents)
         mount?.window.retireEscapeActions()
         showing.input = nil
         stopNotch()
@@ -908,11 +914,9 @@ public import SwiftUI
     }
 
     private func admitPointer() {
-        switch mount {
-        case let mount? where ignoresPointer: mount.ignoresPointer = true
-        case let mount? where !hasRegion || mount.window.attachedSheet != nil: mount.ignoresPointer = false
-        case let mount?: mount.admitPointer(where: allowsPointer)
-        case nil: ()
+        mount.map { mount in
+            let ignores = ignoresPointer || hasRegion && mount.window.attachedSheet == nil && !mount.admitsPointer(where: allowsPointer)
+            mount.window.assign(ignores, to: \.ignoresMouseEvents)
         }
     }
 

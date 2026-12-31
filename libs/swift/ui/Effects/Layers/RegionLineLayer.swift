@@ -3,6 +3,7 @@ internal import AppKit
 internal import Color
 internal import Containers
 public import CoreGraphics
+internal import Desktop
 internal import EffectsLayout
 internal import Foundation
 public import Interface
@@ -56,11 +57,10 @@ internal import simd
         case shown: break
         default:
             shown = drawing
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            let epoch = layer.convertTime(Self.epoch, from: nil)
-            layer.sublayers = drawing.map { drawing in drawing.strands.map { strand in strand.layer(of: drawing, since: epoch) } }
-            CATransaction.commit()
+            CATransaction.withoutActions {
+                let epoch = layer.convertTime(Self.epoch, from: nil)
+                layer.sublayers = drawing.map { drawing in drawing.strands.map { strand in strand.layer(of: drawing, since: epoch) } }
+            }
         }
     }
 }

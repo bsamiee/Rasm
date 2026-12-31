@@ -26,7 +26,22 @@ internal import simd
             try RenderingError.require(stated == own, .unfit, at: "field", stating: "A pattern is a \(own), and this design gives a \(stated)")
         }
 
-        public init(_ look: field_ornament, _ members: FieldMember<field_ornament>...) { unsafe field = Field(AuthoredRecord(look, members)) }
+        public init(_ look: field_ornament, _ members: FieldMember<field_ornament>...) {
+            let supplied = Set(
+                members.compactMap { member -> Int? in
+                    switch member.part.content {
+                    case .rows where member.part.row == nil: member.part.offset
+                    default: nil
+                    }
+                })
+            func listed<Rows: FieldRows>(_ path: KeyPath<field_ornament, Rows>) -> FieldMember<field_ornament>? where Rows.Row: BitwiseCopyable {
+                let replaced = MemoryLayout<field_ornament>.place(of: path).map(supplied.contains) ?? false
+                let presets = unsafe field_ornament.presets.lazy.map { preset in unsafe preset.value[keyPath: path] }
+                return unsafe replaced ? nil : look[keyPath: path].preset(in: presets).map { rows in .rows(rows, at: path) }
+            }
+            let lists = unsafe [listed(\.design.corners), listed(\.design.tiles), listed(\.design.joins), listed(\.design.arcs), listed(\.design.choices)]
+            unsafe field = Field(AuthoredRecord(look, lists.compactMap(\.self) + members))
+        }
 
         private init(_ field: Field) { self.field = field }
 

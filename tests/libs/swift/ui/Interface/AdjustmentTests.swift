@@ -300,7 +300,9 @@ struct AdjustmentTests {
         #expect(bar.step(0, toward: CGPoint(x: x, y: 50), factor: 1, values: SIMD2(4, 0)).x == expected)
     }
 
-    @Test(arguments: [(EventModifiers.shift, 55.0), ([.shift, .command], 51), (.option, 60)]) func centeredPrecisionAndAttractionAreIndependent(modifiers: EventModifiers, expected: Double) {
+    @Test(arguments: [(.shift, 55), ([.shift, .command], 51), (.option, 60)] as [(EventModifiers, Double)]) func centeredPrecisionAndAttractionAreIndependent(
+        modifiers: EventModifiers, expected: Double
+    ) {
         let axis = AdjustableAxis("Value", on: NumericScale(in: 0...100, step: 1).attracting([55], within: 0.045))
         let bar = adjustment([axis], .position(), metrics: AdjustmentMetrics().centered)
         #expect(drag(bar, SIMD2(50, 0), from: 50, to: 60, modifiers: modifiers).x == expected)

@@ -121,7 +121,8 @@ public:
         -> std::expected<void, scheduling::Failure>;
 
     MEANING("Goes on with a compiled program, and with surroundings measured anew where given") auto take(
-        std::shared_ptr<const Program> stated, Host_object owner, const std::optional<Environment>& around = std::nullopt, std::set<id<MTLTexture>> replaced = {}) -> std::expected<void, scheduling::Failure>;
+        std::shared_ptr<const Program> stated, Host_object owner, const std::optional<Environment>& around = std::nullopt, std::set<id<MTLTexture>> replaced = {})
+        -> std::expected<void, scheduling::Failure>;
 
     auto measure(std::uint64_t rows, Progress progress = {}) -> std::expected<std::optional<material_measure>, scheduling::Failure>;
 

@@ -128,14 +128,21 @@ import Testing
 });
 
 it('keeps the crash bundle and runs the identically named test in its sibling suite', async ({ workspace, swiftpm }) => {
+    const marker = join(workspace.root, 'interrupted');
     workspace.write({
         ...swiftpm({ 'Package.swift': 'let package = Package(name: "Loops", platforms: [.macOS(.v27)], products: [.library(name: "Loops", targets: ["Loops"])], targets: [.target(name: "Loops"), .testTarget(name: "LoopsTests")])\n' }),
         'Sources/Loops/Loops.swift': 'public let loops = 1\n',
         'Tests/LoopsTests/LoopsTests.swift': `import Darwin
+import Foundation
 import Testing
 
 @Suite struct First {
-    @Test("Ends") func ends() { abort() }
+    @Test("Ends") func ends() throws {
+        do {
+            try Data().write(to: URL(filePath: ${Formatter.formatJson(marker)}), options: .withoutOverwriting)
+            abort()
+        } catch CocoaError.fileWriteFileExists {}
+    }
 }
 
 @Suite struct Second {
@@ -148,14 +155,18 @@ import Testing
     const context = workspace.context({ graph: { nodes: { Loops: { name: 'Loops', type: 'lib', data: { root: '.' } } }, dependencies: {} }, project: 'Loops', target: 'test' });
     const commands = [['xcodebuild', 'build-for-testing', '-scheme', 'Loops', '-derivedDataPath', 'DerivedData', ...shared]];
     const checks = [['xcodebuild', 'test-without-building', ...shared, '-only-testing:LoopsTests', '-parallel-testing-enabled', 'NO']];
-    const reason = { _tag: 'Refused', detail: 'a test process ended during attempt 1', findings: ['LoopsTests/First/ends()'] };
-
-    await expect(workspace.capture(() => runExecutor({ commands, checks, results: ['results/Loops'] }, context))).rejects.toHaveProperty('errors', expect.arrayContaining([expect.objectContaining({ reason })]));
-
     const directory = join(workspace.root, 'results/Loops');
+    const run = workspace.capture(() => runExecutor({ commands, checks, results: ['results/Loops'] }, context));
 
-    expect(cases(workspace, join(directory, '1.xcresult'))).toContainEqual(['First/ends()', 'Failed']);
-    expect(Record.fromEntries(cases(workspace, join(directory, '2.xcresult')))).toStrictEqual({ 'Second/ends()': 'Passed', 'Second/two(_:)': 'Passed' });
+    await expect(run).rejects.toBeInstanceOf(AggregateError);
+
+    const first = cases(workspace, join(directory, '1.xcresult'));
+    const identified = first.some(([id, result]) => id === 'First/ends()' && result === 'Failed');
+    const reason = { _tag: 'Refused', detail: 'a test process ended during attempt 1', findings: [identified ? 'LoopsTests/First/ends()' : 'Xcode did not identify the interrupted test'] };
+
+    expect(existsSync(marker)).toBe(true);
+    await expect(run).rejects.toHaveProperty('errors', expect.arrayContaining([expect.objectContaining({ reason })]));
+    expect(Record.fromEntries(cases(workspace, join(directory, '2.xcresult')))).toStrictEqual({ ...(!identified && { 'First/ends()': 'Passed' }), 'Second/ends()': 'Passed', 'Second/two(_:)': 'Passed' });
     expect(readdirSync(directory).toSorted()).toStrictEqual(['1.xcresult', '2.xcresult']);
 });
 

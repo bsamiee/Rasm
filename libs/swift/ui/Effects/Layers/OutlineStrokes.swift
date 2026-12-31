@@ -89,7 +89,8 @@ public import SwiftUI
             (ink.color, ink.heading, ink.shape) = (color.sRGB(in: frame.context), fibers.direction, edge.shape)
             (ink.fiber, ink.spread, ink.stroke) = (Float(frame.points(fiber)), Float(frame.points(spread)), Float(frame.points(stroke)))
         }
-        return EffectDraw(drawn, payload: edge.rows(), picture: edge.picture, reach: .zero, spread: .square(effect_layer_bleed_reach(drawn.held)), refusal: edge.refusal)
+        let spread = effect_layer_bleed_reach(drawn.held, Float(frame.pixelSpan))
+        return EffectDraw(drawn, payload: edge.rows(), picture: edge.picture, reach: .zero, spread: .square(spread), refusal: edge.refusal)
     }
 }
 

@@ -178,10 +178,8 @@ public final class VirtualKeyboard: Sendable {
         Task {
             defer { release() }
             return await Result { () async throws(DeviceError) in
-                try await turns.withLock { () async throws(DeviceError) in
-                    let live = try DeviceError.require(host.withLock { $0.live.take() }, or: .closed)
-                    try await neutralize(live)
-                }
+                let live = try await turns.withLock { () async throws(DeviceError) in try DeviceError.require(host.withLock { $0.live.take() }, or: .closed) }
+                try await neutralize(live)
             }
         }
     }

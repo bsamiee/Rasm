@@ -301,9 +301,10 @@ auto draw(vector_picture& picture, std::optional<const vector_results&> results,
         const auto others = std::views::concat(picture.images, std::span{targets}.subspan(role + 1UZ));
         const auto overlaps = [&](id<MTLTexture> other) { return graphics::scheduling::aliases(target, other); };
         return extent.accepts(target, picture.queue->device(), "results").and_then([&] {
-            return valid({{.holds = numbers && layout.block.width == 1UZ && layout.block.height == 1UZ && graphics::scheduling::grants(target, MTLTextureUsageShaderWrite),
-                              .reason = "shaders must be able to write identity as 32-bit unsigned integers and other results as floats"},
-                {.holds = std::ranges::none_of(others, overlaps), .reason = "a result overlaps an image of a paint or another result"}});
+            return valid(
+                {{.holds = numbers && layout.block.width == 1UZ && layout.block.height == 1UZ && graphics::scheduling::grants(target, MTLTextureUsageShaderWrite),
+                     .reason = "shaders must be able to write identity as 32-bit unsigned integers and other results as floats"},
+                    {.holds = std::ranges::none_of(others, overlaps), .reason = "a result overlaps an image of a paint or another result"}});
         });
     };
     const bool blended = !results;

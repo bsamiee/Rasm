@@ -33,9 +33,11 @@ public import SimulationLayout
     public var samples: Int = 8
     public var clock: SimulationClock = SimulationClock(mostSteps: 32)
 
-    private var inputs: [FieldPicture] { [ripples?.heights, sunlight].compactMap(\.self) + lamps.pictures }
-    public var drivers: EffectDriver { [.clock, inputs.drivers, scene.drivers] }
-    public var authoredColors: [EffectColor] { inputs.authoredColors + scene.authoredColors }
+    public var drivers: EffectDriver { [.clock, ripples?.heights.drivers ?? [], sunlight?.drivers ?? [], lamps.pictures.drivers, scene.drivers] }
+    public var authoredColors: [EffectColor] {
+        let surface = (ripples?.heights.authoredColors ?? []) + (sunlight?.authoredColors ?? [])
+        return surface + lamps.pictures.authoredColors + scene.authoredColors
+    }
 
     private var counts: [RenderingError.Refusal] { unsafe effect_water_scene.refusals(of: Double(steps), at: \.steps) + effect_water_scene.refusals(of: Double(samples), at: \.samples) }
 

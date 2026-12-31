@@ -303,7 +303,7 @@ extension MaterialLibrary.Parameter {
         let limits = listed.shown(listed.limits)
         func admitted() -> NumericScale? {
             switch listed.kind {
-            case .choice where isCombined:
+            case .choice where listed.isCombined:
                 return listed.mask.flatMap { UInt32(exactly: $0) }.flatMap { mask in
                     let wide = UInt64(mask)
                     let stops: NumericScale.Stops = wide & (wide + 1) == 0 && wide <= 1 << bits ? .grid(1) : .subsets(of: mask, significantBits: bits)

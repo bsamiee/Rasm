@@ -10,6 +10,7 @@
 #include "graphics/shading/surfaces/flakes.h"
 #include "graphics/shading/textures.h"
 #elifdef __cplusplus
+#include <array>
 #include <bit>
 #endif
 
@@ -248,9 +249,7 @@ struct Material_area {
 #define HELD_ROW(name, lanes, start, weight, type, member, ...) CHANNEL_ROW(name, lanes, TEXEL_OFFSET(name), __VA_ARGS__)
 #define SEEN_ROW(name, lanes, start, weight, source, ...) CHANNEL_ROW(name, lanes, TEXEL_OFFSET(name), __VA_ARGS__)
 #define CHANNEL_SOURCE(name) , material_property_##name
-#define DERIVED_ROW(name, lanes, number, source, sources, expression, ...) \
-    material_property_##name CHANNEL(source, lanes) \
-    SOURCES(sources) __VA_ARGS__ = number,
+#define DERIVED_ROW(name, lanes, number, source, sources, expression, ...) material_property_##name CHANNEL(source, lanes) SOURCES(sources) __VA_ARGS__ = number,
 
 typedef enum __attribute__((enum_extensibility(closed))) material_property : uint32_t {
     MATERIAL_SURFACE(SURFACE_ROW, FOURTH_ROW) MATERIAL_PROPERTIES(HELD_ROW, SEEN_ROW, SEEN_ROW) MATERIAL_DERIVED(DERIVED_ROW, CHANNEL_SOURCE)
@@ -337,22 +336,40 @@ static constexpr auto material_property_capacity() -> uint32_t {
     constexpr uint32_t ends[] = {MATERIAL_DERIVED(CHANNEL_END, CHANNEL_SOURCE)};
     return ends[sizeof(ends) / sizeof(ends[0]) - 1U];
 }
+
+#undef CHANNEL_END
 #endif
+#undef CHANNEL_SOURCE
 
 #define CHANNEL_BIT(name) (STATIC_CAST(uint64_t, 1U) << (material_property_##name / (sizeof(packed_float4) / sizeof(float))))
 #define SOURCE_BIT(name) | CHANNEL_BIT(name)
 #define STATED_ROW(name, lanes, ...) CHANNEL_AT(name, lanes, true, CHANNEL_BIT(name))
-#define OBSERVED_ROW(name, lanes, ...) CHANNEL_AT(name, lanes, MEASURED_CHANNEL(material_property_##name) || material_property_##name == material_property_runoff || material_property_##name == material_property_region, CHANNEL_BIT(name))
+#define OBSERVED_ROW(name, lanes, ...) \
+    CHANNEL_AT( \
+        name, lanes, MEASURED_CHANNEL(material_property_##name) || material_property_##name == material_property_runoff || material_property_##name == material_property_region, CHANNEL_BIT(name))
 #define ROWS_ROW(name, lanes, number, source, sources, ...) CHANNEL_AT(name, lanes, false, 0U sources)
 #define LISTED_CHANNELS \
     MATERIAL_SURFACE(STATED_ROW, STATED_ROW) \
     MATERIAL_CHANNELS(STATED_ROW, STATED_ROW, OBSERVED_ROW, STATED_ROW, STATED_ROW, STATED_WEIGHT) \
     MATERIAL_DERIVED(ROWS_ROW, SOURCE_BIT)
 
-#ifdef __METAL_VERSION__
-#define CHANNEL_AT(name, lanes, ...) table.rows[material_property_##name] = lanes;
+#ifndef __METAL_VERSION__
+struct Material_property_layout {
+    uint8_t lanes;
+    bool stated;
+    uint64_t dependencies;
+};
+#endif
+
+#ifdef __cplusplus
 struct Material_channels {
+#ifdef __METAL_VERSION__
     uint8_t rows[material_property_capacity()];
+#define CHANNEL_AT(name, lanes, ...) table.rows[material_property_##name] = (lanes);
+#else
+    std::array<Material_property_layout, material_property_capacity()> rows;
+#define CHANNEL_AT(name, width, held, bits) table.rows[material_property_##name] = {.lanes = (width), .stated = (held), .dependencies = (bits)};
+#endif
 
     static constexpr auto listed() -> Material_channels {
         Material_channels table{};
@@ -363,47 +380,51 @@ struct Material_channels {
 
 CONSTANT auto material_channels = Material_channels::listed();
 
+#ifdef __METAL_VERSION__
 static inline uint32_t material_property_lanes(const uint32_t property) { return property < material_property_capacity() ? material_channels.rows[property] : 0U; }
 #else
-struct material_property_layout {
-    uint8_t lanes;
-    bool stated;
-    uint64_t dependencies;
-};
+static constexpr auto material_channel_at(uint32_t property) -> Material_property_layout {
+    return property < material_channels.rows.size() ? material_channels.rows[property] : Material_property_layout{};
+}
 
-#define CHANNEL_AT(name, width, held, rows) \
-    case material_property_##name: { \
-        const struct material_property_layout layout = {.lanes = width, .stated = held, .dependencies = rows}; \
-        return layout; \
-    }
-#ifdef __cplusplus
+static constexpr auto material_property_lanes(uint32_t property) -> uint32_t { return material_channel_at(property).lanes; }
+
 #define CHANNEL_GETTER(name) static constexpr
-static constexpr auto material_channel_at(uint32_t property) -> material_property_layout {
-#else
-#define CHANNEL_GETTER(name) PROPERTY(material_property, name) static inline
-static inline struct material_property_layout material_channel_at(const uint32_t property) {
 #endif
+#else
+static inline struct Material_property_layout material_channel_at(const uint32_t property) {
+#define CHANNEL_AT(name, width, held, bits) \
+    case material_property_##name: \
+        return (struct Material_property_layout){.lanes = (width), .stated = (held), .dependencies = (bits)};
     switch (property) {
         LISTED_CHANNELS
-        default: {
-            const struct material_property_layout empty = {};
-            return empty;
-        }
+    default:
+        return (struct Material_property_layout){};
     }
 }
 
-#ifdef __cplusplus
-static constexpr auto material_property_lanes(uint32_t property) -> uint32_t { return material_channel_at(property).lanes; }
-#else
+#define CHANNEL_GETTER(name) PROPERTY(material_property, name) static inline
+
 CHANNEL_GETTER(lanes) uint32_t material_property_lanes(const material_property property) { return material_channel_at(property).lanes; }
 #endif
+#undef CHANNEL_AT
+#undef LISTED_CHANNELS
+#undef ROWS_ROW
+#undef OBSERVED_ROW
+#undef STATED_ROW
+#undef SOURCE_BIT
+#undef CHANNEL_BIT
+
+#ifndef __METAL_VERSION__
 CHANNEL_GETTER(rows) uint64_t material_property_rows(const material_property property) { return material_channel_at(property).dependencies; }
 
-MEANING("One a surface holds and does not work out of others, so a supply, a join and an adjustment can state it")
-CHANNEL_GETTER(isStated) bool material_property_is_stated(const material_property property) { return material_channel_at(property).stated; }
+MEANING("One a surface holds and does not work out of others, so a supply, a join and an adjustment can state it") CHANNEL_GETTER(isStated) bool material_property_is_stated(
+    const material_property property) {
+    return material_channel_at(property).stated;
+}
+
 #undef CHANNEL_GETTER
 #endif
-#undef CHANNEL_AT
 
 #ifdef __cplusplus
 

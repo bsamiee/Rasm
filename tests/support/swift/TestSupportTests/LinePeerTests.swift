@@ -36,6 +36,7 @@ internal import Testing
         _ = try pipe.descriptor.writeAll("one\n\nsecond\nhalf".utf8)
         let batch = try await [pipe.line(within: .seconds(5)), pipe.line(within: .seconds(5)), pipe.line(within: .seconds(5))]
         expectNoDifference(batch, ["one", "", "second"])
+        #expect(try await pipe.line(within: .zero) == nil)
         pipe.send("way")
         #expect(try await pipe.line(within: .seconds(5)) == "halfway")
     }

@@ -98,9 +98,11 @@ static_assert(sizeof(imaging_motion_layer) == 56U && alignof(imaging_motion_laye
 
 [[gnu::nothrow]] MEANING("Passes that find the motion between two pictures, each way") size_t imaging_flow_plan(const imaging_flow* flow, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Passes that show the frame at a moment between two pictures, along the motion the caller holds or the one found here") RECORD(imaging_flow_role) size_t imaging_frame_between_plan(const imaging_frame_between* between, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that show the frame at a moment between two pictures, along the motion the caller holds or the one found here") RECORD(imaging_flow_role) size_t
+    imaging_frame_between_plan(const imaging_frame_between* between, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Pass that joins the motions of one shot, as a clip, a renderer, a fluid and a stroke give them, into one every reader takes") RECORD(imaging_motion_role) size_t imaging_motion_layers_plan(const imaging_motion_stack* stack, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Pass that joins the motions of one shot, as a clip, a renderer, a fluid and a stroke give them, into one every reader takes") RECORD(imaging_motion_role) size_t
+    imaging_motion_layers_plan(const imaging_motion_stack* stack, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

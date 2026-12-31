@@ -285,9 +285,9 @@ public struct Pass: Sendable {
         from source: any MTLTexture, region: MTLRegion? = nil, sourceLevel: Int = 0, sourceSlice: Int = 0, to target: any MTLTexture, at origin: MTLOrigin? = nil, destinationLevel: Int = 0,
         destinationSlice: Int = 0
     ) -> Self {
-        let read = Transfer.Place(texture: source, level: sourceLevel, slice: sourceSlice, origin: region?.origin)
-        let written = Transfer.Place(texture: target, level: destinationLevel, slice: destinationSlice, origin: origin)
-        return Self(.transfer(Transfer.texture(read, to: written, size: region?.size)))
+        Self(
+            .transfer(Transfer(copying: source, region: region, level: sourceLevel, slice: sourceSlice, to: target, at: origin, destinationLevel: destinationLevel, destinationSlice: destinationSlice))
+        )
     }
 
     public static func copy(

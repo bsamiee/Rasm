@@ -109,18 +109,17 @@ extension Hierarchy {
             }
             return xml("relationship", attributes: ["name": edge.attribute.rawValue], count: edge.count, offset: edge.offset, children: links)
         }
-        let names = (metadata.actions?[case: \.success] ?? []).filter { projection.isDisclosed && (projection.includesContent || metadataActions.contains($0)) }
+        let names = (metadata.actions?.success ?? []).filter { projection.isDisclosed && (projection.includesContent || metadataActions.contains($0)) }
         let actions = names.sorted { left, right in left.rawValue < right.rawValue }.map { name in
             let description = projection.includesContent ? metadata.descriptions?[name] : nil
             let state: [String: String?] = [
-                "name": name.rawValue, "descriptionError": description?[case: \.failure].map(String.init(describing:)),
-                "descriptionState": description?[case: \.success].map { $0 == nil ? "absent" : "value" }
+                "name": name.rawValue, "descriptionError": description?.failure.map(String.init(describing:)), "descriptionState": description?.success.map { $0 == nil ? "absent" : "value" }
             ]
-            return xml("action", attributes: state.compactMapValues(\.self), text: description?[case: \.success].flatMap(\.self))
+            return xml("action", attributes: state.compactMapValues(\.self), text: description?.success.flatMap(\.self))
         }
         let failures: [(operation: String?, error: AccessibilityError?)] = [
-            (nil, node.error), ("actions", metadata.actions?[case: \.failure]), ("attributeNames", metadata.attributeNames?[case: \.failure]),
-            ("parameterizedAttributes", metadata.parameterizedAttributeNames?[case: \.failure]), ("rowCount", metadata.rowCount?[case: \.failure]), ("window", metadata.window?[case: \.failure])
+            (nil, node.error), ("actions", metadata.actions?.failure), ("attributeNames", metadata.attributeNames?.failure), ("parameterizedAttributes", metadata.parameterizedAttributeNames?.failure),
+            ("rowCount", metadata.rowCount?.failure), ("window", metadata.window?.failure)
         ]
         let errors = failures.compactMap { operation, error in
             error.map { xml("error", attributes: ["operation": operation, "code": $0.code].compactMapValues(\.self), text: projection.includesContent ? String(describing: $0) : nil) }
@@ -162,14 +161,14 @@ extension Hierarchy {
 extension ElementMetadata {
     fileprivate var xml: (attributes: [String: String], children: [XMLElement]) {
         let totals: [String: Int?] = [
-            "actionCount": actions?[case: \.success]?.count, "parameterizedAttributeCount": parameterizedAttributeNames?[case: \.success]?.count, "rowCount": rowCount?[case: \.success],
-            "window": window?[case: \.success].flatMap(\.self).map(Int.init)
+            "actionCount": actions?.success?.count, "parameterizedAttributeCount": parameterizedAttributeNames?.success?.count, "rowCount": rowCount?.success,
+            "window": window?.success.flatMap(\.self).map(Int.init)
         ]
-        let names = (attributeNames?[case: \.success] ?? []).map { ("attributeName", $0.rawValue) }
-        let parameters = (parameterizedAttributeNames?[case: \.success] ?? []).map { ("parameterizedAttribute", $0.rawValue) }
+        let names = (attributeNames?.success ?? []).map { ("attributeName", $0.rawValue) }
+        let parameters = (parameterizedAttributeNames?.success ?? []).map { ("parameterizedAttribute", $0.rawValue) }
         func measured<Value>(_ kind: String, _ results: [NSAccessibility.Attribute: Result<Value, AccessibilityError>]) -> [XMLElement] {
             results.sorted { left, right in left.key.rawValue < right.key.rawValue }.map { name, result in
-                let facts: [String: String?] = ["name": name.rawValue, "value": result[case: \.success].map { "\($0)" }, "code": result[case: \.failure]?.code]
+                let facts: [String: String?] = ["name": name.rawValue, "value": result.success.map { "\($0)" }, "code": result.failure?.code]
                 return XMLElement(kind, attributes: facts.compactMapValues(\.self))
             }
         }

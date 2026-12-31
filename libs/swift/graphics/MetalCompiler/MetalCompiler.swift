@@ -71,7 +71,7 @@ extension URL {
     }
 }
 
-private func rules(in report: String, target: String, expecting sources: [String]) throws(CompilerError) -> [(source: String, dependencies: Set<String>)] {
+private func rules(in report: String, target: String, expecting sources: [String]) throws(CompilerError) -> [(omitted: String, inputs: [String])] {
     func decoded(_ path: Substring, quotingTabs: Bool = false) -> String {
         String(
             path.replacing(/(\\*)\\([ \t])|\\#|\$\$/) { match -> String in
@@ -84,7 +84,7 @@ private func rules(in report: String, target: String, expecting sources: [String
     }
     let lines = report.replacing("\\\r\n", with: " ").replacing("\\\n", with: " ").split(whereSeparator: \.isNewline)
     let headers = lines.indices.filter { lines[$0].contains(": ") }
-    let failure = CompilerError.invalidReport(sources)
+    var failure: CompilerError { .invalidReport(sources + ["expected \(target) with one omitted phony target per rule", report.debugDescription]) }
     try CompilerError.require(headers.first == 0 && headers.count == sources.count, failure)
     return try zip(headers, headers.dropFirst() + [lines.endIndex]).map { start, end throws(CompilerError) in
         let line = lines[start]
@@ -97,9 +97,9 @@ private func rules(in report: String, target: String, expecting sources: [String
         }
         let dependencies = Set(phony)
         let inputs = Set(names)
-        let main = inputs.subtracting(dependencies)
-        try CompilerError.require(inputs.count == names.count && dependencies.count == phony.count && dependencies.isSubset(of: inputs) && main.count == 1, failure)
-        return (try CompilerError.require(main.first, or: failure), dependencies)
+        let omitted = inputs.subtracting(dependencies)
+        try CompilerError.require(inputs.count == names.count && dependencies.count == phony.count && dependencies.isSubset(of: inputs) && omitted.count == 1, failure)
+        return (try CompilerError.require(omitted.first, or: failure), names)
     }
 }
 
@@ -208,12 +208,11 @@ private func rules(in report: String, target: String, expecting sources: [String
             let ordinary = !scan.isEmpty || sources.contains { candidates[$0] == nil }
             let moduleOptions = policy + options.filter { $0.hasPrefix("-D") } + overrides
             let module = try await ordinary ? textureModule(in: store, metal: tools.metal, identity: tools.identity, flags: moduleOptions, inputs: inputs) : []
-            let excluded = try [tools.sdk.url, tools.resources.url, store.appending(component: "pcm")].map { try $0.resolvingSymlinksInPath().localPath }
+            let excluded = try [tools.sdk.url, tools.resources.url, store.appending(component: "pcm")].compactMap { root in try FileError.ifPresent(root) { try root.canonical().localPath } }
             let arguments = compile + debug(directory.string + "/")
             let dependencyOptions = ["-MP", "-MT", "shader"]
 
             func dependencies(_ report: String, for units: [String]) throws(CompilerError) -> [String: Set<String>] {
-                let failure = CompilerError.invalidReport(units)
                 let entries = try rules(in: report, target: "shader", expecting: units)
                 return try CompilerError.catching {
                     func resolved(_ name: String) throws(FileError) -> FilePath {
@@ -225,18 +224,22 @@ private func rules(in report: String, target: String, expecting sources: [String
                         }
                     }
                     let selections = try entries.map { entry in
-                        let main = FilePath(entry.source).relative(to: directory)
-                        let physical: String? = try units.contains(main) ? nil : resolved(main).relative(to: directory)
-                        let matches = physical.map { name in units.filter { inputs[$0]?.path == name } } ?? [main]
-                        try CompilerError.require(matches.count == 1, failure)
-                        let files = try entry.dependencies.flatMap { name -> [String] in
+                        let ordered = try entry.inputs.compactMap { name -> (lookup: String, physical: String)? in
                             let lookup = FilePath(name).relative(to: directory)
                             let path = try resolved(lookup)
-                            return excluded.contains(where: path.starts(with:)) ? [] : [lookup] + (links[lookup] ?? [])
+                            return excluded.contains(where: path.starts(with:)) ? nil : (lookup, path.relative(to: directory))
                         }
+                        let omitted = FilePath(entry.omitted).relative(to: directory)
+                        let ordinary = ordered.filter { !settings.contains($0.lookup) }
+                        let source = ordinary.first { $0.lookup == omitted } ?? ordinary.first
+                        var failure: CompilerError { .invalidReport(units + ["omitted \(omitted)", "selected \(source?.lookup ?? "no source")", report.debugDescription]) }
+                        let main = try CompilerError.require(source, or: failure)
+                        let matches = units.contains(main.lookup) ? [main.lookup] : units.filter { inputs[$0]?.path == main.physical }
+                        try CompilerError.require(matches.count == 1, failure)
+                        let files = ordered.filter { $0.lookup != main.lookup }.flatMap { file in [file.lookup] + (links[file.lookup] ?? []) }
                         return (matches[0], Set(files))
                     }
-                    try CompilerError.require(Set(selections.map(\.0)).count == units.count, failure)
+                    try CompilerError.require(Set(selections.map(\.0)).count == units.count, .invalidReport(units + ["duplicate source", report.debugDescription]))
                     return Dictionary(uniqueKeysWithValues: selections)
                 }
             }
@@ -384,8 +387,8 @@ private func rules(in report: String, target: String, expecting sources: [String
                     let output = try stage.localPath.string
                     let report = try await metal.run(flags + options + emit + [paths[0], "-o", output], output: .string(limit: .max))
                     let entry = try rules(in: report, target: output, expecting: [paths[0]])[0]
-                    let prerequisites = entry.dependencies.union([entry.source])
-                    try CompilerError.require(prerequisites.contains(paths[0]), .invalidReport([paths[0]]))
+                    let prerequisites = entry.inputs
+                    try CompilerError.require(prerequisites.contains(paths[0]), .invalidReport([paths[0], report.debugDescription]))
                     let loaded = Set(prerequisites.filter { $0 != output && FilePath($0).extension == "pcm" })
                     let observed = try snapshot(loaded)
                     try CompilerError.require(loaded.isSubset(of: observed.keys), .modifiedInputs(loaded.subtracting(observed.keys).sorted()))

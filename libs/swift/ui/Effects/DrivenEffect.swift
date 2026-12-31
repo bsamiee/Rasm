@@ -18,24 +18,25 @@ public struct DrivenEffect<Base: DrawnEffect>: DrawnEffect, EffectGroup {
     public var withoutTransparency: Self { rebuilt(around: base.withoutTransparency) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw { laid(in: frame)?.draw(in: frame) ?? [base.draw(in: frame)].driven(by: number)[0] }
-    public func draws(in frame: EffectFrame) -> [EffectDraw] { laid(in: frame)?.draws(in: frame) ?? base.draws(in: frame).driven(by: number) }
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { laid(in: frame)?.refusals(in: frame) ?? refusals(of: base.draws(in: frame).driven(by: number)) }
+    public func draws(in frame: EffectFrame) -> [EffectDraw] { laid(in: frame)?.draws(in: frame) ?? driven(in: frame) }
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { laid(in: frame)?.refusals(in: frame) ?? refusals(of: driven(in: frame)) }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
         switch laid(in: frame) {
         case let laid?: try laid.reach(in: frame)
-        case nil: try reach(of: draws(in: frame), in: frame)
+        case nil: try reach(of: driven(in: frame), in: frame)
         }
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         switch laid(in: frame) {
         case let laid?: try laid.encode(textures, in: frame, into: &graph)
-        case nil: try encode(draws(in: frame), textures, in: frame, into: &graph)
+        case nil: try encode(driven(in: frame), textures, in: frame, into: &graph)
         }
     }
 
     private func laid(in frame: EffectFrame) -> (any DrawnEffect)? { base.laid(by: [number], in: frame) }
+    private func driven(in frame: EffectFrame) -> [EffectDraw] { base.draws(in: frame).driven(by: number) }
     private func rebuilt(around base: Base) -> Self { Self(base: base, number: number).with { driven in driven.name = name } }
 }
 

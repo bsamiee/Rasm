@@ -196,12 +196,14 @@ struct ZoneLayoutEditorView: View {
     }
 
     private func editing<Value: Equatable & Sendable>(_ source: Binding<Value>, named title: LocalizedStringResource) -> Binding<Value> {
-        Binding(get: { source.wrappedValue }, set: { next, transaction in
-            let previous = source.wrappedValue
-            source.transaction(transaction).commit(next)
-            let manager = previous == source.wrappedValue ? nil : undoManager
-            manager?.registerUndo(to: previous, in: source, named: title, on: undoTarget)
-        })
+        Binding(
+            get: { source.wrappedValue },
+            set: { next, transaction in
+                let previous = source.wrappedValue
+                source.transaction(transaction).commit(next)
+                let manager = previous == source.wrappedValue ? nil : undoManager
+                manager?.registerUndo(to: previous, in: source, named: title, on: undoTarget)
+            })
     }
 
     @discardableResult private func apply(_ edit: ZoneEdit?, from draft: ZoneEditorModel? = nil, final: Bool = true) -> Bool {

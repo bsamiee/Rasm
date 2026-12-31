@@ -972,9 +972,9 @@ struct Editor {
 
     auto control(const material_edit& edit, const std::string& place) -> std::expected<void, Refusal> {
         const auto& given = *static_cast<const field_control*>(edit.value);
-        return importer({}).source(given.field, joined(place, "field"))
-            .and_then([&](const Source& from) { return control_json(given, from, place); })
-            .and_then([&](glz::generic value) { return change({.place = place, .value = std::move(value)}); });
+        return importer({}).source(given.field, joined(place, "field")).and_then([&](const Source& from) { return control_json(given, from, place); }).and_then([&](glz::generic value) {
+            return change({.place = place, .value = std::move(value)});
+        });
     }
 
     auto importer(std::span<const material_node> surfaces) const -> Importer {
@@ -1353,10 +1353,10 @@ auto composed(const Catalog& catalog, const Graph& graph, std::span<const materi
                    ? refused(material_refusal_absent, place, place.empty() ? std::format("was given rows of {}, which no list of it holds", node.stage) : "names no field and no list of the design")
                : !place.empty() && (list->flags & material_parameter_flags_supplied) == 0U ? refused(material_refusal_unfit, place, "is no list its caller supplies")
                : text_of(list->part) != node.stage                                         ? refused(material_refusal_unfit, place, std::format("lists {}, and {} was given", list->part, node.stage))
-               : stride == 0U || node.size % stride != 0U ? refused(material_refusal_malformed, place, std::format("holds {} bytes, no whole number of {}", node.size, node.stage))
-               : node.size / stride > field_rows_limit ? excess_rows(place, node.size / stride)
+               : stride == 0U || node.size % stride != 0U  ? refused(material_refusal_malformed, place, std::format("holds {} bytes, no whole number of {}", node.size, node.stage))
+               : node.size / stride > field_rows_limit     ? excess_rows(place, node.size / stride)
                : node.size != 0U && node.record == nullptr ? refused(material_refusal_malformed, place, "counts entries it does not hold")
-                                          : fill();
+                                                           : fill();
     };
     const auto close = [&](const Opened& held) {
         return node_of(catalog, held.record, held.node.get().place, numbering).transform([&](Node next) {

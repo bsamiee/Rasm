@@ -1,9 +1,11 @@
+internal import Containers
 internal import Encoding
 internal import Imaging
 internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 public import Rendering
 public import ShadingLayout
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,6 +46,14 @@ public struct EffectChanges<Changed: Sendable>: Sendable {
     public init(_ change: @escaping @Sendable (inout Changed, Double) -> Void) { self.change = change }
 
     public func callAsFunction(_ changed: inout Changed, at time: Double) { change(&changed, time) }
+
+    func recording(_ original: Changed, in context: EffectContext, by clock: SimulationClock) -> @Sendable (Double) -> Changed where Changed: Editable {
+        let samples = Mutex(BoundedCache<Double, Changed>(capacity: Int(exactly: clock.reach + 1) ?? clock.mostSteps))
+        return { time in
+            let moment = context.looped(time)
+            return samples.value(forKey: moment) { original.with { value in change(&value, moment) } }
+        }
+    }
 }
 
 final class TimedStream: Sendable {

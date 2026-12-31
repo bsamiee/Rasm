@@ -203,7 +203,8 @@ extension HIDPP.Device {
         let reset: [Exchange] = ["11 FF 09 5t > 11 FF 09 5t", "11 FF 09 2t 00 C3 > 11 FF FF 09 2t 07", reading("00", of: "52")]
         try await Conversation(with: bluetoothMouse, controls(bothControls, version: "06"), bothDiverted, bothDiverted, [resetCapability("01")], bothControls, reset).mouse { mouse in
             let edit = try await mouse.resetReporting(expecting: everyReporting(of: mouse), until: deadline)
-            let (prior, now) = try edit.confirmed([HIDPP.Field.control(0xC3, .diverted), .control(0x52, .diverted)])
+            let fields: [HIDPP.Field] = [.control(0xC3, .diverted), .control(0xC3, .rawXY), .remap(0xC3), .control(0x52, .diverted), .remap(0x52)]
+            let (prior, now) = try edit.confirmed(fields)
             #expect(prior.map { row in row.map(\.diverted) } == [.success(true), .success(true)])
             #expect(now.map { row in row.mapError(\.stage).map(\.diverted) } == [.failure(.refused(report("11 FF FF 09 21 07 @20"))), .success(false)])
         }
@@ -421,6 +422,7 @@ extension HIDPP.Device {
                 try await mouse.withReporting([.control(.init(diverted: true), expecting: prior)], until: deadline, restorationTimeout: .seconds(2)) { boundary in boundary }
             }
             #expect(error?.stage == .staleTarget)
+            await receiver.connection.queue.drain()
             extendLifetime(events)
         }
     }

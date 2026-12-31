@@ -318,13 +318,9 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     private func closingCommands(for selected: WorkbenchTab<Document>?, in group: WorkbenchTabGroup<Document>, panels: [WorkbenchTab<Document>.ID: WorkbenchPaneDescriptor]) -> [Command] {
         let others = selected.map { tab in group.closable(besides: tab.id, panels: panels).map(\.id) } ?? []
         let isClosable = selected.map { tab in !tab.isPinned(in: panels) && !window.isClosing(tab.id) } ?? false
-        let close: @MainActor @Sendable () async -> Void = {
-            switch selected {
-            case let tab?: await window.close(tab.id, closing)
-            case nil: ()
-            }
+        let closeTab = Command("interface.workbench.tabs.close", LocalizedStringResource.closeTab, systemImage: "xmark", shortcuts: [.key("w")], isEnabled: isClosable) {
+            await window.close(selected?.id, closing)
         }
-        let closeTab = Command("interface.workbench.tabs.close", LocalizedStringResource.closeTab, systemImage: "xmark", shortcuts: [.key("w")], isEnabled: isClosable, action: close)
         let closeOthers = Command(
             "interface.workbench.tabs.close-others", LocalizedStringResource.closeOtherTabs, shortcuts: [.key("w", modifiers: [.command, .option])], alternate: .init(of: closeTab.id),
             isEnabled: !others.isEmpty
@@ -406,23 +402,9 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     }
 }
 
-@MainActor private final class WorkbenchTabMount {
-    let view: NSHostingView<HostedContent<Subview>>
+private final class WorkbenchTabMount: NSHostingView<HostedContent<Subview>> {
     fileprivate weak var responder: NSView?
-    fileprivate weak var slot: WorkbenchTabSlotView?
-
-    init(_ content: HostedContent<Subview>) {
-        view = NSHostingView(rootView: content)
-        view.sizingOptions = []
-        view.autoresizingMask = [.width, .height]
-    }
-
-    fileprivate func bridge(_ options: NSHostingSceneBridgingOptions) {
-        switch options {
-        case view.sceneBridgingOptions: ()
-        default: view.sceneBridgingOptions = options
-        }
-    }
+    fileprivate var slot: WorkbenchTabSlotView? { (unsafe superview) as? WorkbenchTabSlotView }
 }
 
 @MainActor private final class WorkbenchTabMounts<ID: Hashable & Sendable, Document: Hashable> {
@@ -439,23 +421,25 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     // --- [HOSTS]
 
     fileprivate func host(_ slot: WorkbenchTabSlot<ID, Document>, environment: EnvironmentValues, transaction: Transaction) -> WorkbenchTabMount {
-        switch hosts[slot.id] {
+        switch hosts.removeValue(forKey: slot.id) {
         case let entry? where entry.document == slot.document:
-            hosts.removeValue(forKey: slot.id)
             hosts[slot.id] = entry
-            entry.mount.view.update(slot.content, environment: environment, transaction: transaction)
+            entry.mount.update(slot.content, environment: environment, transaction: transaction)
             return entry.mount
         case let replaced:
             replaced?.mount.slot?.detach()
-            hosts.removeValue(forKey: slot.id)
-            let mount = WorkbenchTabMount(HostedContent(slot.content, environment: environment))
+            let mount = WorkbenchTabMount(rootView: HostedContent(slot.content, environment: environment))
+            mount.sizingOptions = []
+            mount.autoresizingMask = [.width, .height]
             hosts[slot.id] = Entry(document: slot.document, mount: mount)
             prune(keeping: slot.id)
             return mount
         }
     }
 
-    fileprivate func bridge(_ options: NSHostingSceneBridgingOptions, to active: WorkbenchTabMount) { hosts.values.forEach { entry in entry.mount.bridge(entry.mount === active ? options : []) } }
+    fileprivate func bridge(_ options: NSHostingSceneBridgingOptions, to active: WorkbenchTabMount) {
+        hosts.values.forEach { entry in entry.mount.assign(entry.mount === active ? options : [], to: \.sceneBridgingOptions) }
+    }
 
     fileprivate func prune(keeping pinned: ID? = nil) {
         let detached = hosts.elements.filter { id, entry in entry.mount.slot == nil && !visible.contains(id) && id != pinned }.map(\.key)
@@ -479,8 +463,8 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
 
     func requestFocus(_ id: ID?, alreadySelected: Bool = false) {
         preferredFocus = id ?? preferredFocus
-        switch id.flatMap({ id in hosts[id]?.mount.slot.map { (id: id, slot: $0) } }) {
-        case let shown? where alreadySelected: shown.slot.requestFocus { [weak self, id = shown.id] in self?.resolveFocus(id) }
+        switch id {
+        case let id? where alreadySelected: hosts[id]?.mount.slot?.requestFocus { [weak self] in self?.resolveFocus(id) }
         case .some, nil: ()
         }
     }
@@ -520,12 +504,17 @@ final class WorkbenchTabSlotView: NSView {
         scheduleFocus()
     }
 
-    func scheduleFocus() { focusTask = focusTask ?? (inheritsFocus || onFocus != nil ? resolving() : nil) }
+    func scheduleFocus() {
+        switch onFocus {
+        case nil where !inheritsFocus: focusTask.take()?.cancel()
+        case .some, nil: focusTask = focusTask ?? Task.queued { [weak self] in self?.resolveFocus() }
+        }
+    }
 
     func focusContent(in window: NSWindow) -> Bool {
         host.map { mount in
-            FocusTrap.containsResponder(window.firstResponder, inside: mount.view) || FocusTrap.restoreResponder(mount.responder, inside: mount.view, in: window)
-                || FocusTrap.focusInitialTarget(inside: mount.view, in: window)
+            FocusTrap.containsResponder(window.firstResponder, inside: mount) || FocusTrap.restoreResponder(mount.responder, inside: mount, in: window)
+                || FocusTrap.focusInitialTarget(inside: mount, in: window)
         } ?? false
     }
 
@@ -534,12 +523,11 @@ final class WorkbenchTabSlotView: NSView {
         focusTask.take()?.cancel()
         (inheritsFocus, onFocus) = (false, nil)
         switch (detached, FocusRestoreStack.unwrapResponder((unsafe window)?.firstResponder)) {
-        case (let mount?, let view?) where view === mount.view || view.isDescendant(of: mount.view): mount.responder = view
+        case (let mount?, let view?) where view === mount || view.isDescendant(of: mount): mount.responder = view
         case (_, _): ()
         }
-        detached?.slot = nil
-        detached?.bridge([])
-        detached?.view.removeFromSuperview()
+        detached?.assign([], to: \.sceneBridgingOptions)
+        detached?.removeFromSuperview()
         (pruning ? onDetach : nil)?()
     }
 
@@ -548,24 +536,16 @@ final class WorkbenchTabSlotView: NSView {
         detach(pruning: false)
         next.slot?.detach(pruning: false)
         inheritsFocus = hadFocus
-        next.view.frame = bounds
-        addSubview(next.view)
+        next.frame = bounds
+        addSubview(next)
         host = next
-        next.slot = self
         onDetach?()
-    }
-
-    private func resolving() -> Task<Void, any Error> {
-        Task { @MainActor [weak self] in
-            try Task.checkCancellation()
-            self?.resolveFocus()
-        }
     }
 
     private func resolveFocus() {
         focusTask = nil
-        switch unsafe window {
-        case let window? where window.isKeyWindow && window.attachedSheet == nil && !isHiddenOrHasHiddenAncestor && !bounds.isEmpty && focusContent(in: window):
+        switch FocusTrap.inputWindow(for: self) {
+        case let window? where focusContent(in: window):
             inheritsFocus = false
             onFocus.take()?()
         case .some, nil: ()
@@ -590,7 +570,7 @@ private struct WorkbenchTabSlot<ID: Hashable & Sendable, Document: Hashable>: NS
         let host = mounts.host(self, environment: environment, transaction: context.transaction)
         let onFocus: @MainActor () -> Void = { [weak mounts, id] in mounts?.resolveFocus(id) }
         view.mount(host, onFocus: activates && mounts.preferredFocus == id ? onFocus : nil)
-        activates ? mounts.bridge(options, to: host) : host.bridge([])
+        activates ? mounts.bridge(options, to: host) : host.assign([], to: \.sceneBridgingOptions)
     }
 
     static func dismantleNSView(_ view: WorkbenchTabSlotView, coordinator _: Void) { view.detach() }

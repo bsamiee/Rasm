@@ -61,18 +61,31 @@ package final class NamedPipe: Sendable {
         do { _ = try descriptor.writeAll("\(line)\n".utf8) } catch { Issue.record(error, "Writing to \(path)", sourceLocation: sourceLocation) }
     }
 
+    private func read(upTo size: Int) async throws -> Data? {
+        var chunk = Data(count: size)
+        do {
+            chunk.count = try unsafe chunk.withUnsafeMutableBytes { buffer in try unsafe descriptor.read(into: buffer) }
+            return chunk.isEmpty ? nil : chunk
+        } catch Errno.wouldBlock { return try await descriptor.chunks(ofSize: size).first { _ in true } }
+    }
+
     package func line(within limit: Duration) async throws -> String? {
         try Task.checkCancellation()
         switch try unread.withLock({ bytes in try LinePeer.next(in: &bytes, atEnd: false) }) {
         case let line?: return line
         case nil:
             let atEnd = try await Task.withDeadline(in: limit) { [self] in
-                let final = try await descriptor.chunks().first { chunk in
+                let size = max(1, try descriptor.stat().preferredIOBlockSize)
+                while let chunk = try await read(upTo: size) {
                     unread.withLock { bytes in bytes.append(chunk) }
-                    return chunk.contains(UInt8(ascii: "\n"))
+                    try Task.checkCancellation()
+                    switch chunk.firstIndex(of: UInt8(ascii: "\n")) {
+                    case .some: return false
+                    case nil: break
+                    }
                 }
                 try Task.checkCancellation()
-                return final == nil
+                return true
             }
             return try atEnd.flatMap { ended in try unread.withLock { bytes in try LinePeer.next(in: &bytes, atEnd: ended) } }
         }

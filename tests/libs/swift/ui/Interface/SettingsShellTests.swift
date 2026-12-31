@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 internal import AsyncAlgorithms
+internal import Concurrency
 internal import Foundation
 internal import Interface
 internal import Observation

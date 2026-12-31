@@ -189,8 +189,6 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
     private var choices: [(title: Text, action: @MainActor () -> Void)] { [restoring.map { action($0.name, $0.perform) }, suggested.map { action($0.name, $0.perform) }].compactMap(\.self) }
     private var actions: some View { ForEach(choices.enumerated(), id: \.offset) { _, choice in Button(action: choice.action) { choice.title }.disabled(!isEditable) } }
 
-    private func edit(_ part: Int) { entry = isEditable ? (part, $values.revision, UUID()) : nil }
-
     private func action(_ name: LocalizedStringResource, _ perform: @escaping @MainActor () -> Void) -> (title: Text, action: @MainActor () -> Void) {
         let revision = $values.revision
         return (Text(name), { (isEditable && revision == $values.revision ? perform : nil)?() })
@@ -229,19 +227,23 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
     @ContentBuilder private func slider(_ parts: [AdjustableAxis]) -> some View {
         let isPlain = leastSpan == nil && axis == .horizontal && !isReversed && suggested == nil && restoring == nil && !scale.requiresProjection && parts[0].admitted.canMove
         let metrics = theme.slider
-        if isPlain, metrics.usesNativeTrack, theme.adjustment == AdjustmentMetrics() {
-            NativeSlider(session: $values, part: parts[0]).frame(minWidth: metrics.trackLength)
-        } else {
-            let track = theme.surfaceShape(metrics.trackShape).fill(.theme(metrics.trackColor))
-            let begin: ((Int) -> Void)? = isCentered ? edit : nil
-            let reset = restoring.map { action($0.name, $0.perform).action }
-            let visible = entry == nil && parts.contains { $0.admitted.canMove }
-            SliderTrack(
-                session: $values, parts: parts, isReversed: isReversed, readoutSize: readoutSize, onEdit: begin, onReset: reset, actions: choices, recommendation: suggested?.value, track: track
-            ) { frame, fill, thumbs in
-                if isCentered { readout(parts, in: frame, fill: fill, thumbs: thumbs).opacity(visible ? 1 : 0) }
-            }
+        let native = isPlain && metrics.usesNativeTrack && theme.adjustment == AdjustmentMetrics()
+        switch native ? parts.first : nil {
+        case let part?: NativeSlider(session: $values, part: part).frame(minWidth: metrics.trackLength)
+        case nil: adjustableTrack(parts)
         }
+    }
+
+    private func adjustableTrack(_ parts: [AdjustableAxis]) -> some View {
+        let metrics = theme.slider
+        let track = theme.surfaceShape(metrics.trackShape).fill(.theme(metrics.trackColor))
+        let begin: @MainActor (Int) -> Void = { part in entry = isEditable ? (part, $values.revision, UUID()) : nil }
+        let reset: (@MainActor () -> Void)? = restoring.map { action($0.name, $0.perform).action }
+        let visible = entry == nil && parts.contains { $0.admitted.canMove }
+        return SliderTrack(
+            session: $values, parts: parts, isReversed: isReversed, readoutSize: readoutSize, onEdit: isCentered ? begin : nil, onReset: reset, actions: choices, recommendation: suggested?.value,
+            track: track
+        ) { frame, fill, thumbs in isCentered ? readout(parts, in: frame, fill: fill, thumbs: thumbs).opacity(visible ? 1 : 0) : nil }
     }
 
     private func end(isMaximum: Bool, fallback: Text? = nil) -> some View {
@@ -309,7 +311,7 @@ struct SliderTrack<Track: View, Readout: View>: View {
     var isReversed = false
     var showsScale = true
     var readoutSize: CGSize = .zero
-    var onEdit: ((Int) -> Void)?
+    var onEdit: (@MainActor (Int) -> Void)?
     var onReset: (@MainActor () -> Void)?
     var actions: [(title: Text, action: @MainActor () -> Void)] = []
     var recommendation: Double?

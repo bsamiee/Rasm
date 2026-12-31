@@ -14,32 +14,34 @@ import { TestClock } from 'effect/testing';
 const CALL = { module: 'darwin', method: 'read', pathOrDescriptor: 17 };
 
 const isolated = Effect.gen(function* () {
+    const modules = yield* Ffi.scopedStack;
+    vi.resetModules();
+    modules.defer(() => {
+        vi.resetModules();
+    });
+    return modules;
+});
+
+const descriptors = Effect.gen(function* () {
+    const modules = yield* isolated;
     const rawClose = vi.fn<typeof closeSync>(closeSync);
     const adopted = yield* Deferred.make<Socket>();
     const closed = yield* Deferred.make<void>();
-    vi.resetModules();
-    yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-            vi.doUnmock('node:net');
-            vi.doUnmock('node:fs');
-            vi.doUnmock('node:ffi');
-            vi.doUnmock('node:module');
-            vi.resetModules();
-        }),
+    modules.use(vi.doMock(import('node:fs'), async (original) => ({ ...(await original()), closeSync: rawClose })));
+    modules.use(
+        vi.doMock(import('node:net'), async (original) => ({
+            ...(await original()),
+            Socket: class extends Socket {
+                constructor(options?: SocketConstructorOpts) {
+                    super(options);
+                    this.once('close', () => {
+                        Deferred.doneUnsafe(closed, Effect.void);
+                    });
+                    Deferred.doneUnsafe(adopted, Effect.succeed(this));
+                }
+            },
+        })),
     );
-    vi.doMock(import('node:fs'), async (original) => ({ ...(await original()), closeSync: rawClose }));
-    vi.doMock(import('node:net'), async (original) => ({
-        ...(await original()),
-        Socket: class extends Socket {
-            constructor(options: SocketConstructorOpts) {
-                super(options);
-                this.once('close', () => {
-                    Deferred.doneUnsafe(closed, Effect.void);
-                });
-                Deferred.doneUnsafe(adopted, Effect.succeed(this));
-            }
-        },
-    }));
     const fresh = yield* Effect.promise(() => import('@rasm/darwin/ffi'));
     return { fresh, rawClose, adopted, closed };
 });
@@ -79,19 +81,19 @@ describe(Ffi, () => {
     });
 
     it.effect.each([
-        { rows: 'a table that keeps its size', sizes: [6, 6], reads: 2, content: 'abcdef' },
-        { rows: 'a table that grew past the room left for one row', sizes: [2, 6, 6, 6], reads: 4, content: 'abcdef' },
-        { rows: 'an empty table', sizes: [0, 0], reads: 2, content: '' },
+        { rows: 'a table that keeps its size', sizes: [6, 6], content: 'abcdef' },
+        { rows: 'a table that grew past the room left for one row', sizes: [2, 6, 6, 6], content: 'abcdef' },
+        { rows: 'an empty table', sizes: [0, 0], content: '' },
     ])(
         'reads $rows whole',
-        Effect.fnUntraced(function* ({ sizes, reads, content }) {
+        Effect.fnUntraced(function* ({ sizes, content }) {
             const pending = sizes.values();
             const readTable = vi.fn<(area: Buffer | null) => number>((area) => {
                 const size = pending.next().value ?? 0;
                 return area === null ? size : area.write('abcdef'.slice(0, size));
             });
             const rows = yield* Ffi.readRows(2, (area) => Effect.sync(() => readTable(area)), CALL);
-            assert.deepStrictEqual({ content: rows.toString(), reads: readTable.mock.calls.length }, { content, reads });
+            assert.deepStrictEqual({ content: rows.toString(), reads: readTable.mock.calls.length }, { content, reads: sizes.length });
         }),
     );
 
@@ -118,7 +120,7 @@ describe(Ffi, () => {
     it.effect(
         'closes a regular file once on failed socket adoption and releases its request',
         Effect.fnUntraced(function* () {
-            const { fresh, rawClose, adopted } = yield* isolated;
+            const { fresh, rawClose, adopted } = yield* descriptors;
             const released = vi.fn<() => void>();
             const fd = openSync(new URL(import.meta.url), 'r');
             const acquired = Effect.acquireRelease(Effect.succeed({ fd }), () => Effect.sync(released));
@@ -135,11 +137,11 @@ describe(Ffi, () => {
         Effect.fnUntraced(function* (end) {
             const { ffi } = yield* Ffi.make;
             const { functions } = yield* Effect.acquireDisposable(Effect.sync(() => ffi.dlopen(null, { pipe: { arguments: ['pointer'], return: 'i32' } })));
-            const { fresh, rawClose, adopted, closed } = yield* isolated;
+            const { fresh, rawClose, adopted, closed } = yield* descriptors;
             const writers = yield* Ffi.scopedStack;
-            const descriptors = Int32Array.of(-1, -1);
-            assert.strictEqual(functions.pipe(descriptors), 0);
-            const [fd = -1, writer = -1] = descriptors;
+            const pipe = Int32Array.of(-1, -1);
+            assert.strictEqual(functions.pipe(pipe), 0);
+            const [fd = -1, writer = -1] = pipe;
             writers.adopt(writer, closeSync);
             const release = vi.fn<() => void>();
             const copy = vi.fn<() => void>();
@@ -252,32 +254,35 @@ it.effect(
         const system = sdk.symbols.kCFBooleanTrue;
         const opened = vi.fn<(image: string) => void>();
         const closed = vi.fn<(image: string) => void>();
-        vi.doMock(import('node:module'), async (original) => ({ ...(await original()), findPackageJSON: () => undefined }));
-        vi.doMock(import('node:ffi'), () => ({
-            DynamicLibrary: class {
-                readonly image: string;
+        const modules = yield* isolated;
+        modules.use(vi.doMock(import('node:module'), async (original) => ({ ...(await original()), findPackageJSON: () => undefined })));
+        modules.use(
+            vi.doMock('node:ffi', () => ({
+                DynamicLibrary: class {
+                    readonly image: string;
 
-                constructor(image: string) {
-                    this.image = image;
-                    opened(image);
-                }
+                    constructor(image: string) {
+                        this.image = image;
+                        opened(image);
+                    }
 
-                getFunction(name: string) {
-                    assert.strictEqual(this.image, '@rpath/libDarwinExports.dylib');
-                    assert.strictEqual(name, 'darwin_low_power_mode_read');
-                    return () => 1;
-                }
-                getSymbol(name: string) {
-                    assert.strictEqual(this.image, system);
-                    assert.strictEqual(name, 'kCFBooleanTrue');
-                    return 7n;
-                }
-                [Symbol.dispose]() {
-                    closed(this.image);
-                }
-            },
-        }));
-        const { fresh } = yield* isolated;
+                    getFunction(name: string) {
+                        assert.strictEqual(this.image, '@rpath/libDarwinExports.dylib');
+                        assert.strictEqual(name, 'darwin_low_power_mode_read');
+                        return () => 1;
+                    }
+                    getSymbol(name: string) {
+                        assert.strictEqual(this.image, system);
+                        assert.strictEqual(name, 'kCFBooleanTrue');
+                        return 7n;
+                    }
+                    [Symbol.dispose]() {
+                        closed(this.image);
+                    }
+                },
+            })),
+        );
+        const fresh = yield* Effect.promise(() => import('@rasm/darwin/ffi'));
         const use = Effect.scoped(
             Effect.gen(function* () {
                 const { functions, symbols } = yield* fresh.Ffi.make;

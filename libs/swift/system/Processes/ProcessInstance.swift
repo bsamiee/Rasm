@@ -197,7 +197,9 @@ extension ProcessInstance {
     }
 
     private static func entries(_ selector: Int32, _ id: Int32) throws(Errno) -> [kinfo_proc] {
-        try unsafe listKernel(of: kinfo_proc.self) { buffer, size throws(Errno) in try unsafe controlBytes([CTL_KERN, KERN_PROC, selector, id], into: buffer, size: size) }
+        try unsafe listKernel(of: kinfo_proc.self) { buffer, size throws(Errno) in
+            do throws(Errno) { return try unsafe controlBytes([CTL_KERN, KERN_PROC, selector, id], into: buffer, size: size) } catch where error == .noMemory && size > 0 { return size }
+        }
     }
 
     // --- [EXECUTION]

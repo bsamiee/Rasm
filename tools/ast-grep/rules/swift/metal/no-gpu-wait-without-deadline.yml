@@ -32,7 +32,9 @@ rule:
                               nthChild: 1
                               regex: '\.waitUntilCompleted$'
                               has: { field: target, any: [{ matches: render }, { kind: try_expression, has: { field: expr, matches: render } }] }
-                        - inside: { stopBy: { matches: swift-declaration-scope }, matches: scheduled-work }
+                        - inside:
+                              stopBy: { any: [{ matches: swift-declaration-scope }, { matches: swift-unstructured-task }] }
+                              matches: scheduled-work
 labels:
     WAIT: { style: primary }
 message: '`$WAIT` can block indefinitely, use a completion handler with a deadline or a finite event timeout. Wait for a Core Image render task only inside an awaited `run(on:)` with a deadline'

@@ -2,7 +2,7 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import type { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
 import type { Capture } from '@rasm/macos-automation/capture';
 import type { InterfaceElement } from '@rasm/macos-automation/interface/element';
-import { Array, Match, Record, Struct } from 'effect';
+import { Array, Match, Predicate, Record, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
 import type { AutomationTools } from '#/tools';
 
@@ -22,11 +22,14 @@ const value: (input: Value) => readonly number[] = Match.type<Value>().pipe(
     Match.orElse(Array.empty<number>),
 );
 
-const element = (node: Element): readonly number[] => {
-    const related = node._tag === 'container' ? [node.default, node.cancel, node.close, ...(node.windowButtons ?? [])] : node._tag === 'control' ? [node.opens, node.alternate, node.disclosedBy] : [];
-    const runs = node._tag === 'option' ? [] : (node.runs ?? []);
-    return [node.ref, ...related.flatMap(Array.fromNullishOr), ...runs.flatMap((run) => attributes(run.attributes)), ...(node._tag === 'control' && node.value !== undefined ? value(node.value) : []), ...node.children.flatMap(element)];
-};
+const related = Match.typeTags<Element>()({ container: (node) => [node.default, node.cancel, node.close, ...(node.windowButtons ?? [])], control: (node) => [node.opens, node.alternate, node.disclosedBy], option: Array.empty<number> });
+const element = (node: Element): readonly number[] => [
+    node.ref,
+    ...Array.filter(related(node), Predicate.isNotUndefined),
+    ...(node._tag === 'option' ? [] : (node.runs ?? []).flatMap((run) => attributes(run.attributes))),
+    ...(node._tag === 'control' && node.value !== undefined ? value(node.value) : []),
+    ...node.children.flatMap(element),
+];
 
 const change = Match.type<InstanceEvent['change']>().pipe(
     Match.tag('opened', ({ container, buttons }) => [container, ...buttons.map(Struct.get('ref'))]),

@@ -107,7 +107,7 @@ public final class VectorDrawing: Sendable {
     let counts: Mutex<Counts?>
 
     private let nodes: [vector_node]
-    private let upload = Mutex(BoundedCache<ObjectIdentifier, any MTLBuffer>(capacity: 1))
+    private let upload = Mutex<Pass.Plan.Resource?>(nil)
 
     public init(
         _ nodes: [VectorNode], encoding: shading_color_encoding = shading_color_encoding(), inks: UInt32 = 0, process: vector_process = .none, after previous: VectorDrawing? = nil
@@ -130,8 +130,28 @@ public final class VectorDrawing: Sendable {
         }
     }
 
-    func buffer(on device: any MTLDevice) throws(RenderingError) -> any MTLBuffer {
-        try upload.value(forKey: ObjectIdentifier(device)) { () throws(RenderingError) in try device.buffer(copying: block.span, label: "VectorDrawing") }
+    func resource(on device: any MTLDevice) throws(RenderingError) -> Pass.Plan.Resource {
+        let prior = upload.withLock(\.self)
+        switch prior {
+        case let ready? where ready.buffer?.device === device: return ready
+        default: break
+        }
+        let reads = try images.map { image throws(RenderingError) in
+            try RenderingError.require(image.device === device, .sameDevice)
+            try RenderingError.require(image.textureType == .type2D, .textureType(.type2D))
+            try RenderingError.require(image.allows(.shaderRead), .textureUsage(.shaderRead))
+            return PassResourceUsage(resource: image, access: .read(stages: .dispatch))
+        }
+        let made = Pass.Plan.Resource.buffer(try device.buffer(copying: block.span, label: "VectorDrawing"), accesses: reads)
+        defer { extendLifetime((prior, made)) }
+        return upload.withLock { held in
+            switch held {
+            case let ready? where ready.buffer?.device === device: return ready
+            default:
+                held = held?.buffer === prior?.buffer ? made : held
+                return made
+            }
+        }
     }
 }
 

@@ -138,12 +138,7 @@ public struct ComputePassScope: ~Copyable, ~Sendable, RecordingScope {
     public mutating func copy(
         from source: any MTLTexture, region: MTLRegion? = nil, sourceLevel: Int = 0, sourceSlice: Int = 0, to target: any MTLTexture, at origin: MTLOrigin? = nil, destinationLevel: Int = 0,
         destinationSlice: Int = 0
-    ) {
-        perform(
-            .texture(
-                .init(texture: source, level: sourceLevel, slice: sourceSlice, origin: region?.origin), to: .init(texture: target, level: destinationLevel, slice: destinationSlice, origin: origin),
-                size: region?.size))
-    }
+    ) { perform(Transfer(copying: source, region: region, level: sourceLevel, slice: sourceSlice, to: target, at: origin, destinationLevel: destinationLevel, destinationSlice: destinationSlice)) }
 
     public mutating func copy(from source: TensorSlice, to target: TensorSlice) { perform(.tensor(source, to: target)) }
     public mutating func fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8) { perform(.fill(buffer, range: range, value: value)) }

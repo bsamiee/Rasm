@@ -17,8 +17,9 @@ public struct InlineOverlay: View {
         let (id, controller) = (presentation.id, presentation.controller)
         let isExposed = isVisible && presentation.exposure.isVisible && presentation.phase.isLive
         let isInteractive = isExposed && presentation.exposure.acceptsInput && presentation.overlay.interaction.acceptsInput
-        OverlayBody(presentation: presentation, isInteractive: isInteractive).disabled(!isInteractive).allowsHitTesting(isInteractive).accessibilityHidden(!isExposed).accessibilityElement(children: .contain).accessibilityAction(.escape)
-        { controller?.escape(id) }.onHoverIntent { controller?.send(.hovered(id, $0 && isInteractive)) }
+        OverlayBody(presentation: presentation, isInteractive: isInteractive).disabled(!isInteractive).allowsHitTesting(isInteractive).accessibilityHidden(!isExposed).accessibilityElement(
+            children: .contain
+        ).accessibilityAction(.escape) { controller?.escape(id) }.onHoverIntent { controller?.send(.hovered(id, $0 && isInteractive)) }
     }
 }
 
@@ -36,8 +37,9 @@ struct OverlayBody: View {
         FittedLayout(maxWidth: overlay.maxWidth, maxHeight: overlay.maxHeight) {
             OverlayContents(content: presentation.content).overlay(alignment: overlay.escapeHintAlignment) {
                 if presentation.isEscapeArmed {
-                    Text(overlay.escapeHint).textRole(.caption).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs)
-                        .surface(overlay.escapeHintSurface, in: theme.surfaceShape(.pill)).padding(theme.spacing.sm).allowsHitTesting(false).accessibilityHidden(true)
+                    Text(overlay.escapeHint).textRole(.caption).padding(.horizontal, theme.spacing.sm).padding(.vertical, theme.spacing.xs).surface(
+                        overlay.escapeHintSurface, in: theme.surfaceShape(.pill)
+                    ).padding(theme.spacing.sm).allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
         }.modifier(SwipeModifier(swipe: overlay.swipe ?? Overlay.Swipe(toward: []), isEnabled: isDismissible && overlay.swipe != nil) { presentation.dismiss(.gesture) }).background {
@@ -112,4 +114,3 @@ extension Overlay.Swipe {
         edges.contains(length < 0 ? below : above) ? length : edges.isDisjoint(with: below.union(above)) ? 0 : CGFloat(RubberBand.standard.offset(for: length, dimension: distance))
     }
 }
-

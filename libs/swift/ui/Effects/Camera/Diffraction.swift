@@ -51,10 +51,11 @@ internal import ShadingLayout
         let across = reach * Double(star.iris.squeeze)
         var view = star.view
         let steps = (max(across, reach) / (2 * pixel)).rounded(.up)
-        (view.taps, view.threshold) = (UInt32(min(Double(frame.reads(passes: Int(view.rays))), steps)), threshold)
+        let taps = UInt32(exactly: min(steps, Double(frame.reads(passes: Int(view.rays)))))
+        (view.taps, view.threshold) = (taps ?? 0, threshold)
         return EffectDraw(
             view, payload: RecordRows(star.rows(for: view, within: Float(reach), share: imaging_convolution.held(share, at: \.share))), reach: CGSize(width: across, height: reach), dithers: true,
-            refusal: length.isFinite ? bare ? nil : .textureInputs : unbounded, refusals: stated.refusals + imaging_convolution.refusals(of: share, at: \.share))
+            refusal: length.isFinite && taps != nil ? bare ? nil : .textureInputs : unbounded, refusals: stated.refusals + imaging_convolution.refusals(of: share, at: \.share))
     }
 
     // --- [TEXTURES]

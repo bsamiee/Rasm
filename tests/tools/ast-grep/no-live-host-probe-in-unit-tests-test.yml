@@ -1,6 +1,8 @@
 id: no-live-host-probe-in-unit-tests
 valid:
     - 'public import Testing; func answers() async throws { try await Task.sleep(for: .seconds(3)) }'
+    - 'import Testing; @Test func waits() async throws { try await HeldClock().sleep(for: .seconds(1)) }'
+    - 'import Testing; @Test func reads() { let file = URL(filePath: fixture.path) }'
     - 'import Testing; @Test func pastes() { let board = NSPasteboard(name: .init("fixture")) }'
     - 'import Testing; @Test func stores() { let defaults = UserDefaults(suiteName: "fixture") }'
     - 'func screen() -> NSScreen? { NSScreen.main }'
@@ -9,6 +11,8 @@ valid:
 invalid:
     - 'import Testing; @Test func ends() async { await #expect(processExitsWith: .success) { NSApplication.shared.activate() } }'
     - 'import Testing; @Test func waits() async throws { try await Task.sleep(for: .seconds(1)) }'
+    - 'import Testing; @Test func waits() async throws { try await ContinuousClock().sleep(for: .seconds(1)) }'
+    - 'import Testing; @Test func reads() { let file = URL(filePath: #filePath) }'
     - 'import Testing; @Test func shows() { panel.makeKeyAndOrderFront(nil) }'
     - 'import Testing; @Test func shows() { let screen = NSScreen.main }'
     - 'import Testing; @Test func pastes() { NSPasteboard.general.clearContents() }'

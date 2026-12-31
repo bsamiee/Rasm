@@ -2,12 +2,17 @@ id: no-gpu-wait-without-deadline
 valid:
     - 'func read() { _ = event.wait(untilSignaledValue: 3, timeoutMS: 2_000) }'
     - 'func read() async { _ = await process.waitUntilExit() }'
-    - 'func read() async throws { try await renders.run(on: .global()) { try bridging { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() } } }'
+    - 'func read() async throws { try await renders.run(on: .global()) { try bridging { _ = try startTask(toRender: image, from: region, to: destination, at: .zero).waitUntilCompleted() } } }'
     - 'func read() async throws { let drawn = try await renders.run(on: .global(qos: .utility)) { [self] () throws(Refused) -> Image in _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted(); return image } }'
     - 'func read() async throws { try await renders.run(on: .global()) { event.wait(untilSignaledValue: 3, timeoutMS: 50) } }'
+    - 'func submit() { Task.detached { try await renders.run(on: .global()) { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() } } }'
 invalid:
     - 'func read() { command.waitUntilCompleted() }'
     - 'func read() throws { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() }'
+    - 'func read() throws { try renders.run(on: .global()) { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() } }'
+    - 'func makeDraw() async throws -> @Sendable () throws -> Void { try await renders.run(on: .global()) { @Sendable func draw() throws { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() }; return draw } }'
+    - 'func submit() async throws { try await renders.run(on: .global()) { Task.detached(priority: .utility) { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() } } }'
+    - 'func submit() async throws { try await renders.run(on: .global()) { Task.init { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() } } }'
     - 'func read() { _ = event.wait(untilSignaledValue: 3, timeoutMS: .max) }'
     - 'func read() { DispatchQueue.global().async { command.waitUntilCompleted() } }'
     - 'func read() async throws { try await renders.run(on: .global()) { try bridging { _ = event.wait(untilSignaledValue: 3, timeoutMS: UInt64.max) } } }'

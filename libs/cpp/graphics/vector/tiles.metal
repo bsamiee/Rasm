@@ -640,7 +640,7 @@ auto transposed(const uint bits, const uint lane) -> uint {
         const vector_tile_range range = placed[arc.placed].tiles;
         const auto cross = [&](const uint2 tile, const Quadratic_curve, const auto) {
             const uint row = shape_tile(placed, strips, arc.placed, tile).row;
-            row != vector_none && reserve_range(counter(tiles[row].count), 1UL, vector_none - 1U).y != 0U ? exceed(totals.most) : void();
+            row != vector_none&& reserve_range(counter(tiles[row].count), 1UL, vector_none - 1U).y != 0U ? exceed(totals.most) : void();
         };
         const auto turn = [&](const int entry, const uint across, const int heading) {
             const uint row = entry >= int(range.first.x) ? shape_tile(placed, strips, arc.placed, uint2(uint(entry), across)).row : uint(vector_none);
@@ -748,7 +748,7 @@ auto transposed(const uint bits, const uint lane) -> uint {
         };
         Tile_walk{placed[held.placed].tiles}(held, cross, [](const int, const uint, const int) {});
     };
-    totals.most != vector_none && index < metal::min(totals.found.arcs, window.room.arcs) ? traced() : void();
+    totals.most != vector_none&& index < metal::min(totals.found.arcs, window.room.arcs) ? traced() : void();
 }
 
 [[kernel]] void vector_dense_areas(const device uchar* const drawing [[buffer(0)]],
@@ -911,7 +911,7 @@ auto transposed(const uint bits, const uint lane) -> uint {
     const auto stored = [&] {
         const uint at = tile_index(window, tile);
         lists[at] = {first, first + (fits ? ended.hidden : 0U), fits ? ended.count : 0U, ended.linear, is_deep ? place : uint(vector_none)};
-        is_deep && place != vector_none ? void(deep[place] = at) : void();
+        is_deep&& place != vector_none ? void(deep[place] = at) : void();
         metal::atomic_fetch_max_explicit(&counter(totals.steps), uint(metal::min(held_steps, vector_none - 1UL)), metal::memory_order_relaxed);
         held_steps >= vector_none ? exceed(totals.most) : void();
     };

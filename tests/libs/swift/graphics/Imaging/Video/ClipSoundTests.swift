@@ -38,7 +38,7 @@ private func recorded(_ channels: [[Float]], in folder: URL) throws -> URL {
     let samples = try output.samples(of: item.asset)
     defer { extendLifetime(item) }
     let blocks = AsyncThrowingStream(unfolding: { try await samples.next() })
-    return try await blocks.reduce(into: [SIMD2<Float>]()) { heard, block in
+    return try await blocks.reduce(into: [SIMD2<Float>]()) { @Sendable heard, block in
         let bytes = try block.withUnsafeSampleBuffer { buffer in try #require(buffer.dataBuffer).dataBytes() }
         heard += unsafe bytes.withUnsafeBytes { bytes in
             stride(from: 0, to: bytes.count, by: MemoryLayout<SIMD2<Float>>.stride).map { place in unsafe bytes.loadUnaligned(fromByteOffset: place, as: SIMD2<Float>.self) }

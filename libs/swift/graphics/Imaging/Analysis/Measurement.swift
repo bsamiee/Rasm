@@ -72,10 +72,8 @@ internal import simd
             palette = zip(colors.prefix(half), colors.dropFirst(half)).filter { color, _ in color.w > 0 }.map { color, place in
                 (color: SIMD3<Float>(color.x, color.y, color.z), share: color.w, place: SIMD2<Float>(place.x, place.y))
             }
-            let bins = asked.scopes.map(\.bins)
-            tallies = try unsafe held.tallies?.withRows(of: UInt32.self) { counts in
-                zip(bins, bins.reductions(0, +)).map { count, start in (start..<(start + count)).map { index in counts[index] } }
-            } ?? []
+            let offsets = asked.scopes.map(\.bins).reductions(0, +)
+            tallies = try unsafe held.tallies?.withRows(of: UInt32.self) { counts in offsets.adjacentPairs().map { start, end -> [UInt32] in (start..<end).map { index in counts[index] } } } ?? []
         }
     }
 
@@ -101,7 +99,6 @@ internal import simd
             return resources
         }
     }
-
 
     public var rows: [imaging_measured]
     public var isSingleColumn = false

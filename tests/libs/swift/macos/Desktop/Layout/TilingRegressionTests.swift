@@ -216,8 +216,8 @@ struct TilingRegressionTests {
             TilingWorkspace<Int>.self, from: Data(encoded.replacing("\"weight\":2", with: "\"weight\":-1").replacing("\"activeIndex\":0", with: "\"activeIndex\":7").utf8))
         expectNoDifference(repaired.root, tiles((leaf(1), 1), (leaf(2), 3), style: .accordion, activeIndex: 1))
 
-        let emptyRoot = try JSONEncoder().encode(TilingWorkspace<Int>(root: .container(.init(.styled(.accordion), children: []))))
-        #expect(throws: DecodingError.self) { try JSONDecoder().decode(TilingWorkspace<Int>.self, from: emptyRoot) }
+        let emptyRoot = try JSONEncoder().encode(TilingNode<Int>.container(.init(.styled(.accordion), children: [])))
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(TilingNode<Int>.self, from: emptyRoot) }
     }
 
     // --- [INSERTION]

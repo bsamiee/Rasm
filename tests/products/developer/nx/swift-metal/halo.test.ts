@@ -1,5 +1,4 @@
-import { globSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { runExecutor } from '@rasm/nx-swift/executors/run/executor';
 import { it } from '@rasm/testing-nx/package-clients';
@@ -25,8 +24,7 @@ it('builds a package shader from a generated include and draws its fixed and var
     expect(graph.nodes[prepare.project]?.data.targets?.['test']).toBeUndefined();
     expect(Option.getOrThrow(Array.head(checks ?? []))).toContain('-only-testing:HaloMetalTests');
 
-    const command = Option.getOrThrow(Array.head(commands));
-    const derived = resolve(workspace.root, Option.getOrThrow(Array.head(command.filter((_, index) => command[index - 1] === '-derivedDataPath'))));
+    const derived = client.output(commands, '-derivedDataPath');
 
     await expect(workspace.execute(runExecutor, prepare)).resolves.toMatchObject({ success: true });
     await expect(workspace.execute(runExecutor, host)).resolves.toMatchObject({ success: true });
@@ -36,18 +34,7 @@ it('builds a package shader from a generated include and draws its fixed and var
 
     expect(summary(report.stdout)).toStrictEqual({ passedTests: 3, totalTestCount: 3 });
 
-    const library = join(derived, Option.getOrThrow(Array.head(globSync('**/Halos/**/default.metallib', { cwd: derived }))));
-    const source = join(derived, Option.getOrThrow(Array.head(globSync('**/Halos/**/ShaderInterface.swift', { cwd: derived }))));
-    const bytes = readFileSync(library);
-    const sourceStamp = statSync(source, { bigint: true }).mtimeNs;
-    rmSync(library);
-
-    await expect(workspace.execute(runExecutor, prepare)).resolves.toMatchObject({ success: true });
-    expect(readFileSync(library)).toStrictEqual(bytes);
-    expect(statSync(source, { bigint: true }).mtimeNs).toBe(sourceStamp);
-
-    writeFileSync(join(client.root, 'Shade.txt'), 'constant float radiusScale = 0.9F;\n');
-
-    await expect(workspace.execute(runExecutor, prepare)).resolves.toMatchObject({ success: true });
-    expect(readFileSync(library)).not.toStrictEqual(bytes);
+    const shaders = client.shaders(derived, () => workspace.execute(runExecutor, prepare));
+    await shaders.restore('library');
+    await shaders.revise();
 });

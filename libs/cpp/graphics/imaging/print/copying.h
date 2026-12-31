@@ -161,9 +161,11 @@ typedef struct imaging_scanned_picture {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Passes that scan a sheet or any picture, or copy it, each copy made from the one before") RECORD(imaging_scan_role) size_t imaging_scan_plan(const imaging_scanned_picture* scanned, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that scan a sheet or any picture, or copy it, each copy made from the one before") RECORD(imaging_scan_role) size_t
+    imaging_scan_plan(const imaging_scanned_picture* scanned, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Passes that photograph a page, an open book or a wall of sheets") RECORD(imaging_scan_role) size_t imaging_page_photograph_plan(const imaging_page_photograph* photograph, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that photograph a page, an open book or a wall of sheets") RECORD(imaging_scan_role) size_t
+    imaging_page_photograph_plan(const imaging_page_photograph* photograph, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

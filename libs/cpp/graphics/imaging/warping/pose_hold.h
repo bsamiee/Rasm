@@ -48,7 +48,8 @@ typedef struct SUBJECT(motion) imaging_pose_hold {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Keeps the pose and silhouette of each object for whole frames while the camera and the ground continue moving") RECORD(imaging_pose_role) size_t imaging_pose_hold_plan(const imaging_pose_hold* _Nonnull hold, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Keeps the pose and silhouette of each object for whole frames while the camera and the ground continue moving") RECORD(imaging_pose_role) size_t
+    imaging_pose_hold_plan(const imaging_pose_hold* _Nonnull hold, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

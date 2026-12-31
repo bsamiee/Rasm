@@ -51,24 +51,18 @@ private struct WindowChromeModifier: ViewModifier {
 
 extension NSWindow {
     fileprivate func apply(_ chrome: WindowChromeConfiguration) {
-        func assign<Value: Equatable>(_ key: ReferenceWritableKeyPath<NSWindow, Value>, _ value: Value?) {
-            switch value {
-            case let value? where self[keyPath: key] != value: self[keyPath: key] = value
-            case .some, nil: ()
-            }
-        }
-        assign(\.titlebarAppearsTransparent, chrome.titlebarAppearsTransparent)
-        assign(\.titleVisibility, chrome.titleVisibility)
-        assign(\.isMovableByWindowBackground, chrome.isMovableByWindowBackground)
-        assign(\.allowsToolTipsWhenApplicationIsInactive, chrome.allowsToolTipsWhenApplicationIsInactive)
-        assign(\.toolbarStyle, chrome.toolbarStyle)
-        assign(\.hasShadow, chrome.hasShadow)
-        assign(\.isOpaque, chrome.isOpaque)
-        assign(\.ignoresMouseEvents, chrome.ignoresMouseEvents)
+        assign(chrome.titlebarAppearsTransparent, to: \.titlebarAppearsTransparent)
+        assign(chrome.titleVisibility, to: \.titleVisibility)
+        assign(chrome.isMovableByWindowBackground, to: \.isMovableByWindowBackground)
+        assign(chrome.allowsToolTipsWhenApplicationIsInactive, to: \.allowsToolTipsWhenApplicationIsInactive)
+        assign(chrome.toolbarStyle, to: \.toolbarStyle)
+        assign(chrome.hasShadow, to: \.hasShadow)
+        assign(chrome.isOpaque, to: \.isOpaque)
+        assign(chrome.ignoresMouseEvents, to: \.ignoresMouseEvents)
         chrome.managedButtons.union(chrome.hiddenButtons).union(chrome.disabledButtons).forEach { kind in
             let button = standardWindowButton(kind)
-            button?.isHidden = chrome.hiddenButtons.contains(kind)
-            button?.isEnabled = !chrome.disabledButtons.contains(kind)
+            button?.assign(chrome.hiddenButtons.contains(kind), to: \.isHidden)
+            button?.assign(!chrome.disabledButtons.contains(kind), to: \.isEnabled)
         }
     }
 }

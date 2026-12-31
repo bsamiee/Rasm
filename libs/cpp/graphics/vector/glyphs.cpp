@@ -70,12 +70,13 @@ struct Glyph_set {
                 bands.push_back({.first = static_cast<std::uint32_t>(opened), .end = static_cast<std::uint32_t>(entries.size())});
             });
         };
-        return scheduling::every(scheduling::within("paths.verbs", curves.size(), 0U, std::uint32_t{vector_glyph_entry_continued}),
-            scheduling::within("paths.verbs", bands.size() + count, 0U, maximum))
+        return scheduling::every(
+            scheduling::within("paths.verbs", curves.size(), 0U, std::uint32_t{vector_glyph_entry_continued}), scheduling::within("paths.verbs", bands.size() + count, 0U, maximum))
             .and_then([&] {
-                outlines.push_back({.bounds = {corners.x, corners.y, corners.z - corners.x, corners.w - corners.y},
-                    .first_band = static_cast<std::uint32_t>(bands.size()),
-                    .band_count = static_cast<std::uint32_t>(count)});
+                outlines.push_back(
+                    {.bounds = {corners.x, corners.y, corners.z - corners.x, corners.w - corners.y},
+                        .first_band = static_cast<std::uint32_t>(bands.size()),
+                        .band_count = static_cast<std::uint32_t>(count)});
                 return data::outcomes::each(std::views::indices(count), slice);
             });
     }

@@ -137,12 +137,12 @@ auto drawable(const effect_drops_scene& scene) -> std::expected<void, scheduling
         within("drops.size.y", drops.size.y, 0.001, 100.0),
         within("drops.contact.x", drops.contact.x, 0.05, 3.0),
         within("drops.contact.y", drops.contact.y, drops.contact.x, 3.0),
-        within_limits(scene, drops.tension, drops.viscosity, drops.capacity, drops.angle, scene.elapsed, scene.time),
+        within_limits(scene, drops.retention, drops.tension, drops.viscosity, drops.width, drops.capacity, drops.angle, scene.elapsed, scene.time),
         within("part.x", part.x, 0.0, drops.size.x),
         within("part.y", part.y, 0.0, drops.size.y),
         within("part.z", part.z, part.w > 0.0F ? least_normal : 0.0, drops.size.x),
         within("part.w", part.w, part.z > 0.0F ? least_normal : 0.0, drops.size.y),
-        within("stroke_count", scene.stroke_count, 0U, effect_drops_most_strokes));
+        scheduling::counted("stroke_count", scene.stroke_count, scene.strokes != nullptr, effect_drops_most_strokes));
 }
 
 // --- [PASSES]

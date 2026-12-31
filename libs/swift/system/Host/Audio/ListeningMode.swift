@@ -42,8 +42,8 @@ extension AudioDevice {
 
     public func listeningChanges() -> some AsyncSequence<Result<Listening?, HostError>, Never> & Sendable {
         AudioSystem.shared.observations(
-            of: .devices, reading: .listening(objectID), failed: { (value: Listening?) in value?.current?.failure != nil || value?.capabilities?.failure != nil || value?.isSettable?.failure != nil }
-        ) { system throws(HostError) in try system.listening(on: self) }
+            of: .devices, reading: .listening(objectID), failed: { value in value?.current?.failure != nil || value?.capabilities?.failure != nil || value?.isSettable?.failure != nil },
+            { system throws(HostError) in try system.listening(on: self) })
     }
 
     // --- [REQUESTS]

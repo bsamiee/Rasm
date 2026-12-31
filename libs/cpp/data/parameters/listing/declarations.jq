@@ -320,17 +320,19 @@ def record($book; describe): . as $record | layout($book.records[$record].fields
 
 # --- [INTERFACE]
 
-def interface($book; $prefixes; $roots): ($book.functions | with_entries(select(.key as $name | any($prefixes[]; . as $prefix | $name | startswith($prefix))))) as $functions | $book.kinds as $kinds | [$prefixes[] | "\(.)interface"] as $tables
+def interface($book; $prefixes; $roots): if $prefixes == [] then {} else
+    ($book.functions | with_entries(select(.key as $name | any($prefixes[]; . as $prefix | $name | startswith($prefix))))) as $functions | $book.kinds as $kinds | [$prefixes[] | "\(.)interface"] as $tables
     | def vector: ($book.scalars[.].lanes // 1) > 1 and $book.records[.] == null;
-      def reached: [.[] | select(IN($tables[]) | not) | $book.records[.]?.fields[]? | (if .callback then "void" else .type end), (.notes.record[0]? | values | ., ($kinds[.] // {} | keys[]))];
+      def member_types: select(IN($tables[]) | not) | $book.records[.]?.fields[]?
+          | (if .callback then "void" else .type end), (.notes.record[0]? | values | ., ($kinds[.] // {} | keys[]));
       def entry($table): .notes.record[0]? as $states
           | {name, offset} + (if $table != null then {kind: "function"} + ($functions["\($table)\(.name)"] // error("no declaration for \($table)\(.name)"))
               else ({kind: "field", type: (if .callback then "void" else .type end), pointer, count: (.count // 1), counts: .notes.counts[0]} | present)
                   + (if $states == null then {} elif $kinds[$states] != null then {kinds: $states} else {record: $states} end) end);
       def definition: . as $name | (first($prefixes[] | select("\(.)interface" == $name)) // null) as $table
           | if $book.records[$name] == null then {} else record($book; entry($table)) end;
-      ([$functions[] | (.result, .parameters[]) | .type] + $roots + [$kinds[] | keys[]] | unique | until(reached - . == []; . + reached | unique)) as $reached
-    | if $prefixes == [] then {} else {interface: {
+      ([$functions[] | (.result, .parameters[]) | .type] + $roots + [$kinds[] | keys[]] | reached(member_types)) as $reached
+    | {interface: {
         digest: $book.digest,
         functions: ($functions | with_entries(.key as $name | "\($name | rtrimstr("_plan"))_role" as $role | if ($name | endswith("_plan")) and .value.roles == null then .value.roles = (if $book.enumerations[$role] != null then $role else error("\($name) has no \($role), and names no other enumeration by RECORD") end) else . end)),
         records: ($reached | map(select(vector) | {key: ., value: lanes($book)}) + map(select(in($book.records)) | {key: ., value: definition}) | from_entries),

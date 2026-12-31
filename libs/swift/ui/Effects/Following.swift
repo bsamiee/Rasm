@@ -74,7 +74,7 @@ extension Following {
         noise.drift = .init(x: Float(drift.dx), y: Float(drift.dy), z: 0)
         noise.seed = shading_random_seed(seed: seed, stream: Self.stream).hashed
         noise.basis = .perlin
-        noise.octaves = shading_octaves(detail: Float(octaves - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
+        noise.octaves = shading_octaves(detail: Float(max(1, octaves) - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
         return Self(Field(noise), at: .steps(from: -0.57, to: 0.57, \.eased))
     }
 

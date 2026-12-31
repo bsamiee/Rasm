@@ -103,7 +103,8 @@ static_assert(sizeof(effect_flame) == 104U && alignof(effect_flame) == 4U && __b
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Pass that paints a flame. The table of its record stays empty, as its role binds it") size_t effect_flame_picture_plan(const effect_flame_picture* _Nonnull flame, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Pass that paints a flame. The table of its record stays empty, as its role binds it") size_t effect_flame_picture_plan(
+    const effect_flame_picture* _Nonnull flame, SCHEDULING_OUTPUT);
 
 #endif
 

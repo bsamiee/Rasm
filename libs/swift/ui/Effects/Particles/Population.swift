@@ -31,19 +31,23 @@ public import SwiftUI
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let time = frame.context.time
         var drawn = sprite
-        (drawn.colors, drawn.wind.evolution) = (UInt32(colors.count), sprite.wind.eddy > 0 ? Float(time * speed) / sprite.wind.eddy : 0)
+        drawn.wind.evolution = sprite.wind.eddy > 0 ? Float(time * speed) / sprite.wind.eddy : 0
         drawn.wind.strength = min(sprite.wind.strength, Float(elements.spacing))
-        drawn.style.band = Float(frame.pixelSpan) / max(1, frame.bounds.size.extent.min())
-        (drawn.program, drawn.radius) = outline.map { outline in (field_program(count: 1, depth: 1), hypot(outline.shape.first.x, outline.shape.first.y)) } ?? (sprite.program, 1)
+        drawn.style.band = effect_pixel_share(packed_float2(frame.bounds.size), frame.texel)
+        drawn.crowding = elements.density.control == nil ? sprite.crowding : 0
+        let shape = outline?.shape
+        (drawn.program, drawn.radius) = shape.map { shape in (field_program(count: 1, depth: 1), hypot(shape.first.x, shape.first.y)) } ?? (field_program(), 1)
         let moving = elements.record(at: time, travel: direction.direction * Float(time * speed), stream: Self.stream)
         let population = effect_population_scatter(elements: moving, clusters: .init(), cluster: .init())
         let angle = Float(remainder(turn.radians, 2 * Double.pi))
-        let layer = effect_population_layer(population: population, sprite: drawn, turn: angle, reserved: 0, stream_window: .init(), cluster_window: .init())
-        let stride = MemoryLayout<parameter_step>.stride + RecordArena.aligned(MemoryLayout<field_instruction>.size)
-        let program = outline.map { outline in RecordRows([parameter_step(stride: UInt32(stride), reserved: (0, 0, 0))]) + RecordRows([outline.shape]) } ?? RecordRows()
-        return EffectDraw(
-            layer, members: elements.members(at: \.population.elements), payload: program, palette: palette.map { ink in ink.resolved(in: frame.context) }, reach: .zero,
-            refusal: frame.refusal(of: layer, by: unsafe effect_population_layer_fits))
+        do throws(RenderingError) {
+            drawn.colors = try UInt32(whole: colors.count, at: "colors")
+            let layer = effect_population_layer(population: population, sprite: drawn, turn: angle, reserved: 0, stream_window: .init(), cluster_window: .init())
+            let record = AuthoredRecord(layer, elements.members(at: \.population.elements))
+            let outlined = try shape.map { shape throws(RenderingError) in record.followed(by: try .step([AuthoredRecord(shape)])) }
+            return EffectDraw(
+                authored: outlined ?? record, palette: palette.map { ink in ink.resolved(in: frame.context) }, reach: .zero, refusal: frame.refusal(of: layer, by: unsafe effect_population_layer_fits))
+        } catch { return EffectDraw.unchanged.refused(by: error) }
     }
 }
 

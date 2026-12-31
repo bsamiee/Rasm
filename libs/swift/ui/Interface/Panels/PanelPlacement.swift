@@ -349,7 +349,3 @@ struct FittedSize: Equatable, Sendable {
         value = next
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension CGSize { func capped(to room: CGSize?) -> CGSize { CGSize(width: min(width, room?.width ?? .infinity), height: min(height, room?.height ?? .infinity)) } }

@@ -55,9 +55,7 @@ actor BluetoothLinks {
 
         @objc func linkChanged(_ token: IOBluetoothUserNotification, device _: IOBluetoothDevice) { report(ObjectIdentifier(token)) }
 
-        func report(_ token: ObjectIdentifier) {
-            coverage.withLock { held in held.registrations[token].map { address in held.invalidate(address) } }.map { changes.yield(()) }
-        }
+        func report(_ token: ObjectIdentifier) { coverage.withLock { held in held.registrations[token].map { address in held.invalidate(address) } }.map { changes.yield(()) } }
 
         func invalidate(_ address: String? = nil) {
             coverage.withLock { $0.invalidate(address) }
@@ -122,9 +120,8 @@ actor BluetoothLinks {
             let matches = paired.filter { ObjectIdentifier($0) == identity }
             let device = try query.require(matches.count == 1 ? matches.first : nil)
             try HostError.require(device.isPaired() && device.addressString == id, .absent(query))
-            return try device.isConnected() == connected ? nil : admit().map { timeout in
-                connected ? device.openConnection(nil, withPageTimeout: timeout, authenticationRequired: false) : device.closeConnection()
-            }
+            return try device.isConnected() == connected
+                ? nil : admit().map { timeout in connected ? device.openConnection(nil, withPageTimeout: timeout, authenticationRequired: false) : device.closeConnection() }
         }
     }
 
@@ -165,7 +162,7 @@ actor BluetoothLinks {
         let devices = Dictionary(rows.map { ($0.id, $0.device) }) { first, _ in first }
         try HostError.require(devices[""] == nil && devices.count == rows.count, .unsupported(.bluetooth))
         switch matching {
-        case let (id, identity)?: try HostError.require(devices[id].map(ObjectIdentifier.init) == identity, .absent(.bluetoothDevice(id)))
+        case (let id, let identity)?: try HostError.require(devices[id].map(ObjectIdentifier.init) == identity, .absent(.bluetoothDevice(id)))
         case nil: break
         }
         try HostError.require(!observing || connections != nil, .absent(.bluetooth))
@@ -174,10 +171,7 @@ actor BluetoothLinks {
     }
 
     func inventory(observing: Bool = false) async throws(HostError) -> [BluetoothDevice] {
-        while !observing, let pending = busy.values.first?.released {
-            _ = await pending.outcome()
-            try HostError.checkCancellation()
-        }
+        while !observing, await busy.values.first?.released.outcome() != nil { try HostError.checkCancellation() }
         let devices = try pairings(observing: observing).keys.sorted().map { id in busy[id]?.snapshot ?? calls.read(id) }
         try HostError.checkCancellation()
         return devices
@@ -236,8 +230,7 @@ actor BluetoothLinks {
     }
 
     private func confirming<C: Clock<Duration>>(
-        _ connected: Bool, _ id: String, until deadline: C.Instant, clock: C,
-        record: @Sendable (IOReturn, Result<BluetoothDevice, HostError>) -> Void
+        _ connected: Bool, _ id: String, until deadline: C.Instant, clock: C, record: @Sendable (IOReturn, Result<BluetoothDevice, HostError>) -> Void
     ) async throws(HostError) -> BluetoothDevice {
         let query = HostQuery.bluetoothDevice(id)
         let device = try query.require(pairings(observing: false)[id])
@@ -252,7 +245,7 @@ actor BluetoothLinks {
         var turns = chain([()].async, wakes).makeAsyncIterator()
         var submitted: IOReturn?
         do throws(HostError) {
-            while let _ = await turns.next(isolation: self) {
+            while await turns.next(isolation: self) != nil {
                 let revision = observer.revision
                 let current = try reading(of: id, matching: identity, observing: true)
                 try HostError.checkCancellation()
@@ -267,19 +260,16 @@ actor BluetoothLinks {
                         busy.removeValue(forKey: id)?.released.resolve()
                         observer.changes.yield(())
                     }
-                    submitted = try await withTaskExecutorPreference(DispatchQueue.global(qos: .userInitiated), isolation: nil) { @Sendable [calls, observer] () async throws(HostError) in
-                        try calls.link(id, identity, connected) { () throws(HostError) in
-                            try observer.admit(revision, remaining: clock.now.duration(to: deadline), query: query)
-                        }
+                    let status = try await withTaskExecutorPreference(DispatchQueue.global(qos: .userInitiated), isolation: nil) { @Sendable [calls, observer] () async throws(HostError) in
+                        try calls.link(id, identity, connected) { () throws(HostError) in try observer.admit(revision, remaining: clock.now.duration(to: deadline), query: query) }
                     }
-                    try submitted.map(query.check)
+                    submitted = status
+                    try status.map(query.check)
                 }
             }
             throw .cancelled
         } catch {
-            submitted.map { status in
-                record(status, withTaskCancellationShield { Result { () throws(HostError) in try reading(of: id, matching: identity) } })
-            }
+            submitted.map { status in record(status, withTaskCancellationShield { Result { () throws(HostError) in try reading(of: id, matching: identity) } }) }
             throw error
         }
     }

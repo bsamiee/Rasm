@@ -243,7 +243,8 @@ public final class FrameRing: Sendable {
         let options = MTL4CommandBufferOptions()
         options.logState = logState
         var tracker = recorder.withLock { held in held.tracker }
-        tracker.beginSubmission(completedThrough: schedule.completedThrough.rawValue)
+        let next = schedule.nextSubmission
+        tracker.beginSubmission(next.id, completedThrough: next.completed)
         var slot: FrameSlot =
             switch recorder.withLock({ [index = place.slot] held in held.slots[index].take() }) {
             case let slot?: consume slot

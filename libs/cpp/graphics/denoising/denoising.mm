@@ -30,6 +30,7 @@
 #include "graphics/denoising/interface_digest.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/transients.hxx"
+#include "graphics/shading/pixel_format.h"
 
 #pragma clang assume_nonnull begin
 
@@ -87,6 +88,13 @@ struct Copy {
     }
 
     auto exact() const -> bool { return from.pixelFormat == into.pixelFormat; }
+};
+
+struct Image_bytes {
+    NSRange gpu;
+    NSRange shared;
+
+    auto overlaps(const Image_bytes& other) const -> bool { return NSIntersectionRange(gpu, other.gpu).length != 0U || NSIntersectionRange(shared, other.shared).length != 0U; }
 };
 
 struct Plane {
@@ -211,29 +219,25 @@ struct Progress {
 
 constexpr auto plain(MTLPixelFormat format) -> bool { return format == MTLPixelFormatRGBA16Float || format == MTLPixelFormatRGBA32Float; }
 
-constexpr auto pixel_bytes(MTLPixelFormat format) -> std::size_t { return format == MTLPixelFormatRGBA16Float ? 4U * sizeof(_Float16) : 4U * sizeof(float); }
-
 auto tracked(id<MTLResource> resource) -> bool {
     return resource.hazardTrackingMode == MTLHazardTrackingModeTracked
            || (resource.hazardTrackingMode == MTLHazardTrackingModeDefault && (resource.heap == nil || resource.heap.hazardTrackingMode == MTLHazardTrackingModeTracked));
 }
 
-auto lent(id<MTLTexture> _Nullable texture) -> bool {
+auto lent(id<MTLTexture> _Nullable texture) -> std::optional<Image_bytes> {
     const id<MTLBuffer> buffer = texture.buffer;
-    return buffer != nil && texture.parentTexture == nil && plain(texture.pixelFormat) && (buffer.storageMode == MTLStorageModeShared || buffer.storageMode == MTLStorageModePrivate)
-           && tracked(buffer);
-}
-
-auto meets(id<MTLTexture> first, id<MTLTexture> second) -> bool {
-    const id<MTLBuffer> left = first.buffer;
-    const id<MTLBuffer> right = second.buffer;
-    const auto bytes = [](id<MTLTexture> texture) static { return (texture.height - 1U) * texture.bufferBytesPerRow + texture.width * pixel_bytes(texture.pixelFormat); };
-    const auto crossed = [&](std::uint64_t mine, std::uint64_t theirs) {
-        return NSIntersectionRange(NSMakeRange(mine + first.bufferOffset, bytes(first)), NSMakeRange(theirs + second.bufferOffset, bytes(second))).length != 0U;
+    const bool shared = buffer.storageMode == MTLStorageModeShared;
+    const bool linear = buffer != nil && texture.parentTexture == nil && plain(texture.pixelFormat) && (shared || buffer.storageMode == MTLStorageModePrivate) && tracked(buffer);
+    const auto bytes = [&] {
+        const auto block = imaging_pixel_format_layout(texture.pixelFormat, MTLBlitOptionNone).block;
+        const auto size = MTLSizeMake(texture.width, texture.height, texture.depth);
+        return imaging_pixel_transfer_footprint(block, size, texture.bufferBytesPerRow, {}).required_bytes;
     };
-    return crossed(left.gpuAddress, right.gpuAddress)
-           || (left.storageMode == MTLStorageModeShared && right.storageMode == MTLStorageModeShared
-               && crossed(std::bit_cast<std::uint64_t>(left.contents), std::bit_cast<std::uint64_t>(right.contents)));
+    const auto length = linear && texture.bufferBytesPerRow != 0U ? bytes() : 0UZ;
+    const auto range = [&](std::uint64_t base) { return NSMakeRange(base + texture.bufferOffset, length); };
+    return length != 0U && length <= std::saturating_sub(buffer.length, texture.bufferOffset)
+               ? std::optional{Image_bytes{.gpu = range(buffer.gpuAddress), .shared = shared ? range(std::bit_cast<std::uint64_t>(buffer.contents)) : NSRange{}}}
+               : std::nullopt;
 }
 
 // --- [OPEN_IMAGE_DENOISE]
@@ -368,9 +372,8 @@ struct denoising_filter {
     }
 
     auto release() noexcept -> void {
-        dispatch_group_notify_f(pending_, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0U), this, [](void* _Nullable held) static {
-            const std::unique_ptr<denoising_filter> owned{static_cast<denoising_filter*>(held)};
-        });
+        dispatch_group_notify_f(
+            pending_, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0U), this, [](void* _Nullable held) static { const std::unique_ptr<denoising_filter> owned{static_cast<denoising_filter*>(held)}; });
     }
 
     auto execute(denoising_request request) -> std::expected<void, Failure> {
@@ -462,7 +465,12 @@ private:
         const id<MTLTexture> image = request.image;
         const id<MTLTexture> output = request.output;
         const auto extent = Extent::of(image);
-        const bool direct = lent(output) && (image == output || !(lent(image) ? meets(image, output) : graphics::scheduling::aliases(image, output)));
+        const auto destination = lent(output);
+        const auto overlaps = [&] {
+            const auto source = lent(image);
+            return source ? source->overlaps(*destination) : graphics::scheduling::aliases(image, output);
+        };
+        const bool direct = destination && (image == output || !overlaps());
         const std::array<id<MTLTexture> _Nullable, guide_kinds.size() + 1U> given{request.albedo, request.normal, image};
         Layout layout{.narrow = narrow};
         const auto borrow = [&](id<MTLTexture> texture) -> std::expected<Plane, Failure> {
@@ -475,7 +483,8 @@ private:
         const auto place = [&](std::size_t at) {
             const id<MTLTexture> texture = given[at];
             const bool guide = at < guide_kinds.size();
-            const bool readable = guide ? lent(texture) && !(direct && meets(texture, output)) : direct;
+            const auto storage = guide ? lent(texture) : std::nullopt;
+            const bool readable = guide ? storage && (!direct || !storage->overlaps(*destination)) : direct;
             const bool buffered = texture != nil && (!readable || (guide && request.guides == denoising_guides_filtered));
             const bool half = !plain(texture.pixelFormat) || (guide && narrow && (readable || grants(texture, MTLTextureUsageShaderRead)));
             return (buffered ? stage(at, extent, half ? MTLPixelFormatRGBA16Float : texture.pixelFormat, narrow) : std::expected<Plane, Failure>{}).and_then([&](Plane staged) {
@@ -498,12 +507,15 @@ private:
     auto stage(std::size_t at, Extent extent, MTLPixelFormat format, bool tight) -> std::expected<Plane, Failure> {
         auto& held = stages_[at];
         const id<MTLDevice> device = queue_.queue.device;
-        const auto row = graphics::scheduling::aligned(extent.width * pixel_bytes(format), [device minimumLinearTextureAlignmentForPixelFormat:format]);
-        const auto length = row * extent.height;
+        const auto size = MTLSizeMake(extent.width, extent.height, 1U);
+        const auto block = imaging_pixel_format_layout(format, MTLBlitOptionNone).block;
+        const auto alignment = [device minimumLinearTextureAlignmentForPixelFormat:format];
+        const auto row = alignment != 0U ? graphics::scheduling::aligned(std::saturating_mul(size.width, block.bytes), alignment) : 0UZ;
+        const auto length = row != 0U ? imaging_pixel_transfer_footprint(block, size, row, {.packing = imaging_pixel_plane_packing_pitched}).image_stride : 0UZ;
         const auto existing = held.texture.buffer.length;
         const bool fits = length <= existing && (tight ? length == existing : existing / 2U <= length);
         const auto lay = [&](id<MTLBuffer> backing, oidn::BufferRef shared) {
-            MTLTextureDescriptor* const descriptor = graphics::scheduling::describe({.format = format, .extent = MTLSizeMake(extent.width, extent.height, 1U)}, backing.resourceOptions);
+            MTLTextureDescriptor* const descriptor = graphics::scheduling::describe({.format = format, .extent = size}, backing.resourceOptions);
             return required([backing newTextureWithDescriptor:descriptor offset:0U bytesPerRow:row], "Metal laid no texture over the memory of the denoiser").transform([&](id<MTLTexture> laid) {
                 return Plane{.texture = laid, .buffer = std::move(shared)};
             });
@@ -514,7 +526,10 @@ private:
                 return wrap(made).and_then([&](oidn::BufferRef shared) { return lay(made, std::move(shared)); });
             });
         };
-        return fits && Extent::of(held.texture) == extent && held.texture.pixelFormat == format ? std::expected<Plane, Failure>{held} : fits ? lay(held.texture.buffer, held.buffer) : fresh();
+        return length == 0U                                                                       ? failure(Cause::unsupported, "the picture has no linear Metal storage")
+               : fits && Extent::of(held.texture) == extent && held.texture.pixelFormat == format ? std::expected<Plane, Failure>{held}
+               : fits                                                                             ? lay(held.texture.buffer, held.buffer)
+                                                                                                  : fresh();
     }
 
     auto wrap(id<MTLBuffer> metal) -> std::expected<oidn::BufferRef, Failure> {
@@ -546,9 +561,9 @@ private:
             std::ranges::for_each(std::views::zip(slot_names, planes), [&](const auto& entry) {
                 const auto& [name, plane] = entry;
                 std::ranges::for_each(filled(plane.texture), [&](id<MTLTexture> image) {
-                    const auto format = image.pixelFormat;
-                    const auto channels = format == MTLPixelFormatRGBA16Float ? oidn::Format::Half3 : oidn::Format::Float3;
-                    filter.setImage(name, plane.buffer, channels, extent.width, extent.height, image.bufferOffset, pixel_bytes(format), image.bufferBytesPerRow);
+                    const auto pixels = imaging_pixel_format_layout(image.pixelFormat, MTLBlitOptionNone);
+                    const auto channels = pixels.component == MTLDataTypeHalf ? oidn::Format::Half3 : oidn::Format::Float3;
+                    filter.setImage(name, plane.buffer, channels, extent.width, extent.height, image.bufferOffset, pixels.block.bytes, image.bufferBytesPerRow);
                 });
             });
             filter.set("inputScale", colored && request.input_scale > 0.0F ? request.input_scale : std::numeric_limits<float>::quiet_NaN());
@@ -657,9 +672,7 @@ auto denoising_filter_reach_read(denoising_filter* filter, denoising_guides guid
     return reported(error, [&] { return filter->reach(guides).transform([&](denoising_reach answer) { *reach = answer; }); });
 }
 
-auto denoising_filter_destroy(denoising_filter* _Nullable filter) noexcept -> void {
-    std::ranges::for_each(filled(filter), &denoising_filter::release);
-}
+auto denoising_filter_destroy(denoising_filter* _Nullable filter) noexcept -> void { std::ranges::for_each(filled(filter), &denoising_filter::release); }
 
 // --- [INTERFACE]
 

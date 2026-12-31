@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <initializer_list>
 #include <limits>
@@ -215,7 +216,8 @@ auto Site::refracted(Vector3 direction) const -> Vector3 {
     const auto altitude = std::atan2(direction.y, level) / degree;
     const auto held = std::max(altitude, lowest);
     const auto share = std::min((altitude + 90.0) / (lowest + 90.0), 1.0);
-    const auto bent = share * 1.02 / 60.0 / std::tan(degree * (held + 10.3 / (held + 5.11))) * (double{place.pressure} / pressure) * (temperature / double{place.temperature});
+    const auto bent =
+        place.pressure > 0.0F ? share * 1.02 / 60.0 / std::tan(degree * (held + 10.3 / (held + 5.11))) * (double{place.pressure} / pressure) * (temperature / double{place.temperature}) : 0.0;
     const auto raised = degree * (altitude + bent);
     const auto drawn = std::cos(raised) / std::max(level, std::numeric_limits<double>::min());
     return place.pressure > 0.0F ? Vector3{.x = drawn * direction.x, .y = std::sin(raised), .z = drawn * direction.z} : direction;
@@ -270,6 +272,13 @@ auto bodies_of(const effect_sky_place& place) -> effect_sky_bodies {
 
 // --- [INTERFACE]
 
-extern "C" auto effect_sky_bodies_read(const effect_sky_place* place) noexcept -> effect_sky_bodies { return bodies_of(*place); }
+extern "C" auto effect_sky_bodies_read(const effect_sky_place* place) noexcept -> effect_sky_bodies {
+    constexpr auto first = std::chrono::sys_days{std::chrono::year::min() / std::chrono::January / 1};
+    constexpr auto after = std::chrono::sys_days{std::chrono::year::max() / std::chrono::December / std::chrono::last} + std::chrono::days{1};
+    const std::chrono::sys_time<std::chrono::duration<double>> time{std::chrono::duration<double>{place->time}};
+    const bool air = place->pressure == 0.0F || (place->pressure > 0.0F && std::isfinite(place->pressure) && place->temperature > 0.0F && std::isfinite(place->temperature));
+    const bool located = std::isfinite(place->latitude) && std::isfinite(place->longitude) && std::isfinite(place->north) && std::isfinite(place->elevation);
+    return time >= first && time < after && air && located && std::isfinite(place->delay) ? bodies_of(*place) : effect_sky_bodies{};
+}
 
 }

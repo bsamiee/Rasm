@@ -1,6 +1,7 @@
 internal import CustomDump
 internal import Foundation
 internal import Rendering
+internal import SchedulingLayout
 internal import TestSupport
 internal import Testing
 

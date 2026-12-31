@@ -51,13 +51,11 @@ private struct Coat: Encodable {
         let reason: String
         let place: String?
         let value: Double?
-        let description: String
 
         init(_ refusal: RenderingError.Refusal) {
             reason = refusal.reason.description
             place = refusal.place
             value = refusal.value
-            description = refusal.description
         }
     }
 #endif
@@ -66,12 +64,11 @@ private struct Reading: Encodable {
     let frame = frameSize
     let body = bodySize
     let meshes = String(meshDigest, radix: 16)
-
+    let lime = Coat("lime", limeCoat)
     let presets = studio_coat.presets.map { preset in Coat(preset.name, preset.value) }
-    let listing = studio_coat.listing
 
     #if HAS_RENDERING
-        let lime = Coat("lime", .lime)
+        let parameters = Array(studio_coat.parameters.keys)
         let millimeters: [Double?]
         let grain = studio_coat.parameter(\.grain.size).map(Control.init)
         let aggregate = studio_coat.parameter(\.grain) != nil
@@ -122,17 +119,17 @@ private struct Reading: Encodable {
             let edited = try original.setting("effects", to: EffectChain { replacement }, knowing: catalog).text
             design = edited
             let saved = try Design(edited)
-            let expected = try Halo(radius: 7.5, color: .black)
+            let expected = [try Halo(radius: 7.5, color: .black)]
             let opened = try saved.value(Look.self, knowing: catalog).effects
             let image = try saved.value(ImageEffectChain.self, at: "effects", knowing: catalog)
-            preservedHalo = opened.parts.count == 1 && (opened.parts.first as? Halo) == expected && opened.authoredColors == [.black]
-            preservedImageHalo = image.parts.count == 1 && (image.parts.first as? Halo) == expected && image.authoredColors == [.black]
+            preservedHalo = (opened.parts as? [Halo]) == expected && opened.authoredColors == [.black]
+            preservedImageHalo = (image.parts as? [Halo]) == expected && image.authoredColors == [.black]
             let unknown = try saved.value(Look.self)
             openedWithoutCatalog = unknown.effects.parts.first is Halo
             unregistered = try Design(unknown).text
         }
     #else
-        let lime = Coat("lime", limeCoat)
+        let listing = studio_coat.listing
     #endif
 }
 
@@ -140,12 +137,11 @@ private struct Reading: Encodable {
 
 @main struct PackageReader {
     static func main() throws(any Error) {
-        let encoder = JSONEncoder()
         #if HAS_RENDERING
             let reading = try Reading(halo: Halo(radius: 7.5, color: .white))
         #else
             let reading = Reading()
         #endif
-        print(String(decoding: try encoder.encode(reading), as: UTF8.self))
+        print(String(decoding: try JSONEncoder().encode(reading), as: UTF8.self))
     }
 }

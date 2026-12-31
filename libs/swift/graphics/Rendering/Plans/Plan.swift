@@ -53,8 +53,10 @@ extension Pass {
             }
 
             public var texture: (any MTLTexture)? { parts.texture }
-            public var buffer: (any MTLBuffer)? { placement?.buffer }
-            var placement: (buffer: any MTLBuffer, offset: Int, length: Int?)? { parts.placement }
+            public var buffer: (any MTLBuffer)? { parts.placement?.buffer }
+            var placement: (buffer: any MTLBuffer, bytes: Range<Int>)? {
+                get throws(RenderingError) { try parts.placement.map { place throws(RenderingError) in (place.buffer, try place.buffer.region(offset: place.offset, length: place.length)) } }
+            }
             var version: UInt64? { parts.version }
             var accesses: [PassResourceUsage]? { parts.accesses }
             var format: MTLPixelFormat? { parts.format }
@@ -85,12 +87,11 @@ extension Pass {
             private func rowRegion<Row: BitwiseCopyable>(
                 of _: Row.Type, for role: some RawRepresentable<UInt32>, in rows: Range<Int>?
             ) throws(RenderingError) -> (buffer: any MTLBuffer, offset: Int, count: Int) {
-                let place = try RenderingError.require(self[role]?.placement, or: .unavailable(.plan))
-                let bytes = try place.buffer.region(offset: place.offset, length: place.length)
+                let (buffer, bytes) = try RenderingError.require(self[role]?.placement, or: .unavailable(.plan))
                 let stride = MemoryLayout<Row>.stride
                 let selected = rows ?? 0..<(bytes.count / stride)
                 try RenderingError.require((rows != nil || bytes.count.isMultiple(of: stride)) && selected.lowerBound >= 0 && selected.upperBound <= bytes.count / stride, .region)
-                return (place.buffer, bytes.lowerBound + selected.lowerBound * stride, selected.count)
+                return (buffer, bytes.lowerBound + selected.lowerBound * stride, selected.count)
             }
         }
 
@@ -482,7 +483,6 @@ final class PreparedResources: Sendable {
             let minLOD: Float
 
             init?(_ resource: PlanResource, reading bound: Pass.Plan.Resource?) throws(RenderingError) {
-                let placed = bound?.placement
                 switch bound?.version {
                 case let version? where bound?.accesses?.isEmpty != false:
                     (role, content, self.version) = (resource.role, resource.content, version)
@@ -492,8 +492,8 @@ final class PreparedResources: Sendable {
                         default: nil
                         }
                     regions =
-                        try placed.map { place throws(RenderingError) in try StorageIdentity.regions(of: place.buffer, bytes: place.buffer.region(offset: place.offset, length: place.length)) }
-                        ?? bound?.texture.map { texture in StorageIdentity.regions(of: texture) } ?? []
+                        try bound?.placement.map { place in StorageIdentity.regions(of: place.buffer, bytes: place.bytes) } ?? bound?.texture.map { texture in StorageIdentity.regions(of: texture) }
+                        ?? []
                     (view, minLOD) = (bound?.texture.map(TextureKey.init), bound?.texture?.minLOD ?? 0)
                 case .some, nil: return nil
                 }
@@ -540,8 +540,9 @@ final class PreparedResources: Sendable {
     init(device: any MTLDevice) { (self.device, limit) = (ObjectIdentifier(device), Int(clamping: device.recommendedMaxWorkingSetSize)) }
 
     func value(for key: Key) -> Outputs? {
-        pending.withLock { pending in pending.reversed().firstNonNil { batch in batch.made[key]?.current(for: key) } }
-            ?? Self.finished.withLock { [device] finished in finished[device]?[key]?.current(for: key) }
+        pending.withLock { [device] pending in
+            pending.reversed().firstNonNil { batch in batch.made[key]?.current(for: key) } ?? Self.finished.withLock { finished in finished[device]?[key]?.current(for: key) }
+        }
     }
 
     fileprivate func begin(_ made: [Key: Outputs], from producer: StreamClaim) {

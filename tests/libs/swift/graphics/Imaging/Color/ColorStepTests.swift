@@ -37,8 +37,7 @@ struct ColorStepTests {
         expectNoDifference([8, 12, 16, 20].map(imaging_channels.layout.name(at:)), ["red", "green", "blue", "alpha"])
     }
 
-    @Test(arguments: [(UInt32.zero, 0x8000_0000), (0x7FC0_0123, 0x7FC0_0124)] as [(UInt32, UInt32)])
-    func theLastMatrixLaneKeepsItsSignAndPayload(first: UInt32, second: UInt32) {
+    @Test(arguments: [(UInt32.zero, 0x8000_0000), (0x7FC0_0123, 0x7FC0_0124)] as [(UInt32, UInt32)]) func theLastMatrixLaneKeepsItsSignAndPayload(first: UInt32, second: UInt32) {
         let value = matrix(last: Float(bitPattern: first))
         #expect(value == matrix(last: Float(bitPattern: first)))
         #expect(value != matrix(last: Float(bitPattern: second)))

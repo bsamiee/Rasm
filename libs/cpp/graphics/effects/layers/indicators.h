@@ -383,12 +383,14 @@ template <typename Layer>
         };
         const float climbed = meniscus > 0.0F && mark.contour.distance < INFINITY ? climbing() : 0.0F;
         const auto stirred = [&] { return record.noise * perlin_noise(float3(across / metal::max(lengths.x, lengths.y), bearing(math_tau * record.phase[0])), record.seed); };
-        const float shift = record.noise > 0.0F && amplitude > 0.0F ? stirred() : 0.0F;
+        const float sum = lengths.x + lengths.y;
+        const float shift = record.noise > 0.0F && amplitude > 0.0F && sum > 0.0F ? stirred() : 0.0F;
         const auto above = [&](const float2 long_and_short, const float2 phase, const float height) {
-            const float2 weight = long_and_short / (lengths.x + lengths.y);
-            const float2 turn = 2.0F * (across / long_and_short + phase + shift);
-            const float2 mean = (metal::cospi(2.0F * phase) - metal::cospi(2.0F * (span / long_and_short + phase))) * long_and_short / (math_tau * span);
-            const float2 waves = height * float2(metal::dot(metal::sinpi(turn) - mean, weight), metal::dot(metal::cospi(turn) * (math_tau / long_and_short), weight));
+            const float2 weight = long_and_short / metal::max(sum, FLT_MIN);
+            const float2 pitch = metal::select(float2(span), long_and_short, long_and_short > 0.0F);
+            const float2 turn = 2.0F * (across / pitch + phase + shift);
+            const float2 mean = (metal::cospi(2.0F * phase) - metal::cospi(2.0F * (span / pitch + phase))) * pitch / (math_tau * span);
+            const float2 waves = height * float2(metal::dot(metal::sinpi(turn) - mean, weight), metal::dot(metal::cospi(turn) * (math_tau / pitch), weight));
             return (surface.height - waves.x - climbed - fallen) * metal::rsqrt(1.0F + waves.y * waves.y);
         };
         const float near = above(lengths, float2(record.phase), amplitude);

@@ -1,6 +1,5 @@
 internal import AppKit
 internal import AsyncAlgorithms
-internal import CasePaths
 internal import Concurrency
 internal import CoreFoundation
 internal import CoreGraphics
@@ -106,7 +105,7 @@ public struct LoginSession: Codable, Equatable, Sendable {
     public static func changes(
         on triggers: some AsyncSequence<Void, Never> & Sendable, read: @escaping @Sendable () async throws(DesktopError) -> Self = current
     ) -> some AsyncSequence<Result<Self, DesktopError>, Never> & Sendable {
-        triggers.compactReadings({ await Result(catching: read) }, removingDuplicates: { previous, next in previous == next && previous[case: \.failure] == nil })
+        triggers.compactReadings({ await Result(catching: read) }, removingDuplicates: { previous, next in previous == next && previous.failure == nil })
     }
 
     public static func screenSaverChanges() -> some AsyncSequence<Bool, Never> & Sendable {
@@ -149,7 +148,7 @@ public struct LoginSession: Codable, Equatable, Sendable {
                             try DesktopError.checkCancellation()
                             return try await availability?() == .displayAsleep ? opening : read()
                         }
-                        return try await updates.first { reading in reading[case: \.success]?.availability != .displayAsleep }?.get() ?? opening
+                        return try await updates.first { reading in reading.success?.availability != .displayAsleep }?.get() ?? opening
                     }
                 } ?? session : session
         }

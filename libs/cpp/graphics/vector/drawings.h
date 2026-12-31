@@ -23,12 +23,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t {
-    vector_ink_limit MEMBER(vector_drawing, ink_limit) = 8U,
-    vector_item_limit = 1U << 24U,
-    vector_hit_limit = 4096U,
-    vector_reach_limit = 1024U
-};
+enum : uint32_t { vector_ink_limit MEMBER(vector_drawing, ink_limit) = 8U, vector_item_limit = 1U << 24U, vector_hit_limit = 4096U, vector_reach_limit = 1024U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -210,8 +205,9 @@ typedef struct vector_viewing {
     const void* drawing MEANING("Block of vector_drawing_write");
     const vector_view* _Nullable COUNTED_BY(view_count) views;
     size_t view_count;
-    const void* _Nullable SIZED_BY(counts_size) counts MEANING("Bytes of vector_picture_role_counts from the plan before, null at first. Without the resources that plan made they state the room to count with, so a page "
-                                         "that moves is counted once");
+    const void* _Nullable SIZED_BY(counts_size) counts
+        MEANING("Bytes of vector_picture_role_counts from the plan before, null at first. Without the resources that plan made they state the room to count with, so a page "
+                "that moves is counted once");
     size_t counts_size;
     uint64_t scratch MEANING("Bytes the tiles with the most nodes may take while they composite, in batches where they need more. 0 for 64 megabytes");
     uint32_t blended MEANING("1 to state draws that blend the views over what the color result holds, for a render pass of the caller");
@@ -255,13 +251,13 @@ static_assert(sizeof(vector_view) == 112U && alignof(vector_view) == 4U && sizeo
 
 [[gnu::nothrow]] MEANING("Prepares a drawing as one block of bytes and returns its size. previous is the block of the drawing before, null for an empty one. changed receives what looks different "
                          "from it, once storage holds the block") size_t
-vector_drawing_write(const vector_drawing* drawing, const void* _Nullable previous, vector_change* _Nullable changed, void* _Nullable SIZED_BY(size) storage, size_t size, scheduling_refusal* _Nullable refusal);
+vector_drawing_write(
+    const vector_drawing* drawing, const void* _Nullable previous, vector_change* _Nullable changed, void* _Nullable SIZED_BY(size) storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Cuts a view to the pixels that show a change, with its place in the results the whole view was drawn into. The extent is 0 where it shows none of it") vector_view
 vector_view_changed(vector_view view, vector_change change);
 
-[[gnu::nothrow]] MEANING("States the passes that draw the views") size_t vector_picture_plan(
-    const vector_viewing* viewing, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("States the passes that draw the views") size_t vector_picture_plan(const vector_viewing* viewing, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

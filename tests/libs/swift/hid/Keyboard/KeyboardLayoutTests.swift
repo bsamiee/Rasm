@@ -67,12 +67,12 @@ private let accented: Data = {
     let plain: [Int: UInt16] = [kVK_ANSI_A: 97, kVK_ANSI_E: stateOutput | 1, kVK_ANSI_K: 107, kVK_ANSI_X: 120, kVK_ANSI_M: sequenceOutput | 0, kVK_ANSI_N: sequenceOutput | 1]
     let option: [Int: UInt16] = [kVK_ANSI_E: stateOutput | 0, kVK_ANSI_I: stateOutput | 2]
     let others: [[Int: UInt16]] = [[kVK_ANSI_A: 65, kVK_ANSI_E: 69], option, [kVK_ANSI_A: 0x00C5], [kVK_ANSI_A: 1]]
-    let greek = plain.merging([kVK_ANSI_A: 0x03B1]) { _, letter in letter }
+    let greek = [plain.merging([kVK_ANSI_A: 0x03B1]) { _, letter in letter }] + others
     let states = [
         DeadState(output: silent, next: 1, entries: [(1, silent, 1)]), DeadState(output: 101, next: 0, entries: [(1, 0x00E9, 0), (2, 0x00EA, 0), (3, 0x1EBF, 0)]),
         DeadState(output: silent, next: 2, entries: [(1, silent, 3), (2, silent, 2)])
     ]
-    return layoutData([(0...0, [plain] + others), (41...42, [greek] + others)], states: states, terminators: [0x00B4, 0x02C6, 0x1EBF], sequences: ["😀", "x\u{0301}"])
+    return layoutData([(0...0, [plain] + others), (1...2, greek), (41...42, greek)], states: states, terminators: [0x00B4, 0x02C6, sequenceOutput | 2], sequences: ["😀", "x\u{0301}", "´ˆ"])
 }()
 
 private let columns: [(modifiers: Set<Modifier>, carbon: Int)] = [

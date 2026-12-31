@@ -108,9 +108,7 @@ extension ActionStep.Execution {
             switch try await session.menuItem(matching: KeyChord(key, modifiers)) {
             case let menuRef?:
                 let item = ElementReference.control(menuRef)
-                return try await pressing(item).targeting(item) { prepared, records async throws(AutomationError) in
-                    try await deliver(prepared.with { $0.window = $0.window ?? document() }, records)
-                }
+                return try await pressing(item).targeting(item) { prepared, records async throws(AutomationError) in try await deliver(prepared.with { $0.window = $0.window ?? document() }, records) }
             case nil: ()
             }
         default: ()
@@ -205,14 +203,15 @@ extension ActionStep.Execution {
                         needsPromotion: focus != nil && focus?.drawing == nil)
                 case (_, nil): throw AutomationError.absent
                 }
-            return try await deliver(planned.with { ready in
-                ready.window = ready.window ?? window
-                ready.tried.insert(contentsOf: progress.tried, at: 0)
-                ready.landing = landing
-                ready.resolution = resolution
-                ready.revealed = progress.scrolled
-                ready.aimed = aimed
-            }, records)
+            return try await deliver(
+                planned.with { ready in
+                    ready.window = ready.window ?? window
+                    ready.tried.insert(contentsOf: progress.tried, at: 0)
+                    ready.landing = landing
+                    ready.resolution = resolution
+                    ready.revealed = progress.scrolled
+                    ready.aimed = aimed
+                }, records)
         } catch where progress.scrolled != nil || error == .unansweredMayHaveRun { return progress.with { $0.observationFailure = error } }
     }
 }

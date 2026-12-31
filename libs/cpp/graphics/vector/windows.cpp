@@ -800,39 +800,42 @@ auto planned(const vector_viewing& viewing, const scheduling_request& request) -
     std::vector<Window> windows{};
     const auto gather = [&] { return each_row(views, [&](const vector_view& view, std::uint32_t row) { return windowed(block, view, row, request.wanted, windows); }); };
     return every(makeable(block.header(), viewing, request), within("view_count", views.size(), 1U, std::uint32_t{vector_item_limit}))
-        .and_then([&] { return data::outcomes::each(query, answerable); }).and_then(gather).and_then([&] -> std::expected<Plan, scheduling_refusal> {
-        static_assert(sizeof(vector_totals) % vector_block_alignment == 0U);
-        const auto found = borrowed(static_cast<const vector_totals*>(viewing.counts), viewing.counts_size == windows.size() * sizeof(vector_totals) ? windows.size() : 0UZ);
-        const bool counted = !found.empty() && includes(request.held, vector_picture_role_lists) && std::ranges::all_of(found, fits);
-        const auto bounded = each_row(found, [&](const vector_totals& totals, std::uint32_t row) {
-            return within("views", std::max({totals.most, std::ranges::max(capacities(totals.found)), std::ranges::max(capacities(totals.room))}), 0U, vector_none - 1U, windows[row - 1U].view + 1U);
-        });
-        const auto sized = data::outcomes::each(query, [&](const vector_query& requested) {
-            const auto count = std::ranges::equal_range(windows, requested.view, std::ranges::less{}, &Window::view).size();
-            const auto rows = std::uint64_t{requested.point_count} * requested.hit_count;
-            return within("query.point_count", count, 0U, std::numeric_limits<std::uint64_t>::max() / sizeof(vector_found) / rows);
-        });
-        const auto leaves = counted ? leaves_of(windows, found, views.size()) : std::vector<std::uint64_t>{};
-        const auto measured = each_row(leaves, [](std::uint64_t held, std::uint32_t row) static {
-            return within("views", held, 0U, std::uint32_t{field_tree_leaf_limit}, (row - 1U) / static_cast<std::uint32_t>(tree_kinds.size()) + 1U);
-        });
-        return every(bounded, sized, measured).transform([&] {
-            std::ranges::for_each(std::views::zip(windows, found), [counted](auto&& pair) {
-                auto& [window, totals] = pair;
-                window.record.room = counted ? totals.room : resized(totals);
+        .and_then([&] { return data::outcomes::each(query, answerable); })
+        .and_then(gather)
+        .and_then([&] -> std::expected<Plan, scheduling_refusal> {
+            static_assert(sizeof(vector_totals) % vector_block_alignment == 0U);
+            const auto found = borrowed(static_cast<const vector_totals*>(viewing.counts), viewing.counts_size == windows.size() * sizeof(vector_totals) ? windows.size() : 0UZ);
+            const bool counted = !found.empty() && includes(request.held, vector_picture_role_lists) && std::ranges::all_of(found, fits);
+            const auto bounded = each_row(found, [&](const vector_totals& totals, std::uint32_t row) {
+                return within(
+                    "views", std::max({totals.most, std::ranges::max(capacities(totals.found)), std::ranges::max(capacities(totals.room))}), 0U, vector_none - 1U, windows[row - 1U].view + 1U);
             });
-            std::ranges::for_each(std::span{windows}.subspan(found.size()), [&](Window& window) { window.record.room = guessed(window, windows.size()); });
-            auto asked = request;
-            constexpr auto kept = role_mask(vector_picture_role_areas) - role_mask(vector_picture_role_counts);
-            constexpr auto tables = role_mask(vector_picture_role_areas, vector_picture_role_trees, vector_picture_role_ramps);
-            asked.wanted = counted ? request.wanted | (tables & ~request.held) : kept;
-            asked.held = (counted ? request.held : request.held & ~(kept | tables)) | role_mask(vector_picture_role_drawing);
-            Plan plan{asked, block.header().inks == 0U ? vector_picture_role_color : vector_picture_role_inks};
-            Picture_plan picture{plan, block, viewing, windows};
-            counted ? picture.draw(found, leaves, request, query) : picture.count();
-            return plan;
+            const auto sized = data::outcomes::each(query, [&](const vector_query& requested) {
+                const auto count = std::ranges::equal_range(windows, requested.view, std::ranges::less{}, &Window::view).size();
+                const auto rows = std::uint64_t{requested.point_count} * requested.hit_count;
+                return within("query.point_count", count, 0U, std::numeric_limits<std::uint64_t>::max() / sizeof(vector_found) / rows);
+            });
+            const auto leaves = counted ? leaves_of(windows, found, views.size()) : std::vector<std::uint64_t>{};
+            const auto measured = each_row(leaves, [](std::uint64_t held, std::uint32_t row) static {
+                return within("views", held, 0U, std::uint32_t{field_tree_leaf_limit}, (row - 1U) / static_cast<std::uint32_t>(tree_kinds.size()) + 1U);
+            });
+            return every(bounded, sized, measured).transform([&] {
+                std::ranges::for_each(std::views::zip(windows, found), [counted](auto&& pair) {
+                    auto& [window, totals] = pair;
+                    window.record.room = counted ? totals.room : resized(totals);
+                });
+                std::ranges::for_each(std::span{windows}.subspan(found.size()), [&](Window& window) { window.record.room = guessed(window, windows.size()); });
+                auto asked = request;
+                constexpr auto kept = role_mask(vector_picture_role_areas) - role_mask(vector_picture_role_counts);
+                constexpr auto tables = role_mask(vector_picture_role_areas, vector_picture_role_trees, vector_picture_role_ramps);
+                asked.wanted = counted ? request.wanted | (tables & ~request.held) : kept;
+                asked.held = (counted ? request.held : request.held & ~(kept | tables)) | role_mask(vector_picture_role_drawing);
+                Plan plan{asked, block.header().inks == 0U ? vector_picture_role_color : vector_picture_role_inks};
+                Picture_plan picture{plan, block, viewing, windows};
+                counted ? picture.draw(found, leaves, request, query) : picture.count();
+                return plan;
+            });
         });
-    });
 }
 
 }
@@ -851,8 +854,11 @@ vector_view vector_view_changed(vector_view view, const vector_change change) no
     const bool everywhere = bounds.holds(Box::endless());
     const auto margin = double{change.margin} + double{change.viewport_margin} * double{std::max(view.viewport.x, view.viewport.y)} + double{view.spread};
     const auto fits = [&](std::size_t axis) { return std::max(origin[axis], place[axis]) <= std::numeric_limits<std::uint32_t>::max() - extent[axis]; };
-    const auto shown = bounds.empty() ? Box{} : everywhere || !fits(0U) || !fits(1U) ? whole
-                   : Projective::of(view.transform).from(simd_double2{static_cast<double>(origin[0]), static_cast<double>(origin[1])}).around(bounds).grown(std::ceil(margin) + 1.0).shared(whole);
+    const auto shown =
+        bounds.empty() ? Box{}
+        : everywhere || !fits(0U) || !fits(1U)
+            ? whole
+            : Projective::of(view.transform).from(simd_double2{static_cast<double>(origin[0]), static_cast<double>(origin[1])}).around(bounds).grown(std::ceil(margin) + 1.0).shared(whole);
     const auto cut = [&](std::size_t axis, double low, double high) {
         const auto first = shown.empty() ? 0U : static_cast<std::uint32_t>(std::floor(low));
         const auto end = shown.empty() ? 0U : static_cast<std::uint32_t>(std::ceil(high));

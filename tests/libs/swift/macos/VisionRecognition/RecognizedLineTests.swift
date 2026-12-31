@@ -47,12 +47,12 @@ struct RecognizedLineTests {
         expectNoDifference(seen, ["(", "Save"])
     }
 
-    @Test(arguments: [
-        (.rightToLeft, false, 0, ["direction": JSONValue.string("rightToLeft"), "confidence": .integer(0), "shouldWrapToNextLine": .bool(false)]),
-        (nil, nil, nil, [:])
-    ] as [(RecognizedTextObservation.Direction?, Bool?, Float?, [String: JSONValue])]) func anEncodedLineLeavesOutWhatVisionDidNotSay(
-        direction: RecognizedTextObservation.Direction?, wraps: Bool?, confidence: Float?, extras: [String: JSONValue]
-    ) {
+    @Test(
+        arguments: [(.rightToLeft, false, 0, ["direction": JSONValue.string("rightToLeft"), "confidence": .integer(0), "shouldWrapToNextLine": .bool(false)]), (nil, nil, nil, [:])]
+            as [(RecognizedTextObservation.Direction?, Bool?, Float?, [String: JSONValue])]) func anEncodedLineLeavesOutWhatVisionDidNotSay(
+            direction: RecognizedTextObservation.Direction?, wraps: Bool?, confidence: Float?, extras: [String: JSONValue]
+        )
+    {
         let alternatives = ["Safe", "Sage"].map { text in RecognizedLine.Word(text: text, quad: nil, confidence: 0.5) }
         let line = RecognizedLine(
             text: "Save", confidence: confidence, quad: nil, words: [.init(text: "Save", quad: nil, confidence: nil)], alternatives: alternatives, languages: [], direction: direction, isTitle: true,

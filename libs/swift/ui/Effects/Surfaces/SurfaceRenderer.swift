@@ -226,10 +226,10 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             let drawing = try built(draft, by: renderer)
             let sent = Result { () throws(RenderingError) -> Renderer.FrameAttempt? in
                 try drawing.passes.isEmpty
-                ? nil
-                : renderer.trySubmit(drawing.passes, on: draft.run.ring, bundle: program.bundle, drawable: draft.drawable, presentation: .manual, label: active.configuration.label) {
-                    () throws(RenderingError) in try allow(draft)
-                }
+                    ? nil
+                    : renderer.trySubmit(drawing.passes, on: draft.run.ring, bundle: program.bundle, drawable: draft.drawable, presentation: .manual, label: active.configuration.label) {
+                        () throws(RenderingError) in try allow(draft)
+                    }
             }
             switch sent {
             case .success(.submitted(let submission)?): finish(draft, submission, clears: drawing.clears)
@@ -350,9 +350,7 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
     }
 
     @MainActor private func present(_ draft: Draft) {
-        func owned() -> Draft? {
-            held.withLock { current in current.run?.link === draft.run.link && current.demand.isCurrent(draft.attempt) ? draft : nil }
-        }
+        func owned() -> Draft? { held.withLock { current in current.run?.link === draft.run.link && current.demand.isCurrent(draft.attempt) ? draft : nil } }
         CATransaction.begin()
         owned()?.snapshot.lead?.present()
         owned()?.drawable.present()

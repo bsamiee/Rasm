@@ -63,7 +63,7 @@ struct PlanContent: Hashable, Sendable {
         let isWhole: Bool =
             switch resource {
             case .buffer(let buffer, _, _, _, _): buffer.length == max(bytes, 1)
-            case .texture(let texture, _): texture.mipmapLevelCount == levels && VolumePages.of(texture) == nil
+            case .texture(let texture, _): texture.mipmapLevelCount == levels && texture.isSparse != true
             case .bytes, .destination, .expected: false
             }
         return fits && isWhole && !isSparse
@@ -72,7 +72,7 @@ struct PlanContent: Hashable, Sendable {
     func require(_ resource: Pass.Plan.Resource, on device: any MTLDevice, usage: MTLTextureUsage) throws(RenderingError) {
         try RenderingError.require(RenderingError.require(resource.allocation, or: .unmet(.requiredInput)).device === device, .sameDevice)
         switch (kind, resource) {
-        case (.buffer, .buffer(let buffer, let offset, let length, _, _)): try RenderingError.require(bytes <= buffer.region(offset: offset, length: length).count, .matchingExtent)
+        case (.buffer, .buffer): try RenderingError.require(bytes <= (resource.placement?.bytes.count ?? 0), .matchingExtent)
         case (.plane, .texture(let texture, _)), (.planes, .texture(let texture, _)), (.volume, .texture(let texture, _)):
             let actual = SIMD3(texture.width, texture.height, max(texture.depth, texture.arrayLength))
             try RenderingError.require(texture.textureType == type, .textureType(type))
@@ -206,11 +206,10 @@ private struct PlanTouches {
 
     func accepts(_ next: Self) -> Bool {
         func follows(_ target: scheduling_target, _ prior: scheduling_target) -> Bool {
-            target.resource == prior.resource
-                && (target.resource == 0 || target.access != .written && max(target.level, 1) == max(prior.level, 1) && max(target.plane, 1) == max(prior.plane, 1))
+            target.resource == prior.resource && (target.resource == 0 || target.access != .written && max(target.level, 1) == max(prior.level, 1) && max(target.plane, 1) == max(prior.plane, 1))
         }
-        return !targets.isEmpty && hasDepth == next.hasDepth && next.targets.elementsEqual(targets, by: follows)
-            && written.isDisjoint(with: next.read) && written.isDisjoint(with: next.written) && read.isDisjoint(with: next.written)
+        return !targets.isEmpty && hasDepth == next.hasDepth && next.targets.elementsEqual(targets, by: follows) && written.isDisjoint(with: next.read) && written.isDisjoint(with: next.written)
+            && read.isDisjoint(with: next.written)
             && targets.allSatisfy { target in
                 let index = Int(target.resource) - 1
                 return !read.contains(index) && !written.contains(index) && !next.read.contains(index) && !next.written.contains(index)
@@ -230,20 +229,13 @@ struct PlanIntervals: Sendable {
         var last: Int
         let firstStep: Int
         var firstWrite: Int?
-        var isTarget = false
-        var isRead = false
-        var isStored = false
+        var usage: MTLTextureUsage = []
         var needsContent = false
         var readsGiven = false
 
-        var storage: MTLStorageMode { isTarget && !isRead && !isStored && !needsContent && first == last ? .memoryless : .private }
+        var storage: MTLStorageMode { usage == .renderTarget && !needsContent && first == last ? .memoryless : .private }
 
-        func usage(of format: MTLPixelFormat) -> MTLTextureUsage {
-            (isTarget ? MTLTextureUsage.renderTarget : [])
-                .union(isRead ? .shaderRead : [])
-                .union(isStored ? .shaderWrite : [])
-                .union(isRead && isStored && format.layout.supports_atomics ? .shaderAtomic : [])
-        }
+        func usage(of format: MTLPixelFormat) -> MTLTextureUsage { usage.isSuperset(of: [.shaderRead, .shaderWrite]) && format.layout.supports_atomics ? usage.union(.shaderAtomic) : usage }
     }
 
     fileprivate private(set) var groups: [Group] = []
@@ -270,9 +262,7 @@ struct PlanIntervals: Sendable {
                 var use = uses[index] ?? Use(first: group, last: group, firstStep: step)
                 use.last = group
                 use.firstWrite = use.firstWrite ?? (writing ? step : nil)
-                use.isTarget = use.isTarget || target
-                use.isRead = use.isRead || (reading && !target)
-                use.isStored = use.isStored || (writing && !target)
+                use.usage.formUnion(target ? .renderTarget : (reading ? MTLTextureUsage.shaderRead : []).union(writing ? .shaderWrite : []))
                 use.needsContent = use.needsContent || (reading && use.firstStep == step && !resource.isZeroed)
                 uses[index] = use
                 writes[resource.role] = writes[resource.role] ?? (resource.source == .caller && writing ? step : nil)
@@ -365,9 +355,9 @@ private struct PlanLowering {
                 let made = try pool.lend(resources[index].content, usage: decoded.usage(of: index) ?? [], storage: intervals.uses[index]?.storage ?? .private)
                 (places[index], lent[index]) = (made, made.allocation)
             }
-            let clears = entering.filter { index in resources[index].isZeroed }.compactMap { index in
-                places[index]?.placement.map { place in Pass.fill(place.buffer, range: place.offset..<(place.offset + resources[index].content.bytes), value: 0) }
-            }
+            let clears = try entering.filter { index in resources[index].isZeroed }.map { index throws(RenderingError) in
+                try places[index]?.placement.map { place in Pass.fill(place.buffer, range: place.bytes.prefix(resources[index].content.bytes), value: 0) }
+            }.compactMap(\.self)
             let pass = try unsafe pass(running: steps[group.steps], in: places, ending: ending, from: &pool)
             ending.compactMap { index in lent.removeValue(forKey: index) }.forEach { resource in pool.giveBack(resource) }
             return clears + [pass]
@@ -406,11 +396,12 @@ private struct PlanLowering {
         let (role, usage) = (resource.role, use.usage(of: resource.content.format))
         let written = filled[role] ?? plan.writing[role]
         let read = use.readsGiven ? plan.reading[role] ?? plan.writing[role] : written
-        switch (use.needsContent, use.firstWrite) {
-        case (false, nil) where !resource.isZeroed: throw .unmet(.requiredInput)
-        case (false, _): return (try destination(written, for: resource, usage: usage, on: pool.device), [])
-        case (true, nil): return (try input(read, for: role, in: &pool), [])
-        case (true, .some):
+        switch (use.needsContent, use.firstWrite, written) {
+        case (false, nil, _) where !resource.isZeroed: throw .unmet(.requiredInput)
+        case (false, _, _): return (try destination(written, for: resource, usage: usage, on: pool.device), [])
+        case (true, _, .destination?): throw .unmet(.requiredInput)
+        case (true, nil, _): return (try input(read, for: role, in: &pool), [])
+        case (true, .some, _):
             let before = try input(read, for: role, in: &pool)
             let target = try written == nil && uploads[role] == nil ? before : destination(written, for: resource, usage: usage, on: pool.device)
             return (target, try before.copies(to: target, bytes: resource.content.bytes))
@@ -445,19 +436,22 @@ private struct PlanLowering {
         _ decoded: DecodedPlan, borrowing borrowed: inout [any MTLResource], in pool: inout TransientPool
     ) throws(RenderingError) -> (passes: [Pass], places: [Int: Pass.Plan.Resource]) {
         let resources = decoded.resources
-        return try decoded.preparations.folded(from: (passes: [Pass](), places: [Int: Pass.Plan.Resource]())) { held, group throws(RenderingError) in
-            let (places, child) = group
+        let prepared = try decoded.preparations.map { places, child throws(RenderingError) -> (passes: [Pass], places: [(Int, Pass.Plan.Resource)]) in
+            let callers = Dictionary(grouping: child.resources.indices.filter { index in child.resources[index].source == .caller }) { index in child.resources[index].role }
             let outputs = places.map { index -> PreparedResources.Key.Output in
-                let own = child.resources.indices.filter { place in child.resources[place].source == .caller && child.resources[place].role == resources[index].role }
-                let usages: [MTLTextureUsage?] = [decoded.usage(of: index)] + own.map { place in child.intervals.uses[place]?.usage(of: resources[index].content.format) }
-                return PreparedResources.Key.Output(state: resources[index].state, usage: usages.compactMap(\.self).reduce(MTLTextureUsage.shaderRead) { usage, use in usage.union(use) }.rawValue)
+                let state = resources[index].state
+                let parent = MTLTextureUsage.shaderRead.union(decoded.usage(of: index) ?? [])
+                let usage = callers[state.role, default: []].reduce(parent) { usage, place in usage.union(child.intervals.uses[place]?.usage(of: state.content.format) ?? []) }
+                return PreparedResources.Key.Output(state: state, usage: usage.rawValue)
             }
-            let inputs = try inputs(of: child)
+            let shape = unsafe child.stated.shape
+            let reusable = shape != 0 && plan.reaching.isEmpty
+            let inputs = try reusable ? inputs(of: child) : []
             let known = inputs.compactMap(\.self)
             let key =
-                unsafe child.stated.shape != 0 && known.count == inputs.count && plan.reaching.isEmpty
-                ? PreparedResources.Key(bundles: library.bundles, pipelines: library.injected.map(ObjectIdentifier.init), shape: child.stated.shape, outputs: outputs, inputs: known) : nil
-            let ready = key.flatMap { key in changes.prepared[key] ?? history.prepared.value(for: key) }?.resources
+                reusable && known.count == inputs.count
+                ? PreparedResources.Key(bundles: library.bundles, pipelines: library.injected.map(ObjectIdentifier.init), shape: shape, outputs: outputs, inputs: known) : nil
+            let ready = key.flatMap { key in changes.prepared[key]?.current(for: key) ?? history.prepared.value(for: key) }?.resources
             let made = try (ready == nil ? outputs : []).map { output throws(RenderingError) -> (UInt32, Pass.Plan.Resource) in
                 let (content, usage) = (output.state.content, MTLTextureUsage(rawValue: output.usage))
                 let lends = key == nil && !content.isSparse
@@ -469,8 +463,9 @@ private struct PlanLowering {
             let passes = try ready == nil ? lower(child, filling: filled, in: &pool).passes : []
             (ready == nil ? key : nil).map { key in changes.prepared[key] = PreparedResources.Outputs(filled, for: key, in: plan, library: library) }
             let bound = places.compactMap { index in filled[resources[index].role].map { place in (index, place) } }
-            return (held.passes + passes, held.places.merging(bound) { first, _ in first })
+            return (passes, bound)
         }
+        return (prepared.flatMap(\.passes), Dictionary(uniqueKeysWithValues: prepared.flatMap(\.places)))
     }
 
     private func inputs(of decoded: DecodedPlan) throws(RenderingError) -> [PreparedResources.Key.Input?] {
@@ -601,6 +596,13 @@ extension PassGraph {
 
 extension TransientPool {
     mutating func passes(of plan: Pass.Plan, changing changes: inout PlanChanges, history: FrameHistory, library: Pass.Library) throws(RenderingError) -> (passes: [Pass], results: Pass.Plan.Results) {
+        try RenderingError.require(
+            plan.reading.values.allSatisfy { resource in
+                switch resource {
+                case .texture, .buffer, .bytes: true
+                case .destination, .expected: false
+                }
+            }, .requiredInput)
         var lowering = try PlanLowering(plan, changes: changes, history: history, library: library)
         var storage = exchange(&planStorage, with: PlanStorage())
         defer { swap(&storage, &planStorage) }
@@ -634,10 +636,15 @@ extension TransientPool {
 
 extension Pass.Plan.Resource {
     fileprivate func copies(to target: Self, bytes: Int) throws(RenderingError) -> [Pass] {
-        switch (self, target) {
-        case (.buffer(let source, let start, _, _, _), .buffer(let target, let offset, _, _, _)):
-            source === target && start == offset || bytes == 0 ? [] : [.copy(from: source, to: target, size: bytes, sourceOffset: start, targetOffset: offset)]
-        case (.texture(let source, _), .texture(let target, _)): source === target ? [] : [.copy(from: source, to: target)]
+        switch try (placement, target.placement) {
+        case (let source?, let target?):
+            try RenderingError.require(bytes <= source.bytes.count && bytes <= target.bytes.count, .matchingExtent)
+            let (start, offset) = (source.bytes.lowerBound, target.bytes.lowerBound)
+            return source.buffer === target.buffer && start == offset || bytes == 0 ? [] : [.copy(from: source.buffer, to: target.buffer, size: bytes, sourceOffset: start, targetOffset: offset)]
+        case (nil, nil):
+            let source = try RenderingError.require(texture, or: .unmet(.matchingExtent))
+            let target = try RenderingError.require(target.texture, or: .unmet(.matchingExtent))
+            return source === target ? [] : [.copy(from: source, to: target)]
         default: throw .unmet(.matchingExtent)
         }
     }
@@ -659,19 +666,29 @@ extension Pass.Plan.Resource {
 extension [Pass.Plan.Resource?] {
     fileprivate func at(_ number: UInt32) -> Pass.Plan.Resource? { indices.contains(Int(number) - 1) ? self[Int(number) - 1] : nil }
 
-    fileprivate func buffer(at number: UInt32, offset: UInt64, size: Int = 0) throws(RenderingError) -> (buffer: any MTLBuffer, bytes: Range<Int>, accesses: [PassResourceUsage]?) {
+    fileprivate func buffer(at number: UInt32, offset: UInt64, size: Int) throws(RenderingError) -> (buffer: any MTLBuffer, bytes: Range<Int>, accesses: [PassResourceUsage]?) {
         let resource = at(number)
-        let place = try RenderingError.require(resource?.placement, or: .unmet(.requiredInput))
-        let whole = try place.buffer.region(offset: place.offset, length: place.length)
-        let start = whole.lowerBound + Int(clamping: Swift.min(offset, UInt64(whole.count)))
-        let end = size == 0 ? whole.upperBound : start + size
-        try RenderingError.require(start < end && end <= whole.upperBound, .region)
-        return (place.buffer, start..<end, resource?.accesses)
+        let (buffer, whole) = try RenderingError.require(resource?.placement, or: .unmet(.requiredInput))
+        try RenderingError.require(offset < UInt64(whole.count), .region)
+        let start = whole.lowerBound + Int(offset)
+        try RenderingError.require(size <= whole.upperBound - start, .region)
+        return (buffer, start..<(size == 0 ? whole.upperBound : start + size), resource?.accesses)
     }
 
     @unsafe fileprivate func counts(of step: scheduling_pass) throws(RenderingError) -> (buffer: any MTLBuffer, offset: Int)? {
-        let placed = try unsafe step.counted == 0 ? nil : buffer(at: step.counted, offset: step.counted_offset)
-        return placed.map { placed in (placed.buffer, placed.bytes.lowerBound) }
+        switch unsafe step.counted {
+        case 0: return nil
+        case let number:
+            let size =
+                switch unsafe (step.draw?.pointee.primitive, step.unit) {
+                case (.mesh?, _), (nil, .groups): MemoryLayout<MTLDispatchThreadgroupsIndirectArguments>.size
+                case (.some, _): MemoryLayout<MTLDrawPrimitivesIndirectArguments>.size
+                case (nil, .threads): MemoryLayout<MTLDispatchThreadsIndirectArguments>.size
+                case (nil, .simdgroups): throw RenderingError.unmet(.parameters)
+                }
+            let placed = try unsafe buffer(at: number, offset: step.counted_offset, size: size)
+            return (placed.buffer, placed.bytes.lowerBound)
+        }
     }
 }
 

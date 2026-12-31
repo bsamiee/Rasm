@@ -119,7 +119,8 @@ struct Grid_problem {
             return Scene{.stated = stated, .lists = lists, .needs = {.named = named(lists->textures(), "follows"), .passing = given.passing != 0U}};
         };
         return scheduling::valid({{.holds = supplied(given.bodies) && (supplied(given.*Lists) && ...), .reason = "supply every row of the scene"}})
-            .and_then([&] { return lists->followed(given.follows); }).transform(saved);
+            .and_then([&] { return lists->followed(given.follows); })
+            .transform(saved);
     }
 
     static auto pictures(const auto&) -> std::span<const field_picture_slot> { return {}; }

@@ -17,6 +17,19 @@ public import SwiftUI
         var ownsItem: Bool { owner?.claim === self }
 
         init(owner: BoundOverlay, parent: Overlay.Presentation.ID?, end: @escaping @MainActor (Overlay.EndReason, Bool) -> Bool) { (self.owner, self.parent, self.end) = (owner, parent, end) }
+
+        func finish(_ reason: Overlay.EndReason) {
+            switch owner {
+            case let owner? where owner.claim === self:
+                owner.claim = nil
+                let repeats = end(reason, true)
+                switch owner.claim {
+                case nil where repeats: owner.endings += 1
+                default: ()
+                }
+            default: _ = end(reason, false)
+            }
+        }
     }
 
     private(set) var endings = 0
@@ -34,14 +47,7 @@ public import SwiftUI
         let card = previous?.presentation
         let replaces = card?.controller === controller && previous?.parent == next.parent && card?.overlay.lane.id == overlay.lane.id && card?.phase.endReason == nil
         (replaces ? nil : card)?.withdraw(animated: animated)
-        next.presentation = controller.present(
-            overlay, replacing: replaces ? card : nil, from: origin, animated: animated,
-            onEnd: { [weak self] reason in
-                let owns = next.ownsItem
-                (owns ? self : nil)?.claim = nil
-                let repeats = next.end(reason, owns)
-                (repeats && self?.claim == nil ? self : nil)?.endings += 1
-            }, content: { content(next) })
+        next.presentation = controller.present(overlay, replacing: replaces ? card : nil, from: origin, animated: animated, onEnd: next.finish, content: { content(next) })
     }
 
     func update<Card: View>(end: @escaping @MainActor (Overlay.EndReason, Bool) -> Bool, content: @escaping @MainActor (Claim) -> Card) {
@@ -80,8 +86,8 @@ private struct OverlayBinding<Item: Sendable, ID: Hashable, Card: View>: ViewMod
     func body(content source: Content) -> some View {
         let target = controller ?? enclosing
         let intent = Intent(id: item.map(identify), controller: target.map(ObjectIdentifier.init), parent: target?.parent(origin), lane: overlay.lane.id, endings: bound.endings)
-        source.transaction(value: intent) { [bound] transaction in bound.animated = !transaction.disablesAnimations }.onChange(of: Update(intent: intent, card: card), initial: true) { previous, next in
-            synchronize(target, refresh: previous.intent == next.intent && previous.card !== next.card)
+        source.transaction(value: intent) { [bound] transaction in bound.animated = !transaction.disablesAnimations }.onChange(of: Update(intent: intent, card: card), initial: true) {
+            previous, next in synchronize(target, refresh: previous.intent == next.intent && previous.card !== next.card)
         }.onDisappear { bound.withdraw(animated: false) }
     }
 

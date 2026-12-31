@@ -197,9 +197,11 @@ extern "C" {
 
 [[gnu::nothrow]] imaging_color_operation imaging_color_operation_of(imaging_color_step_code code);
 
-[[gnu::nothrow]] MEANING("Pass that works a list of color steps on a picture, stitched into one function, and writes the last into its target") size_t imaging_color_plan(const imaging_color_work* _Nonnull work, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Pass that works a list of color steps on a picture, stitched into one function, and writes the last into its target") size_t imaging_color_plan(
+    const imaging_color_work* _Nonnull work, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Pass that makes the table an ACES step reads. A list of steps makes its own where nobody names one") size_t imaging_aces_table_plan(const imaging_aces_rendering* _Nonnull rendering, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Pass that makes the table an ACES step reads. A list of steps makes its own where nobody names one") size_t imaging_aces_table_plan(
+    const imaging_aces_rendering* _Nonnull rendering, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

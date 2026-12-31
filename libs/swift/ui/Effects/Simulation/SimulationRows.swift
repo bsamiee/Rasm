@@ -12,9 +12,14 @@ internal import SimulationLayout
 
 private let bases: [String: [Int]] = Dictionary(
     uniqueKeysWithValues: (1..<field_kind.added.rawValue).compactMap { number in
-        field_kind(rawValue: number).flatMap { kind in unsafe field_kind_type(kind)?.pointee }.map { type -> (String, [Int]) in
-            let members = unsafe UnsafeBufferPointer(start: type.members, count: type.member_count)
-            return unsafe (String(cString: type.name), members.compactMap { member in member.kind == .basis ? Int(member.offset) : nil })
+        field_kind(rawValue: number).flatMap { kind -> (String, [Int])? in
+            switch unsafe field_kind_type(kind) {
+            case let address?:
+                let type = unsafe address.pointee
+                let members = unsafe UnsafeBufferPointer(start: type.members, count: type.member_count)
+                return unsafe (String(cString: type.name), members.compactMap { member in member.kind == .basis ? Int(member.offset) : nil })
+            case nil: return nil
+            }
         }
     })
 

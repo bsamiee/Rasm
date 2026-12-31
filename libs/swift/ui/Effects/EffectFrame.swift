@@ -46,11 +46,13 @@ extension EffectFrame {
         return raster.map { pixels in CGSize(width: pitch(size.width, pixels.x), height: pitch(size.height, pixels.y)) } ?? CGSize(width: display, height: display)
     }
 
-    public var pixels: SIMD2<Int> { placement?.size ?? .zero }
+    public var pixels: SIMD2<Int> { placement.map { x, y, _ in SIMD2(x.count, y.count) } ?? .zero }
 
     public var part: (origin: shading_kernel_origin, whole: shading_kernel_origin)? {
-        placement.flatMap { first, whole, shown in
-            shown != whole && first.max() <= 0 && all(shown .<= whole &+ first) ? (shading_kernel_origin(SIMD2(-first.x, -first.y)), shading_kernel_origin(whole)) : nil
+        placement.flatMap { x, y, drawn in
+            let whole = SIMD2(x.count, y.count)
+            let covers = x.lowerBound <= 0 && y.lowerBound <= 0 && x.upperBound >= drawn.x && y.upperBound >= drawn.y
+            return covers && drawn != whole ? (shading_kernel_origin(SIMD2(-x.lowerBound, -y.lowerBound)), shading_kernel_origin(whole)) : nil
         }
     }
 
@@ -59,35 +61,40 @@ extension EffectFrame {
     var readable: CGSize? { window.flatMap { _ in canvas?.size } }
     var texel: packed_float2 { packed_float2(pixelSize) }
     var isMeasured: Bool { placement != nil }
-    var layer: MTLRegion? { placement.flatMap { first, size, drawn in drawn != size && first.min() >= 0 && all(first &+ size .<= drawn) ? MTLRegionMake2D(first.x, first.y, size.x, size.y) : nil } }
+    var layer: MTLRegion? {
+        placement.flatMap { x, y, drawn in
+            let fits = x.lowerBound >= 0 && y.lowerBound >= 0 && x.upperBound <= drawn.x && y.upperBound <= drawn.y
+            return fits && drawn != SIMD2(x.count, y.count) ? MTLRegionMake2D(x.lowerBound, y.lowerBound, x.count, y.count) : nil
+        }
+    }
 
     var margin: SIMD4<Float> {
         let whole = canvas ?? bounds
         return SIMD4(Float(bounds.minX - whole.minX), Float(bounds.minY - whole.minY), Float(whole.maxX - bounds.maxX), Float(whole.maxY - bounds.maxY))
     }
 
-    private var placement: (origin: SIMD2<Int>, size: SIMD2<Int>, drawn: SIMD2<Int>)? {
+    private var placement: (x: Range<Int>, y: Range<Int>, drawn: SIMD2<Int>)? {
         let (whole, pitch) = (canvas ?? bounds, pixelSize)
-        func texels(_ first: CGFloat, _ length: CGFloat, _ span: CGFloat, _ step: CGFloat, _ count: Int?) -> (start: Int, size: Int, count: Int)? {
-            switch (Int32(exactly: (first / step).rounded()), Int32(exactly: ((first + length) / step).rounded()), count ?? Int(exactly: (span / step).rounded())) {
-            case (let start?, let end?, let count?) where end > start && length > 0 && count > 0 && count <= Int(Int32.max): (Int(start), Int(end) - Int(start), count)
+        func texels(_ first: CGFloat, _ length: CGFloat, _ span: CGFloat, _ step: CGFloat, _ count: Int?) -> (range: Range<Int>, count: Int)? {
+            let pixels = count ?? Int(exactly: (span / step).rounded())
+            let last = first + length
+            let end = last == span ? pixels : Int(exactly: (last / step).rounded())
+            let valid = span.isFinite && span > 0 && step.isFinite && step > 0 && length > 0
+            return switch (Int32(exactly: (first / step).rounded()), end.flatMap(Int32.init(exactly:)), pixels) {
+            case (let start?, let end?, let count?) where valid && end > start && count > 0 && count <= Int(Int32.max): (Int(start)..<Int(end), count)
             case (_, _, _): nil
             }
         }
-        let x = texels(bounds.minX - whole.minX, bounds.width, whole.width, pitch.width, raster?.x)
-        let y = texels(bounds.minY - whole.minY, bounds.height, whole.height, pitch.height, raster?.y)
-        return x.flatMap { x in y.map { y in (SIMD2(x.start, y.start), SIMD2(x.size, y.size), SIMD2(x.count, y.count)) } }
+        let x = texels(bounds.origin.x - whole.origin.x, bounds.size.width, whole.size.width, pitch.width, raster?.x)
+        let y = texels(bounds.origin.y - whole.origin.y, bounds.size.height, whole.size.height, pitch.height, raster?.y)
+        return x.flatMap { x in y.map { y in (x.range, y.range, SIMD2(x.count, y.count)) } }
     }
 
     public func points(_ length: EffectLength) -> Double { length.points + length.share * Double(min(bounds.width, bounds.height)) }
     public func at(_ time: Double) -> Self { with { frame in frame.context.time = time } }
 
     public func reads(passes: Int = 1) -> Int {
-        let count =
-            placement.map { first, size, drawn in
-                let seen = SIMD2<Double>(pointwiseMax(pointwiseMin(first &+ size, drawn) &- pointwiseMax(first, .zero), .zero))
-                return seen.x * seen.y
-            } ?? 0
+        let count = placement.map { x, y, drawn in Double(x.clamped(to: 0..<drawn.x).count) * Double(y.clamped(to: 0..<drawn.y).count) } ?? 0
         let share = Double(budget.readsPerFrame) / (max(1, count) * Double(max(1, passes)))
         let range = budget.readsPerPixel
         return min(max(Int(exactly: share.rounded(.towardZero)) ?? range.upperBound, range.lowerBound), range.upperBound)

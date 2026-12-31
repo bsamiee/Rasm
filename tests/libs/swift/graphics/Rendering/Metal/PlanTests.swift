@@ -14,6 +14,7 @@ private let shaders = """
     #include <metal_stdlib>
 
     kernel void begun(constant uint& digit [[buffer(0)]], device uint& number [[buffer(1)]]) { number = digit; }
+    kernel void incremented(device uint& digit [[buffer(0)]]) { digit += 1; }
     kernel void appended(constant uint& digit [[buffer(0)]], device uint& number [[buffer(1)]], constant uint& before [[buffer(2)]]) { number = before * 10 + digit; }
     kernel void painted(metal::texture2d<float, metal::access::write> picture [[texture(0)]], uint2 at [[thread_position_in_grid]]) { picture.write(1, at); }
     """
@@ -34,7 +35,9 @@ extension scheduling_resource {
 extension scheduling_plan {
     private static let room = 1_024
 
-    @unsafe fileprivate static func write(_ function: StaticString, over side: UInt32 = 1, binding bound: [(scheduling_resource, scheduling_access)], at storage: UnsafeMutableRawPointer?) -> Int {
+    @unsafe fileprivate static func write(
+        _ function: StaticString, over side: UInt32 = 1, binding bound: [(scheduling_resource, scheduling_access)], counted: UInt32 = 0, at storage: UnsafeMutableRawPointer?
+    ) -> Int {
         let arguments = unsafe bound.enumerated().map { index, binding in
             let (resource, access) = unsafe binding
             var argument = unsafe scheduling_argument()
@@ -51,7 +54,7 @@ extension scheduling_plan {
             }
             let pass = unsafe scheduling_pass(
                 function: UnsafeRawPointer(function.utf8Start).assumingMemoryBound(to: CChar.self), linked: nil, linked_count: 0, chain: nil, constants: nil, constant_count: 0,
-                arguments: list(arguments), argument_count: arguments.count, draw: nil, grid: (side, side, 1), origin: (0, 0, 0), unit: .threads, group: (0, 0, 0), cut: [], counted: 0,
+                arguments: list(arguments), argument_count: arguments.count, draw: nil, grid: (side, side, 1), origin: (0, 0, 0), unit: .threads, group: (0, 0, 0), cut: [], counted: counted,
                 counted_offset: 0, weight: 0, block: 0)
             var plan = unsafe Self()
             unsafe (plan.resources, plan.resource_count, plan.passes, plan.pass_count) = (list(bound.map(\.0)), bound.count, list([pass]), 1)
@@ -131,11 +134,11 @@ extension scheduling_plan {
 
     @Test func aPreparedResultIsReplacedOnceItsFrameFinishesAndTheOneBeforeItMayLookItUpAsItGoes() throws {
         let (history, freed) = (FrameHistory(device: kernels.device), Recorded<Int?>())
-        let key = PreparedResources.Key(bundles: [], pipelines: nil, shape: 0, outputs: [], inputs: [])
+        let key = PreparedResources.Key(bundles: [], pipelines: ObjectIdentifier(kernels), shape: 0, outputs: [], inputs: [])
         @Sendable func held() -> Int? { history.prepared.value(for: key)?.resources[0]?.buffer?.length }
         func committed(_ buffer: any MTLBuffer) -> PlanChanges {
             var changes = PlanChanges(revision: history.revision)
-            changes.prepared = [key: PreparedResources.Outputs([0: .buffer(buffer)])]
+            changes.prepared = [key: PreparedResources.Outputs([0: .buffer(buffer)], for: key, in: appending(1), library: .pipeline(kernels))]
             changes.commit(in: history, isFinal: true)
             return changes
         }
@@ -172,6 +175,21 @@ extension scheduling_plan {
     }
 
     // --- [DESTINATIONS]
+
+    @Test func indirectArgumentsAndCopiesMustFitTheDeclaredBufferRegion() async throws {
+        let arguments = MTLDispatchThreadsIndirectArguments(threadsPerGrid: (1, 1, 1), threadsPerThreadgroup: (1, 1, 1))
+        let large = try kernels.device.buffer(copying: arguments)
+        let output = try kernels.device.buffer(of: SIMD4<UInt32>.self, count: 1)
+        let indirect = Pass.Plan(reading: [Role.digit: .buffer(large, length: 4)], writing: [Role.number: .buffer(output, length: 4)], library: .pipeline(kernels)) { _, storage, _, _ in
+            unsafe scheduling_plan.write(
+                "begun", binding: [(scheduling_resource(.buffer, .caller, .digit), .read), (scheduling_resource(.buffer, .caller, .number), .written)], counted: 1, at: storage)
+        }
+        let update = Pass.Plan(reading: [Role.digit: .buffer(large, length: 3)], writing: [Role.digit: .buffer(output, length: 4)], library: .pipeline(kernels)) { _, storage, _, _ in
+            unsafe scheduling_plan.write("incremented", binding: [(scheduling_resource(.buffer, .caller, .digit), .updated)], at: storage)
+        }
+        await #expect(throws: RenderingError.unmet(.region)) { try await indirect.run(label: "Indirect", on: .alone(on: kernels.device)) }
+        await #expect(throws: RenderingError.unmet(.matchingExtent)) { try await update.run(label: "Update", on: .alone(on: kernels.device)) }
+    }
 
     @Test func aPictureNobodySuppliedIsMadeInTheFormatItsCallerNames() async throws {
         let results = try await painting(.destination(format: .rgba16Float)).run(label: "Painted", on: .alone(on: kernels.device))

@@ -111,11 +111,8 @@ public struct MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
 
 extension MetalSurfaceContent where State == EmptySurfaceState {
     public init(
-        program: MetalSurfaceProgram<State>, cadence: EffectPass.Cadence = .display, invalidation: MetalSurfaceInvalidation = .update,
-        device: (any MTLDevice)? = nil, renderer: Renderer? = nil
-    ) {
-        self.init(state: EmptySurfaceState(), program: program, cadence: cadence, invalidation: invalidation, device: device, renderer: renderer)
-    }
+        program: MetalSurfaceProgram<State>, cadence: EffectPass.Cadence = .display, invalidation: MetalSurfaceInvalidation = .update, device: (any MTLDevice)? = nil, renderer: Renderer? = nil
+    ) { self.init(state: EmptySurfaceState(), program: program, cadence: cadence, invalidation: invalidation, device: device, renderer: renderer) }
 }
 
 public struct EmptySurfaceState: Equatable, Hashable, Sendable { public init() {} }

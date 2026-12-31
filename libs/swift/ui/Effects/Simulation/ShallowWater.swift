@@ -53,7 +53,7 @@ public import SimulationLayout
         let states = try run.state.recorded(in: graph).textures(of: simulation_shallow_role.state, at: run.last)
         return switch reading {
         case .height: grid.field(of: states, share: run.share, lanes: 0..<1, unit: .meter)
-        case .velocity: grid.field(of: states, share: run.share, lanes: 1..<3, unit: .meterPerSecond)
+        case .velocity: grid.field(of: states, share: run.share, lanes: 1..<3, unit: .meter_per_second)
         case .depth: grid.field(of: states, share: run.share, lanes: 3..<4, unit: .meter)
         }
     }

@@ -201,10 +201,11 @@ auto bound(const Pass& pass, const emulation::Kernel& kernel, const std::array<s
             }
         });
     };
-    return valid({{.holds = pass.textures.size() <= bindings.textures.size(), .cause = Cause::unsupported, .reason = "the processor has too few texture slots"},
-                     {.holds = std::ranges::all_of(arguments, [&](const Argument& argument) { return argument.slot < bindings.buffers.size(); }), .reason = "no such processor buffer slot"},
-                     {.holds = std::ranges::all_of(pass.memory, [&](const Group_memory& memory) { return memory.slot < bindings.memory.size(); }), .reason = "no such processor memory slot"},
-                     {.holds = std::ranges::all_of(pass.kernel.constants, [&](const Constant& constant) { return constant.index < bindings.constants.size(); }), .reason = "no such processor constant"}})
+    return valid(
+        {{.holds = pass.textures.size() <= bindings.textures.size(), .cause = Cause::unsupported, .reason = "the processor has too few texture slots"},
+            {.holds = std::ranges::all_of(arguments, [&](const Argument& argument) { return argument.slot < bindings.buffers.size(); }), .reason = "no such processor buffer slot"},
+            {.holds = std::ranges::all_of(pass.memory, [&](const Group_memory& memory) { return memory.slot < bindings.memory.size(); }), .reason = "no such processor memory slot"},
+            {.holds = std::ranges::all_of(pass.kernel.constants, [&](const Constant& constant) { return constant.index < bindings.constants.size(); }), .reason = "no such processor constant"}})
         .and_then([&] { return each(arguments, bind); })
         .transform([&] {
             std::ranges::for_each(pass.memory, [&](const Group_memory& memory) { bindings.memory[memory.slot] = memory.bytes; });

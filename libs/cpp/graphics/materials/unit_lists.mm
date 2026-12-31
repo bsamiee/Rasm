@@ -940,10 +940,11 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
         return data::outcomes::fold(std::views::enumerate(shapes | std::views::filter(held)), std::move(made), [&](Set_units next, auto&& entry) {
             auto& [piece, shape] = entry;
             const auto first = next.corners.size();
-            const auto end = std::ranges::fold_left(shape.holes | std::views::transform(&cavc::Polyline<double>::size), std::saturating_add<std::size_t>(first, shape.outline.size()),
+            const auto end = std::ranges::fold_left(shape.holes | std::views::transform(&cavc::Polyline<double>::size),
+                std::saturating_add<std::size_t>(first, shape.outline.size()),
                 [](std::size_t total, std::size_t count) static { return std::saturating_add(total, count); });
-            const bool numbers = std::in_range<decltype(material_set_unit::piece)>(piece) && std::in_range<std::uint32_t>(next.units.size() + 1U) &&
-                                 std::in_range<std::uint32_t>(end) && std::in_range<decltype(material_set_corner::ring)>(shape.holes.size());
+            const bool numbers = std::in_range<decltype(material_set_unit::piece)>(piece) && std::in_range<std::uint32_t>(next.units.size() + 1U) && std::in_range<std::uint32_t>(end)
+                                 && std::in_range<decltype(material_set_corner::ring)>(shape.holes.size());
             const auto add = [&] {
                 auto row = unit;
                 row.first_corner = static_cast<std::uint32_t>(first);
@@ -1439,9 +1440,9 @@ auto set_out(const Layout_record& record, const material_unit_request& request, 
 auto prepared(const material_design& design, std::optional<const material_instance&> instance, const material_unit_request& request) -> std::expected<Layout_record, Failure> {
     const auto given = instance ? data::outcomes::borrowed(instance->given, instance->given_count) : std::span<const material_node>{};
     return on_device(design.library).and_then([&](const Library& library) -> std::expected<Layout_record, Failure> {
-        return instance && given.size() != instance->given_count ? failure(Cause::invalid, "the instance counts records it does not hold")
+        return instance && given.size() != instance->given_count          ? failure(Cause::invalid, "the instance counts records it does not hold")
                : request.region_count != 0U && request.regions == nullptr ? failure(Cause::invalid, "the layout counts regions it does not hold")
-               : layout_record(design, given, instance ? instance->object : 0U, request.node, library);
+                                                                          : layout_record(design, given, instance ? instance->object : 0U, request.node, library);
     });
 }
 
@@ -1481,7 +1482,8 @@ extern "C" auto material_design_starts_read(const material_design* design,
         };
         const auto walled = [&](const Layout_record& record) {
             return request->beyond_count != 0U && request->beyond == nullptr ? failure(Cause::invalid, "the layout counts crossings it does not hold")
-                   : !record.objects.empty() ? measured(record) : failure(Cause::invalid, "a layout starts somewhere only on a wall, and the instance gives none");
+                   : !record.objects.empty()                                 ? measured(record)
+                                                                             : failure(Cause::invalid, "a layout starts somewhere only on a wall, and the instance gives none");
         };
         const auto give = [&](const std::vector<material_unit_start>& found) {
             std::ranges::copy(found | std::views::take(starts != nullptr ? capacity : 0UZ), data::outcomes::borrowed(starts, capacity).begin());

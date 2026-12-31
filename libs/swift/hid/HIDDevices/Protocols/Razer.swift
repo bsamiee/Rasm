@@ -42,9 +42,12 @@ public struct Razer: HIDConnection.Peripheral {
         func replies(to request: HIDReport, at _: HIDConnection.Target) -> [HIDConnection.Expectation]? {
             let isKnown = request.type == .feature && request.wireBytes.count == 90 && request[0] == 0 && request[4] == 0 && request[5] <= 80 && request[6] == 4 && [0x85, 0x05].contains(request[7])
             return if isKnown {
-                [.init(use: .get(after: .microseconds(600)), alternatives: Status.allCases.map { status in
-                    .fields([status.rawValue, request[1], request[2], request[3], 0, nil, 4, request[7]], length: 90, isRefusal: status != .success)
-                }, isComplete: Self.isComplete)]
+                [
+                    .init(
+                        use: .get(after: .microseconds(600)),
+                        alternatives: Status.allCases.map { status in .fields([status.rawValue, request[1], request[2], request[3], 0, nil, 4, request[7]], length: 90, isRefusal: status != .success)
+                        }, isComplete: Self.isComplete)
+                ]
             } else { nil }
         }
 
@@ -59,9 +62,7 @@ public struct Razer: HIDConnection.Peripheral {
 
     public static let collections: [HIDDiscovery.ReportCollection] = [.init(vendorID: 0x1532, productID: 0x0084)]
 
-    public func dpi(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Axes {
-        try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.axes() }
-    }
+    public func dpi(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Axes { try await turn(until: deadline) { turn async throws(DeviceError) in try await turn.axes() } }
 
     public func setDPI(_ change: Axes.Change, expecting axes: Axes, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<Axes, Axes.Change> {
         let requested = [change.x, change.y].compactMap(\.self)

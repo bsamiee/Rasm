@@ -251,7 +251,8 @@ typedef struct imaging_scope_view {
 } imaging_scope_view;
 
 typedef struct imaging_measurement {
-    const imaging_measured* _Nonnull COUNTED_BY(row_count) rows MEANING("Readings of one picture, each into the row of its place in this list. Ranks, scores, palettes, tiles and patches are taken of the first");
+    const imaging_measured* _Nonnull COUNTED_BY(row_count) rows
+        MEANING("Readings of one picture, each into the row of its place in this list. Ranks, scores, palettes, tiles and patches are taken of the first");
     size_t row_count;
     uint32_t single MEANING("1 for a table one texel wide, which holds the column each reading names with its weight in alpha. 0 for every column");
     const imaging_followed* _Nullable followed;
@@ -284,8 +285,8 @@ static_assert(sizeof(imaging_running_sum) == 12U && alignof(imaging_running_sum)
 [[gnu::nothrow]]
 MEANING("Passes that answer what a picture holds: readings and their course over time, ranks, scores, a palette, a scope, the tones of tiles, the patches of a chart and a digest. Only the "
         "roles asked for are worked out. A part of a picture answers all but its course over time, scores, tones of tiles and sums that run along a line. A palette and ranks in lanes then need "
-        "samples, and any other rank is exact for a picture in halves and at most 1/2048 of itself too low for another") size_t
-imaging_measurement_plan(const imaging_measurement* _Nonnull measurement, SCHEDULING_OUTPUT);
+        "samples, and any other rank is exact for a picture in halves and at most 1/2048 of itself too low for another")
+size_t imaging_measurement_plan(const imaging_measurement* _Nonnull measurement, SCHEDULING_OUTPUT);
 
 MEANING("Role of the drawing, the counts or the cells of a scope, by its place among the scopes from 0 and the role the first one has") static inline uint32_t imaging_scope_role(
     const uint32_t scope, const imaging_measurement_role role) {

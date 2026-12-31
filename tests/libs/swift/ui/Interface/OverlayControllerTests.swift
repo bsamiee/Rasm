@@ -120,7 +120,10 @@ private struct SwappedRoot: View {
         _ = try #require(presentation).content.view()
         try #require(offered?.presentation.phase.isLive == true)
         switch expected {
-        case .some: try #require(offered.take())(42)
+        case .some:
+            let pending = offered.take()
+            let reply = try #require(pending)
+            reply(42)
         case nil:
             offered = nil
             question.cancel()
@@ -148,7 +151,7 @@ private struct SwappedRoot: View {
         }
         let dismiss = { draft.dismiss(animated: false) }
         let attempts = replyFirst ? [respond, dismiss] : [dismiss, respond]
-        let trigger = controller.present(.toast, onEnd: { _ in attempts.forEach { $0() } }) { EmptyView() }
+        let trigger = controller.present(.toast, onEnd: { _ in attempts.forEach { $0() } }, content: { EmptyView() })
         trigger.dismiss(animated: false)
         #expect(draft.phase == .finished(.dismissed(.programmatic)))
         #expect(await reply.value() == expected)
@@ -271,7 +274,7 @@ private struct SwappedRoot: View {
         defer { controller.invalidate() }
         var endings: [Overlay.EndReason] = []
         let banner = Overlay(.banner) { $0.timeout = .seconds(4) }
-        let card = controller.present(banner, animated: false, onEnd: { endings.append($0) }) { Text("Saved") }
+        let card = controller.present(banner, animated: false, onEnd: { endings.append($0) }, content: { Text("Saved") })
         controller.send(.presented(card.id))
         clock.advance(by: .seconds(1))
         let (first, second) = (UUID(), UUID())
@@ -428,12 +431,14 @@ private struct SwappedRoot: View {
         ] as [(Edge.Set, CGVector, Axis)]) func aWheelSwipeFollowsTheWayItSetsOffAmongTheEdgesOffered(edges: Edge.Set, delta: CGVector, axis: Axis)
     { #expect(Overlay.Swipe(toward: edges).axis(along: delta) == axis) }
 
-    @Test(arguments: [
-        (40, [(30, .began, 1_000), (0, .ended, 1_050), (25, .began, 5_000), (14, .changed, 5_020), (1, .changed, 5_040)], [30, nil, 25, 39, nil], [true, true, true, true, true], true),
-        (60, [(20, .began, 1_000), (40, [], 1_020), (35, .changed, 1_040)], [20, 20, 55], [true, false, true], false)
-    ] as [(CGFloat, [(CGFloat, NSEvent.Phase, Int)], [CGFloat?], [Bool], Bool)]) func onlyOneContinuousScrollCanDismiss(
-        distance: CGFloat, scrolls: [(CGFloat, NSEvent.Phase, Int)], positions: [CGFloat?], consumed: [Bool], dismisses: Bool
-    ) {
+    @Test(
+        arguments: [
+            (40, [(30, .began, 1_000), (0, .ended, 1_050), (25, .began, 5_000), (14, .changed, 5_020), (1, .changed, 5_040)], [30, nil, 25, 39, nil], [true, true, true, true, true], true),
+            (60, [(20, .began, 1_000), (40, [], 1_020), (35, .changed, 1_040)], [20, 20, 55], [true, false, true], false)
+        ] as [(CGFloat, [(CGFloat, NSEvent.Phase, Int)], [CGFloat?], [Bool], Bool)]) func onlyOneContinuousScrollCanDismiss(
+            distance: CGFloat, scrolls: [(CGFloat, NSEvent.Phase, Int)], positions: [CGFloat?], consumed: [Bool], dismisses: Bool
+        )
+    {
         let swipe = Overlay.Swipe(toward: .bottom, distance: distance)
         let steps = scrolls.reductions((wheel: WheelSequence<CGFloat>.idle, dismisses: false, isConsumed: false)) { step, scroll in
             let sample = WheelSample(delta: scroll.0, isPrecise: true, phase: scroll.1, timestamp: .milliseconds(scroll.2))

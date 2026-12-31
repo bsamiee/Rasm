@@ -1,6 +1,5 @@
 public import AccessibilityControl
 package import AppKit
-internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
 public import Desktop
@@ -76,8 +75,8 @@ extension ServerConnection {
     }
 
     package func submit(
-        _ requested: [CGWindowID], motion: FrameMotion, policy: FrameWritePolicy, displays: [Display]?, clock: some Clock<Duration>,
-        onSettled: (FrameWriteReport) async -> Void, request: (WindowRecord) throws(WindowServerError) -> FrameWriteRequest?
+        _ requested: [CGWindowID], motion: FrameMotion, policy: FrameWritePolicy, displays: [Display]?, clock: some Clock<Duration>, onSettled: (FrameWriteReport) async -> Void,
+        request: (WindowRecord) throws(WindowServerError) -> FrameWriteRequest?
     ) async -> FrameWriteReport {
         let ids = OrderedSet(requested).elements
         let listed = Result { () throws(WindowServerError) in
@@ -93,10 +92,10 @@ extension ServerConnection {
             }
             return (id: id, request: accepted)
         }
-        let refused = decisions.compactMap { id, request in request[case: \.failure].map { (id, FrameWriteOutcome.failure($0)) } }
-        let frames = Dictionary(uniqueKeysWithValues: (listed[case: \.success] ?? []).map { ($0.id, $0.bounds) })
+        let refused = decisions.compactMap { id, request in request.failure.map { (id, FrameWriteOutcome.failure($0)) } }
+        let frames = Dictionary(uniqueKeysWithValues: (listed.success ?? []).map { ($0.id, $0.bounds) })
         return await frameWriter.write(
-            decisions.compactMap { $0.request[case: \.success] }, from: frames, motion: motion, policy: policy, displays: displays, clock: clock,
+            decisions.compactMap { $0.request.success }, from: frames, motion: motion, policy: policy, displays: displays, clock: clock,
             refused: FrameWriteReport(outcomes: Dictionary(uniqueKeysWithValues: refused)), onSettled: onSettled)
     }
 

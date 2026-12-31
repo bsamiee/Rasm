@@ -51,8 +51,7 @@ public actor SessionRegistry {
             case .observation(let snapshot):
                 let key = snapshot.observation.container
                 switch positions[snapshot.instance, default: [:]].updateValue(next, forKey: key) {
-                case let position?:
-                    observations[position] = observations[position].flatMap { prior in prior.referenceScope == referenceScope && prior.snapshot.continues(as: snapshot) ? nil : prior }
+                case let position?: observations[position] = observations[position].flatMap { prior in prior.referenceScope == referenceScope && prior.snapshot.continues(as: snapshot) ? nil : prior }
                 case nil: break
                 }
                 observations[next] = (referenceScope, snapshot)
@@ -233,8 +232,7 @@ public actor SessionRegistry {
             case .released(let instance):
                 watched[instance] = watched[instance].flatMap { $0.state.exited == nil ? nil : $0 }
                 return tracked
-            case .responded(let pid, let isResponsive):
-                inputs.keys.filter { process in process.pid == pid && !process.hasExited }.forEach { inputs[$0]?.isPending = .success(!isResponsive) }
+            case .responded(let pid, let isResponsive): inputs.keys.filter { process in process.pid == pid && !process.hasExited }.forEach { inputs[$0]?.isPending = .success(!isResponsive) }
             case .refused(let failure): watchFailure = failure
             case .relist, .recount: break
             }
@@ -272,8 +270,7 @@ public actor SessionRegistry {
                         let statusItems: Result<Int, AutomationError>? = observed.map(Result.success) ?? statusItemAvailability.map(Result.failure) ?? counts.map { _ in .success(0) }
                         let status: InstanceState.Activity.Status =
                             input.isPending == .success(true)
-                            ? .init(stall: .windowServer, thread: Result { () throws(Errno) in try MainThread(of: instance.process).state })
-                            : .init(ready: instance.isFinishedLaunching)
+                            ? .init(stall: .windowServer, thread: Result { () throws(Errno) in try MainThread(of: instance.process).state }) : .init(ready: instance.isFinishedLaunching)
                         let activity = InstanceState.Activity(
                             status: status, active: instance.isActive, windows: windows[instance.process] ?? [], usage: nil, statusItems: statusItems,
                             statusItemFailure: observed.flatMap { _ in statusItemAvailability }, windowFailure: windowFailure, inputFailure: input.isPending.failure)

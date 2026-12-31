@@ -14,10 +14,13 @@ public struct MipPyramid: Sendable {
         try RenderingError.require((0..<texture.sliceCount).contains(slice), .region)
         try RenderingError.require([MTLTextureType.type2D, .type2DArray, .typeCube, .typeCubeArray].contains(texture.textureType), .textureType(.type2D))
         self.texture = texture
-        levels = try texture.textureType == .type2D && texture.mipmapLevelCount == 1 ? [texture] : (0..<texture.mipmapLevelCount).map { level throws(RenderingError) in
-            let view = texture.makeTextureView(pixelFormat: texture.pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: slice..<(slice + 1))
-            return try RenderingError.require(view, or: .unavailable(.texture(width: max(1, texture.width >> level), height: max(1, texture.height >> level))))
-        }
+        levels =
+            try texture.textureType == .type2D && texture.mipmapLevelCount == 1
+            ? [texture]
+            : (0..<texture.mipmapLevelCount).map { level throws(RenderingError) in
+                let view = texture.makeTextureView(pixelFormat: texture.pixelFormat, textureType: .type2D, levels: level..<(level + 1), slices: slice..<(slice + 1))
+                return try RenderingError.require(view, or: .unavailable(.texture(width: max(1, texture.width >> level), height: max(1, texture.height >> level))))
+            }
     }
 
     public init(width: Int, height: Int, pixelFormat: MTLPixelFormat, levels: Int = .max, on device: any MTLDevice) throws(RenderingError) {

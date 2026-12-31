@@ -1,6 +1,6 @@
 internal import Algorithms
 internal import Containers
-public import Foundation
+internal import Foundation
 public import Rendering
 public import SwiftUI
 

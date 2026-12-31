@@ -334,10 +334,6 @@ extension View {
     package func onRoutedWheel(_ receive: @escaping @MainActor (WheelDelivery) -> Bool) -> some View { modifier(WheelInput(input: WheelTarget.Input(receive: receive))) }
 }
 
-extension NSEvent { @MainActor var hitView: NSView? { window?.contentView.flatMap { view in view.hitTest((unsafe view.superview)?.convert(locationInWindow, from: nil) ?? locationInWindow) } } }
-
 extension NSView {
-    fileprivate var ancestry: some Sequence<NSView> { sequence(first: self) { view in unsafe view.superview } }
-
     fileprivate func reachable(in window: NSWindow?) -> NSView? { (unsafe self.window) === window && window?.isBlockedByModalInput == false && !isHiddenOrHasHiddenAncestor ? self : nil }
 }

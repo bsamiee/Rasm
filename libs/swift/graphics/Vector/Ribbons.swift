@@ -98,7 +98,8 @@ extension VectorRibbons {
         let inks = paints.map { color in vector_paint().with { paint in paint.tint = color } }
         var columns: [Pass.Binding: Pass.Argument] = [
             .slot(.paths): joined.paths, .slot(.joints): joined.joints, .slot(.distances): joined.distances, .slot(.strokes): .array(pens), .slot(.view): .value(view),
-            .slot(.paints): painted ?? .array(inks), .slot(.dashes): .array(dashes.isEmpty ? [0] : dashes), .slot(.stations): .array(stations.isEmpty ? [vector_station()] : stations), .slot(.softness): .array(strokes.map(\.softness))
+            .slot(.paints): painted ?? .array(inks), .slot(.dashes): .array(dashes.isEmpty ? [0] : dashes), .slot(.stations): .array(stations.isEmpty ? [vector_station()] : stations),
+            .slot(.softness): .array(strokes.map(\.softness))
         ]
         columns[.slot(.sketches)] = isSketched ? .array(strokes.map { stroke in (stroke.sketch ?? .once).held }) : nil
         columns[.slot(.media)] = isInked ? .array(strokes.map { stroke in (stroke.medium ?? .even).held }) : nil
@@ -131,7 +132,9 @@ extension VectorRibbons {
                     _ = try UInt32(rows: bound.total)
                     return count > 0 && bound.longest > widest.maximumPieces ? widest.room(for: count, holding: bound.total) : nil
                 }
-                return try room.map { room throws(RenderingError) in try counted(drawn, of: count, in: room, layers: widest.count, sharing: shared, label: label, graph: &graph) } ?? ([], count > 0 ? whole : [])
+                return try room.map { room throws(RenderingError) in try counted(drawn, of: count, in: room, layers: widest.count, sharing: shared, label: label, graph: &graph) } ?? (
+                    [], count > 0 ? whole : []
+                )
             case (.threads(let size), _), (.threadgroups(let size), _):
                 try RenderingError.require(first >= 0 && first <= size.width && size.height == 1 && size.depth == 1, .parameters)
                 _ = try UInt32(rows: size.width)
@@ -180,9 +183,11 @@ extension VectorRibbons {
             }
         }
         let whole = rows.lowerBound == 0 && works.count == rows.count && works.allSatisfy { work in work.pieces <= work.layers.maximumPieces }
-        return whole ? nil : works.chunked(on: { work in work.pieces <= work.layers.maximumPieces }).flatMap { fits, run -> [[vector_ribbon_range]] in
-            fits ? [run.map { work in vector_ribbon_range(ribbon: UInt32(work.row), first_group: 0) }] : run.flatMap { work in work.layers.ranges(over: work.pieces, of: work.row) }
-        }
+        return whole
+            ? nil
+            : works.chunked(on: { work in work.pieces <= work.layers.maximumPieces }).flatMap { fits, run -> [[vector_ribbon_range]] in
+                fits ? [run.map { work in vector_ribbon_range(ribbon: UInt32(work.row), first_group: 0) }] : run.flatMap { work in work.layers.ranges(over: work.pieces, of: work.row) }
+            }
     }
 
     private func listed(_ draws: [[vector_ribbon_range]], sharing shared: [Pass.Binding: Pass.Argument], graph: inout PassGraph) throws(RenderingError) -> [Pass.RenderCommand] {
@@ -224,12 +229,13 @@ extension VectorRibbons {
             let rangeSums = Pass.Argument.buffer(scratch, offset: slab * 2, length: sums)
             return [
                 kernel("vector_ribbon_counts", over: rows, [.drawn: drawn, .counts: .buffer(scratch, length: values), .flags: .buffer(scratch, offset: slab, length: values)]),
-                summed(0, places: false), summed(1, places: true),
-                kernel("vector_ribbon_ranges", over: room.ranges, [.capacity: capacity, .range_sums: rangeSums, .ranges: .buffer(ranges)]),
-                kernel("vector_ribbon_dispatches", over: room.draws, [
-                    .capacity: capacity, .layers: .value(UInt32(layers)), .range_sums: rangeSums, .flag_sums: .buffer(scratch, offset: slab * 3, length: sums),
-                    .places: .buffer(scratch, offset: slab * 4, length: values), .dispatch: .buffer(dispatches)
-                ])
+                summed(0, places: false), summed(1, places: true), kernel("vector_ribbon_ranges", over: room.ranges, [.capacity: capacity, .range_sums: rangeSums, .ranges: .buffer(ranges)]),
+                kernel(
+                    "vector_ribbon_dispatches", over: room.draws,
+                    [
+                        .capacity: capacity, .layers: .value(UInt32(layers)), .range_sums: rangeSums, .flag_sums: .buffer(scratch, offset: slab * 3, length: sums),
+                        .places: .buffer(scratch, offset: slab * 4, length: values), .dispatch: .buffer(dispatches)
+                    ])
             ]
         }
         let commands = (0..<room.draws).map { slot -> Pass.RenderCommand in

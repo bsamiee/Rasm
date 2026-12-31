@@ -15,6 +15,34 @@ struct SkyTests {
 
     private static func picture(_ name: String) -> FieldPicture { .file(URL(filePath: "/\(name).png")) }
 
+    @Test func paintedCloudsOwnTheirColorsThroughEditsAndCoding() throws {
+        let painted = unsafe Clouds.Deck(.poster)
+        try #require(!painted.inks.isEmpty)
+        let stored = try JSONEncoder().encode(painted)
+        let read = try JSONDecoder().decode(Clouds.Deck.self, from: stored)
+        expectNoDifference(read.inks, painted.inks)
+        var bare = unsafe Clouds.Deck(.poster, inks: [])
+        #expect(bare.inks.isEmpty)
+        unsafe bare.form = .poster
+        unsafe bare.form.seed &+= 1
+        expectNoDifference(bare.inks, painted.inks)
+        #expect(Clouds([bare]).refusals.isEmpty)
+    }
+
+    @Test func anOtherwiseStillSkyTracksDelayedAndStaggeredBirths() {
+        var deck = unsafe Clouds.Deck(.poster)
+        unsafe deck.form.wind = .zero
+        unsafe deck.form.edge.boiling = 0
+        unsafe deck.form.life = .init()
+        var sky = Clouds([deck])
+        unsafe sky.drawing.half_life = 0
+        #expect(!sky.drivers.contains(.clock))
+        unsafe sky.decks[0].form.life.begun = 1
+        #expect(sky.drivers.contains(.clock))
+        unsafe sky.decks[0].form.life = effect_cloud_life(begun: 0, staggered: 2, growing: 0, lasting: 0, renewed: 0)
+        #expect(sky.drivers.contains(.clock))
+    }
+
     @Test func aSkyKeepsEachPictureAtItsPlaceAndTakesEight() throws {
         var textures = try SkyTextures(bound: ["first", "first", "third"].map(Self.picture))
         let known = [try textures.number(of: Self.picture("third")), try textures.number(of: Self.picture("first"))]

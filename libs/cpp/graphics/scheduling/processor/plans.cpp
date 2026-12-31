@@ -82,8 +82,9 @@ struct Pass_storage {
             const std::array handle{image};
             const auto target = std::span{records[argument.slot]};
             const bool fits = argument.offset <= target.size() && sizeof(handle) <= target.size() - argument.offset && (argument.resource == 0U || image != nullptr);
-            fits ? void(std::ranges::copy(std::as_bytes(std::span{handle}), target.subspan(argument.offset).begin())) : void();
-            return fits;
+            const auto destination = fits ? target.subspan(argument.offset, sizeof(handle)) : std::span<std::byte>{};
+            std::ranges::copy(std::as_bytes(std::span{handle}).first(destination.size()), destination.begin());
+            return !destination.empty();
         }
         case scheduling_argument_kind_memory:
             bindings.memory[argument.slot] = argument.size;
@@ -102,9 +103,11 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         const auto arguments = borrowed(pass.arguments, pass.argument_count);
         const auto named = [](const scheduling_argument& argument) static { return argument.kind == scheduling_argument_kind_handle; };
         const auto bind = [&](const scheduling_argument& argument) {
-            const auto slots = argument.kind == scheduling_argument_kind_texture ? bindings.textures.size()
-                               : argument.kind == scheduling_argument_kind_memory ? bindings.memory.size() : bindings.buffers.size();
-            return data::outcomes::require(argument.slot < slots && storage.bind(argument, held), [&] { return failure(Cause::invalid, std::format("{} cannot bind slot {}", pass.function, argument.slot)); });
+            const auto slots = argument.kind == scheduling_argument_kind_texture  ? bindings.textures.size()
+                               : argument.kind == scheduling_argument_kind_memory ? bindings.memory.size()
+                                                                                  : bindings.buffers.size();
+            return data::outcomes::require(
+                argument.slot < slots && storage.bind(argument, held), [&] { return failure(Cause::invalid, std::format("{} cannot bind slot {}", pass.function, argument.slot)); });
         };
         const auto constants = borrowed(pass.constants, pass.constant_count);
         const auto available = [&](const scheduling_constant& constant) { return constant.index < bindings.constants.size(); };
@@ -113,9 +116,7 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
         const auto dispatch = [&] {
             std::ranges::for_each(constants, [&](const scheduling_constant& constant) { bindings.state(constant.index, constant.value); });
             auto grid = std::to_array(pass.grid);
-            std::ranges::for_each(count, [&](const Held& counter) {
-                std::ranges::copy(counter.buffer.subspan(pass.counted_offset, sizeof(grid)), std::as_writable_bytes(std::span{grid}).begin());
-            });
+            std::ranges::for_each(count, [&](const Held& counter) { std::ranges::copy(counter.buffer.subspan(pass.counted_offset, sizeof(grid)), std::as_writable_bytes(std::span{grid}).begin()); });
             const std::array stated{pass.group[0], std::max(pass.group[1], 1U), std::max(pass.group[2], 1U)};
             const auto size = dispatch_size(pass.unit, grid, pass.group[0] != 0U ? std::optional{stated} : std::nullopt, executable);
             bindings.grid = size.grid;
@@ -168,9 +169,7 @@ auto run(const scheduling_plan& plan, std::span<const Supplied> supplied, std::u
         });
     };
     return data::outcomes::traverse(resources, place).and_then([&](const std::vector<Held>& held) {
-        const auto output = [&](std::size_t index) {
-            return Supplied{.role = resources[index].role, .image = held[index].image, .buffer = held[index].buffer.data()};
-        };
+        const auto output = [&](std::size_t index) { return Supplied{.role = resources[index].role, .image = held[index].image, .buffer = held[index].buffer.data()}; };
         const auto prepare = [&](const Preparation& group) {
             return required(group.child, "a prepared resource has no child plan", Cause::invalid).and_then([&](const scheduling_plan* child) {
                 const auto given = std::views::concat(group.places | std::views::transform(output), supplied) | std::ranges::to<std::vector>();

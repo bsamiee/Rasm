@@ -61,11 +61,12 @@ extension MarkLayer {
             : rows.hit(since: earlier, progress: progress, by: pointer) { [atlas] point in
                 let (shape, center) = (shapes[point.shape % shapes.count], SIMD2<Float>(geometry.point(across: point.shares.x, up: point.shares.y)))
                 let isHidden = counted?.givesWay(to: SIMD2<Float>(geometry.values(right: center.x, down: center.y))) == true
-                return isHidden ? nil :
-                    shape.ink > 0
-                    ? atlas?.distance(
-                        to: shape, at: CGPoint(x: Double(place.x - center.x), y: Double(place.y - center.y)), radius: Double(point.radius), turn: Double(point.turn), outline: Double(width),
-                        reach: pointer.reach, isFilled: point.look.w > 0) : point.distance(shape.distance(at: place - center, radius: point.radius, turned: point.turn), outline: width)
+                return isHidden
+                    ? nil
+                    : shape.ink > 0
+                        ? atlas?.distance(
+                            to: shape, at: CGPoint(x: Double(place.x - center.x), y: Double(place.y - center.y)), radius: Double(point.radius), turn: Double(point.turn), outline: Double(width),
+                            reach: pointer.reach, isFilled: point.look.w > 0) : point.distance(shape.distance(at: place - center, radius: point.radius, turned: point.turn), outline: width)
             }
         return marked ?? counted?.hit
     }

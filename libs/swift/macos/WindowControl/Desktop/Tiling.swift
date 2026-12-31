@@ -196,8 +196,7 @@ extension DesktopState {
         return tiled
             ?? shown[id].flatMap { source in
                 source.neighbor(
-                    toward: direction, among: orderedWindows.compactMap { window in shown[window.id].map { frame in (window.id, frame) } },
-                    minimumTravel: policy.directionalProjectionThreshold)
+                    toward: direction, among: orderedWindows.compactMap { window in shown[window.id].map { frame in (window.id, frame) } }, minimumTravel: policy.directionalProjectionThreshold)
             }
     }
 

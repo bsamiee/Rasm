@@ -29,7 +29,8 @@ typedef struct simulation_growth_scene {
     uint32_t cells MEANING("Cells of the lists along each axis")[3];
     const float* _Nullable openness MEANING("Share of open ground in each cell, along x, then y, then z. More of it draws more growth, and 0 is a wall. Null leaves the whole box open");
     const float* _Nullable opening MEANING("Seconds at which each cell opens to growth, as the arrival of another growth does. Null opens all at the start");
-    const simulation_growth_tip* _Nullable COUNTED_BY(tip_count) tips MEANING("Where growth starts. The draws of a tip follow its place, so its branches stay as they were while others come, move or go");
+    const simulation_growth_tip* _Nullable COUNTED_BY(tip_count) tips
+        MEANING("Where growth starts. The draws of a tip follow its place, so its branches stay as they were while others come, move or go");
     size_t tip_count;
     const packed_float3* _Nullable COUNTED_BY(target_count) targets
         MEANING("Places growth is after. A branch turns to one within its reach. A discharge ends on them, as on the earth under a cloud, and spreads until its stations run out where there are none");
@@ -216,14 +217,19 @@ extern "C" {
 
 [[gnu::nothrow]]
 MEANING("Grows trees from their tips toward open ground, after Runions. Gives the stations that takes, and writes them where capacity holds that many. The same scene gives the same rows, and "
-        "field_branches_trim shows them at any moment")
-size_t simulation_branches_grow(
-    const simulation_growth_scene* scene, const simulation_branch_parameters* parameters, field_branch_station* _Nullable COUNTED_BY(capacity) stations, size_t capacity, scheduling_refusal* _Nullable refusal);
+        "field_branches_trim shows them at any moment") size_t simulation_branches_grow(const simulation_growth_scene* scene,
+    const simulation_branch_parameters* parameters,
+    field_branch_station* _Nullable COUNTED_BY(capacity) stations,
+    size_t capacity,
+    scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Grows channels where the field is strongest, after Niemeyer, Pietronero and Wiesmann, around what stands in the way. The way to a target has order 0. Writes its stations as "
                          "simulation_branches_grow does") size_t
-simulation_discharge_grow(
-    const simulation_growth_scene* scene, const simulation_discharge_parameters* parameters, field_branch_station* _Nullable COUNTED_BY(capacity) stations, size_t capacity, scheduling_refusal* _Nullable refusal);
+simulation_discharge_grow(const simulation_growth_scene* scene,
+    const simulation_discharge_parameters* parameters,
+    field_branch_station* _Nullable COUNTED_BY(capacity) stations,
+    size_t capacity,
+    scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

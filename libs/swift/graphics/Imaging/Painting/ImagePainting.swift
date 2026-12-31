@@ -34,8 +34,8 @@ public import ShadingLayout
         read[.picture] = picture ?? pictures[.picture]
         return unsafe Pass.Plan(imaging_paint_plan, sampling: read, writing: results, making: made, stream: stream, step: step) { arena in
             unsafe imaging_paint_work(
-                sheet: sheet, light: light, map: surface, depth: depth, before: UInt32(medium), interval: interval, motion: field, media: arena.buffer(media),
-                medium_count: UInt32(media.count), steps: arena.buffer(steps), step_count: UInt32(steps.count))
+                sheet: sheet, light: light, map: surface, depth: depth, before: UInt32(medium), interval: interval, motion: field, media: arena.buffer(media), medium_count: UInt32(media.count),
+                steps: arena.buffer(steps), step_count: UInt32(steps.count))
         }
     }
 }

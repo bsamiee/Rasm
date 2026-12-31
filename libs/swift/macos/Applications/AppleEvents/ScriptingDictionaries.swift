@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 internal import Containers
@@ -325,16 +326,21 @@ extension RunningApplication {
         package func send(
             to application: RunningApplication, by deadline: ContinuousClock.Instant?, dictionaries: ScriptingDictionaries, delivered: @escaping @Sendable ([URL]) async -> Void = { _ in }
         ) async throws(ApplicationError) -> AppleEventValue {
-            let replies = try await requests.concurrentMap(maxConcurrent: 1) { [standard] request async throws(ApplicationError) in
+            var replies: [AppleEventValue] = []
+            try await requests.indices.async.forEach { index async throws(ApplicationError) in
+                try ApplicationError.checkDeadline(deadline)
+                let request = requests[index]
                 let keys = Set(request.arguments.keys)
-                let (dictionary, command) =
-                    if let standard { (standard, try standard.command(request.query, taking: keys)) } else {
-                        try await dictionaries.command(request.query, taking: keys, of: application, by: deadline)
+                let (dictionary, command): (ScriptingDictionary, ScriptingDictionary.Command) =
+                    switch standard {
+                    case let standard?: (standard, try standard.command(request.query, taking: keys))
+                    case nil: try await dictionaries.command(request.query, taking: keys, of: application, by: deadline)
                     }
                 let reply = try await dictionaries.send(command, request.arguments, using: dictionary, to: application, by: deadline)
                 await delivered(request.documents)
-                return reply
+                replies.append(reply)
             }
+            try ApplicationError.require(replies.count == requests.count, .cancelled)
             return replies.count == 1 ? replies[0] : .list(replies)
         }
     }

@@ -192,7 +192,7 @@ extension FieldPicture: EffectInput {
         case (_, .some):
             return try numbers(within: most).map { held in
                 let stride = MemoryLayout<SIMD4<Float>>.stride
-                let samples = held.texels.withUnsafeBytes { bytes in (0..<(bytes.count / stride)).map { index in unsafe bytes.loadUnaligned(fromByteOffset: index * stride, as: SIMD4<Float>.self) } }
+                let samples = (0..<(held.texels.count / stride)).map { index in held.texels.bytes.load(fromByteOffset: index * stride, as: SIMD4<Float>.self) }
                 return (samples, held.width)
             }
         case (_, nil): return nil
@@ -203,7 +203,7 @@ extension FieldPicture: EffectInput {
         switch (source, frame.grids) {
         case (.made(let reading as FieldReading), let grids?):
             let grid = try grids.grid(of: reading, in: frame, within: most)
-            return (Data(grid.texels.span.bytes), grid.width, grid.height)
+            return (grid.texels.span.bytes.withUnsafeBytes { bytes in unsafe Data(bytes) }, grid.width, grid.height)
         case (.made, _), (.content, _), (.texture, _), (.file, _), (.image, _): return try numbers(within: most)
         }
     }
@@ -214,9 +214,7 @@ extension Sequence where Element: EffectInput {
     var drivers: EffectDriver { EffectDriver(map(\.drivers)) }
 }
 
-extension Sequence<FieldPicture> {
-    var readsContent: Bool { contains { picture in picture.source == .content } }
-}
+extension Sequence<FieldPicture> { var readsContent: Bool { contains { picture in picture.source == .content } } }
 
 extension [FieldPicture?] {
     var shared: (picture: FieldPicture?, refusal: RenderingError?) {

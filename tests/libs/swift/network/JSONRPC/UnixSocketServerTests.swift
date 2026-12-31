@@ -171,13 +171,16 @@ private func sorted(_ line: String?) throws -> String? {
             try await admitted.send(ping())
             let answer = try await admitted.next()
             expectNoDifference(try sorted(answer), pong())
-            try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false))) { refused in
+            async let shutdown: Void = {
                 let rejection = try await dropped.value()
                 #expect(rejection.is(\.atCapacity))
                 server.cancel()
+            }()
+            try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false))) { refused in
                 let end = try await refused.next()
                 expectNoDifference(end, nil)
             }
+            try await shutdown
         }
         try await server.value
     }
@@ -189,7 +192,7 @@ private func sorted(_ line: String?) throws -> String? {
         try await serving(at: url) { _ in
             let bootstrap = ClientBootstrap(group: .singletonMultiThreadedEventLoopGroup).channelOption(.allowRemoteHalfClosure, value: true)
             let channel = try await bootstrap.connect(unixDomainSocketPath: url.localPath.string) { channel in
-                channel.eventLoop.makeCompletedFuture { try NIOAsyncChannel<ByteBuffer, ByteBuffer>(wrappingChannelSynchronously: channel) }
+                channel.eventLoop.makeCompletedFuture { try NIOAsyncChannel<ByteBuffer, ByteBuffer>(wrappingChannelSynchronously: channel, configuration: .init(isOutboundHalfClosureEnabled: true)) }
             }
             let reply = try await channel.executeThenClose { inbound, outbound in
                 try await outbound.write(ByteBuffer(string: ping() + "\n"))

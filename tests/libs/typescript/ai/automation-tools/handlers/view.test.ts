@@ -207,7 +207,7 @@ it.effect.each([
         const opened = yield* Ref.get(reads);
         const { value, content } = yield* view(parameters);
         assert.strictEqual((yield* Ref.get(reads)) - opened, expectedReads);
-        const windows = 'of' in parameters && parameters.of === 'all' ? [7, 9] : [7];
+        const windows: Array.NonEmptyReadonlyArray<number> = 'of' in parameters && parameters.of === 'all' ? [7, 9] : [7];
         assert.deepStrictEqual(yield* sources, [{ _tag: 'windows', numbers: windows }]);
         assert.deepStrictEqual(yield* modes, [{ _tag: 'still', ...mode }]);
 

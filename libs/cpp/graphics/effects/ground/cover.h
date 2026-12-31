@@ -114,7 +114,8 @@ static_assert(sizeof(effect_ground_cover_frame) == 312U);
 
 #ifndef __METAL_VERSION__
 
-[[gnu::nothrow]] MEANING("Draws that plant a field over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a field it cannot plant") size_t effect_ground_cover_plan(const effect_ground_cover_scene* _Nonnull scene, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Draws that plant a field over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a field it cannot plant") size_t effect_ground_cover_plan(
+    const effect_ground_cover_scene* _Nonnull scene, SCHEDULING_OUTPUT);
 
 #endif
 

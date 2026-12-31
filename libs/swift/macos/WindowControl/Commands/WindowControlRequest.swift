@@ -56,9 +56,9 @@ extension WindowControlRequest {
         switch verb {
         case .query: self = try (path.first ?? fields["kind"]).map { text throws(WindowControlError) in .query(kind: try .decoded(from: .string(text))) } ?? .query()
         case .execute, .command, nil:
-            let command = try path.isEmpty
-                ? WindowCommand.decoded(from: JSONValue(fragment: fields["command"] ?? ""))
-                : WindowCommand(path: path, fields: fields.filter { name, _ in !["target", "modifiers"].contains(name) })
+            let command =
+                try path.isEmpty
+                ? WindowCommand.decoded(from: JSONValue(fragment: fields["command"] ?? "")) : WindowCommand(path: path, fields: fields.filter { name, _ in !["target", "modifiers"].contains(name) })
             self = try .execute(command: command, target: WindowTarget(text: fields["target"]), modifiers: Self.modifiers(fields["modifiers"]))
         }
     }

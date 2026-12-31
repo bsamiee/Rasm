@@ -37,9 +37,9 @@ struct MaterialExporter: View {
             return try MaterialBake(program, over: program.domain(spanning: meters ?? 0, texels: SIMD2(repeating: side)))
         }
 
-        func outcomes(of bake: MaterialBake) async throws(RenderingError) -> [MaterialDelivery.Outcome]? {
+        func outcomes(of bake: @Sendable @autoclosure () async throws(RenderingError) -> MaterialBake) async throws(RenderingError) -> [MaterialDelivery.Outcome]? {
             switch subject.library.deliveries[format.delivery] {
-            case let delivery?: try await bake.outcomes(in: delivery)
+            case let delivery?: try await bake().outcomes(in: delivery)
             case nil: nil
             }
         }
@@ -167,11 +167,7 @@ struct MaterialExporter: View {
                 Button(LocalizedStringResource("Retry", bundle: .module)) { operation.estimated = nil }
             case nil:
                 ProgressView().controlSize(.small).task(id: sample) {
-                    let found: Result<[MaterialDelivery.Outcome]?, RenderingError> =
-                        switch design.library.deliveries[sample.format.delivery] {
-                        case nil: .success(nil)
-                        case .some: await Result { () async throws(RenderingError) in try await sample.outcomes(of: sample.bake()) }
-                        }
+                    let found = await Result { () async throws(RenderingError) in try await sample.outcomes(of: try await sample.bake()) }
                     operation.estimated = !Task.isCancelled && session.observe(design) == sample.subject ? (sample, found) : operation.estimated
                 }
             }

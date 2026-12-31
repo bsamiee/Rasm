@@ -243,8 +243,8 @@ static inline float shading_light_daylight_place(const float* COUNTED_BY(count) 
     return place;
 }
 
-static inline packed_float3 shading_light_daylight_color(const packed_float3* COUNTED_BY(shading_light_daylight_heights * shading_light_daylight_depths) colors __attribute__((noescape)),
-    const float height, const float depth, const float fall) {
+static inline packed_float3 shading_light_daylight_color(
+    const packed_float3* COUNTED_BY(shading_light_daylight_heights* shading_light_daylight_depths) colors __attribute__((noescape)), const float height, const float depth, const float fall) {
     const float level = __builtin_fminf(__builtin_fmaxf(height, 0.0F), shading_light_daylight_heights - 1);
     const float haze = __builtin_fminf(__builtin_fmaxf(depth, 0.0F), shading_light_daylight_depths - 1);
     const uint32_t low = STATIC_CAST(uint32_t, __builtin_fminf(level, shading_light_daylight_heights - 2));

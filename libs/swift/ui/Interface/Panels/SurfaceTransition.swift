@@ -1,4 +1,5 @@
 internal import AppKit
+internal import Desktop
 internal import QuartzCore
 public import SwiftUI
 
@@ -160,9 +161,6 @@ extension CALayer {
         let top: CGFloat = isGeometryFlipped ? 0 : 1
         let x = (0.5 - anchorPoint.x) * bounds.width * correction
         let y = (top - anchorPoint.y) * bounds.height * correction
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        transform = CATransform3DScale(CATransform3DTranslate(base, x, y, 0), scale, scale, 1)
-        CATransaction.commit()
+        CATransaction.withoutActions { transform = CATransform3DScale(CATransform3DTranslate(base, x, y, 0), scale, scale, 1) }
     }
 }

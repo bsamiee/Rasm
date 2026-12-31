@@ -64,6 +64,7 @@ extension HIDConnection {
 
         var delay: Duration? { if case .get(let delay) = use { delay } else { nil } }
         var isSample: Bool { if case .sample = use { true } else { false } }
+        var awaitsInput: Bool { isSample || isRequired && path == .interrupt }
 
         var isRequired: Bool {
             switch use {
@@ -132,14 +133,18 @@ extension HIDConnection {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Dictionary where Key == HIDConnection.Route, Value == [UUID: HIDConnection.Reservation] {
-    func blocks(_ expected: [HIDConnection.Expectation], from origin: HIDConnection.Origin) -> Bool {
-        expected.contains { next in
-            let routes = next.alternatives.isEmpty ? Set(keys) : next.routes.union([.any(next.path)])
-            return routes.contains { route in
-                self[route]?.values.contains { prior in (next.isRequired || prior.expectation.isRequired) && prior.origin.overlaps(origin) && next.overlaps(prior.expectation)
-                } == true
-            }
+    func blocks(_ next: HIDConnection.Expectation, from origin: HIDConnection.Origin) -> Bool {
+        let routes = next.alternatives.isEmpty ? Set(keys) : next.routes.union([.any(next.path)])
+        return routes.contains { route in
+            self[route]?.values.contains { prior in (next.isRequired || prior.expectation.isRequired) && prior.origin.overlaps(origin) && next.overlaps(prior.expectation) } == true
         }
+    }
+
+    func admission(for records: [HIDConnection.Reservation]) throws(DeviceError) -> @Sendable (Self) -> Bool {
+        try DeviceError.require(!records.contains { blocks($0.expectation, from: $0.origin) }, .ambiguousReply)
+        let all = records.contains { $0.expectation.alternatives.isEmpty }
+        let routes = all ? Set(keys) : Set(records.flatMap { $0.expectation.routes.union([.any($0.expectation.path)]) })
+        return { latest in (!all || keys == latest.keys) && routes.allSatisfy { self[$0]?.keys == latest[$0]?.keys } }
     }
 
     mutating func reserve(_ records: [HIDConnection.Reservation]) { records.forEach { record in record.expectation.routes.forEach { self[$0, default: [:]][record.id] = record } } }

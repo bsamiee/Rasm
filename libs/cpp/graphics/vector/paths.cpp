@@ -83,7 +83,8 @@ struct Hand {
         case vector_driver_values: {
             const auto value = current.values;
             const std::array lanes{value.x, value.y, value.z, value.w};
-            return control.lane == field_lane_luminance ? shading_luminance({.x = value.x, .y = value.y, .z = value.z}) : lanes[control.lane == field_lane_each ? lane : static_cast<std::size_t>(control.lane)];
+            return control.lane == field_lane_luminance ? shading_luminance({.x = value.x, .y = value.y, .z = value.z})
+                                                        : lanes[control.lane == field_lane_each ? lane : static_cast<std::size_t>(control.lane)];
         }
         case vector_driver_length:
             return length;

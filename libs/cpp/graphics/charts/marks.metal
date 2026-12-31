@@ -115,8 +115,8 @@ static inline auto bar_vertex(const device field_knot* const knots, const consta
     const auto interval_at = [&](const constant chart_rows& rows) {
         const auto end = [&](const chart_column across, const chart_column up) { return packed_float2(column_value(across, row), column_value(up, row)); };
         return row < rows.count && (buckets == nullptr || buckets[row].present > 0U)
-            ? float4(chart_frame_interval(frame, end(rows.across, rows.up), end(rows.across_end, rows.up_end), buckets != nullptr))
-            : float4(INFINITY);
+                   ? float4(chart_frame_interval(frame, end(rows.across, rows.up), end(rows.across_end, rows.up_end), buckets != nullptr))
+                   : float4(INFINITY);
     };
     const Page page(settings.page);
     const float4 now = interval_at(settings.rows);

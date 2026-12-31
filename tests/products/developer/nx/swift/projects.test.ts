@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { runExecutor } from '@rasm/nx-swift/executors/run/executor';
 import { SwiftPackage } from '@rasm/nx-swift/swift-package';
-import { Plugin } from '@rasm/nx/plugin';
 import { NxRuntime } from '@rasm/nx/runtime';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -47,7 +46,7 @@ describe('projects from SwiftPM manifests', () => {
     ])('preserves the $declaration system library name in both pkg-config input commands', async ({ folder, manifest }, { workspace, swiftpm }) => {
         workspace.write({ ...swiftpm({ 'Package.swift': manifest }), [join(folder, 'module.modulemap')]: 'module Vector [system] { header "vector.h" export * }\n', [join(folder, 'vector.h')]: 'int vector(void);\n' });
         workspace.commands({ 'pkg-config': String.raw`printf "%s\n" "$@"` }, { folder: 'node_modules/.bin' });
-        const { targets } = await NxRuntime(Effect.flatMap(SwiftPackage.open({ workspaceRoot: workspace.root, cacheRoot: '.cache', answers: (spec) => Plugin.answers(workspace.root, spec) }, ['Package.swift']), (reader) => reader.read('Package.swift')));
+        const { targets } = await NxRuntime(Effect.flatMap(SwiftPackage.open({ workspaceRoot: workspace.root, cacheRoot: '.cache' }, ['Package.swift']), (reader) => reader.read('Package.swift')));
         const commands = targets.flatMap(({ inputs }) => inputs.flatMap((input) => (Predicate.hasProperty(input, 'runtime') ? [input.runtime] : [])));
         const result = await workspace.run('bash', ['-c', commands.join(' && ')]);
 
@@ -262,9 +261,7 @@ let package = Package(name: "Native", products: [.library(name: "Native", target
     it('fails the package of a manifest that cannot be read, and reads every other', async ({ workspace, swiftpm }) => {
         workspace.write({ ...swiftpm({ 'proj/Package.swift': library('Proj') }), 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n' });
 
-        const [error, { name }] = await NxRuntime(
-            Effect.flatMap(SwiftPackage.open({ workspaceRoot: workspace.root, cacheRoot: '.cache', answers: (spec) => Plugin.answers(workspace.root, spec) }, ['gone/Package.swift', 'proj/Package.swift']), (reader) => Effect.all([Effect.flip(reader.read('gone/Package.swift')), reader.read('proj/Package.swift')])),
-        );
+        const [error, { name }] = await NxRuntime(Effect.flatMap(SwiftPackage.open({ workspaceRoot: workspace.root, cacheRoot: '.cache' }, ['gone/Package.swift', 'proj/Package.swift']), (reader) => Effect.all([Effect.flip(reader.read('gone/Package.swift')), reader.read('proj/Package.swift')])));
 
         expect(error.message).toContain('gone/Package.swift');
         expect(name).toBe('Proj');

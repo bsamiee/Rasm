@@ -26,9 +26,9 @@ public struct Terminal: ~Copyable, Sendable {
         let second = OwnedFileDescriptor(try FileDescriptor.open(path, relativeTo: .workingDirectory, .readWrite, options: [.init(rawValue: O_NOCTTY), .closeOnExec]))
         let terminal = second.descriptor.rawValue
         var attributes = termios()
-        _ = try fileCall { unsafe tcgetattr(terminal, &attributes) }
+        _ = try fileCall(retryingInterrupts: true) { unsafe tcgetattr(terminal, &attributes) }
         configure(&attributes)
-        _ = try fileCall { unsafe tcsetattr(terminal, TCSANOW, &attributes) }
+        _ = try fileCall(retryingInterrupts: true) { unsafe tcsetattr(terminal, TCSANOW, &attributes) }
         try Self.resize(first.descriptor, to: size)
         primaryDescriptor = consume first
         secondaryDescriptor = consume second
@@ -47,7 +47,7 @@ public struct Terminal: ~Copyable, Sendable {
     public var size: Size {
         get throws(Errno) {
             var window = winsize()
-            _ = try fileCall { unsafe ioctl(primary.rawValue, TIOCGWINSZ, &window) }
+            _ = try fileCall(retryingInterrupts: true) { unsafe ioctl(primary.rawValue, TIOCGWINSZ, &window) }
             return Size(rows: window.ws_row, columns: window.ws_col, pixelWidth: window.ws_xpixel, pixelHeight: window.ws_ypixel)
         }
     }
@@ -56,7 +56,7 @@ public struct Terminal: ~Copyable, Sendable {
 
     private static func resize(_ primary: FileDescriptor, to size: Size) throws(Errno) {
         var window = winsize(ws_row: size.rows, ws_col: size.columns, ws_xpixel: size.pixelWidth, ws_ypixel: size.pixelHeight)
-        _ = try fileCall { unsafe ioctl(primary.rawValue, TIOCSWINSZ, &window) }
+        _ = try fileCall(retryingInterrupts: true) { unsafe ioctl(primary.rawValue, TIOCSWINSZ, &window) }
     }
 
     public mutating func closeSecondary() throws(Errno) { try secondaryDescriptor.take()?.close() }

@@ -43,7 +43,7 @@ public actor PipelineLibrary {
     private var lookupArchives: [any MTL4Archive]
     private nonisolated let recording: MTL4PipelineDataSetSerializerConfiguration
     private var pending: (stage: URL, destination: URL, archives: PipelineArchives?)?
-    private nonisolated let unsaved = Mutex(false)
+    private var unsaved = false
 
     private nonisolated let kernels = PipelineCache<ComputeRequest, any MTLComputePipelineState>()
     private nonisolated let chainedKernels = PipelineCache<ComputeRequest, any MTLComputePipelineState>(limit: 64)
@@ -313,7 +313,7 @@ public actor PipelineLibrary {
 
     private func recorded<State>(_ label: String, lookup: Bool = true, _ make: ((any MTL4Archive)?, MTL4CompilerTaskOptions?) throws(any Error) -> State) throws(RenderingError) -> State {
         let made = try RenderingError.bridging(as: { error in .pipelineCompilationFailed(label, error) }, { try autoreleasepool { try make(nil, lookup ? options() : nil) } })
-        unsaved.withLock { unsaved in unsaved = true }
+        unsaved = true
         return made
     }
 
@@ -333,19 +333,18 @@ public actor PipelineLibrary {
 
     func flushArchive(to archives: PipelineArchives) throws(RenderingError) {
         try publish()
-        try (unsaved.withLock(\.self) ? archives.next() : nil).map { url throws(RenderingError) in try serialize(to: url, archives: archives) }
+        try (unsaved ? archives.next() : nil).map { url throws(RenderingError) in try serialize(to: url, archives: archives) }
     }
 
     private func serialize(to destination: URL, archives: PipelineArchives?) throws(RenderingError) {
         let refusal: (NSError) -> RenderingError = { error in .archiveSerializationFailed(destination, error) }
         let serializer = try RenderingError.require(recording.contains(.captureBinaries) ? serializer : nil, or: .unavailable(.pipelineSerializer))
         let stage = destination.deletingLastPathComponent().appending(component: ".\(UUID().uuidString).metallib")
-        let claimed = unsaved.withLock { unsaved in exchange(&unsaved, with: false) }
-        try Result { () throws(RenderingError) in try RenderingError.bridging(as: refusal) { try serializer.serializeAsArchiveAndFlush(url: stage) } }.mapError { error in
+        do throws(RenderingError) { try RenderingError.bridging(as: refusal) { try serializer.serializeAsArchiveAndFlush(url: stage) } } catch {
             try? stage.localPath.unlink()
-            unsaved.withLock { unsaved in unsaved = unsaved || claimed }
-            return error
-        }.get()
+            throw error
+        }
+        unsaved = false
         pending = (stage, destination, archives)
         try publish()
     }

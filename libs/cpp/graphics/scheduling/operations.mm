@@ -173,11 +173,10 @@ public:
         const std::unique_lock held{lock_};
         std::ranges::for_each(lease | std::views::transform(&Entry::prepared) | std::views::join, [&](std::uint64_t key) {
             const auto previous = std::ranges::find(entries_, std::optional{key}, &Entry::prepared);
-            const auto replace = [&] {
-                bytes_ -= previous->bytes;
+            std::ranges::for_each(borrowed(previous, entries_.end()), [&](const Entry& old) {
+                bytes_ -= old.bytes;
                 displaced.splice(displaced.end(), entries_, previous);
-            };
-            previous == entries_.end() ? void() : replace();
+            });
         });
         entries_.splice(entries_.begin(), lease);
         const auto [first, bytes] = data::outcomes::iterate(std::pair{entries_.end(), bytes_ + added}, [&](const auto& state) {
@@ -289,9 +288,10 @@ public:
 
     auto run(const Queue& queue, const Submission& submission) -> std::expected<void, Failure> {
         const Submission trial{.pace = submission.pace, .retained = submission.retained, .cancelled = submission.cancelled, .memory = submission.memory};
-        return timed(queue, trial).and_then([&](double) { return record(false); }).and_then([&](const std::vector<Step>& steps) {
-            return queue.perform([&](Schedule& schedule) { return schedule.run(steps); }, submission);
-        }).transform([&] { lease_->retire(true); });
+        return timed(queue, trial)
+            .and_then([&](double) { return record(false); })
+            .and_then([&](const std::vector<Step>& steps) { return queue.perform([&](Schedule& schedule) { return schedule.run(steps); }, submission); })
+            .transform([&] { lease_->retire(true); });
     }
 
     auto prepare(const Queue& queue) -> std::expected<double, Failure> {
@@ -392,8 +392,13 @@ auto uses_of(const scheduling_plan& plan) -> std::vector<Use> {
         std::ranges::for_each(references_of(pass), [&](const Reference& item) {
             auto& use = uses[item.resource - 1U];
             const auto first = use.first.value_or(index);
-            use = {.first = first, .last = index, .usage = use.usage | usage_of(item), .written = use.written || item.writes(),
-                .consumes = use.consumes || (index == first && item.access != scheduling_access_written)};
+            use = {
+                .first = first,
+                .last = index,
+                .usage = use.usage | usage_of(item),
+                .written = use.written || item.writes(),
+                .consumes = use.consumes || (index == first && item.access != scheduling_access_written)
+            };
         });
     });
     return uses;
@@ -766,9 +771,8 @@ auto Queue::Lowering::prepared(const Operation& operation, std::size_t index, st
     -> std::expected<void, Failure> {
     const auto& stated = *group.child;
     const auto outputs = group.places | std::views::transform([&](std::size_t place) -> const scheduling_resource& { return resources[place]; });
-    auto digest = std::ranges::fold_left(outputs, Digest{}.add(stated.shape).add(outputs.size()), [](Digest held, const scheduling_resource& output) static {
-        return described(held, output).add(output.identity).add(output.role);
-    });
+    auto digest = std::ranges::fold_left(
+        outputs, Digest{}.add(stated.shape).add(outputs.size()), [](Digest held, const scheduling_resource& output) static { return described(held, output).add(output.identity).add(output.role); });
     std::vector<Source> sources{};
     std::ranges::for_each(filled(operation.library), [&](id<MTLLibrary> library) { sources.push_back({.object = library}); });
     bool dated = operation.reached.empty();
@@ -799,9 +803,7 @@ auto Queue::Lowering::prepared(const Operation& operation, std::size_t index, st
     const auto allocate = [&](const scheduling_resource& content) {
         return allocated(memory_, content, every_usage).transform([&](id<MTLResource> resource) { return Made{.role = content.role, .resource = resource}; });
     };
-    const auto blank = [&] {
-        return undated_.try_emplace(key).second ? placed(operation, index, stated, {}, {}) : std::expected<void, Failure>{};
-    };
+    const auto blank = [&] { return undated_.try_emplace(key).second ? placed(operation, index, stated, {}, {}) : std::expected<void, Failure>{}; };
     const auto make = [&](std::vector<Made> set) {
         return placed(operation, index, stated, {}, set).and_then([&] {
             const auto sizes = set | std::views::transform([](const Made& output) static { return std::uint64_t{output.resource.allocatedSize}; });

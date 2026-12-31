@@ -132,15 +132,6 @@ extension CALayer {
     }
 }
 
-extension CATransaction {
-    public static func withoutActions<Value>(_ change: () -> Value) -> Value {
-        begin()
-        setDisableActions(true)
-        defer { commit() }
-        return change()
-    }
-}
-
 extension NSGlassEffectView {
     package nonisolated static let variantRange = 0...21
 

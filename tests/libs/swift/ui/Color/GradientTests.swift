@@ -47,9 +47,7 @@ struct GradientTests {
             let share = (location - Double(from.location)) / Double(to.location - from.location)
             let drawn = PerceptualColor(from).mixed(with: PerceptualColor(to), ratio: share, in: .encoded(.sRGB), premultiplied: true)
             let exact = try #require(gradient.color(at: location))
-            [PerceptualColor.black, .white].forEach { ground in
-                #expect(drawn.composited(over: ground).deltaE(to: exact.composited(over: ground)) <= tolerance, "at \(location) over \(ground)")
-            }
+            [PerceptualColor.black, .white].forEach { ground in #expect(drawn.composited(over: ground).deltaE(to: exact.composited(over: ground)) <= tolerance, "at \(location) over \(ground)") }
         }
     }
 

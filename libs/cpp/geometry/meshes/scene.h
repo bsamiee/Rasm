@@ -93,7 +93,12 @@ static_assert(sizeof(mesh_edge) == 16U && sizeof(mesh_placement) == 64U && sizeo
                          "ones cost nothing. What only some measures need, as the tree rays are traced in, is prepared by the first call that needs it. Refused gives the index of the mesh whose "
                          "rows are invalid. In every call that takes them, another thread sets cancelled above 0 to end the work, and reads in share how much of it is done, from 0 to 1, both as "
                          "atomic values") mesh_status
-mesh_shapes_create(const mesh_body* _Nullable COUNTED_BY(count) bodies [[clang::noescape]], size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_shape* _Nullable* _Nullable shapes);
+mesh_shapes_create(const mesh_body* _Nullable COUNTED_BY(count) bodies [[clang::noescape]],
+    size_t count,
+    const uint32_t* _Nullable cancelled,
+    double* _Nullable share,
+    size_t* _Nullable refused,
+    mesh_shape* _Nullable* _Nullable shapes);
 
 [[gnu::nothrow]] MEANING("Edges between places, and the three edges of each triangle, from each corner to the next. Both live as long as the shape") mesh_status mesh_shape_edges_read(
     const mesh_shape* shape, const uint32_t* _Nullable cancelled, double* _Nullable share, const mesh_edge* _Nullable* _Nonnull edges, size_t* count, const uint32_t* _Nullable* _Nonnull sides);
@@ -107,7 +112,12 @@ mesh_shape_areas_read(const mesh_shape* shape, const uint32_t* _Nullable cancell
 // --- [SCENES]
 
 [[gnu::nothrow]] MEANING("Places a measured body among those that shelter it, shed water onto it or touch it. Moving one body needs only a new scene of the same shapes") mesh_status mesh_scene_create(
-    const mesh_placement* _Nullable COUNTED_BY(count) placements [[clang::noescape]], size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_scene* _Nullable* _Nonnull scene);
+    const mesh_placement* _Nullable COUNTED_BY(count) placements [[clang::noescape]],
+    size_t count,
+    const uint32_t* _Nullable cancelled,
+    double* _Nullable share,
+    size_t* _Nullable refused,
+    mesh_scene* _Nullable* _Nonnull scene);
 
 [[gnu::nothrow]] void mesh_scene_destroy(mesh_scene* _Nullable scene);
 

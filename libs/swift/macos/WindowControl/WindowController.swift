@@ -393,9 +393,7 @@ struct DesktopPublication {
         return value
     }
 
-    mutating func stream(of state: DesktopState) -> AsyncStream<DesktopSnapshot> {
-        changes.stream(initial: [snapshot(of: state)], bufferingPolicy: .bufferingNewest(1))
-    }
+    mutating func stream(of state: DesktopState) -> AsyncStream<DesktopSnapshot> { changes.stream(initial: [snapshot(of: state)], bufferingPolicy: .bufferingNewest(1)) }
 
     mutating func publish(_ state: DesktopState) {
         switch (isNested, changes.hasSubscribers) {

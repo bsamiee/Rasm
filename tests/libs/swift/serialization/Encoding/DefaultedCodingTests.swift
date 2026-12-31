@@ -130,9 +130,9 @@ struct DefaultedCodingTests {
     }
 
     @Test func readsAndWritesSecondsWrappersWithDefaultsAndCustomConformer() throws {
-        expectNoDifference(try decoded(TimedRecord.self, "{}"), TimedRecord(interval: nil, limit: .seconds(1)))
+        expectNoDifference(try decoded(TimedRecord.self, "{}"), TimedRecord(interval: nil))
         let explicit = try decoded(TimedRecord.self, #"{"interval": 0.033, "limit": null}"#)
-        expectNoDifference(explicit, TimedRecord(interval: .milliseconds(33), limit: nil))
+        expectNoDifference(explicit, TimedRecord(interval: .milliseconds(33), limit: .init(wrappedValue: nil)))
         expectNoDifference(try json(explicit), #"{"interval":0.033,"limit":null}"#)
         #expect(throws: DecodingError.self) { try decoded(TimedRecord.self, #"{"limit": "soon"}"#) }
         let generic = try decoded(GenericSeconds<CustomSpan>.self, #"{"span": 1.5}"#)

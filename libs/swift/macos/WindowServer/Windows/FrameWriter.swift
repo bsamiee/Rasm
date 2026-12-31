@@ -156,9 +156,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
                 switch held[self] {
                 case let claim? where claim.worker === worker: held[self]?.turns.insert(turn)
                 default:
-                    let unsubscribe = try worker?.onClose { _ in
-                        Self.claims.withLock { claims in claims[self] = claims[self]?.first == turn ? nil : claims[self] }
-                    }
+                    let unsubscribe = try worker?.onClose { _ in Self.claims.withLock { claims in claims[self] = claims[self]?.first == turn ? nil : claims[self] } }
                     held[self] = Claim(worker: worker, first: turn, turns: [turn], unsubscribe: unsubscribe)
                 }
             }
@@ -178,7 +176,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
             let read = await Result { () async throws(WindowServerError) in
                 try await accessor.perform(pid: pid, ignoringCircuit: true) { () throws(WindowServerError) in try accessor.enhancedUserInterface(pid) }
             }
-            try WindowServerError.require(read == .success(true), failure.adding([read[case: \.failure]]))
+            try WindowServerError.require(read == .success(true), failure.adding([read.failure]))
         }
         relinquish()
     }
@@ -211,7 +209,7 @@ package struct ApplicationAssistance: Hashable, Sendable {
         }
     }
 
-    @CasePathable private enum Landing: Sendable {
+    @CasePathable fileprivate enum Landing: Sendable {
         case pending(CGRect, progressed: Bool)
         case settled(FrameWriteOutcome)
 
@@ -327,11 +325,13 @@ package struct ApplicationAssistance: Hashable, Sendable {
                     case nil: ()
                     case .some: await onSettled(refused)
                     }
-                    return await reports.reduce(into: refused) { all, report in
+                    var all = refused
+                    await reports.forEach { report in
                         await onSettled(report)
                         all.outcomes.merge(report.outcomes) { _, latest in latest }
                         all.restorationFailures.merge(report.restorationFailures) { _, latest in latest }
                     }
+                    return all
                 }
             } onCancel: {
                 task.cancel()

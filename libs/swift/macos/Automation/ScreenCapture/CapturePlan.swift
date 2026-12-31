@@ -38,7 +38,7 @@ struct CapturePlan: Sendable {
         } catch { throw AutomationError(error) }
     }
 
-    func capture(longestSide: PositiveInteger?) async throws(AutomationError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
+    @concurrent func capture(longestSide: PositiveInteger?) async throws(AutomationError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
         let options = CaptureOptions(longestSide: longestSide?.rawValue)
         func window(_ number: CGWindowID, through method: CaptureMethod) async throws(WindowServerError) -> (image: CGImage, frame: CGRect, backingStore: Bool) {
             let presence = try WindowServerError.catching(try application.process.presence(), as: WindowServerError.system)
@@ -134,9 +134,9 @@ extension ApplicationSession {
             case (.some, nil): await Result { () async throws(AutomationError) in try await CaptureService.Screen(CapturePlan.shareable()) }
             }
         let discovered: [SCWindow] = content?.success?.windows ?? []
-        let positions = Dictionary<CGWindowID, Int>(discovered.enumerated().compactMap { index, window in
-            window.isOnScreen && window.owningApplication != nil ? (window.windowID, index) : nil
-        }) { first, _ in first }
+        let positions = [CGWindowID: Int](discovered.enumerated().compactMap { index, window in window.isOnScreen && window.owningApplication != nil ? (window.windowID, index) : nil }) { first, _ in
+            first
+        }
         let plans: [Result<CapturePlan, AutomationError>] = targets.map { entry in
             Result { () throws(AutomationError) -> CapturePlan in
                 let target = try entry.get()
@@ -168,9 +168,10 @@ extension ApplicationSession {
                     case (_, let window?, .some) where joined.isEmpty: (.window(window, displays: displays), area, [window.windowID])
                     case (_, let window?, .some): try regions([window] + joined)
                     case (nil, nil, .some):
-                        try regions(discovered.filter { $0.isOnScreen && $0.owningApplication?.processID == owner && $0.frame.intersects(area) }.uniqued(on: \.windowID).map {
-                            window throws(AutomationError) in try AutomationError.require(visible(window.windowID), or: .absent)
-                        })
+                        try regions(
+                            discovered.filter { $0.isOnScreen && $0.owningApplication?.processID == owner && $0.frame.intersects(area) }.uniqued(on: \.windowID).map { window throws(AutomationError) in
+                                try AutomationError.require(visible(window.windowID), or: .absent)
+                            })
                     }
                 return CapturePlan(content: chosen, frame: frame, windows: shown, connection: connection, application: instance, ownerPID: owner)
             }

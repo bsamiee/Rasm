@@ -580,6 +580,7 @@ private actor InMemoryClient: ProviderClient {
         let (posts, post) = Call<String, Void>.held()
         let (removals, removal) = AsyncStream<[String]>.makeStream()
         let withdrawn = Deferred<[String], Never>()
+        let delivered: [(identifier: String, date: Date)] = [("reset.earlier", .testEpoch + 60), ("reset.now", .testEpoch + 61), ("reset.later", .testEpoch + 62), ("sign-in.seen", .testEpoch)]
         let center = NotificationDelivery.Center(
             requestAuthorization: { _ in true }, authorizationStatus: { .authorized },
             add: { request in
@@ -587,8 +588,8 @@ private actor InMemoryClient: ProviderClient {
                 try #require(requests.elements.count <= 2, "Unchanged reset was posted again")
                 try await post(request.identifier)
                 accepted.append(request.identifier)
-            }, pending: { accepted.elements }, delivered: { [("reset.earlier", .testEpoch + 60), ("reset.now", .testEpoch + 61), ("reset.later", .testEpoch + 62), ("sign-in.seen", .testEpoch)] },
-            removePending: { identifiers in withdrawn.resolve(identifiers) }, removeDelivered: { identifiers in removal.yield(identifiers) })
+            }, pending: { accepted.elements }, delivered: { delivered }, removePending: { identifiers in withdrawn.resolve(identifiers) },
+            removeDelivered: { identifiers in removal.yield(identifiers) })
         try await Running.store(["ada"], active: "ada", usage: blocked, clock: clock) { running in
             let menuBar = MenuBar(store: running.store, notifications: NotificationDelivery(center: center, .init(asking: [])))
             let writer = Task { await menuBar.deliverNotices() }

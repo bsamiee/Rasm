@@ -85,9 +85,7 @@ extension DesktopState {
                 return written([frame.flatMap { move(window.id, to: $0) }])
             } ?? []
         case .place(let placement):
-            window.flatMap { window in
-                display(for: window).flatMap { display in solution(for: placement, window: window, on: display).map { place(window, using: $0, on: display) } }
-            } ?? []
+            window.flatMap { window in display(for: window).flatMap { display in solution(for: placement, window: window, on: display).map { place(window, using: $0, on: display) } } } ?? []
         case .tile(let command): tile(command, on: window)
         case .strip(let command): editStrip(command, on: window)
         case .arrange(let arrangement): arrange(arrangement, around: window)
@@ -146,9 +144,7 @@ extension DesktopState {
 
     // --- [PLACEMENT]
 
-    mutating func place(_ preview: WindowController.Preview) -> [DesktopEffect] {
-        current(preview.window).map { place($0, using: preview.solution, on: preview.display) } ?? []
-    }
+    mutating func place(_ preview: WindowController.Preview) -> [DesktopEffect] { current(preview.window).map { place($0, using: preview.solution, on: preview.display) } ?? [] }
 
     private mutating func place(_ window: WindowSnapshot, using solution: WindowController.Preview.Solution, on display: Display) -> [DesktopEffect] {
         switch solution {
@@ -299,8 +295,7 @@ extension DesktopState {
     }
 
     private mutating func settleManagement(of window: WindowSnapshot, accepted: Bool, from previous: DesktopState) {
-        let joined = managed[window.id]?.pendingZones.flatMap { selection in
-            accepted && accepts(selection) && windows[window.id]?.displayID == selection.display.id ? joining(window, selection) : nil
+        let joined = managed[window.id]?.pendingZones.flatMap { selection in accepted && accepts(selection) && windows[window.id]?.displayID == selection.display.id ? joining(window, selection) : nil
         }
         (zones, zoneTabs) = joined ?? (zones, zoneTabs)
         stash[id: window.id] = accepted ? stash[id: window.id] : previous.stash[id: window.id]

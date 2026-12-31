@@ -65,7 +65,9 @@ struct LineTransport: Sendable {
 
     func reply() async throws -> JSONValue { try await read(JSONValue.self) }
 
-    func decoded<Value: Decodable & Sendable>(_: Value.Type) -> some AsyncSequence<Value, any Error> { written.map { [decoder = JSONDecoder()] line in try decoder.decode(Value.self, from: line) } }
+    func decoded<Value: Decodable & Sendable>(_: Value.Type) -> some AsyncSequence<Value, any Error> & Sendable {
+        written.map { [decoder = JSONDecoder()] line in try decoder.decode(Value.self, from: line) }
+    }
 
     private func read<Value: Decodable & Sendable>(_: Value.Type) async throws -> Value { try #require(try await decoded(Value.self).first { _ in true }, "Expected a message") }
 

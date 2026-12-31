@@ -150,12 +150,11 @@ struct SwitcherPanelView: View {
                 case (.search, .some): dispatch(.search)
                 default: ()
                 }
-            }.onChange(of: selected?.target) { _, _ in hovered = nil }.onChange(
-                of: state.profile.slot
-            ) { _, _ in hovered = nil }.onChange(of: items.map(\.target)) { _, _ in hovered = nil }.task(id: requests) {
-                await thumbnails.follow(requests, requesting: requestingScreenCapture) { [capture] in await capture.thumbnails() }
-            }.onDisappear { thumbnails.reset(session: state.id) }.onKeyPress(phases: .down) { press in press.heldModifiers.contains(.command) && !isComposing ? handleNavigation(press) : .ignored }
-                .accessibilityAction(.escape) { dispatch(.cancel) }
+            }.onChange(of: selected?.target) { _, _ in hovered = nil }.onChange(of: state.profile.slot) { _, _ in hovered = nil }.onChange(of: items.map(\.target)) { _, _ in hovered = nil }.task(
+                id: requests
+            ) { await thumbnails.follow(requests, requesting: requestingScreenCapture) { [capture] in await capture.thumbnails() } }.onDisappear { thumbnails.reset(session: state.id) }.onKeyPress(
+                phases: .down
+            ) { press in press.heldModifiers.contains(.command) && !isComposing ? handleNavigation(press) : .ignored }.accessibilityAction(.escape) { dispatch(.cancel) }
         }.environment(\.themeAccent, accent)
     }
 
@@ -165,9 +164,7 @@ struct SwitcherPanelView: View {
             Image(systemName: "magnifyingglass").foregroundStyle(theme.colors.secondary).accessibilityHidden(true)
             TextField(LocalizedStringResource("Filter windows", bundle: .module), text: query).textFieldStyle(.plain).focused($field, equals: .search).onKeyPress(
                 keys: [.upArrow, .downArrow], phases: [.down, .repeat]
-            ) { press in
-                press.heldModifiers.isEmpty && !isComposing && selected != nil ? handleNavigation(press) : .ignored
-            }.onSubmit {
+            ) { press in press.heldModifiers.isEmpty && !isComposing && selected != nil ? handleNavigation(press) : .ignored }.onSubmit {
                 let isPending = edit.map { draft in draft.session == state.id && draft.ordinal > state.queryOrdinal } == true
                 edit?.submits = isPending && !isComposing
                 switch selected?.activation {
@@ -225,7 +222,8 @@ struct SwitcherPanelView: View {
                     let candidate = group.representative
                     SwitcherTile(
                         candidate: candidate, count: group.count, desktop: state.desktop(of: candidate), isSelected: candidate.target == selected?.target, isHovered: candidate.target == hovered,
-                        layout: layout, borderWidthMultiplier: configuration.selectedBorderWidthMultiplier, picture: candidate.window.map { _ in thumbnails.picture(of: candidate.target, .tile) }, session: state.id, send: send
+                        layout: layout, borderWidthMultiplier: configuration.selectedBorderWidthMultiplier, picture: candidate.window.map { _ in thumbnails.picture(of: candidate.target, .tile) },
+                        session: state.id, send: send
                     ).onHoverIntent(candidate.target, tracking: $hovered, dwell: HoverDwell(enterDelay: configuration.hoverEnterDelay, exitDelay: configuration.hoverExitDelay))
                 }
             }.scrollTargetLayout()
@@ -417,9 +415,8 @@ private struct SwitcherTile: View {
                     statusSymbol.map { name in Image(systemName: name).font(theme.typography.caption2).foregroundStyle(theme.colors.secondary).accessibilityHidden(true) }
                 }
             }.padding(theme.spacing.sm).frame(width: layout.width).background(fill, in: shape).hairlineBorder(border, in: shape, widthMultiplier: borderWidth).contentShape(shape)
-        }.buttonStyle(.plain).disabled(candidate.activation == nil).help(label).accessibilityLabel(Text(verbatim: label)).accessibilityValue(summary).accessibilityAddTraits(trait).accessibilityActions {
-            SwitcherActions(candidate: candidate, session: session, send: send)
-        }.contextMenu { SwitcherActions(candidate: candidate, session: session, send: send) }
+        }.buttonStyle(.plain).disabled(candidate.activation == nil).help(label).accessibilityLabel(Text(verbatim: label)).accessibilityValue(summary).accessibilityAddTraits(trait).accessibilityActions
+        { SwitcherActions(candidate: candidate, session: session, send: send) }.contextMenu { SwitcherActions(candidate: candidate, session: session, send: send) }
     }
 
     private func badge(_ title: Text) -> some View {

@@ -2,6 +2,7 @@ internal import Foundation
 internal import Rendering
 internal import SimulationLayout
 internal import SwiftUI
+internal import TestSupport
 internal import Testing
 
 @testable internal import Effects
@@ -9,6 +10,31 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct SimulationClockTests {
+    @Test func aRecordingSamplesEachLoopedMomentOnceAndStartsFromItsOwnSettings() {
+        let sampled = Recorded<Double>()
+        let change = EffectChanges<PlayedVideo> { video, time in
+            sampled.append(time)
+            video.yearsPerPicture += Float(time)
+        }
+        var context = EffectContext.idle
+        context.loop = 1
+        let play = change.recording(PlayedVideo(yearsPerPicture: 3), in: context, by: SimulationClock())
+        let replay = change.recording(PlayedVideo(yearsPerPicture: 6), in: context, by: SimulationClock())
+        #expect(play(0.75).yearsPerPicture == 3.75)
+        #expect(play(0.25).yearsPerPicture == 3.25)
+        #expect(play(1.75).yearsPerPicture == 3.75)
+        #expect(replay(1.75).yearsPerPicture == 6.75)
+        #expect(sampled.elements == [0.75, 0.25, 0.75])
+    }
+
+    @Test func aSeedWrapsInEitherDirectionAtTheWholeNumberOfPeriods() {
+        #expect(EffectContext(time: -0.25).period(4) == .max)
+        #expect(EffectContext(time: 0x1p60 + 256).period(1) == 256)
+        var loop = EffectContext(time: -0.25)
+        loop.loop = 1.5
+        #expect(loop.period(4) == 5)
+    }
+
     @Test(arguments: [9_007_199_254_740_993, .max] as [UInt64]) func historySurvivesCodingWithoutRounding(bytes: UInt64) throws {
         let clock = simulation_clock(frame: 0.025, history: bytes)
         let stored = try JSONEncoder().encode(clock)
@@ -24,13 +50,14 @@ struct SimulationClockTests {
             var frame: UInt64 = 0
             var history: UInt64 = 0
 
-            static let storage = unsafe RecordStorage<Timeline>(generated: #"""
-                {"root":"Timeline","records":{"Timeline":{"size":16,"stride":16,"alignment":8,"fields":[
-                {"name":"frame","type":"uint64_t","scalar":"uint64","offset":0,"size":8,"alignment":8},
-                {"name":"history","type":"uint64_t","scalar":"uint64","offset":8,"size":8,"alignment":8}]}},"parameters":[
-                {"path":"frame","title":"Frame","kind":"number","scalar":"uint64","least":0,"most":9007199254740992},
-                {"path":"history","title":"History","kind":"number","scalar":"uint64","least":0,"most":9007199254740993}]}
-                """#)
+            static let storage = unsafe RecordStorage<Timeline>(
+                generated: #"""
+                    {"root":"Timeline","records":{"Timeline":{"size":16,"stride":16,"alignment":8,"fields":[
+                    {"name":"frame","type":"uint64_t","scalar":"uint64","offset":0,"size":8,"alignment":8},
+                    {"name":"history","type":"uint64_t","scalar":"uint64","offset":8,"size":8,"alignment":8}]}},"parameters":[
+                    {"path":"frame","title":"Frame","kind":"number","scalar":"uint64","least":0,"most":9007199254740992},
+                    {"path":"history","title":"History","kind":"number","scalar":"uint64","least":0,"most":9007199254740993}]}
+                    """#)
         }
         let clock = Binding.constant(simulation_clock())
         #expect(ParameterControl(\.frame, of: clock) != nil)

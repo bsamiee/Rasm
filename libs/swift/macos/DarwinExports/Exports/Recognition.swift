@@ -49,11 +49,10 @@ private struct RecognitionOptions<Level: Decodable & Sendable, Detection: Decoda
             let bounds = try Bounds(from: decoder)
             let frame = CGRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height)
             let image = NormalizedRect.fullImage.cgRect
-            rect = if bounds.width > 0 && bounds.height > 0 && image.contains(frame.origin) && image.contains(frame) {
-                NormalizedRect(normalizedRect: frame).verticallyFlipped()
-            } else {
-                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Region lies outside the unit square"))
-            }
+            rect =
+                if bounds.width > 0, bounds.height > 0, image.contains(frame.origin), image.contains(frame) { NormalizedRect(normalizedRect: frame).verticallyFlipped() } else {
+                    throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Region lies outside the unit square"))
+                }
         }
     }
 

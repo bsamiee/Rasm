@@ -81,7 +81,11 @@ extension CGEventFlags {
                 let asked = required.intersection(required.isDisjoint(with: sides) ? family : sides)
                 let taken = asked == family ? held : asked
                 let left = held.subtracting(taken)
-                let allowed = extras.map { extras in extras.isDisjoint(with: sides) ? left.isEmpty || extras.contains(family) : left.isSubset(of: extras) } ?? true
+                let allowed =
+                    extras.map { extras in
+                        let permitted = extras.intersection(sides)
+                        return permitted.isEmpty ? left.isEmpty || extras.contains(family) : left.isSubset(of: permitted)
+                    } ?? true
                 let fits = allowed && taken.isSubset(of: held) && taken.isEmpty == asked.isEmpty
                 let matched = taken.isEmpty ? current.matched : current.matched.union(taken).union(family)
                 let remaining = left.isEmpty ? current.remaining : current.remaining.union(left).union(family)

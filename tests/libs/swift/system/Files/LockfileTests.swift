@@ -222,7 +222,7 @@ private final class ReadingClock: Clock {
         let replacement = Deferred<Stat.Identity, any Error>()
         let keptWhileWorking = Deferred<Bool, any Error>()
         let failure = await #expect(throws: FileError.self) {
-            try await Lockfile.withLocks([Lockfile(kept), Lockfile(lost)], clock: ImmediateClock()) {
+            try await Lockfile.withLocks([Lockfile(kept), Lockfile(lost)], clock: HeldClock()) {
                 replacement.resolve(
                     with: Result { () throws in
                         try lost.removeDirectory()

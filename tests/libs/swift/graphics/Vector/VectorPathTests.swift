@@ -136,14 +136,14 @@ struct VectorPathTests {
     @Test func anEmptyHandHasNoFittedPath() { #expect(throws: RenderingError.unmet(.parameters)) { try VectorPenLine.fitted(to: []) } }
 
     @Test(arguments: [(-1, -1), (0, -1), (0, 1), (0, 0)]) func aNativeBlockNeedsItsEntireHeaderAndSpaceForItsPath(measured: Int, written: Int) {
-        let header = MemoryLayout<vector_paths>.size
+        let header = unsafe MemoryLayout<vector_paths>.size
         #expect(throws: RenderingError.unavailable(.plan)) {
             try VectorPenLine.made { _, _, storage, size, _ in
                 var block = unsafe vector_paths()
                 unsafe block.path_count = 1
-                let destination = size >= header ? storage : nil
+                let destination = unsafe size >= header ? storage : nil
                 unsafe destination?.storeBytes(of: block, as: vector_paths.self)
-                return storage == nil ? header + measured : size + written
+                return unsafe storage == nil ? header + measured : size + written
             }
         }
     }

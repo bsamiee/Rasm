@@ -281,9 +281,7 @@ private struct OptionListing<Item: Identifiable, Content: View>: View where Item
         return target != nil
     }
 
-    private func selectOffered(only selects: Bool = false) {
-        selection.bulk(over: list.offered.elements).flatMap { bulk in selects && !bulk.selects ? nil : bulk.ids }.map(selection.select)
-    }
+    private func selectOffered(only selects: Bool = false) { selection.bulk(over: list.offered.elements).flatMap { bulk in selects && !bulk.selects ? nil : bulk.ids }.map(selection.select) }
 
     private func removeLast() -> Bool {
         let last = isEnabled && selection.allowsSeveral ? chosen.last(where: catalog.isOffered) : nil

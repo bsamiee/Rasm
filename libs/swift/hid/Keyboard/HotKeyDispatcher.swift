@@ -246,10 +246,12 @@ internal import Synchronization
         registration.listeners.append(listener)
         registrations[shortcut] = registration
         menuListeners += listener.takesMenuKeys ? 1 : 0
-        switch immediately {
-        case false: return listener
-        case true: settle([shortcut])
-        }
+        return try immediately ? activate(listener) : listener
+    }
+
+    private func activate(_ listener: Listener) throws(KeyboardError) -> Listener {
+        let shortcut = listener.shortcut
+        settle([shortcut])
         switch registrations[shortcut]?.refusal {
         case let status?:
             remove(listener, retryingFollowers: false)

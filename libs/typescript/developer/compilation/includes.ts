@@ -98,14 +98,8 @@ class Includes extends Data.Class<{ readonly root: string }> {
             return entry.isFile() || (entry.isSymbolicLink() && this.present(file)) ? [file] : [];
         }),
     );
-    readonly #tree = Includes.byPath((folder) => {
-        const directories = Traversal.from([folder], (path) => this.#entries(path).flatMap((entry) => (entry.isDirectory() ? [posix.join(path, entry.name)] : [])));
-        return directories
-            .flatMap(this.children)
-            .map((file) => posix.relative(folder, file))
-            .toSorted();
-    });
-    readonly files = Includes.byPath((folder) => this.#tree(this.real(folder)).map((file) => posix.join(folder, file)));
+    readonly directories = Includes.byPath((folder) => Traversal.from([folder], (path) => this.#entries(this.real(path)).flatMap((entry) => (entry.isDirectory() ? [posix.join(path, entry.name)] : []))));
+    readonly files = Includes.byPath((folder) => this.directories(folder).flatMap(this.children).toSorted());
     readonly moduleMap = Includes.byPath((folder) => {
         const path = posix.join(folder, 'module.modulemap');
         const words = this.present(path) ? [...readFileSync(this.absolute(path), 'utf-8').matchAll(MAP_TOKEN)].map(([word]) => word).filter((word) => !word.startsWith('/')) : [];

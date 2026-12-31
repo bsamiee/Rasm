@@ -10,7 +10,7 @@ import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { InterfaceQuery } from '@rasm/macos-automation/interface/query';
 import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import { ToolCall } from '@rasm/mcp/tool-call';
-import { Array, Cause, Chunk, Data, Effect, Equal, Function, HashMap, Match, Option, Order, Predicate, Ref, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
+import { Array, Chunk, Data, Effect, Equal, Function, HashMap, Match, Option, Order, Predicate, Ref, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { ApplicationInterface } from '#/application-interface';
 import { AutomationToolsError } from '#/errors';
@@ -86,7 +86,7 @@ const isCopied = Schema.is(Schema.Union([Schema.String, Action.Copied]));
 const isDrawn = Schema.is(InterfaceDescription.Operation.cases.pointer);
 const isSample = Schema.is(Action.PointerInput.fields.pointer);
 const toEntry = (index: number, step: Step, fields: Partial<Entry> = {}): Entry => ({ index, step, opener: false, routeProof: Option.none(), operation: Option.none(), ...fields });
-const mayOpen = Action.Step.match({ hold: Function.constFalse, press: Function.constTrue, pointer: ({ button, by }) => button !== 'none' || by !== undefined, key: ({ key, text = '', modifiers }) => OpeningInput.key(key) || OpeningInput.text.test(text) || modifiers.some(OpeningInput.modifier) });
+const mayOpen = Action.Step.match({ hold: Function.constFalse, press: Function.constTrue, pointer: ({ button, by, edge }) => button !== 'none' || by !== undefined || edge === 'up', key: ({ key, text = '', modifiers }) => OpeningInput.key(key) || OpeningInput.text.test(text) || modifiers.some(OpeningInput.modifier) });
 const addressesOf = Match.typeTags<Pending | Step, readonly (Extract<Pending, { readonly _tag: 'pointer' }>['pointer'] | undefined)[]>()({ hold: () => [], key: ({ at }) => [at], pointer: ({ pointer, path = [] }) => [pointer, ...path], press: ({ at }) => [at] });
 const refused = (index: number, reason: string) => AutomationError.of({ _tag: 'reported', code: 'refused' }, `step ${index}`, { values: [reason] });
 
@@ -219,21 +219,20 @@ const send = Effect.fnUntraced(function* (run: Run, state: Instance['state'], en
     const attempted = Effect.matchCauseEffect(Effect.andThen(target.ensureAttached, request), {
         onSuccess: (reply) => Effect.succeed(Result.succeed(reply)),
         onFailure: (cause) => {
-            const [reason] = cause.reasons;
-            return cause.reasons.length !== 1 || reason === undefined
-                ? Effect.failCause(cause)
-                : Cause.isFailReason(reason)
-                  ? Effect.succeed(Result.fail(reason.error._tag === 'RpcClientError' ? uncertain(reason.error) : reason.error))
-                  : Cause.isDieReason(reason) && Schema.isSchemaError(reason.defect)
-                    ? Effect.succeed(Result.fail(uncertain(reason.defect)))
-                    : Effect.failCause(cause);
+            const failure = Match.value(cause.reasons.length === 1 ? cause.reasons[0] : undefined).pipe(
+                Match.when({ _tag: 'Fail' }, ({ error }) => (error._tag === 'RpcClientError' ? uncertain(error) : error)),
+                Match.when({ _tag: 'Die', defect: Schema.isSchemaError }, ({ defect }) => uncertain(defect)),
+                Match.orElse(Function.constUndefined),
+            );
+            return failure === undefined ? Effect.failCause(cause) : Effect.succeed(Result.fail(failure));
         },
     });
     const answer = yield* linked ? Effect.succeedNone : Effect.asSome(attempted);
     const reply = Option.flatMap(answer, Result.getSuccess);
     const recorded = Option.all({ source, requested, frames: Option.flatMapNullishOr(reply, Struct.get('frames')), after: Option.map(reply, Struct.get('state')) });
     const captured = Option.exists(recorded, ({ frames }) => Result.isSuccess(frames) && Array.isReadonlyArrayNonEmpty(frames.success));
-    const reason = linked ? 'linkedSource' : Option.isNone(source) ? 'noSource' : 'noFrames';
+    const unavailable = linked ? 'linkedSource' : 'noSource';
+    const reason = Option.isSome(source) ? 'noFrames' : unavailable;
     const gap = run.record && !captured ? Option.some({ steps: Array.dedupe(entries.map(Struct.get('index'))), reason } as const) : Option.none();
     const outcomes = Option.match(answer, { onNone: () => linkedOutcomes, onSome: (native) => entries.map((entry, position) => Result.flatMap(native, ({ outcomes: rows }) => rows[position] ?? Result.fail(AutomationError.of({ _tag: 'invalidReply' }, `step ${entry.index}`)))) });
     const after = Option.match(reply, { onNone: () => state, onSome: Struct.get('state') });

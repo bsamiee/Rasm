@@ -56,8 +56,13 @@ public struct PermissionList: View {
         @Environment(\.panelPresentation) private var panelPresentation
         @Environment(\.windowObserver) private var windowObserver
 
-        let list: PermissionList
-        @State var observation: PermissionObservation<Changes>
+        private let list: PermissionList
+        @State private var observation: PermissionObservation<Changes>
+
+        init(list: PermissionList, observation: PermissionObservation<Changes>) {
+            self.list = list
+            _observation = State(initialValue: observation)
+        }
 
         var body: some View {
             let presented = list.isCurrent() && panelPresentation?.wrappedValue != false && windowObserver?.isVisible != false && windowObserver?.isMiniaturized != true
@@ -400,9 +405,7 @@ struct PermissionAccess: Equatable, Sendable {
     func action(_ choice: PermissionAccess.Action, for permission: Permission, input: Input, mount: Namespace.ID, run: ActionRun, openURL: OpenURLAction) -> @MainActor (ProgressManager) async -> Void
     {
         { [weak self, weak run, request] progress in
-            let admitted =
-                self?.owns(permission, run: run, progress: progress) == true && input === self?.latest && self?.activation != nil && self?.mounts[permission] == mount
-                && !Task.isCancelled
+            let admitted = self?.owns(permission, run: run, progress: progress) == true && input === self?.latest && self?.activation != nil && self?.mounts[permission] == mount && !Task.isCancelled
             switch self?.entries[permission]?.access.action(for: permission) {
             case choice? where admitted:
                 self?.entries[permission]?.access.attempt = .submitted(choice)

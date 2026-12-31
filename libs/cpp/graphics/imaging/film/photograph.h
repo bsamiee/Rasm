@@ -144,14 +144,16 @@ imaging_film_burning_shown(const imaging_film_burn burn, const imaging_film_stop
     return shown;
 }
 
-[[gnu::nothrow]] MEANING("Passes that photograph a scene on film. It starts from the scene, a spectrum, or any later role the caller holds") size_t imaging_film_plan(const imaging_film_photograph* photograph, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that photograph a scene on film. It starts from the scene, a spectrum, or any later role the caller holds") size_t imaging_film_plan(
+    const imaging_film_photograph* photograph, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Passes that burn a frame of film, or a picture as though it were one") size_t imaging_film_burn_plan(const imaging_film_burning* burning, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Passes that show a finished picture as worn film: light that leaked in, then age and dirt, then the gate, each left out where the record states none") size_t
 imaging_film_wear_plan(const imaging_film_wearing* wearing, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Pass that makes the table of a process, which every photograph on it reads") RECORD(imaging_film_role) size_t imaging_film_table_plan(const imaging_film_process* process, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Pass that makes the table of a process, which every photograph on it reads") RECORD(imaging_film_role) size_t
+    imaging_film_table_plan(const imaging_film_process* process, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

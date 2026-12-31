@@ -12,6 +12,16 @@ public protocol FieldRows {
     associatedtype Row: ListedRecord
 
     @unsafe var first: UnsafePointer<Row>? { get }
+    var count: UInt32 { get }
+}
+
+extension FieldRows {
+    @unsafe package func preset(in presets: some Sequence<Self>) -> [Row]? {
+        unsafe first.flatMap { address in
+            let matching = unsafe presets.first { rows in unsafe rows.first == address && rows.count == count }
+            return matching.map { rows in unsafe Array(UnsafeBufferPointer(start: rows.first, count: Int(rows.count))) }
+        }
+    }
 }
 
 public protocol FieldFollower: Editable {
@@ -140,6 +150,21 @@ public struct AuthoredRecord: Equatable, Sendable {
     package func followed(by next: Self, alignment: Int = RecordArena.alignment) -> Self {
         let start = RecordArena.aligned(bytes.count, alignment: alignment)
         return Self(name, layout, bytes + Data(count: start - bytes.count) + next.bytes, members + next.members.map { member in member.moved(by: start) }, own: own + next.own)
+    }
+
+    package static func step(_ parts: some Collection<Self>) throws(RenderingError) -> Self {
+        let length = parts.reduce(MemoryLayout<parameter_step>.stride) { length, part in length + RecordArena.aligned(part.bytes.count) }
+        let header = Self(parameter_step(stride: try UInt32(whole: length, at: "steps"), reserved: (0, 0, 0)))
+        var bytes = header.bytes
+        var members: [Member] = []
+        bytes.reserveCapacity(length)
+        parts.forEach { part in
+            let offset = bytes.count
+            members.append(contentsOf: part.members.lazy.map { member in member.moved(by: offset) })
+            bytes.append(part.bytes)
+            bytes.count = RecordArena.aligned(bytes.count)
+        }
+        return Self(header.name, header.layout, bytes, members, own: header.own + parts.flatMap(\.own))
     }
 
     func showing(_ content: FieldPicture) -> Self { with(members: members.map { member in member.showing(content) }) }

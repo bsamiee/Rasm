@@ -44,6 +44,13 @@ enum Transfer: Sendable {
     case tensor(TensorSlice, to: TensorSlice)
     case fill(any MTLBuffer, range: Range<Int>, value: UInt8)
 
+    init(copying source: any MTLTexture, region: MTLRegion?, level: Int, slice: Int, to target: any MTLTexture, at origin: MTLOrigin?, destinationLevel: Int, destinationSlice: Int) {
+        let read = Place(texture: source, level: level, slice: slice, origin: region?.origin)
+        let written = Place(texture: target, level: destinationLevel, slice: destinationSlice, origin: origin)
+        let whole = region == nil && origin == nil && level == 0 && slice == 0 && destinationLevel == 0 && destinationSlice == 0
+        self = .texture(read, to: written, size: whole ? nil : region?.size ?? read.size)
+    }
+
     var label: String {
         switch self {
         case .texture: "Texture copy"
@@ -88,7 +95,11 @@ enum Transfer: Sendable {
             }
         try RenderingError.require(matches, .parameters)
         try RenderingError.require(usages.dropFirst().allSatisfy { target in !StorageIdentity.overlaps(usages[0].storageRegions, target.storageRegions) }, .disjointStorage)
-        return bytes == 0 ? [] : usages
+        return switch self {
+        case .buffer(_, _, _, _, 0): []
+        case .fill(_, let range, _) where range.isEmpty: []
+        default: usages
+        }
     }
 
     func encode(in encoder: any MTL4ComputeCommandEncoder) {
@@ -123,7 +134,7 @@ extension Pass {
         _ bytes: RawSpan, bytesPerRow: Int, to target: any MTLTexture, region: MTLRegion? = nil, slice: Int = 0, level: Int = 0, options: MTLBlitOption = []
     ) throws(RenderingError) -> Self {
         try RenderingError.require((0..<target.mipmapLevelCount).contains(level), .region)
-        let region = region ?? MTLRegionMake3D(0, 0, 0, max(1, target.width >> level), max(1, target.height >> level), max(1, target.depth >> level))
+        let region = region ?? MTLRegion(origin: MTLOrigin(), size: Transfer.Place(texture: target, level: level).size)
         let transfer = try target.transfer(into: region, slice: slice, level: level, options: options, bytesPerRow: bytesPerRow)
         try RenderingError.require(bytes.byteCount >= transfer.required_bytes, .capacity(transfer.required_bytes, limit: bytes.byteCount))
         let owned = bytes.extracting(first: transfer.required_bytes).withUnsafeBytes { source in unsafe Array(source) }
@@ -143,8 +154,7 @@ extension MTLTexture {
     package func transfer(into region: MTLRegion, slice: Int, level: Int, options: MTLBlitOption, bytesPerRow: Int, bytesPerImage: Int? = nil) throws(RenderingError) -> imaging_pixel_transfer {
         let block = imaging_pixel_layout(format: pixelFormat, options: options).block
         try RenderingError.require(holds(region, level: level) && 0..<sliceCount ~= slice, .region)
-        try RenderingError.require(
-            block.bytes > 0 && bytesPerRow > 0 && bytesPerRow.isMultiple(of: block.bytes) && bytesPerRow / block.bytes >= block.rowBlocks(width: region.size.width), .parameters)
+        try RenderingError.require(block.bytes > 0 && bytesPerRow > 0 && bytesPerRow.isMultiple(of: block.bytes) && bytesPerRow / block.bytes >= block.rowBlocks(width: region.size.width), .parameters)
         let stride = imaging_pixel_image_stride(packing: bytesPerImage.map { bytes in bytes == 0 ? .tight : .supplied } ?? .pitched, bytes: bytesPerImage ?? 0)
         let transfer = imaging_pixel_transfer(block: block, extent: region.size, rowStride: bytesPerRow, imageStride: stride)
         try RenderingError.require(transfer.required_bytes > 0, .parameters)

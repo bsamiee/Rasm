@@ -123,7 +123,7 @@ auto boxed(const effect_volume& volume) -> effect_volume {
         box.place = flaming ? volume.place : volume.density.place;
         return box;
     };
-    return std::max({volume.size.x, volume.size.y, volume.size.z}) > 0.0F ? volume : inferred();
+    return volume.size.x == 0.0F && volume.size.y == 0.0F && volume.size.z == 0.0F ? inferred() : volume;
 }
 
 auto stated_volumes(const effect_volume_scene& scene) { return borrowed(scene.volumes, std::min<std::size_t>(scene.volume_count, effect_volume_most)) | std::views::transform(boxed); }
@@ -211,10 +211,22 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
         return given(control, effect_volume_role_lamp, effect_volume_most_pictures, picture.handle, row);
     };
     const auto whole = [&](const effect_volume& volume, std::uint32_t row) {
-        const auto stands = [&](scheduling::Control_name control, const field_picture& field) { return given(control, effect_volume_role_grid, effect_volume_most_grids, field.picture.slot, row); };
+        const auto stands = [&](scheduling::Control_name control, const field_picture& field) {
+            return given(control, effect_volume_role_grid, effect_volume_most_grids, field.picture.slot, row).and_then([&] {
+                return field.picture.slot == 0U ? std::expected<void, scheduling_refusal>{}
+                                                : every(within(control, field.extent.x, 0.0, greatest_finite, row),
+                                                      within(control, field.extent.y, 0.0, greatest_finite, row),
+                                                      within(control, field.extent.z, 0.0, greatest_finite, row),
+                                                      within(control, field.first, 0U, 3U, row),
+                                                      within(control, field.weight, 0U, 4U, row));
+            });
+        };
         const bool glows = volume.form == effect_volume_form_flame || volume.temperature.picture.slot != 0U;
-        return every(within("volumes.size", std::min({volume.size.x, volume.size.y, volume.size.z}), least_normal, greatest_finite, row),
+        return every(within("volumes.size.x", volume.size.x, least_normal, greatest_finite, row),
+            within("volumes.size.y", volume.size.y, least_normal, greatest_finite, row),
+            within("volumes.size.z", volume.size.z, least_normal, greatest_finite, row),
             within("volumes.flame.width", volume.flame.width, volume.form == effect_volume_form_flame ? least_normal : 0.0, greatest_finite, row),
+            within("volumes.flame.height", volume.flame.height, volume.form == effect_volume_form_flame ? least_normal : 0.0, greatest_finite, row),
             within("volumes.fire.hottest", volume.fire.hottest, glows ? 1.0 : 0.0, greatest_finite, row),
             within("volumes.noise_cells", volume.noise_cells, volume.variation > 0.0F || billows(volume) ? 1.0 : 0.0, effect_volume_most_noise_cells, row),
             within("volumes.renewal", volume.renewal, 0.0, greatest_finite, row),
@@ -234,7 +246,8 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
             stands("volumes.alternate", volume.alternate));
     };
     const auto shines = [&](const shading_light& lamp, std::uint32_t row) {
-        return every(scheduling::lamp_direction(lamp, row), shown("lamps.picture", lamp.picture, row),
+        return every(scheduling::lamp_direction(lamp, row),
+            shown("lamps.picture", lamp.picture, row),
             shown("lamps.profile", lamp.profile, row),
             within("lamps.mask_count", lamp.mask_count, 0U, 0U, row),
             within("lamps.masks", lamp.masks, 0U, 0U, row),
@@ -253,8 +266,9 @@ auto accepted(const effect_volume_scene& scene, const scheduling_request& reques
         .and_then([&] { return each_row(lit.masks, [&](const shading_light_mask& mask, std::uint32_t row) { return shown("masks.picture", mask.picture, row); }); })
         .and_then([&] {
             return each_row(lit.shades, [&](const effect_volume_shade& shade, std::uint32_t row) {
-                return within("shades.lamp", shade.lamp, 0.0, static_cast<double>(lit.lamps.size()) - 1.0, row)
-                    .and_then([&] { return given("shades", effect_volume_role_shade, effect_volume_most_shades, row, row); });
+                return within("shades.lamp", shade.lamp, 0.0, static_cast<double>(lit.lamps.size()) - 1.0, row).and_then([&] {
+                    return given("shades", effect_volume_role_shade, effect_volume_most_shades, row, row);
+                });
             });
         });
 }
@@ -366,7 +380,7 @@ auto prepare_light(Plan& plan, const Lit_scene& lit) -> Prepared {
         .matter = matter,
         .glow = prepare_glow(plan, lit),
         .sprites = plan.supplied(effect_volume_role_sprites, buffer<effect_sprite>(lit.sprites)),
-        .sprite_count = plan.supplied(effect_volume_role_sprite_count, buffer<std::uint32_t>()),
+        .sprite_count = scheduling::bounded_count(plan, effect_volume_role_sprite_count, lit.sprites),
         .grids = prepare_grids(plan, lit, matter)
     };
     std::array<Resource, effect_volume_most_fires> emissions{};

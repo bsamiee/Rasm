@@ -1,7 +1,6 @@
 internal import Algorithms
 internal import Carbon.OpenScripting
 public import CasePaths
-internal import CasePathsCore
 public import CoreServices.AE
 internal import Encoding
 public import Foundation
@@ -302,12 +301,11 @@ extension AppleEventValue {
             types.contains(.primitive(.date)) ? Result { try Date(text, strategy: .iso8601) }.mapError { error in ApplicationError(error) }.map(NSAppleEventDescriptor.init(date:)) : nil,
             file.map { url in fileDescriptor(url, for: types) }
         ]
-        let readings = candidates.compactMap(\.self)
-        let refusal = types.isDisjoint(with: [.primitive(.text), .primitive(.any)]) ? ApplicationError(readings.map { reading in reading[case: \.failure] }) : nil
-        return switch (readings.firstNonNil { reading in reading[case: \.success] }, refusal) {
-        case (let descriptor?, _): descriptor
-        case (nil, let refusal?): throw refusal
-        case (nil, nil): NSAppleEventDescriptor(string: text)
+        switch candidates.firstNonNil({ $0?.success }) {
+        case let descriptor?: return descriptor
+        case nil:
+            try (types.isDisjoint(with: [.primitive(.text), .primitive(.any)]) ? ApplicationError(candidates.compactMap { $0?.failure }) : nil)?.raise()
+            return NSAppleEventDescriptor(string: text)
         }
     }
 
@@ -320,7 +318,7 @@ extension AppleEventValue {
 
     private static func recordDescriptor(_ type: DescType, _ fields: [String: Self], in dictionary: ScriptingDictionary) throws(ApplicationError) -> NSAppleEventDescriptor {
         let sorted = fields.sorted { left, right in left.key < right.key }
-        let classed = sorted.first { label, _ in ScriptingDictionary.resolve(label, in: [dictionary.properties])[case: \.success]?.code == FourCharCode(pClass) }?.value
+        let classed = sorted.first { label, _ in ScriptingDictionary.resolve(label, in: [dictionary.properties]).success?.code == FourCharCode(pClass) }?.value
         let scopes = dictionary.scope(classed.flatMap(dictionary.classCode(of:)) ?? type)
         let entries = try sorted.mapCollectingErrors { label, value throws(ApplicationError) in
             let term: ScriptingDictionary.Term? =

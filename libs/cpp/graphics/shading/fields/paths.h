@@ -402,14 +402,21 @@ MEANING("Unit direction that turns off a heading by an angle, to a side the seco
 field_branch_turned(const field_branch_bends* _Nonnull bends, packed_float3 heading, float turn, float around);
 
 [[gnu::nothrow]] MEANING("Puts the bends of every piece between its two ends, which stay where they are. Gives the rows that takes, and writes them where capacity holds that many") size_t
-field_branches_bend(const field_branch_station* _Nullable COUNTED_BY(count) stations [[clang::noescape]], size_t count, const field_branch_bends* _Nonnull bends,
-    field_branch_station* _Nullable COUNTED_BY(capacity) bent [[clang::noescape]], size_t capacity);
+field_branches_bend(const field_branch_station* _Nullable COUNTED_BY(count) stations [[clang::noescape]],
+    size_t count,
+    const field_branch_bends* _Nonnull bends,
+    field_branch_station* _Nullable COUNTED_BY(capacity) bent [[clang::noescape]],
+    size_t capacity);
 
 [[gnu::nothrow]] MEANING("Trims trees back to a moment. A piece its tip was on ends where the tip was, and what came later goes. A girth gives each place the radius it has by then, without one it "
                          "keeps its own. Gives "
                          "the rows that takes, never more than there were, and writes them where capacity holds that many") size_t
-field_branches_trim(const field_branch_station* _Nullable COUNTED_BY(count) stations [[clang::noescape]], size_t count, float time, const field_branch_girth* _Nullable girth,
-    field_branch_station* _Nullable COUNTED_BY(capacity) trimmed [[clang::noescape]], size_t capacity);
+field_branches_trim(const field_branch_station* _Nullable COUNTED_BY(count) stations [[clang::noescape]],
+    size_t count,
+    float time,
+    const field_branch_girth* _Nullable girth,
+    field_branch_station* _Nullable COUNTED_BY(capacity) trimmed [[clang::noescape]],
+    size_t capacity);
 
 // --- [TREE]
 

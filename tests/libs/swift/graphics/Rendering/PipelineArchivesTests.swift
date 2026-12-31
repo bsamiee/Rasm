@@ -29,12 +29,12 @@ private func archive(_ index: Int) -> String { "0000000\(index)-0000-4000-8000-0
         try FileManager.default.setAttributes([.modificationDate: built + seconds, .posixPermissions: permissions], ofItemAtPath: file.path(percentEncoded: false))
     }
 
-    @Test func opensArchivesWrittenSinceTheLibraryWasBuiltAndRemovesItsOwnStaleOnesAlone() throws {
+    @Test func opensArchivesNewestFirstIncludingTheBuildTimeAndRemovesOnlyStaleOwnedFiles() throws {
         let foreign = [".staging", "notes.txt", "shared.metallib"]
         try foreign.forEach { name in try write(name, aged: -60) }
         try [(0, 0), (1, 60), (2, -60)].forEach { index, seconds in try write(archive(index), aged: seconds) }
         let loaded = PipelineArchives(folder: folder, built: built).load(\.lastPathComponent)
-        expectNoDifference(loaded, [archive(0), archive(1)])
+        expectNoDifference(loaded, [archive(1), archive(0)])
         expectNoDifference(try names, [".staging", archive(0), archive(1), "notes.txt", "shared.metallib"])
     }
 

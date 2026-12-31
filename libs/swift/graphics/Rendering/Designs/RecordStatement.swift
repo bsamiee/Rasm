@@ -208,10 +208,10 @@ extension RecordLayout {
 extension Data {
     fileprivate func storing(_ numbers: [(field: RecordLayout.Field, value: JSONValue)]) -> Self {
         var bytes = self
-        func write(to destination: consuming MutableRawSpan) {
-            numbers.forEach { field, value in field.store(value, in: &destination) }
+        numbers.forEach { field, value in
+            var destination = bytes.mutableBytes
+            field.store(value, in: &destination)
         }
-        write(to: bytes.mutableBytes)
         return bytes
     }
 }

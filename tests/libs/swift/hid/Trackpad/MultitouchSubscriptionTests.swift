@@ -30,24 +30,26 @@ private final class Native: Sendable {
         _ device: MultitouchDevice, starting status: Int32 = KERN_SUCCESS, receive: (@Sendable (MultitouchDevice.Frame?) -> Void)? = nil
     ) throws(TrackpadError) -> MultitouchDevice.Subscription {
         let record: @Sendable (MultitouchDevice.Frame?) -> Void = { [received] frame in received.append(frame?.number) }
-        return try device.subscribe(makeReceiver: { receive ?? record }) { delivery in
-            deliveries.append(delivery)
-            return MultitouchDevice.Stream(
-                delivery: delivery, senderID: 42,
-                start: { [log] in
-                    log.append("start")
-                    delivery.receive { id in frame(1, of: id) }
-                    return status
-                },
-                perform: { [self] step in
-                    log.append("\(step)")
-                    return refusals.withLock { refusals in
-                        let left = refusals[step, default: 0]
-                        refusals[step] = left - 1
-                        return left <= 0
-                    }
-                }, queue: queue)
-        }
+        return try device.subscribe(
+            makeReceiver: { receive ?? record },
+            opening: { delivery in
+                deliveries.append(delivery)
+                return MultitouchDevice.Stream(
+                    delivery: delivery, senderID: 42,
+                    start: { [log] in
+                        log.append("start")
+                        delivery.receive { id in frame(1, of: id) }
+                        return status
+                    },
+                    perform: { [self] step in
+                        log.append("\(step)")
+                        return refusals.withLock { refusals in
+                            let left = refusals[step, default: 0]
+                            refusals[step] = left - 1
+                            return left <= 0
+                        }
+                    }, queue: queue)
+            })
     }
 
     func settle() { (0..<2).forEach { _ in queue.sync {} } }
@@ -105,7 +107,9 @@ private func frame(_ number: UInt64, of device: MultitouchDevice.ID) -> Multitou
 
     @Test func aRefusedRegistrationLeavesItsDeviceFree() throws {
         let (device, native) = (MultitouchDevice(id: 904), Native())
-        #expect(throws: TrackpadError.registrationFailed) { try device.subscribe(makeReceiver: { { _ in Issue.record("A refused registration delivered input") } }) { _ throws(TrackpadError) in throw .registrationFailed } }
+        #expect(throws: TrackpadError.registrationFailed) {
+            try device.subscribe(makeReceiver: { { _ in Issue.record("A refused registration delivered input") } }, opening: { _ throws(TrackpadError) in throw .registrationFailed })
+        }
         try native.subscribe(device).cancel()
         native.settle()
         expectNoDifference(native.log.elements, ["start", "stop", "unregister"])

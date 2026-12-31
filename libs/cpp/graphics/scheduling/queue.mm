@@ -445,7 +445,8 @@ auto Recorder::submit(bool settled) -> std::expected<void, Failure> {
             frame->taken = frame->turn->land(start > 0.0 ? feedback.GPUEndTime - start : 0.0);
             frame->error = feedback.error;
             const auto fault = contain([&] -> std::expected<std::optional<Fault>, Failure> { return filled(frame->error).and_then(fault_of); }).value_or(std::nullopt);
-            fault == Fault::submissions_refused ? state->revoked.store(true, std::memory_order_relaxed) : void();
+            const auto refused = [](Fault cause) static { return cause == Fault::submissions_refused; };
+            std::ranges::for_each(fault | std::views::filter(refused), [&](Fault) { state->revoked.store(true, std::memory_order_relaxed); });
             dispatch_group_notify(frame->returned, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 frame->slot->retire();
                 dispatch_semaphore_signal(frame->ended);
@@ -455,7 +456,6 @@ auto Recorder::submit(bool settled) -> std::expected<void, Failure> {
         [frame->slot->commands endCommandBuffer];
         const id<MTL4CommandQueue> queue = state_->queue;
         sent_.push_back(frame);
-        auto claim = contain([&] { return frame->turn->commit(); });
         const auto enqueue = [&] {
             dispatch_group_async(frame->returned, state_->submissions, ^{
                 frame->commit = contain([&] -> std::expected<void, Failure> {
@@ -472,8 +472,12 @@ auto Recorder::submit(bool settled) -> std::expected<void, Failure> {
             const bool accepted = overlaps && dispatch_group_wait(frame->returned, deadline_after(std::max(0.0, frame->turn->left()))) == 0 && frame->commit;
             return settle(accepted ? most_waiting : 0UZ);
         };
-        claim ? void() : sent_.pop_back();
-        return std::move(claim).and_then(enqueue);
+        return contain([&] { return frame->turn->commit(); })
+            .transform_error([&](Failure failure) {
+                sent_.pop_back();
+                return failure;
+            })
+            .and_then(enqueue);
     };
     return frame_ == nullptr ? settle(settled ? 0UZ : most_waiting) : settle(most_waiting).and_then(send);
 }

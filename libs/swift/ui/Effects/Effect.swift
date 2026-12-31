@@ -1,6 +1,7 @@
 internal import Algorithms
 public import Containers
 public import CoreGraphics
+internal import Desktop
 internal import Encoding
 public import Foundation
 internal import Interface
@@ -127,24 +128,25 @@ public enum InlinePass: Sendable {
     var spread: CGSize {
         switch self {
         case .distortion(_, let reach, let spread), .layer(_, let reach, let spread): spread ?? reach
-        case .gaussianBlur(let radius): .square(Float(radius) * 3)
+        case .gaussianBlur(let radius): CGSize(width: 3 * radius, height: 3 * radius)
         case .color, .disabled, .awaitingField, .unsupported: .zero
         }
     }
 
-    func checked(within canvas: CGSize? = nil) -> Self {
-        let stated: [CGSize] =
-            switch self {
-            case .distortion(_, let reach, let spread), .layer(_, let reach, let spread): [reach, spread ?? reach]
-            case .gaussianBlur(let radius): [CGSize(width: radius, height: radius)]
-            case .color, .disabled, .awaitingField, .unsupported: []
-            }
-        let held = stated.map { extent in canvas.map { canvas in CGSize(width: min(extent.width, canvas.width), height: min(extent.height, canvas.height)) } ?? extent }
+    func checked(within canvas: CGSize? = nil, fieldReach: CGFloat? = nil) -> Self {
+        let reach = configuration?.reach ?? .zero
+        let paint = spread
+        let samples =
+            fieldReach.map { extra in
+                let area = reach.covering(paint)
+                return CGSize(width: area.width + extra, height: area.height + extra)
+            } ?? reach
+        let offset = samples.capped(to: canvas)
         return switch self {
-        case _ where !stated.allSatisfy { extent in extent.width >= 0 && extent.height >= 0 }: .unsupported(.unmet(.parameters))
-        case _ where !held.allSatisfy { extent in extent.width.isFinite && extent.height.isFinite }: .unsupported(.samplingExtent)
-        case .distortion(let shader, _, _): .distortion(shader, maxSampleOffset: held[0], spread: held[1])
-        case .layer(let shader, _, _): .layer(shader, maxSampleOffset: held[0], spread: held[1])
+        case _ where !reach.isFinite || !paint.isFinite || !offset.isFinite: .unsupported(.samplingExtent)
+        case _ where min(reach.width, reach.height, paint.width, paint.height) < 0: .unsupported(.unmet(.parameters))
+        case .distortion(let shader, _, _): .distortion(shader, maxSampleOffset: offset, spread: paint.capped(to: canvas))
+        case .layer(let shader, _, _): .layer(shader, maxSampleOffset: offset, spread: paint.capped(to: canvas))
         case .color, .gaussianBlur, .disabled, .awaitingField, .unsupported: self
         }
     }

@@ -97,8 +97,9 @@ auto Held_lists::followed(const simulation_fields& stated, std::span<const field
         return valid({{.holds = given, .reason = "supply each field record and its controls", .control = "follows.fields"}}).and_then(save);
     };
     return valid({{.holds = stated_fields.size() == stated.field_count, .reason = "supply the fields of the scene", .control = "follows.fields"},
-                  {.holds = stated_controls.size() == stated.control_count && std::ranges::all_of(stated_controls, supplied(stated_fields.size())),
-                      .reason = "name fields of the scene and supply their knots", .control = "follows.controls"}})
+                     {.holds = stated_controls.size() == stated.control_count && std::ranges::all_of(stated_controls, supplied(stated_fields.size())),
+                         .reason = "name fields of the scene and supply their knots",
+                         .control = "follows.controls"}})
         .and_then([&] {
             const auto held = rows(stated_fields);
             return data::outcomes::each(std::views::enumerate(held), keep).transform([&] {
@@ -146,8 +147,8 @@ auto Rows::add(const field_graph& graph, std::span<const std::byte> record, std:
         const auto chain = scheduling::aligned(std::saturating_add(sizeof(simulation_row), std::max(record.size(), minimum)), field_alignment);
         const auto behind = std::saturating_add(chain, std::size_t{asked.bytes});
         const auto stride = scheduling::aligned(std::saturating_add(behind, asked.pictures * sizeof(std::uint64_t)), field_alignment);
-        const bool fits = std::in_range<std::uint32_t>(stride) && stride <= bytes.max_size() - first && asked.pictures <= pictures.max_size() - pictures.size()
-                          && count < std::numeric_limits<std::uint32_t>::max();
+        const bool fits =
+            std::in_range<std::uint32_t>(stride) && stride <= bytes.max_size() - first && asked.pictures <= pictures.max_size() - pictures.size() && count < std::numeric_limits<std::uint32_t>::max();
         constexpr field_lowered full{.refusal = field_refusal_capacity};
         return require(fits, full).and_then([&] {
             std::vector<field_picture_slot> slots(asked.pictures);
@@ -212,9 +213,9 @@ Bound_pictures::Bound_pictures(scheduling::Plan& plan, std::uint32_t role, std::
 }
 
 auto Bound_pictures::handles(const Rows& rows, std::size_t record) const -> std::vector<scheduling::Handle> {
-    return rows.pictures
-           | std::views::transform([&](const Rows::Picture& picture) { return scheduling::Handle{.record = record, .offset = picture.offset, .texture = bound_[shading::picture_index(known_, picture.slot)]}; })
-           | std::ranges::to<std::vector>();
+    return rows.pictures | std::views::transform([&](const Rows::Picture& picture) {
+        return scheduling::Handle{.record = record, .offset = picture.offset, .texture = bound_[shading::picture_index(known_, picture.slot)]};
+    }) | std::ranges::to<std::vector>();
 }
 
 }

@@ -369,9 +369,7 @@ extension Keychron {
 
     // --- [SETTINGS]
 
-    public func pollingRate(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Rate {
-        try await turn(until: deadline) { turn async throws(DeviceError) in try await rate(turn) }
-    }
+    public func pollingRate(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Rate { try await turn(until: deadline) { turn async throws(DeviceError) in try await rate(turn) } }
 
     public func setPollingRate(_ rate: PollingRate, expecting expected: Rate, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<Rate, PollingRate> {
         try await connection.edit(rate, of: target, expecting: expected, until: deadline) { live, _ throws(DeviceError) in
@@ -381,9 +379,7 @@ extension Keychron {
         }
     }
 
-    public func presets(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Presets {
-        try await turn(until: deadline) { turn async throws(DeviceError) in try await presets(turn) }
-    }
+    public func presets(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Presets { try await turn(until: deadline) { turn async throws(DeviceError) in try await presets(turn) } }
 
     public func selectPreset(_ stage: UInt8, expecting expected: Presets, until deadline: ContinuousClock.Instant) async throws(DeviceError) -> HIDConnection.Edit<Presets, UInt8> {
         try await connection.edit(stage, of: expected.target, expecting: expected, until: deadline) { live, _ throws(DeviceError) in

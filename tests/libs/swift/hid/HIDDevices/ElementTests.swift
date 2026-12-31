@@ -75,7 +75,13 @@ private func element(_ type: HIDReportType, id: UInt8 = 2, bits: UInt32 = 1, usa
             .read([battery], pollDevice: false), .write([second: Data([1])]), .write([second: Data([1])]), .read([battery], pollDevice: true), .write([first: Data([0])]), .write([second: Data([0])])
         ])
         expectNoDifference(batch.steps, ["read [0]", "write [[2, 1]]", "write [[2, 1]]", "poll [0]", "write [[1, 0]]"])
-        expectNoDifference(outcomes, [.values([nil]), .written, .missing, .failed(.ioKit(-17)), .uncertain(.coreHID(.aborted)), .skipped(.coreHID(.aborted))])
+        try #require(outcomes.count == 6)
+        let keptOrder =
+            switch (outcomes[0], outcomes[1], outcomes[2], outcomes[3], outcomes[4], outcomes[5]) {
+            case (.values(let values), .written, .missing, .failed(.ioKit(-17)), .uncertain(.coreHID(.aborted)), .skipped(.coreHID(.aborted))): values.count == 1 && values[0] == nil
+            default: false
+            }
+        #expect(keptOrder)
         expectNoDifference(batch.budgets.prefix(2), [.seconds(60), .milliseconds(59_975)])
     }
 
@@ -134,6 +140,8 @@ private func element(_ type: HIDReportType, id: UInt8 = 2, bits: UInt32 = 1, usa
                 await connection.queue.drain()
                 return outcomes
             })
-        expectNoDifference(outcomes, [.uncertain(.cancelled), .skipped(.cancelled)])
+        try #require(outcomes.count == 2)
+        let cancelled = if case (.uncertain(.cancelled), .skipped(.cancelled)) = (outcomes[0], outcomes[1]) { true } else { false }
+        #expect(cancelled)
     }
 }

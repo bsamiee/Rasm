@@ -16,7 +16,7 @@ constexpr auto borrowed(Value* _Nullable found [[clang::lifetimebound]]) noexcep
 }
 
 constexpr auto text_of(const char* _Nullable value [[clang::lifetimebound]]) noexcept -> std::string_view {
-    return value != nullptr ? std::string_view{value} : std::string_view{""};
+    return borrowed(value).transform([](const char& first [[clang::lifetimebound]]) static { return std::string_view{&first}; }).value_or(std::string_view{""});
 }
 
 template <std::input_iterator Place, std::sentinel_for<Place> Last>

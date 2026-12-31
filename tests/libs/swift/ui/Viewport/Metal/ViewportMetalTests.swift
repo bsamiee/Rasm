@@ -5,7 +5,6 @@ internal import Fixtures
 internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import ReconstructionLayout
-internal import Rendering
 internal import ShadingLayout
 internal import TestSupport
 internal import Testing
@@ -14,6 +13,7 @@ internal import VectorLayout
 internal import ViewportLayout
 internal import simd
 
+@testable internal import Rendering
 @testable internal import Viewport
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -268,6 +268,98 @@ extension ViewportSurfaces {
         #expect(abs(turns[12 * 16 + 2] - 1.5 * .pi) < 1e-3)
         #expect(abs(turns[12 * 16 + 13] - 0.5 * .pi) < 1e-3)
         #expect(turns[2 * 16 + 2].isNaN)
+    }
+
+    // --- [SUBMISSION]
+
+    @Test(.gpu("ray tracing", isMet: { device in device.supportsRaytracing })) func aSubmittedDrawingHoldsTheSourcesBehindItsAddressesUntilRetirement() async throws {
+        let ring = try FrameRing(device: device, depth: .double)
+        let camera = try frontCamera()
+        let normals = try device.texture(.rgba16, 16, 16) { _, _ in SIMD4<Float16>(0, 0, 1, 0) }
+        let ground = ViewportSurfaces(points: .positions(try sheet(at: 0)), normals: normals, camera: camera)
+        let lines = try device.output(.rgba16, 64, 64)
+        let light = try device.texture(.rg32Float, 16, 16)
+        let total = try device.texture(.rg32Float, 16, 16)
+        let shadows = try device.output(.rgba16, 16, 16)
+        var measure = viewport_measure.standard
+        measure.reading = .light
+        measure.axis = .init(SIMD3<Float>.zero)
+        let sun = shading_light.distant(toward: SIMD3(0, 0, 1), irradiance: .one)
+        let center = 8 * 16 + 8
+        let plain = try await ground.values(of: .init(measure, lamps: [SceneLamp(sun)]))[center]
+        try #require(plain > 0)
+
+        weak var mesh: (any MTLBuffer)?
+        weak var topology: (any MTLBuffer)?
+        weak var lamp: (any MTLTexture)?
+        weak var scene: (any MTLAccelerationStructure)?
+        weak var primitive: (any MTLAccelerationStructure)?
+        weak var instances: (any MTLBuffer)?
+
+        func expectOwners(_ held: Bool, sourceLocation: SourceLocation = #Testing::sourceLocation) {
+            #expect((mesh != nil) == held, sourceLocation: sourceLocation)
+            #expect((topology != nil) == held, sourceLocation: sourceLocation)
+            #expect((lamp != nil) == held, sourceLocation: sourceLocation)
+            #expect((scene != nil) == held, sourceLocation: sourceLocation)
+            #expect((primitive != nil) == held, sourceLocation: sourceLocation)
+            #expect((instances != nil) == held, sourceLocation: sourceLocation)
+        }
+
+        func draw(ending: Result<Void, RenderingError> = .success(())) async throws -> GPUSubmission {
+            let stroke = try ViewportLines([[SIMD3(-4, 0, 0), SIMD3(4, 0, 0)]], on: device)
+            let pen = ViewportLines.Rule(visible: .init(width: 3, color: .one))
+            let picture = try device.texture(.rgba16, 2, 2) { _, _ in SIMD4<Float16>.one }
+            let reading = ViewportSurfaces.Reading(measure, lamps: [SceneLamp(sun, picture: .texture(picture))])
+            let triangle = try ViewportMesh(positions: [SIMD3(-1, -1, 2), SIMD3(1, -1, 2), SIMD3(0, 1, 2)], triangles: [0, 1, 2], on: device)
+            return try await ring.submit { graph throws(RenderingError) in
+                try graph.encode(stroke.drafted(by: [pen], from: camera, into: lines, load: .clear))
+                let buffers = graph.residency.retentions.resources.compactMap { resource in resource as? any MTLBuffer }
+                topology = buffers.first { buffer in buffer.storageMode == .shared && buffer.length == MemoryLayout<viewport_edge>.stride }
+                try graph.encode(.plan(ground.measured(reading, into: light)))
+                let built = try ViewportAcceleration(of: [triangle], from: camera, graph: &graph)
+                try graph.encode(ground.sunlight(from: [(SIMD3(0, 0, 1), 1)], through: built, total: total, into: shadows))
+                mesh = triangle.buffers.first
+                lamp = picture
+                scene = built.structure
+                primitive = built.dependencies.first { $0 is any MTLAccelerationStructure } as? any MTLAccelerationStructure
+                instances = built.dependencies.compactMap { $0 as? any MTLBuffer }.first { buffer in buffer.length == MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride }
+                expectOwners(true)
+                try ending.get()
+            }
+        }
+
+        await #expect(throws: RenderingError.cancelled) { try await draw(ending: .failure(.cancelled)) }
+        #expect(ring.inFlightCount == 0)
+        expectOwners(false)
+        func complete(whileHeld: (GPUSubmission) async -> Void) async throws {
+            let ticket = try await ring.commandQueue.held(by: #require(device.makeSharedEvent())) {
+                let submitted = try await draw()
+                await whileHeld(submitted)
+                #expect(ring.inFlightCount == 1)
+                expectOwners(true)
+                return submitted
+            }
+            _ = try await ticket.completion()
+            try await ring.waitForRetirement()
+            expectOwners(false)
+            let drawn = try lines.raster(.rgba16)
+            #expect(drawn[32, 32].min() > 0.9)
+            #expect(drawn[2, 2] == .zero)
+            let lit = try light.texels(SIMD2<Float>.self)
+            #expect(abs(lit[center].x - plain) < 1e-3)
+            let sunlight = try total.texels(SIMD2<Float>.self)
+            expectNoDifference([sunlight[center], sunlight[8 * 16 + 2]], [SIMD2(0, 1), .one])
+        }
+
+        try await complete { _ in }
+        try await complete { submitted in
+            let executor = ManualExecutor()
+            let waiting = Task(executorPreference: executor) { try await submitted.completion() }
+            executor.runUntilIdle()
+            waiting.cancel()
+            executor.release()
+            await #expect(throws: RenderingError.cancelled) { try await waiting.value }
+        }
     }
 
     // --- [DAYLIGHT]

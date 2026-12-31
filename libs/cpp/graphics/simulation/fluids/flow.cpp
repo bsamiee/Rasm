@@ -209,9 +209,7 @@ auto divides(const simulation_fluid_step& step) -> std::expected<void, schedulin
 auto supplied(const simulation_fluid_scene& scene) -> std::expected<void, scheduling_refusal> {
     const auto lit = [&] { return every(within_limits(scene, scene.fuel), within("scene.air.oxygen", scene.air.oxygen, least_normal, 1.0)); };
     const auto place_of = [&](const field_control& control) {
-        const auto inside = [&](std::size_t list, std::size_t count, std::size_t length) {
-            return control.rows == list && control.row < count && control.end() <= length;
-        };
+        const auto inside = [&](std::size_t list, std::size_t count, std::size_t length) { return control.rows == list && control.row < count && control.end() <= length; };
         return inside(0U, 1U, offsetof(simulation_fluid_scene, tracked)) || inside(sources_list, scene.sources.count, sizeof(simulation_fluid_source))
                || inside(bodies_list, scene.bodies.count, sizeof(simulation_body));
     };

@@ -603,12 +603,7 @@ enum SessionAnswer: Equatable {
 
     func cancelPopup() { popup = nil }
 
-    func popUpLater(_ perform: @escaping @MainActor () -> Void) {
-        popup = Task { @MainActor in
-            try Task.checkCancellation()
-            perform()
-        }
-    }
+    func popUpLater(_ perform: @escaping @MainActor () -> Void) { popup = Task.queued(perform) }
 
     private func describe(_ description: StatusItemDescription) {
         let previous = exchange(&described, with: description)

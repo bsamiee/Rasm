@@ -48,11 +48,12 @@ public struct ImageWarp: FieldFollower, Sendable {
 
         static func joining(_ steps: [Step]) throws(RenderingError) -> Self {
             let limit = Int(UInt32.max) - MemoryLayout<parameter_step>.stride
-            let bytes = try steps.reduce(into: Data()) { chain, step throws(RenderingError) in
+            var bytes = Data()
+            try steps.forEach { step throws(RenderingError) in
                 try RenderingError.require(step.bytes.count <= limit, .capacity(step.bytes.count, limit: limit))
                 let header = parameter_step(stride: UInt32(MemoryLayout<parameter_step>.stride + step.bytes.count), reserved: (0, 0, 0))
-                withUnsafeBytes(of: header) { bytes in unsafe chain.append(contentsOf: bytes) }
-                chain.append(step.bytes)
+                withUnsafeBytes(of: header) { header in unsafe bytes.append(contentsOf: header) }
+                bytes.append(step.bytes)
             }
             return Self(bytes: bytes, reads: steps.flatMap(\.reads))
         }
@@ -97,7 +98,8 @@ extension ImageWarp {
             case (nil, nil): throw .unmet(.requiredInput)
             }
         let writing = try imaging_warp_role.plane.resources(following: targets, beside: [.places: places, .regions: regions, .delays: delays], limit: Int(imaging_warp_most_planes))
-        let device = (targets.first ?? places ?? regions ?? delays ?? planes.first?.frames.first?.picture)?.device
+        let outputs: [(any MTLTexture)?] = [targets.first, places, regions, delays, planes.first?.frames.first?.picture]
+        let device = outputs.lazy.compactMap(\.self).first?.device
         let encoded = try encoded(over: extent, frames: count) { picture throws(RenderingError) in try picture.texture(on: RenderingError.require(device, or: .unmet(.requiredInput)), made: made) }
         let frames = planes.flatMap { plane in
             plane.frames.map { frame in
@@ -126,10 +128,10 @@ extension ImageWarp {
     ) throws(RenderingError) -> Step {
         let lowered = try record.lowered(under: conditions)
         try RenderingError.require(!lowered.readsContent, .requiredInput)
-        let pictures = try lowered.pictures.compactMap { picture throws(RenderingError) in
+        let pictures = try lowered.pictures.map { picture throws(RenderingError) in
             try RenderingError.require(picture.region == nil, .region)
             return try resolve(picture)
-        }
+        }.compactMap(\.self)
         var body = lowered.bytes
         body.count = RecordArena.aligned(body.count)
         body.append(rows)

@@ -109,7 +109,7 @@ internal import AppKit
     private func commit(_ observed: Observation?) {
         func take(_ claim: (GlobalHotKey.Phase, SystemShortcut)?) {
             switch claim {
-            case let (phase, shortcut)?:
+            case (let phase, let shortcut)?:
                 claims[shortcut.keyCode] = phase == .released ? nil : shortcut
                 send(phase, shortcut)
             case nil: break

@@ -79,12 +79,12 @@ struct RecordingTests {
         expectNoDifference(frames.map(\.screenshot.activation), [.foreground, nil, nil])
     }
 
-    @Test(arguments: [
-        (1, [30], [CGRect(x: 10, y: 20, width: 4, height: 1)]),
-        (2, [0, 30], [nil, CGRect(x: 10, y: 20, width: 4, height: 1)]),
-        (3, [0, 20, 30], [nil, CGRect(x: 10, y: 20, width: 2, height: 1), CGRect(x: 13, y: 20, width: 1, height: 1)])
-    ] as [(Int, [Int], [CGRect?])])
-    func aDiscardedFramePassesItsDamageToTheNextPicture(limit: Int, times: [Int], changed: [CGRect?]) async throws {
+    @Test(
+        arguments: [
+            (1, [30], [CGRect(x: 10, y: 20, width: 4, height: 1)]), (2, [0, 30], [nil, CGRect(x: 10, y: 20, width: 4, height: 1)]),
+            (3, [0, 20, 30], [nil, CGRect(x: 10, y: 20, width: 2, height: 1), CGRect(x: 13, y: 20, width: 1, height: 1)])
+        ] as [(Int, [Int], [CGRect?])]) func aDiscardedFramePassesItsDamageToTheNextPicture(limit: Int, times: [Int], changed: [CGRect?]) async throws
+    {
         let now = Mutex<CMTime>(.zero)
         let seed = selection(limit: limit, host: { now.withLock(\.self) })
         let sample = try frame(using: seed.context)

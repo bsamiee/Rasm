@@ -114,7 +114,8 @@ MEANING("Rays and profiles by which a view gathers this star, without steps alon
 [[gnu::nothrow]]
 MEANING("Writes the rows such a view reads, as many as fit, and answers how many there are. First each profile step by step: the red, green and blue that land there, 1 along all of it, and the "
         "distance. Then each ray: its direction, its part of the share of the light that leaves, and the number of its profile. Distances count in the unit of reach, as scale does") size_t
-imaging_diffraction_rows_write(const imaging_diffraction* diffraction, const imaging_diffraction_view* view, float reach, float share, packed_float4* _Nullable COUNTED_BY(count) rows __attribute__((noescape)), size_t count);
+imaging_diffraction_rows_write(
+    const imaging_diffraction* diffraction, const imaging_diffraction_view* view, float reach, float share, packed_float4* _Nullable COUNTED_BY(count) rows __attribute__((noescape)), size_t count);
 
 #endif
 

@@ -18,7 +18,7 @@ private final class PowerObservation {
 // --- [NOTIFICATIONS]
 
 @c(darwin_notify_relay) @implementation public func relayNotification(_ context: UnsafeMutableRawPointer?) {
-    switch context {
+    switch unsafe context {
     case let name?: _ = unsafe notify_post(name.assumingMemoryBound(to: CChar.self))
     case nil: ()
     }
@@ -42,10 +42,12 @@ private final class PowerObservation {
 @c(darwin_cf_number_create_uint64) @implementation public func createNumber(_ value: UInt64) -> CFNumber { NSNumber(value: value) }
 
 @c(darwin_cf_number_read_integer) @implementation public func readInteger(_ number: CFNumber, bits: UnsafeMutablePointer<UInt64>) -> IntegerRepresentation {
-    JSONValue(number as NSNumber).integer.map { value in
+    switch JSONValue(number as NSNumber) {
+    case .integer(let value):
         unsafe bits.initialize(to: UInt64(truncatingIfNeeded: value))
         return value > Int64.max ? .unsigned : .signed
-    } ?? .invalid
+    default: return .invalid
+    }
 }
 
 // --- [LOGS]

@@ -726,7 +726,8 @@ struct Lowering {
                     .transform([&](std::uint32_t index) { chain.write(base + member.offset, bytes_in(field_picture_slot{.content = slot.content, .form = slot.form, .slot = index})); });
             });
         };
-        return chain.extend(head + type.size, number).and_then(record)
+        return chain.extend(head + type.size, number)
+            .and_then(record)
             .and_then([&] {
                 return each(std::views::enumerate(readings.controls(reading)), [&](const auto& entry) {
                     const auto& [index, found] = entry;
@@ -808,9 +809,7 @@ struct Lowering {
 
     auto chained(std::span<const std::size_t> order, std::size_t room) const -> std::expected<Chain, field_lowered> {
         Chain chain{.room = room};
-        return chain.extend(sizeof(field_chain_header), 0U).and_then([&](std::size_t) {
-            return each(order, [&](std::size_t reading) { return add(chain, reading); });
-        }).transform([&] {
+        return chain.extend(sizeof(field_chain_header), 0U).and_then([&](std::size_t) { return each(order, [&](std::size_t reading) { return add(chain, reading); }); }).transform([&] {
             const field_chain_header header{
                 .bytes = static_cast<std::uint32_t>(chain.length),
                 .steps = static_cast<std::uint32_t>(order.size()),
@@ -905,8 +904,9 @@ auto lowered(const field_graph& graph, std::optional<const field_storage&> state
     const auto add = [&](std::size_t index) { return planned(graph, plans, index).transform([&](Planned plan) { plans.push_back(std::move(plan)); }); };
     const auto result = [&](const auto& entry) {
         const auto [index, number] = entry;
-        return require(known(number) && plans[number - 1UZ].result == 0U, field_lowered{.refusal = field_refusal_order, .field = number})
-            .transform([&] { plans[number - 1UZ].result = static_cast<std::uint32_t>(index) + 1U; });
+        return require(known(number) && plans[number - 1UZ].result == 0U, field_lowered{.refusal = field_refusal_order, .field = number}).transform([&] {
+            plans[number - 1UZ].result = static_cast<std::uint32_t>(index) + 1U;
+        });
     };
     const auto order = field_lowered{.refusal = field_refusal_order};
     const bool supplied = nodes.size() == graph.field_count && root_controls.size() == graph.control_count && root_results.size() == graph.result_count
@@ -934,9 +934,7 @@ auto field_response_at(field_response response, packed_float4 level) noexcept ->
                                             : per_lane([&](std::size_t lane) { return between(knots, response.blend, level[lane])[lane]; });
 }
 
-auto field_kind_type(const field_kind kind) noexcept -> const field_type* _Nullable {
-    return kind > field_kind_none && kind < field_kind_added ? &kinds()[std::to_underlying(kind) - 1U] : nullptr;
-}
+auto field_kind_type(const field_kind kind) noexcept -> const field_type* _Nullable { return kind > field_kind_none && kind < field_kind_added ? &kinds()[std::to_underlying(kind) - 1U] : nullptr; }
 
 auto field_graph_lower(const field_graph* const graph, const field_storage* _Nullable const storage) noexcept -> field_lowered try {
     const auto result = lowered(*graph, borrowed(storage));

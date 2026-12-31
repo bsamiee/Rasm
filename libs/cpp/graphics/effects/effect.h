@@ -92,6 +92,10 @@ static_assert(__builtin_offsetof(effect_placement, blending) == 16U && __builtin
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+MEANING("The wider pixel dimension as a share of the shorter side of the canvas") static inline float effect_pixel_share(const packed_float2 extent, const packed_float2 texel) {
+    return __builtin_fmaxf(texel.x, texel.y) / __builtin_fmaxf(__builtin_fminf(extent.x, extent.y), 1.0e-4F);
+}
+
 MEANING("Bytes from a placement to the fields behind this many effect_picture_part rows, 0 for more than one placement can address")
 MEMBER(effect_placement, chainOffset(pictures:)) static inline uint32_t
 effect_placement_chain_offset(const uint32_t pictures) {
@@ -165,7 +169,8 @@ struct Effect_picture {
             return display_decoded(metal::is_null_texture(texture) ? float4(packed.read(at)) : texture.read(at, level), encoding);
         };
         const auto numbered = [&] {
-            const device float* const first = texels + part->lanes * (texel.y * part->width + texel.x);
+            const uint2 at = metal::min(texel, uint2(part->width, part->height) - 1U);
+            const device float* const first = texels + part->lanes * (at.y * part->width + at.x);
             return lanes_of<4, float>([&](const int lane) { return uint(lane) < part->lanes ? first[lane] : float(lane == 3); });
         };
         return numbers() ? numbered() : imaged();
@@ -344,9 +349,11 @@ struct Placed_rows {
         const uint rows = effect_placement_chain_offset(placed.image);
         const auto chained = [&] {
             const device auto* const header = reinterpret_cast<const device field_chain_header*>(bytes + placed.chain);
+            const auto step = [&](const uint offset) { return field_step(*reinterpret_cast<const device field_step*>(bytes + placed.chain + offset)); };
+            const auto follower = [&](const uint offset) { return field_follower(*reinterpret_cast<const device field_follower*>(bytes + placed.chain + offset)); };
             return header->bytes >= sizeof(field_chain_header) && header->bytes <= size - placed.chain && header->steps <= field_steps_limit
-                   && header->steps <= (header->bytes - sizeof(field_chain_header)) / sizeof(field_step)
-                   && header->pictures <= images && header->pictures <= (placed.chain - sizeof(effect_placement)) / sizeof(effect_picture_part);
+                   && header->steps <= (header->bytes - sizeof(field_chain_header)) / sizeof(field_step) && header->pictures <= images
+                   && header->pictures <= (placed.chain - sizeof(effect_placement)) / sizeof(effect_picture_part) && field_chain_fits(*header, step, follower);
         };
         return rows != 0U && rows <= size && placed.image <= images
                && (placed.chain == 0U || (placed.chain >= rows && placed.chain % field_alignment == 0U && placed.chain <= size - sizeof(field_chain_header) && chained()));
@@ -589,7 +596,10 @@ template <typename Effect, typename Layer>
     }
 }
 
-MEANING("What a placement draws, or what stands in its place where its image or its fields lie past the bytes and the pictures bound") template <bool Varied, typename Size, typename Missing, typename Found>
+MEANING("What a placement draws, or what stands in its place where its image or its fields lie past the bytes and the pictures bound") template <bool Varied,
+    typename Size,
+    typename Missing,
+    typename Found>
 [[gnu::always_inline]] static inline auto placed_within(const device void* const placement, const Size size, const uint images, const Missing& missing, const Found& found) {
     const Placed_rows rows(placement, uint(size));
     const auto checked = [&](const effect_placement placed) __attribute__((always_inline)) { return Varied == (placed.chain != 0U) && rows.fits(placed, images) ? found(placed, rows) : missing(); };

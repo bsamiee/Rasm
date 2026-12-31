@@ -444,13 +444,9 @@ struct Placed_stroke {
                 bool regular;
             };
 
-            const auto through = [&](const Progress held, const float next) {
-                return Progress{next, next > held.at ? draw(float2(held.at, next), held.regular) : held.regular};
-            };
+            const auto through = [&](const Progress held, const float next) { return Progress{next, next > held.at ? draw(float2(held.at, next), held.regular) : held.regular}; };
             const auto chunk = [&](const uint offset, const Steps<vector_curve_limit> rows, const Progress start) {
-                return fold(rows, start, [&](const uint index, const Progress held) {
-                    return through(held, metal::clamp(lengths.parameter(station(first + offset + index)), held.at, part.y));
-                });
+                return fold(rows, start, [&](const uint index, const Progress held) { return through(held, metal::clamp(lengths.parameter(station(first + offset + index)), held.at, part.y)); });
             };
             return through(fold_chunks<vector_curve_limit>(end - first, Progress{part.x, true}, chunk), part.y).regular;
         };

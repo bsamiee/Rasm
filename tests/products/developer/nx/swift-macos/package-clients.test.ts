@@ -1,5 +1,5 @@
-import { globSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { appendFileSync, globSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { runExecutor } from '@rasm/nx-swift/executors/run/executor';
 import { SwiftPackage } from '@rasm/nx-swift/swift-package';
@@ -17,18 +17,25 @@ const decodeRows = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(S
 const timeout = Duration.toMillis('45 minutes');
 const lime = { name: 'lime', size: Math.fround(0.0005), tint: [0.75, 0.5, 0.25, 1] };
 const surface = { frame: 48, body: 72, lime, presets: [lime] };
+const parameters = ['grain', 'grain.size', 'tint'];
 
 const test = it.extend('build', ({ client, workspace }) => async () => {
     const graph = await workspace.graph(swiftPlugin);
-    const project = Option.getOrThrow(Array.head(Record.values(graph.nodes).filter((node) => node.data.root === client.client && node.data.targets?.['build'] !== undefined)));
+    const project = Option.getOrThrow(Array.findFirst(Record.values(graph.nodes), (node) => node.data.root === client.client && node.data.targets?.['build'] !== undefined));
     const task = { graph, project: project.name, target: 'build', configuration: 'debug' };
     const { commands } = await workspace.targetOptions(runExecutor.options, task);
-    const command = Option.getOrThrow(Array.head(commands));
-    const scratch = resolve(workspace.root, Option.getOrThrow(Array.head(command.filter((_, index) => command[index - 1] === '--scratch-path'))));
+    const scratch = client.output(commands, '--scratch-path');
 
     await workspace.execute(runExecutor, task);
-    const { text } = await workspace.run(join(SwiftPackage.binPath(scratch, 'Debug'), 'PackageReader'), [], { cwd: client.root });
-    return { task, scratch, reading: decodeObject(text) };
+
+    return {
+        task,
+        scratch,
+        read: async () => {
+            const { text } = await workspace.run(join(SwiftPackage.binPath(scratch, 'Debug'), 'PackageReader'), [], { cwd: client.root });
+            return decodeObject(text);
+        },
+    };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -39,58 +46,71 @@ test.for([
 ] as const)('a client without the renderer reads a native module and its presets from $route', { timeout }, async ({ selection }, { client, build }) => {
     client.stage(selection);
 
-    const { reading } = await build();
+    const { read } = await build();
+    const reading = await read();
 
     expect(reading).toMatchObject(surface);
-    expect(decodeRows(reading['listing']).map((row) => row['path'])).toStrictEqual(['grain', 'grain.size', 'tint']);
+    expect(decodeRows(reading['listing']).map((row) => row['path'])).toStrictEqual(parameters);
 });
 
 test('an outside Swift package builds a native import, preset, interface digest and shader from this checkout', { timeout }, async ({ client, workspace, build }) => {
     client.stage();
-    const { task, scratch, reading } = await build();
+    const { task, scratch, read } = await build();
+    const reading = await read();
 
-    expect(reading).toMatchObject({ ...surface, mesh: 72, reach: 8, glyphSize: 120, glyphAlignment: 4, outline: 80, preservedHalo: true, preservedImageHalo: true, openedWithoutCatalog: false });
-    expect(decodeRows(reading['listing']).map((row) => row['path'])).toStrictEqual(['grain', 'grain.size', 'tint']);
-    expect(reading['meshes']).toBeTypeOf('string');
-    expect(reading['denoising']).toBeTypeOf('string');
+    const near = (value: number): unknown => expect.closeTo(value, 7);
+
+    expect(reading).toMatchObject({
+        ...surface,
+        parameters,
+        mesh: 72,
+        reach: 8,
+        glyphSize: 120,
+        glyphAlignment: 4,
+        outline: 80,
+        grain: { name: 'grain.size', unit: 'mm', limits: [0, near(0.01)], usual: [near(0.0001), near(0.001)] },
+        aggregate: false,
+        millimeters: [near(0.5), near(0.75)],
+        duration: { name: 'longest', unit: 's', limits: [0, 1], usual: [near(0.004), near(0.1)] },
+        seconds: false,
+        held: [0, 0.5, 1],
+        refusals: [{ place: 'scheduling_commands.longest', value: 1.25 }],
+        distance: [1.5, 10],
+        camera: [-0.27, -0.75, 0.6, 0, 0, 0, 2.5, 1],
+        preservedView: true,
+        computed: { place: 'diameter', reason: 'absent' },
+        preservedHalo: true,
+        preservedImageHalo: true,
+        openedWithoutCatalog: false,
+    });
+
+    const design = { effects: [{ effect: 'halo', radius: 7.5, color: 'black' }] };
+
+    expect(decodeObject(reading['design'])).toStrictEqual(design);
+    expect(decodeObject(reading['unregistered'])).toStrictEqual(design);
+    expect(reading['meshes']).toMatch(/^[\da-f]{1,16}$/v);
+    expect(reading['denoising']).toMatch(/^[\da-f]{1,16}$/v);
+    expect(reading['selected']).toStrictEqual([reading['meshes'], reading['denoising']]);
 
     const plugins = join(scratch, 'plugins/outputs');
-    const find = (file: string) => join(plugins, Option.getOrThrow(Array.head(globSync(`**/Halos/**/${file}`, { cwd: plugins }))));
-    const source = find('ShaderInterface.swift');
-    const library = find('default.metallib');
-    const include = find('Shade.inc');
-    const generated = readFileSync(source, 'utf-8');
-    const bytes = readFileSync(library);
+    const interfaces = (target: string) =>
+        globSync(`**/${target}/**/*Interface.swift`, { cwd: plugins })
+            .map((file) => basename(file))
+            .toSorted();
 
-    expect(generated).toMatch(/shaderInterfaceDigest.*0x[\da-f]{16}/v);
-    expect(bytes.byteLength).toBeGreaterThan(0);
-    expect(readFileSync(include)).toStrictEqual(readFileSync(join(client.root, 'Shade.txt')));
+    expect(interfaces('MeshDigest')).toStrictEqual(['MeshesInterface.swift']);
+    expect(interfaces('SurfaceDigest')).toStrictEqual(['DenoisingInterface.swift']);
+    expect(interfaces('SurfaceDigests')).toStrictEqual(['DenoisingInterface.swift', 'MeshesInterface.swift']);
 
-    const stamp = (file: string) => statSync(file, { bigint: true }).mtimeNs;
-    const before = [stamp(source), stamp(library)];
-    writeFileSync(join(dirname(include), 'Stale.inc'), '#error stale sibling\n');
+    const shaders = client.shaders(plugins, () => workspace.execute(runExecutor, task));
+    appendFileSync(join(client.provider, 'libs/cpp/geometry/meshes/body.h'), '\n');
+    await shaders.unchanged();
+    const revised = await read();
 
-    await expect(workspace.execute(runExecutor, task)).resolves.toMatchObject({ success: true });
-    expect([stamp(source), stamp(library)]).toStrictEqual(before);
+    expect(revised['meshes']).not.toBe(reading['meshes']);
+    expect(revised['selected']).toStrictEqual([revised['meshes'], reading['denoising']]);
 
-    rmSync(library);
-
-    await expect(workspace.execute(runExecutor, task)).resolves.toMatchObject({ success: true });
-    expect(readFileSync(library)).toStrictEqual(bytes);
-    expect(stamp(source)).toBe(before[0]);
-
-    const compiled = stamp(library);
-    rmSync(source);
-
-    await expect(workspace.execute(runExecutor, task)).resolves.toMatchObject({ success: true });
-    expect(readFileSync(source, 'utf-8')).toBe(generated);
-    expect(stamp(library)).toBe(compiled);
-
-    const digested = stamp(source);
-    writeFileSync(join(client.root, 'Shade.txt'), 'constant float radiusScale = 0.9F;\n');
-
-    await expect(workspace.execute(runExecutor, task)).resolves.toMatchObject({ success: true });
-    expect(readFileSync(include)).toStrictEqual(readFileSync(join(client.root, 'Shade.txt')));
-    expect(readFileSync(library)).not.toStrictEqual(bytes);
-    expect(stamp(source)).toBe(digested);
+    await shaders.restore('library');
+    await shaders.restore('source');
+    await shaders.revise();
 });

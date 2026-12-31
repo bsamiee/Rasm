@@ -48,7 +48,7 @@ private func recognitionResponse<Response: Decodable>(
     to options: String, for image: CGImage, from recognize: (CGImage, Span<UInt8>, UnsafeMutablePointer<CFString?>) -> RecognitionStatus
 ) throws -> Response {
     let bytes = Array(options.utf8) + [0xFF]
-    let (status, reply) = unsafe withUnsafeTemporaryAllocation(of: CFString?.self, capacity: 1) { slot in
+    let (status, reply) = withUnsafeTemporaryAllocation(of: CFString?.self, capacity: 1) { slot in
         let result = unsafe slot.baseAddress.unsafelyUnwrapped
         let status = unsafe recognize(image, bytes.span.extracting(droppingLast: 1), result)
         return unsafe (status, result.move() as String?)
@@ -90,7 +90,9 @@ struct TextRecognitionTests {
     @Test func aLanguageVisionReadsNoneOfIsNamedEvenBesideAnEscapedNul() throws {
         let options = #"{"languages":["en-US","tlh"],"words":["a\u0000b"]}"#
         let refusal: Refusal = try unsafe recognitionResponse(to: options, for: renderTextImage("RASM"), from: DarwinExportsABI.recognizeText)
-        #expect([refusal.failure.reason] + refusal.failure.values == ["unsupported", "tlh"])
+        #expect(refusal.failure.reason == "unsupported")
+        let unsupported = ["tlh"]
+        #expect(refusal.failure.values.elementsEqual(unsupported))
     }
 
     @Test(arguments: ["Accurate", "Fast"]) func recognizesRenderedText(level: String) throws {

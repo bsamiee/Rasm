@@ -1,7 +1,6 @@
 internal import Algorithms
 internal import Carbon.OpenScripting
 public import CasePaths
-internal import CasePathsCore
 public import CoreServices.AE
 internal import Darwin
 internal import Encoding
@@ -157,7 +156,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
         }
 
         fileprivate func accepts(_ arguments: Set<String>) -> Bool {
-            let supplied = Set(arguments.compactMap { name in parameter(name)[case: \.success]?.code })
+            let supplied = Set(arguments.compactMap { name in parameter(name).success?.code })
             return supplied.count == arguments.count && parameters.allSatisfy { term in term.isOptional || term.isDirect || supplied.contains(term.code) }
         }
     }
@@ -332,7 +331,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
 
     func classCode(of value: AppleEventValue) -> FourCharCode? {
         switch value {
-        case .text(let name), .type(let name), .specifier(class: let name, form: _, key: _, container: _): Self.resolve(name, in: [types])[case: \.success]?.code
+        case .text(let name), .type(let name), .specifier(class: let name, form: _, key: _, container: _): Self.resolve(name, in: [types]).success?.code
         case .null: FourCharCode(cApplication)
         case .bool, .number, .list, .record, .enumerator, .date, .file, .opaque: nil
         }
@@ -395,7 +394,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
         try listing.encode(commands.filter { command in !command.isHidden }, forKey: .command)
         try declarations.forEach { kind, terms in try listing.encode(terms.filter { term in !term.isHidden }, forKey: kind) }
         var derived = encoder.container(keyedBy: Field.self)
-        try derived.encodeIfPresent(Result { () throws(ApplicationError) in try command(.script) }[case: \.success], forKey: .script)
+        try derived.encodeIfPresent(Result { () throws(ApplicationError) in try command(.script) }.success, forKey: .script)
         try derived.encode(scriptCandidates, forKey: .scriptCandidates)
         try derived.encodeIfPresent(commands.first { command in command.eventClass == AEEventClass(kCoreEventClass) && command.eventID == AEEventID(kAEOpenDocuments) }, forKey: .open)
     }

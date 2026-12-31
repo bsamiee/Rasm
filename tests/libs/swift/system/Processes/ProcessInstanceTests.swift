@@ -353,9 +353,7 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
     @Test func readsTheStatusOfAnotherProcessesChild() async throws {
         let hold = try OwnedPipe()
         defer { hold.close() }
-        let parent = Configuration(
-            executable: .path("/bin/sh"), arguments: ["-c", "/bin/sh -c 'echo $$; read -r _ && exit 3' <&$0 & wait", String(hold.reader.rawValue)],
-            platformOptions: .session(shutDownWithin: .zero).spawning(inheriting: [hold.reader]))
+        let parent = shell(#""$BASH" -c 'echo $$; read -r _ && exit 3' <&$0 & wait"#, inheriting: [hold.reader])
         let ended = try await parent.lines { lines async throws(ProcessError) in
             var lines = lines.makeAsyncIterator()
             let line = try await lines.next(isolation: #isolation)
@@ -380,7 +378,7 @@ private func blocking<Value: Sendable, Failure: Error>(_ work: @escaping @Sendab
     }
 
     @Test func aChildNobodyCollectedYetHasEnded() async throws {
-        let command = Configuration(executable: .path("/bin/sh"), arguments: ["-c", "read -r hold"])
+        let command = shell("read -r hold", options: PlatformOptions())
         let child = try await command.run(
             input: .inputWriter, output: .discarded, error: .discarded, accepting: { _ in true },
             body: { execution async throws(ProcessError) in

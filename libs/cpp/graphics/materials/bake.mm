@@ -141,7 +141,7 @@ auto instanced(const std::shared_ptr<const Program>& program, std::optional<cons
     return textures.size() != stated.texture_count || (stated.texture_count != 0U && textures.size() != surfaces.images.size())
                ? failure(Cause::invalid, std::format("the instance gives {} textures for {} images", stated.texture_count, surfaces.images.size()))
            : given.size() != stated.given_count ? failure(Cause::invalid, "the instance counts records it does not hold")
-               : (given.empty() ? std::expected<std::optional<Built>, Failure>{std::nullopt} : compose()).transform(resolved);
+                                                : (given.empty() ? std::expected<std::optional<Built>, Failure>{std::nullopt} : compose()).transform(resolved);
 }
 
 auto holds_guide(const Definition& definition) -> bool {
@@ -727,7 +727,8 @@ auto Bake::take(std::shared_ptr<const Program> stated, Host_object owner, const 
         adopt(stated, owner, around);
         return recorder.storing().outcome;
     });
-    stages.program == stated ? displaced_.swap(replaced) : void();
+    auto previous = std::move(displaced_);
+    displaced_ = stages.program == stated ? std::move(replaced) : std::move(previous);
     return outcome.and_then([this] { return refitted(); });
 }
 

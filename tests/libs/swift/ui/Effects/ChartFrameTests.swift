@@ -60,8 +60,10 @@ struct ChartFrameTests {
         #expect(abs(values.y - middle) < 1e-5)
     }
 
-    @Test(arguments: [SIMD2(5, -2), SIMD2(0, 0), SIMD2(1e6, 0.5)] as [SIMD2<Double>]) func pointsAtOnePlaceFallIntoACellOfTheirGrid(_ point: SIMD2<Double>) {
+    @Test(arguments: [SIMD2(5, -2), SIMD2(0, 0), SIMD2(1e6, 0.5)] as [SIMD2<Double>]) func singletonAxesPlaceTheirValueAtTheCenterOfTheLattice(_ point: SIMD2<Double>) {
         let frame = ChartFrame(across: ChartAxis(from: point.x, to: point.x), up: ChartAxis(from: point.y, to: point.y))
-        #expect(ChartCells(size: 100).lattice(on: frame.record(in: Self.area)).cell(at: point, in: frame) == SIMD2(3, 1))
+        let lattice = ChartCells(size: 100).lattice(on: frame.record(in: Self.area))
+        #expect(SIMD2(lattice.columns, lattice.rows) == SIMD2(4, 4))
+        #expect(lattice.cell(at: point, in: frame) == SIMD2(lattice.columns / 2, lattice.rows / 2))
     }
 }

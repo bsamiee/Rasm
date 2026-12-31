@@ -48,7 +48,8 @@ auto entered(const packed_float4& color, const shading_color_encoding& encoding,
     switch (mixing) {
     case shading_color_mixing_oklab:
     case shading_color_mixing_oklch: {
-        const auto light = encoding.primaries == shading_color_primaries_rec709 ? rgb : shading_transformed(shading_color_gamut_rec709.from_xyz, shading_transformed(shading_encoding_gamut(encoding).to_xyz, rgb));
+        const auto light =
+            encoding.primaries == shading_color_primaries_rec709 ? rgb : shading_transformed(shading_color_gamut_rec709.from_xyz, shading_transformed(shading_encoding_gamut(encoding).to_xyz, rgb));
         return premultiplied(shading_rgb_to_oklab(light), color.w);
     }
     case shading_color_mixing_linear:
@@ -122,8 +123,12 @@ auto slope_at(std::span<const vector_ramp_stop> ramp, std::size_t index) -> pack
 
 }
 
-extern "C" auto vector_ramp_write(const vector_stop* stops [[clang::noescape]], std::size_t count, shading_color_encoding encoding, shading_color_mixing mixing, float smoothness, vector_ramp_stop* ramp [[clang::noescape]]) noexcept
-    -> void {
+extern "C" auto vector_ramp_write(const vector_stop* stops [[clang::noescape]],
+    std::size_t count,
+    shading_color_encoding encoding,
+    shading_color_mixing mixing,
+    float smoothness,
+    vector_ramp_stop* ramp [[clang::noescape]]) noexcept -> void {
     const auto rows = data::outcomes::borrowed(ramp, count);
     std::ranges::transform(data::outcomes::borrowed(stops, count), rows.begin(), [&](const vector_stop& stop) {
         return vector_ramp_stop{

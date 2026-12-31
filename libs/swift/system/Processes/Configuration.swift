@@ -116,16 +116,16 @@ extension Configuration {
             beforeShutdown: {
                 await closingInput()
                 await stdout.close()
-            }
-        ) { execution, exit, stop in
-            unclaimed = nil
-            _ = input.take()
-            let failures = [output.closeWriter(), error.closeWriter(), Task.isCancelled ? .cancelled : nil].compactMap(\.self)
-            async let read = withTaskCancellationShield { await diagnostics(stderr.chunks) }
-            let value = failures.isEmpty ? await body(execution.processIdentifier, stdout.chunks) : nil
-            stop.resolve(true)
-            return (value: value, diagnostics: await read, exit: await exit.wait().mapError(ProcessError.system), failures: failures)
-        }
+            },
+            { execution, exit, stop in
+                unclaimed = nil
+                _ = input.take()
+                let failures = [output.closeWriter(), error.closeWriter(), Task.isCancelled ? .cancelled : nil].compactMap(\.self)
+                async let read = withTaskCancellationShield { await diagnostics(stderr.chunks) }
+                let value = failures.isEmpty ? await body(execution.processIdentifier, stdout.chunks) : nil
+                stop.resolve(true)
+                return (value: value, diagnostics: await read, exit: await exit.wait().mapError(ProcessError.system), failures: failures)
+            })
         let (value, read, exit, admission) = try ProcessError.require(outcome, or: run.failure ?? .cancelled)
         let failures = admission + [run.success?.closureResult.failure, exit.failure, run.failure].compactMap(\.self)
         let status = run.map { run in run.terminationStatus }.flatMapError { _ in exit }
@@ -219,8 +219,9 @@ extension Configuration {
         return await withTaskCancellationHandler {
             let prepared = scoped(cancellingWhen: { stop.isResolved })
             async let launched = prepared.launch(input: input, output: output, error: error, start: start, stop: stop, released: released, beforeShutdown: beforeShutdown)
+            async let handoff = withTaskCancellationShield { await started.first { _ in true } }
             let value: Value?
-            switch await withTaskCancellationShield(operation: { await started.first { _ in true } }) {
+            switch await handoff {
             case nil: value = nil
             case let execution?:
                 let watch = TerminationStatus.observe(execution.processIdentifier, finishing: pipes, reportingExitSeparately: beforeShutdown != nil)

@@ -17,8 +17,8 @@ public struct DividedStack<Content: View>: View {
     @Environment(\.hairlineWidth) private var hairline
 
     public init(
-        axis: Axis = .vertical, alignment: Alignment = .leading, spacing: CGFloat? = nil, insets: EdgeInsets = EdgeInsets(),
-        dividerInsets: EdgeInsets? = nil, dividerColor: SolvedColorScheme.Role = .borderSubtle, @ContentBuilder content: () -> Content
+        axis: Axis = .vertical, alignment: Alignment = .leading, spacing: CGFloat? = nil, insets: EdgeInsets = EdgeInsets(), dividerInsets: EdgeInsets? = nil,
+        dividerColor: SolvedColorScheme.Role = .borderSubtle, @ContentBuilder content: () -> Content
     ) {
         self.axis = axis
         self.alignment = alignment

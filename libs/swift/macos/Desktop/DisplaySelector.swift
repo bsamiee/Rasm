@@ -32,15 +32,23 @@ extension Collection<Display> {
 
     public func display(at point: CGPoint, leaving previous: Display.ID? = nil, moving velocity: CGVector = .zero) -> Display? {
         let velocity = velocity.finiteOrZero
-        return usable.filter { display in point.clamped(to: display.bounds) == point }.map { display -> (display: Display, rank: (Int, Int, CGFloat, Int, Int, CGDirectDisplayID)) in
+        func ranked(_ display: Display) -> (display: Display, rank: (Int, Int, CGFloat, Int, Int, CGDirectDisplayID)) {
             let bounds = display.bounds
             let x: CGFloat = point.x == bounds.minX ? -1 : point.x == bounds.maxX ? 1 : 0
             let y: CGFloat = point.y == bounds.minY ? -1 : point.y == bounds.maxY ? 1 : 0
             let departure: CGFloat = velocity.dx * x + velocity.dy * y
             let interior = x == 0 && y == 0 ? 1 : 0
             let continuity = display.id == previous ? 1 : 0
-            return (display, (interior, continuity, departure, bounds.contains(point) ? 1 : 0, display.isMain ? 1 : 0, ~display.id.rawValue))
-        }.max { lhs, rhs in lhs.rank < rhs.rank }?.display
+            let contains = bounds.contains(point) ? 1 : 0
+            let main = display.isMain ? 1 : 0
+            let reversed: CGDirectDisplayID = ~display.id.rawValue
+            let rank = (interior, continuity, departure, contains, main, reversed)
+            return (display, rank)
+        }
+        let candidates = usable.filter { display in point.clamped(to: display.bounds) == point }
+        let rankedDisplays = candidates.map(ranked)
+        let best = rankedDisplays.max { lhs, rhs in lhs.rank < rhs.rank }
+        return best?.display
     }
 
     public func display(holding frame: CGRect, preferring preferred: Display.ID? = nil) -> Display? { holder(of: frame, preferring: preferred)?.display }

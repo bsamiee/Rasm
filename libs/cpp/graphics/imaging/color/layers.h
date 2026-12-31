@@ -68,8 +68,9 @@ typedef struct imaging_layers {
         MEANING("From the lowest to the highest. A picture has its number among those its layers name in place of a handle, and fields the number of a chain below, both "
                 "counted from 1. 0 for none");
     size_t layer_count;
-    const void* _Nonnull const* _Nullable COUNTED_BY(field_count) fields MEANING("Chains as field_graph_lower writes them with imaging_key_type as the first added type. A picture without a slot is the canvas beneath a "
-                                                         "layer, and the frame of a piece counts pixels of the layer from the middle of its crop");
+    const void* _Nonnull const* _Nullable COUNTED_BY(field_count) fields
+        MEANING("Chains as field_graph_lower writes them with imaging_key_type as the first added type. A picture without a slot is the canvas beneath a "
+                "layer, and the frame of a piece counts pixels of the layer from the middle of its crop");
     size_t field_count;
     imaging_canvas canvas MEANING("Lengths and time those fields are read in");
     uint32_t onto MEANING("1 lays them over what the finished picture already holds. 0 starts from the ground, or from a clear picture");

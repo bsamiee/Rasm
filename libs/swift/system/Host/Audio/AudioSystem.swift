@@ -74,9 +74,7 @@ struct AudioSystem: Sendable {
         }.compactMap(\.self)
     }
 
-    private func defaultDevice(of route: AudioDevice.Route) throws(HostError) -> AudioObjectID? {
-        try objects(at: route.address).first { $0 != kAudioObjectUnknown }
-    }
+    private func defaultDevice(of route: AudioDevice.Route) throws(HostError) -> AudioObjectID? { try objects(at: route.address).first { $0 != kAudioObjectUnknown } }
 
     private func device(_ objectID: AudioObjectID) throws(HostError) -> AudioDevice {
         let target = try Target(uid: hardware.identify(objectID).uid, objectID: objectID)
@@ -192,8 +190,7 @@ struct AudioSystem: Sendable {
     }
 
     private func submit<Value>(
-        _ changes: [(address: AudioHardware.Address, change: AudioDevice.Change)], to target: Target, during edit: AudioOutput.Edit? = nil,
-        _ settled: ([AudioDevice.Change]) throws(HostError) -> Value
+        _ changes: [(address: AudioHardware.Address, change: AudioDevice.Change)], to target: Target, during edit: AudioOutput.Edit? = nil, _ settled: ([AudioDevice.Change]) throws(HostError) -> Value
     ) async throws(HostError) -> Value {
         try changes.forEach { address, _ throws(HostError) in try HostError.require(isSettable(address, of: target)?.get() == true, .unsupported(target.query(address))) }
         let claim = AudioListeners.Claim(listeners)
@@ -224,7 +221,9 @@ struct AudioSystem: Sendable {
                 try HostError.checkCancellation()
                 return try settled(applied)
             } catch { throw applied.isEmpty ? error : .partialAudio(uid: target.uid, applied: applied, cause: error) }
-        } cleanup: { () async throws(HostError) in try await claim.close() }
+        } cleanup: { () async throws(HostError) in
+            try await claim.close()
+        }
     }
 
     // --- [OUTPUTS]
@@ -293,9 +292,7 @@ struct AudioSystem: Sendable {
     }
 
     @concurrent func apply(_ request: AudioOutput.Request, during edit: AudioOutput.Edit) async throws(HostError) -> AudioOutput {
-        try await during(edit) { _ async throws(HostError) in
-            try await adjust(edit.target, during: edit) { output throws(HostError) in try output.adjusted(by: request) }
-        }
+        try await during(edit) { _ async throws(HostError) in try await adjust(edit.target, during: edit) { output throws(HostError) in try output.adjusted(by: request) } }
     }
 
     @concurrent func commit(_ edit: AudioOutput.Edit) async throws(HostError) {
@@ -321,7 +318,9 @@ struct AudioSystem: Sendable {
                     }
                 }
             }
-        } cleanup: { () async throws(HostError) in try await close(edit)?.close() }
+        } cleanup: { () async throws(HostError) in
+            try await close(edit)?.close()
+        }
     }
 
     @discardableResult func close(_ edit: AudioOutput.Edit) -> AudioListeners.Claim? {
@@ -355,9 +354,7 @@ struct AudioSystem: Sendable {
         try HostError.require(!uid.isEmpty, .absent(query))
         let last = Mutex<Result<String?, HostError>?>(nil)
         @Sendable func current() -> Result<String?, HostError> {
-            let reading = Result { () throws(HostError) in
-                try self.defaultDevice(of: route).map { object throws(HostError) in try self.hardware.identify(object).uid }
-            }
+            let reading = Result { () throws(HostError) in try defaultDevice(of: route).map { object throws(HostError) in try hardware.identify(object).uid } }
             last.withLock { $0 = reading }
             return reading
         }
@@ -373,24 +370,25 @@ struct AudioSystem: Sendable {
             }.first { $0 != .success(nil) }
             let target = try HostQuery.audioDevices.require(HostError.require(arrival, or: .cancelled).get())
             let eligibility = route == .soundEffects ? kAudioDevicePropertyDeviceCanBeDefaultSystemDevice : kAudioDevicePropertyDeviceCanBeDefaultDevice
-            let properties = [AudioHardware.Address(kAudioDevicePropertyDeviceIsAlive, of: target),
-                AudioHardware.Address(kAudioDevicePropertyStreamConfiguration, of: target, route.direction),
-                AudioHardware.Address(eligibility, of: target, route.direction)]
+            let properties = [
+                AudioHardware.Address(kAudioDevicePropertyDeviceIsAlive, of: target), AudioHardware.Address(kAudioDevicePropertyStreamConfiguration, of: target, route.direction),
+                AudioHardware.Address(eligibility, of: target, route.direction)
+            ]
             try await listeners.require(claim, for: query)
             try await listeners.follow(claim, route.address, members: [.devices] + properties.filter(hardware.contains))
             return try await listeners.routes.withLock(for: route) { () async throws(HostError) in
                 func candidate() throws(HostError) -> AudioDevice {
                     try HostError.require(HostQuery.audioDevices.require(hardware.resolve(uid)) == target, .superseded(query))
-                    let candidate = try self.device(target)
+                    let candidate = try device(target)
                     try HostError.require(candidate.uid == uid, .superseded(query))
                     try HostError.require(candidate.canBeDefault(for: route).get(), .unsupported(query))
                     return candidate
                 }
                 try await listeners.require(claim, for: query)
-                let device = try candidate()
+                let initial = try candidate()
                 let original = try current().get()
                 switch original {
-                case .some(uid): return device
+                case .some(uid): return initial
                 default:
                     let sent = await Result { () async throws(HostError) in try await send(.defaultDevice(target)) }
                     let replies = chain([current()].async, claim.wakes.map { _ in current() })
@@ -440,7 +438,7 @@ struct AudioSystem: Sendable {
                     let baseline = try HostError.require(await listeners.revision(of: address), or: .superseded(query))
                     try await send(requested)
                     let confirmed = await claim.wakes.contains { _ in
-                        let revision = await self.listeners.revision(of: address)
+                        let revision = await listeners.revision(of: address)
                         return revision == nil || (revision != baseline && reading() != .success(.listeningMode(previous)))
                     }
                     try HostError.require(confirmed, .cancelled)

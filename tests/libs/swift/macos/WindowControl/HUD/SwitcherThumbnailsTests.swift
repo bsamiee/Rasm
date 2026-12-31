@@ -21,7 +21,7 @@ internal import Testing
         (.unavailable(.screenCapture), false), (.notDetermined(.screenCapture, to: nil), false), (.denied(.screenCapture, to: nil), true), (.restricted(.screenCapture), true)
     ]
 
-    private let (captures, capture) = Call<SwitcherThumbnail, Result<SwitcherThumbnails.Outcome, PrivacyError>>.held()
+    private let captures = Call<SwitcherThumbnail, Result<SwitcherThumbnails.Outcome, PrivacyError>>.held()
     private let listings = Recorded<Int>()
     private let thumbnails = SwitcherThumbnails(clock: HeldClock())
     private let tiles: [SwitcherThumbnail]
@@ -38,7 +38,7 @@ internal import Testing
     }
 
     private var listing: @Sendable () async -> @Sendable (SwitcherThumbnail) async throws(PrivacyError) -> SwitcherThumbnails.Outcome {
-        { [capture, listings] in
+        { [capture = captures.dependency, listings] in
             listings.append(1)
             return { request throws(PrivacyError) in
                 switch await Result(catching: { try await capture(request) }) {
@@ -56,7 +56,7 @@ internal import Testing
     private func next(
         _ expected: SwitcherThumbnail, sourceLocation: SourceLocation = #Testing::sourceLocation
     ) async throws -> Call<SwitcherThumbnail, Result<SwitcherThumbnails.Outcome, PrivacyError>> {
-        var calls = captures.makeAsyncIterator()
+        var calls = captures.calls.makeAsyncIterator()
         let call = try #require(await calls.next(isolation: #isolation), sourceLocation: sourceLocation)
         #expect(call.input == expected, sourceLocation: sourceLocation)
         return call
@@ -65,7 +65,7 @@ internal import Testing
     private func pin(
         _ image: CGImage, for preview: SwitcherThumbnail, alongside tiles: [SwitcherThumbnail], bytes: Int
     ) async throws -> Call<SwitcherThumbnail, Result<SwitcherThumbnails.Outcome, PrivacyError>> {
-        var calls = captures.makeAsyncIterator()
+        var calls = captures.calls.makeAsyncIterator()
         show([preview] + tiles, bytes: bytes)
         let opening = [try #require(await calls.next(isolation: #isolation)), try #require(await calls.next(isolation: #isolation))]
         try #require(opening.first { $0.input == preview }).answer(.success(.captured(image)))
@@ -247,7 +247,12 @@ internal import Testing
         expectNoDifference(resized.outcome?[case: \.captured]?.height, remaining)
         show([preview, medium, second, third], bytes: bytes)
         waiting.answer(.success(.noFrame))
+        switch remaining {
+        case nil: try await next(medium).answer(.success(.captured(tile)))
+        case .some: ()
+        }
         _ = try await next(third)
+        expectNoDifference(resized.outcome?[case: \.captured]?.height, 32)
     }
 
     @Test func aStaleTileRevokesItsPreviewAndLeavesOtherWindowsQueued() async throws {

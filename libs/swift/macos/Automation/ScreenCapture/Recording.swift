@@ -354,9 +354,8 @@ extension ApplicationSession {
         }
     }
 
-    private func recordingSource(
-        _ options: Recording.Options
-    ) async throws(AutomationError) -> (filter: SCContentFilter, configuration: SCStreamConfiguration, windows: [SCWindow], viewport: CGRect?) {
+    private func recordingSource(_ options: Recording.Options) async throws(AutomationError) -> (filter: SCContentFilter, configuration: SCStreamConfiguration, windows: [SCWindow], viewport: CGRect?)
+    {
         let pid = instance.process.pid
         let requested = options.source.windows.map { numbers in Array(numbers.uniqued()) }
         let isWindowBound = requested.map { $0.count == 1 } ?? (options.source.element != nil || options.source.region?.window != nil)

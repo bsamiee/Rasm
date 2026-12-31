@@ -46,7 +46,8 @@ static_assert(sizeof(imaging_color_offset) == 76U && alignof(imaging_color_offse
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Passes that lay the colors of a picture apart by how far each place is out of focus and by how it moves, the nearer over the farther") size_t imaging_color_offset_plan(const imaging_color_offset* _Nonnull offset, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that lay the colors of a picture apart by how far each place is out of focus and by how it moves, the nearer over the farther") size_t imaging_color_offset_plan(
+    const imaging_color_offset* _Nonnull offset, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

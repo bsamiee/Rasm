@@ -46,7 +46,7 @@ internal import MemberwiseInit
             }
         }
 
-        fileprivate init?(_ words: SIMD3<Int64>, at timestamp: Duration) {
+        init?(_ words: SIMD3<Int64>, at timestamp: Duration) {
             let direct = UInt32(exactly: words.x).flatMap { word in Self.directPhases[word] }
             let momentum = UInt32(exactly: words.y).flatMap { word in Self.momentumPhases[word] }
             switch (direct, momentum) {

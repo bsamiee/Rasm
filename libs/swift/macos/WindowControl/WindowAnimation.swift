@@ -108,11 +108,10 @@ internal import WindowServer
 
     private func conflicts() throws(WindowServerError) -> (listed: IdentifiedArrayOf<WindowRecord>, uncertain: [WindowServerError]) {
         let listed: IdentifiedArrayOf<WindowRecord> = try active.isEmpty ? [] : session.connection.windows(.ids(active.map(\.id)), reading: [])
-        let (uncertain, departed) = active.compactMap { move in
-            move.original.conflict(with: listed[id: move.id]).map { error in (move.id, error) }
-        }.partitioned { _, error in error == .noSuchProcess }
-        gone.formUnion(departed.lazy.map(\.0))
-        return (listed, uncertain.map(\.1))
+        let conflicts: [(id: CGWindowID, error: WindowServerError)] = active.compactMap { move in move.original.conflict(with: listed[id: move.id]).map { error in (move.id, error) } }
+        let (uncertain, departed) = conflicts.partitioned { $0.error == .noSuchProcess }
+        gone.formUnion(departed.lazy.map(\.id))
+        return (listed, uncertain.map(\.error))
     }
 
     private func retire(_ ids: Set<CGWindowID>? = nil) {
@@ -156,12 +155,12 @@ struct FrameBatch: Sendable {
         let active = gone.isEmpty ? requests : requests.filter { request in !gone.contains(request.windowID) }
         let targets = active.keyed(by: \.windowID)
         return await session.connection.submit(
-            active.map(\.windowID), motion: motion, policy: policy, displays: desktop.displays, clock: session.clock, onSettled: { report in await onSettled(report) }
-        ) { source throws(WindowServerError) in
-            let request = try WindowServerError.require(targets[source.id], or: .absent)
-            let window = try confirmed(request, in: source)
-            return FrameWriteRequest(source, to: request.targetFrame, animates: request.animates, mode: request.mode, placement: request.placement, expectedProcess: window.process)
-        }
+            active.map(\.windowID), motion: motion, policy: policy, displays: desktop.displays, clock: session.clock, onSettled: { report in await onSettled(report) },
+            request: { source throws(WindowServerError) in
+                let request = try WindowServerError.require(targets[source.id], or: .absent)
+                let window = try confirmed(request, in: source)
+                return FrameWriteRequest(source, to: request.targetFrame, animates: request.animates, mode: request.mode, placement: request.placement, expectedProcess: window.process)
+            })
     }
 
     func moves(excluding unresolved: Set<CGWindowID>) throws(WindowServerError) -> [WindowMove] {

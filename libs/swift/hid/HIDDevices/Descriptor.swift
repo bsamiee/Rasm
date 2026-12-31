@@ -353,9 +353,9 @@ extension HIDConnection.Descriptor {
             case nil where invalid.contains(key): break
             case nil:
                 let field = Field(
-                    type: type, reportID: key.id, collection: parent, offset: start, size: globals.size, count: globals.count, logicalMinimum: globals.logicalMinimum,
-                    logicalMaximum: logicalMaximum, physicalMinimum: globals.physicalMinimum, physicalMaximum: physicalMaximum, unit: globals.unit, unitExponent: globals.exponent,
-                    flags: item.value, usagePage: globals.page, usages: locals.entries)
+                    type: type, reportID: key.id, collection: parent, offset: start, size: globals.size, count: globals.count, logicalMinimum: globals.logicalMinimum, logicalMaximum: logicalMaximum,
+                    physicalMinimum: globals.physicalMinimum, physicalMaximum: physicalMaximum, unit: globals.unit, unitExponent: globals.exponent, flags: item.value, usagePage: globals.page,
+                    usages: locals.entries)
                 fields.append(field)
                 extents[key] = end
                 sources[key, default: []].formUnion(field.isConstant ? [] : [parent.map { roots[$0] }])

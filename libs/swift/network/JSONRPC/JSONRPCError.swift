@@ -67,6 +67,7 @@ public import System
             switch error {
             case is CancellationError: .cancelled
             case let code as Errno: .system(code)
+            case let error as POSIXError: .system(Errno(rawValue: error.code.rawValue))
             case let failure as DecodingError: .decoding(failure)
             case let failure as EncodingError: .encoding(failure)
             case let failure as SubprocessError: .process(failure)

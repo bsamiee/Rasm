@@ -417,9 +417,7 @@ public struct RadialMenu<ID: Hashable & Sendable>: View {
         }
     }
 
-    private func cancel() {
-        (invocation?.end(reverting: true) == false ? clear : cancelled)()
-    }
+    private func cancel() { (invocation?.end(reverting: true) == false ? clear : cancelled)() }
 
     private func cancelled() {
         clear()

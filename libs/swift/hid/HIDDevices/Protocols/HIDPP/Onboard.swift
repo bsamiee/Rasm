@@ -141,7 +141,8 @@ extension HIDPP {
             case .defaultDPIIndex(let index): (1, [index], index < 5, true)
             case .shiftedDPIIndex(let index): (2, [index], index < 5, onboard.mechanicalLayout >> 2 & 3 == 2)
             case .resolution(let index, let dpi): (3 + Int(index) * 2, dpi.bytesLE, index < 5 && dpi != 0, true)
-            case .name(let name): (160, name.utf16.prefix(24).flatMap(\.bytesLE).padded(to: 48), onboard.profileFormat < 2 || name.utf16.count <= 24 && !name.utf16.contains(0), onboard.profileFormat >= 2)
+            case .name(let name):
+                (160, name.utf16.prefix(24).flatMap(\.bytesLE).padded(to: 48), onboard.profileFormat < 2 || name.utf16.count <= 24 && !name.utf16.contains(0), onboard.profileFormat >= 2)
             case .button(let index, let shifted, let assignment):
                 ((shifted ? 96 : 32) + Int(index) * 4, assignment.bytes, true, index < min(16, onboard.buttonCount) && (!shifted || onboard.mechanicalLayout & 3 == 2))
             }

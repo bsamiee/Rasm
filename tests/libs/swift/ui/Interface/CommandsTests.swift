@@ -21,7 +21,8 @@ struct CommandsTests {
 
     // --- [SHORTCUTS]
 
-    @MainActor @Test(arguments: [(NSEvent.ModifierFlags(), 1.0, true), ([], 0.75, false), (.shift, 1, false), (.command, 1, false), (.control, 1, false), (.option, 1, false)])
+    @MainActor
+    @Test(arguments: [([], 1, true), ([], 0.75, false), (.shift, 1, false), (.command, 1, false), (.control, 1, false), (.option, 1, false)] as [(NSEvent.ModifierFlags, TimeInterval, Bool)])
     func onlyUnmodifiedEscapeFromTheCurrentOpeningCancels(modifiers: NSEvent.ModifierFlags, timestamp: TimeInterval, accepted: Bool) throws {
         let window = OffscreenWindow(size: CGSize(width: 160, height: 80), style: .borderless)
         defer { window.close() }

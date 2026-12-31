@@ -27,9 +27,7 @@ extension LayoutDirectionBehavior {
     }
 }
 
-extension Axis {
-    func oriented<Value>(_ along: Value, _ across: Value) -> (Value, Value) { self == .horizontal ? (along, across) : (across, along) }
-}
+extension Axis { func oriented<Value>(_ along: Value, _ across: Value) -> (Value, Value) { self == .horizontal ? (along, across) : (across, along) } }
 
 extension CGSize {
     init(along axis: Axis, by length: CGFloat) {

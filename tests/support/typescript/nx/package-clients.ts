@@ -1,7 +1,7 @@
-import { constants, cpSync, existsSync, globSync, mkdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { constants, cpSync, existsSync, globSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { Array, Formatter, Option, Record, Schema } from 'effect';
-import { vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import { test } from '#/xcode-workspace';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -44,10 +44,10 @@ const materialize = (root: string) => {
         .map((map) => dirname(map))
         .filter((directory) => existsSync(join(cpp, directory, 'CMakeLists.txt')))
         .forEach((directory) => writeFileSync(join(cpp, directory, 'project.json'), Formatter.formatJson({ name: `native-${directory.replaceAll('/', '-')}` })));
-    const listing = join(checkout, '.cache/listing-tools');
-    [listing].filter(existsSync).forEach((path) => {
-        mkdirSync(join(root, '.cache'), { recursive: true });
-        symlinkSync(realpathSync(path), join(root, '.cache/listing-tools'));
+    globSync('.cache/listing-tools', { cwd: checkout }).forEach((path) => {
+        const destination = join(root, path);
+        mkdirSync(dirname(destination), { recursive: true });
+        symlinkSync(realpathSync(join(checkout, path)), destination);
     });
     return readFileSync(join(checkout, 'Package.swift'), 'utf-8');
 };
@@ -63,19 +63,14 @@ const it = test.extend('client', ({ workspace, scheme }) => {
     const cache = join(workspace.root, '.cache');
     const home = join(cache, 'home');
     mkdirSync(home, { recursive: true });
-    vi.stubEnv('HOME', home);
-    vi.stubEnv('CFFIXED_USER_HOME', home);
-    vi.stubEnv('XDG_CACHE_HOME', cache);
-    vi.stubEnv('METAL_AIR_CACHE_DIR', cache);
+    vi.stubEnv('HOME', home).stubEnv('CFFIXED_USER_HOME', home).stubEnv('XDG_CACHE_HOME', cache).stubEnv('METAL_AIR_CACHE_DIR', cache);
     workspace.write({ '.gitignore': '.cache/\ndist/\n' });
 
     const stage = ({ headers = 'NativeHeaders', rendering = true, local = false }: { readonly headers?: 'NativeHeaders' | 'Color' | 'Rendering'; readonly rendering?: boolean; readonly local?: boolean } = {}) => {
         const source = materialize(provider);
-        ['Sources', 'Tests', 'Plugins', 'Shade.txt'].forEach((file) => copy(join(examples, file), join(root, file)));
+        const files = rendering ? ['Sources/*', 'Tests', 'Plugins', 'Shade.txt'] : ['Sources/{CoatLayout,Coatings,Surface,MeshDigest,PackageReader}'];
+        globSync(files, { cwd: examples }).forEach((file) => copy(join(examples, file), join(local && ['Sources/CoatLayout', 'Sources/Coatings'].includes(file) ? provider : root, file)));
         globSync('Sources/**/*.in', { cwd: root }).forEach((file) => renameSync(join(root, file), join(root, dirname(file), basename(file, '.in'))));
-        const moved = local ? ['Sources/CoatLayout', 'Sources/Coatings'] : [];
-        mkdirSync(join(provider, 'Sources'), { recursive: true });
-        moved.forEach((module) => renameSync(join(root, module), join(provider, module)));
         const layout = join(root, 'Sources/CoatLayout');
         const headersToMove = !rendering && !local ? globSync(['module.modulemap', 'studio/*.h'], { cwd: layout }) : [];
         headersToMove.forEach((file) => {
@@ -98,7 +93,63 @@ const it = test.extend('client', ({ workspace, scheme }) => {
         symlinkSync(relative(dirname(resolved), join(root, 'Package.resolved')), resolved);
     };
 
-    return { client, root, stage, hosted };
+    const output = (commands: readonly (readonly string[])[], flag: string) => {
+        const path = Array.findFirst(commands, (command) => Array.findFirst(command, (_, index) => command[index - 1] === flag));
+        return resolve(workspace.root, Option.getOrThrow(path));
+    };
+
+    const shaders = (cwd: string, build: () => Promise<{ readonly success: boolean }>) => {
+        const files = globSync('**/Halos/**/{ShaderInterface.swift,Shade.inc}', { cwd });
+        const find = (file: string) => join(cwd, Option.getOrThrow(Array.findFirst(files, (path) => basename(path) === file)));
+        const source = find('ShaderInterface.swift');
+        const library = join(dirname(source), 'default.metallib');
+        const include = find('Shade.inc');
+        const producer = join(root, 'Shade.txt');
+        const outputs = { source, library };
+        const bytes = Record.map(outputs, (file) => readFileSync(file));
+        const stamp = (file: string) => statSync(file, { bigint: true }).mtimeNs;
+        const objects = () => Record.fromEntries(globSync('metal-air/libraries/*/*.air', { cwd: cache }).map((file) => [file, stamp(join(cache, file))] as const));
+        const rebuild = () => expect(build()).resolves.toMatchObject({ success: true });
+        expect(bytes.source.toString()).toMatch(/shaderInterfaceDigest.*0x[\da-f]{16}/v);
+        expect(bytes.library.byteLength).toBeGreaterThan(0);
+        expect(readFileSync(include)).toStrictEqual(readFileSync(producer));
+
+        return {
+            async unchanged() {
+                const before = Record.map(outputs, stamp);
+                writeFileSync(join(dirname(include), 'Stale.inc'), '#error stale sibling\n');
+                await rebuild();
+                expect(Record.map(outputs, stamp)).toStrictEqual(before);
+            },
+            async restore(file: 'library' | 'source') {
+                const kept = file === 'library' ? source : library;
+                const before = stamp(kept);
+                rmSync(outputs[file]);
+                await rebuild();
+                expect(readFileSync(outputs[file])).toStrictEqual(bytes[file]);
+                expect(stamp(kept)).toBe(before);
+            },
+            async revise() {
+                const digest = stamp(source);
+                const previous = objects();
+                writeFileSync(producer, '#error interrupted shader build\n');
+                await expect(build()).rejects.toThrow(/swift build .*exited/v);
+                expect(objects()).toStrictEqual(previous);
+                expect(readFileSync(library)).toStrictEqual(bytes.library);
+
+                writeFileSync(producer, 'constant float radiusScale = 0.9F;\n');
+                await rebuild();
+                const current = objects();
+                expect(current).toMatchObject(previous);
+                expect(Record.size(current)).toBe(Record.size(previous) + 1);
+                expect(readFileSync(include)).toStrictEqual(readFileSync(producer));
+                expect(readFileSync(library)).not.toStrictEqual(bytes.library);
+                expect(stamp(source)).toBe(digest);
+            },
+        };
+    };
+
+    return { client, root, provider, stage, hosted, output, shaders };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

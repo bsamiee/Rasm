@@ -79,9 +79,8 @@ auto whole_in(const glz::generic& row, std::string_view key, std::optional<Integ
 
 auto unit_in(const glz::generic& row) -> std::expected<parameter_unit, Failure> {
     return whole_in(row, "unit").and_then([](std::uint32_t value) static {
-        return data::outcomes::present(magic_enum::enum_cast<parameter_unit>(value), [value] -> std::expected<parameter_unit, Failure> {
-            return failure(Cause::unsupported, std::format("unknown parameter unit {}", value));
-        });
+        return data::outcomes::present(
+            magic_enum::enum_cast<parameter_unit>(value), [value] -> std::expected<parameter_unit, Failure> { return failure(Cause::unsupported, std::format("unknown parameter unit {}", value)); });
     });
 }
 
@@ -110,9 +109,8 @@ auto parameter_of(Definition& made, const glz::generic& row) -> std::expected<ma
     const bool writes = (made.name == glz::name_v<material_adjustment> || made.name == glz::name_v<material_contribution>) && text_in(row, "type") == glz::name_v<material_property>;
     const auto named = [&](const glz::generic& choice) {
         return whole_in<std::int64_t>(choice, "value", std::nullopt).and_then([&](std::int64_t value) -> std::expected<material_case, Failure> {
-            return (combined || writes) && !std::in_range<std::uint32_t>(value)
-                       ? failure(Cause::invalid, std::format("{}.{} names a choice outside 32 bits", made.name, text_in(row, "path")))
-                       : std::expected<material_case, Failure>{material_case{.name = kept(text_in(choice, "name")).c_str(), .value = value}};
+            return (combined || writes) && !std::in_range<std::uint32_t>(value) ? failure(Cause::invalid, std::format("{}.{} names a choice outside 32 bits", made.name, text_in(row, "path")))
+                                                                                : std::expected<material_case, Failure>{material_case{.name = kept(text_in(choice, "name")).c_str(), .value = value}};
         });
     };
     const auto build = [&](std::uint32_t offset, std::uint32_t count, std::uint32_t lanes, parameter_unit unit, std::vector<material_case> choices) {
@@ -152,11 +150,11 @@ auto parameter_of(Definition& made, const glz::generic& row) -> std::expected<ma
                    ? failure(Cause::invalid, std::format("{}.{} combines the bits {:#x}, and no combination lies within {} to {}", made.name, held.name, combined_mask(held), held.least, held.most))
                    : std::expected<material_parameter, Failure>{held};
     };
-    return !kind || !scalar
-               ? failure(
-                     Cause::unsupported, std::format("{}.{} is listed as {} of {}, which this library does not read", made.name, text_in(row, "path"), text_in(row, "kind"), text_in(row, "scalar")))
-               : data::outcomes::build_from<Failure>(build, whole_in(row, "offset"), whole_in(row, "count"), whole_in(row, "lanes"), unit_in(row), data::outcomes::traverse(rows_in(row, "cases"), named))
-                     .and_then(admitted);
+    return !kind || !scalar ? failure(Cause::unsupported,
+                                  std::format("{}.{} is listed as {} of {}, which this library does not read", made.name, text_in(row, "path"), text_in(row, "kind"), text_in(row, "scalar")))
+                            : data::outcomes::build_from<Failure>(
+                                  build, whole_in(row, "offset"), whole_in(row, "count"), whole_in(row, "lanes"), unit_in(row), data::outcomes::traverse(rows_in(row, "cases"), named))
+                                  .and_then(admitted);
 }
 
 auto definition_of(const glz::generic& row) -> std::expected<Definition, Failure> {
@@ -167,9 +165,8 @@ auto definition_of(const glz::generic& row) -> std::expected<Definition, Failure
     const auto read = [&](std::size_t size, std::uint32_t surfaces, std::uint32_t lanes) {
         const auto part = [&](const glz::generic& span) {
             const auto placed = [&](std::size_t offset, std::size_t length) -> std::expected<Span_in_record, Failure> {
-                return offset <= size && length <= size - offset
-                           ? std::expected<Span_in_record, Failure>{Span_in_record{.offset = offset, .size = length}}
-                           : failure(Cause::invalid, std::format("{} omits bytes outside its record", name));
+                return offset <= size && length <= size - offset ? std::expected<Span_in_record, Failure>{Span_in_record{.offset = offset, .size = length}}
+                                                                 : failure(Cause::invalid, std::format("{} omits bytes outside its record", name));
             };
             return data::outcomes::build_from<Failure>(placed, whole_in<std::size_t>(span, "offset"), whole_in<std::size_t>(span, "size"));
         };
@@ -177,18 +174,21 @@ auto definition_of(const glz::generic& row) -> std::expected<Definition, Failure
         const auto listed = [](const glz::generic& parameter) static {
             return text_in(parameter, "kind") != name_of(material_parameter_kind_picture) || text_in(parameter, "type") == glz::name_v<field_picture_slot>;
         };
-        return data::outcomes::traverse(omitted, part).and_then([&](std::vector<Span_in_record> parts) {
-            made.omitted = std::move(parts);
-            return data::outcomes::traverse(rows_in(row, "parameters") | std::views::filter(listed), [&](const glz::generic& parameter) { return parameter_of(made, parameter); });
-        }).transform([&](std::vector<material_parameter> parameters) {
-            made.parameters = std::move(parameters);
-            return std::move(made);
-        });
+        return data::outcomes::traverse(omitted, part)
+            .and_then([&](std::vector<Span_in_record> parts) {
+                made.omitted = std::move(parts);
+                return data::outcomes::traverse(rows_in(row, "parameters") | std::views::filter(listed), [&](const glz::generic& parameter) { return parameter_of(made, parameter); });
+            })
+            .transform([&](std::vector<material_parameter> parameters) {
+                made.parameters = std::move(parameters);
+                return std::move(made);
+            });
     };
     return name.empty() ? failure(Cause::invalid, "a listed record needs a name")
-           : !role ? failure(Cause::unsupported, std::format("{} is listed as {}, a role this library does not know", name, stated_role))
-           : omitted.size() > std::numeric_limits<std::uint32_t>::digits ? failure(Cause::invalid, std::format("{} omits more parts than fit in its mask", name))
-           : data::outcomes::build_from<Failure>(read, whole_in<std::size_t>(row, "size"), whole_in(row, "surfaces"), whole_in(row, "lanes"));
+           : !role      ? failure(Cause::unsupported, std::format("{} is listed as {}, a role this library does not know", name, stated_role))
+           : omitted.size() > std::numeric_limits<std::uint32_t>::digits
+               ? failure(Cause::invalid, std::format("{} omits more parts than fit in its mask", name))
+               : data::outcomes::build_from<Failure>(read, whole_in<std::size_t>(row, "size"), whole_in(row, "surfaces"), whole_in(row, "lanes"));
 }
 
 template <typename Number, std::size_t Count>
@@ -254,7 +254,7 @@ auto Record_bytes::linked() -> void {
     std::ranges::for_each(pictures, [&](const Picture_slot& slot) { put(at(slot.at).subspan(offsetof(field_picture_slot, path)), slot.path.c_str()); });
     follow(controls, control_lists);
     follow(held, held_lists);
-    const auto answered = [&](const auto& row) { return !std::ranges::contains(fixed, static_cast<std::size_t>(std::get<0>(row))); };
+    const auto answered = [&](const auto& row) { return !std::ranges::binary_search(fixed, static_cast<std::size_t>(std::get<0>(row))); };
     varying.assign_range(std::views::enumerate(controls) | std::views::take(fixed.empty() ? 0 : std::ssize(controls)) | std::views::filter(answered) | std::views::values);
 }
 
@@ -333,9 +333,7 @@ auto same_response(const field_response& left, const field_response& right, std:
 }
 
 auto same_control(const field_control& left, const field_control& right) -> bool {
-    const auto routing = [](const field_control& row) static {
-        return std::tie(row.field, row.lane, row.reach, row.lanes, row.offset, row.mask, row.scalar, row.rows, row.row, row.least, row.most);
-    };
+    const auto routing = [](const field_control& row) static { return std::tie(row.field, row.lane, row.reach, row.lanes, row.offset, row.mask, row.scalar, row.rows, row.row, row.least, row.most); };
     return routing(left) == routing(right) && same_response(left.response, right.response, left.lanes);
 }
 
@@ -355,12 +353,12 @@ auto same_record(const Definition& definition, std::span<const std::byte> left, 
             const auto offset = index * parameter_scalar_size(parameter.scalar);
             return std::is_eq(number_at(left_part.subspan(offset), parameter.scalar) <=> number_at(right_part.subspan(offset), parameter.scalar));
         };
-        return part != nullptr ? std::ranges::equal(records_in(parameter, *part, left_part), records_in(parameter, *part, right_part), nested)
-               : parameter.kind == material_parameter_kind_picture ? picture(got<field_picture_slot>(left_part)) == picture(got<field_picture_slot>(right_part))
-               : parameter.kind == material_parameter_kind_guide ? guide(got<material_guide>(left_part), got<material_guide>(right_part))
+        return part != nullptr                                      ? std::ranges::equal(records_in(parameter, *part, left_part), records_in(parameter, *part, right_part), nested)
+               : parameter.kind == material_parameter_kind_picture  ? picture(got<field_picture_slot>(left_part)) == picture(got<field_picture_slot>(right_part))
+               : parameter.kind == material_parameter_kind_guide    ? guide(got<material_guide>(left_part), got<material_guide>(right_part))
                : parameter.kind == material_parameter_kind_response ? same_response(got<field_response>(left_part), got<field_response>(right_part), std::max(1U, parameter.lanes))
-               : parameter.kind == material_parameter_kind_field ? got<std::uint32_t>(left_part) == got<std::uint32_t>(right_part)
-               : std::ranges::all_of(std::views::indices(count * parameter.lanes), scalar);
+               : parameter.kind == material_parameter_kind_field    ? got<std::uint32_t>(left_part) == got<std::uint32_t>(right_part)
+                                                                    : std::ranges::all_of(std::views::indices(count * parameter.lanes), scalar);
     });
 }
 
@@ -371,9 +369,7 @@ auto Node::repeats(const Node& earlier) const -> bool {
            && same_record(stage(), made.record, earlier.made.record);
 }
 
-auto Node::operator==(const Node& other) const -> bool {
-    return before == other.before && repeats(other) && std::ranges::equal(made.held, other.made.held, same_control);
-}
+auto Node::operator==(const Node& other) const -> bool { return before == other.before && repeats(other) && std::ranges::equal(made.held, other.made.held, same_control); }
 
 // --- [PLACES]
 
@@ -447,7 +443,7 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
             });
         };
         const auto repeat = [&] -> std::expected<void, Failure> {
-            const auto shape = [](const glz::generic& held) static { return std::pair{number_in(held, "size"), member(held, "parameters").transform(written)}; };
+            const auto fields = [](const glz::generic& held) static { return member(held, "parameters").transform(written); };
             auto& held = records[*known];
             laid(held);
             const auto join = [&] {
@@ -463,7 +459,7 @@ auto Catalog::read(std::string_view listing) -> std::expected<Listed, Failure> {
                 };
                 return each(rows_in(row, "presets"), add).transform([&] { slot = glz::generic(std::move(looks)); });
             };
-            const bool alike = !held.stated.is_null() && shape(held.stated) == shape(row);
+            const bool alike = !held.stated.is_null() && whole_in<std::size_t>(row, "size") == held.size && fields(held.stated) == fields(row);
             return !alike ? failure(Cause::invalid, std::format("two listings describe {} differently", held.name)) : rows_in(row, "presets").empty() ? std::expected<void, Failure>{} : join();
         };
         return known ? repeat() : keep();
@@ -516,17 +512,18 @@ auto Catalog::describe() -> std::expected<void, Failure> {
         return each(held.parameters, [&](const material_parameter& parameter) -> std::expected<void, Failure> {
             const bool holds = parameter.kind == material_parameter_kind_part || parameter.kind == material_parameter_kind_rows;
             const auto part = holds ? record(text_of(parameter.part)) : std::nullopt;
-            const auto entry = parameter.kind == material_parameter_kind_rows ? sizeof(field_knot_rows)
-                             : parameter.kind == material_parameter_kind_picture ? sizeof(field_picture_slot)
-                             : parameter.kind == material_parameter_kind_guide ? sizeof(material_guide)
-                             : parameter.kind == material_parameter_kind_response ? sizeof(field_response)
-                             : parameter.kind == material_parameter_kind_field ? sizeof(std::uint32_t)
-                             : part ? part->size : std::size_t{parameter.lanes} * parameter_scalar_size(parameter.scalar);
+            const auto entry = parameter.kind == material_parameter_kind_rows       ? sizeof(field_knot_rows)
+                               : parameter.kind == material_parameter_kind_picture  ? sizeof(field_picture_slot)
+                               : parameter.kind == material_parameter_kind_guide    ? sizeof(material_guide)
+                               : parameter.kind == material_parameter_kind_response ? sizeof(field_response)
+                               : parameter.kind == material_parameter_kind_field    ? sizeof(std::uint32_t)
+                               : part                                               ? part->size
+                                                                                    : std::size_t{parameter.lanes} * parameter_scalar_size(parameter.scalar);
             held.parts.push_back(part ? &*part : nullptr);
             return holds && !part
                        ? failure(Cause::invalid, std::format("{}.{} is made of {}, which no listing describes", held.name, parameter.name, parameter.part != nullptr ? parameter.part : "nothing"))
                    : parameter.offset > held.size || entry == 0U || entry > (held.size - parameter.offset) / std::max(1U, parameter.count)
-                         || (part && (part->size == 0U || (parameter.kind == material_parameter_kind_rows && part->size > std::numeric_limits<std::size_t>::max() / field_rows_limit)))
+                           || (part && (part->size == 0U || (parameter.kind == material_parameter_kind_rows && part->size > std::numeric_limits<std::size_t>::max() / field_rows_limit)))
                        ? failure(Cause::invalid, std::format("{}.{} lies outside its record", held.name, parameter.name))
                        : std::expected<void, Failure>{};
         });

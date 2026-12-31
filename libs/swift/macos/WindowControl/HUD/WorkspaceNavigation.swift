@@ -75,17 +75,17 @@ internal import Tagged
             } : []
         let groups = Dictionary(grouping: navigation.peeks, by: \.edge)
         let edges = Direction.allCases.compactMap { side in groups[side].map { peeks in (peeks: peeks, hit: configuration.hitBand(along: side, of: display.size)) } }
-        let segments = edges.flatMap { edge in
-            edge.peeks.indexed().map { index, peek in WorkspaceNavigationView.Peek(item: peek, index: index, count: edge.peeks.count, hitBand: edge.hit) }
-        }
+        let segments = edges.flatMap { edge in edge.peeks.indexed().map { index, peek in WorkspaceNavigationView.Peek(item: peek, index: index, count: edge.peeks.count, hitBand: edge.hit) } }
         let controls = edges.map(\.hit) + tabs.map(\.band)
         let workspaceBand = navigation.workspaces.count > 1 ? workspaceBand(for: sizes, in: usable.offsetBy(dx: -display.minX, dy: -display.minY), excluding: controls) : nil
         let reach = controls + [workspaceBand].compactMap(\.self)
         panel.setHitRegion { point, _ in reach.contains { band in band.contains(point) } }
         let presented = navigation.display.appKitFrame.map { frame in
-            frame.size == display.size && !navigation.display.isRetired && panel.show(at: .frame(frame), referenceScreen: navigation.display.id.screen) {
-                WorkspaceNavigationView(navigation: navigation, peeks: IdentifiedArray(uniqueElements: segments), tabs: tabs, workspaceBand: workspaceBand, configuration: configuration, accent: accent, send: send)
-            }
+            frame.size == display.size && !navigation.display.isRetired
+                && panel.show(at: .frame(frame), referenceScreen: navigation.display.id.screen) {
+                    WorkspaceNavigationView(
+                        navigation: navigation, peeks: IdentifiedArray(uniqueElements: segments), tabs: tabs, workspaceBand: workspaceBand, configuration: configuration, accent: accent, send: send)
+                }
         }
         switch presented {
         case true: ()
@@ -127,10 +127,11 @@ internal import Tagged
         let x = [bounds.midX - size.width / 2, bounds.minX, bounds.maxX - size.width] + controls.flatMap { control in [control.minX - size.width, control.maxX] }
         let y = [bounds.maxY - size.height, bounds.minY] + controls.flatMap { control in [control.minY - size.height, control.maxY] }
         let candidates = product(y.uniqued(), Array(x.uniqued()))
-        return bounds.isFiniteNonEmpty && size.isPositiveFinite ? candidates.firstNonNil { top, left in
-            let band = CGRect(origin: CGPoint(x: left, y: top), size: size)
-            return bounds.contains(band) && !controls.contains { control in band.intersection(control).isFiniteNonEmpty } ? band : nil
-        } : nil
+        return bounds.isFiniteNonEmpty && size.isPositiveFinite
+            ? candidates.firstNonNil { top, left in
+                let band = CGRect(origin: CGPoint(x: left, y: top), size: size)
+                return bounds.contains(band) && !controls.contains { control in band.intersection(control).isFiniteNonEmpty } ? band : nil
+            } : nil
     }
 }
 

@@ -298,9 +298,12 @@ auto lamps_of(const effect_lightning& lightning, std::span<shading_light> lamps)
 auto drawable(const effect_lightning& lightning) -> std::expected<void, scheduling_refusal> {
     constexpr auto most = field_tree_leaf_limit / 4U;
     const auto count = lightning.way != nullptr ? lightning.way_count : 0UZ;
-    return within("way_count", count, 2U, most).and_then([&] {
-        return every(within("channel.bends.depth", lightning.channel.bends.depth, 0U, std::bit_width(most / count) - 1), within_limits(lightning));
-    });
+    return within("way_count", count, 2U, most)
+        .and_then([&] { return every(within("channel.bends.depth", lightning.channel.bends.depth, 0U, std::bit_width(most / count) - 1), within_limits(lightning)); })
+        .and_then([&] {
+            return scheduling::each_row(
+                data::outcomes::borrowed(lightning.way, count), [](const field_branch_station& station, std::uint32_t row) static { return within("way.parent", station.parent, 0U, row - 1U, row); });
+        });
 }
 
 auto planned(const effect_lightning& lightning, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

@@ -88,7 +88,7 @@ extension AXUIElement {
             return try field.observation.value()
         }
 
-        package func error(for attribute: NSAccessibility.Attribute) -> AccessibilityError? { self[attribute]?.error ?? Result(catching: answered)[case: \.failure] }
+        package func error(for attribute: NSAccessibility.Attribute) -> AccessibilityError? { self[attribute]?.error ?? Result(catching: answered).failure }
 
         package func element(_ attribute: NSAccessibility.Attribute) throws(AccessibilityError) -> AXUIElement? {
             try value(attribute).map { value throws(AccessibilityError) in try value.reference.get().element }
@@ -144,15 +144,15 @@ extension AXUIElement {
         let initial = try copyAttributes(names, decoding: decoding)
         let isRefused = [.failure, .attributeUnsupported, .illegalArgument, .notImplemented].contains(initial.answer)
         let discovery = isRefused ? try discover() : nil
-        let offered = discovery?[case: \.success].map { available in names.filter(available.contains) } ?? []
+        let offered = discovery?.success.map { available in names.filter(available.contains) } ?? []
         let isNarrower = !offered.isEmpty && offered.count < names.count
         let narrowing = isNarrower ? try supplement { () throws(AccessibilityError) in try copyAttributes(offered, decoding: decoding).answered() } : nil
-        let received = narrowing?[case: \.success] ?? initial
+        let received = narrowing?.success ?? initial
         let base =
             discovery == nil
             ? initial.fields
             : initial.fields.map { field in
-                let failure = discovery?[case: \.failure] ?? (discovery?[case: \.success]?.contains(field.name) == true ? narrowing?[case: \.failure] : nil)
+                let failure = discovery?.failure ?? (discovery?.success?.contains(field.name) == true ? narrowing?.failure : nil)
                 return failure.map { field.failing(with: $0) } ?? received[field.name] ?? field
             }
         func assembled(_ replies: [ElementSnapshot<AXElementHandle>.Field]) -> Attributes {

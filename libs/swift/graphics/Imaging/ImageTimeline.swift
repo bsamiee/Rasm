@@ -64,13 +64,12 @@ public struct ImageTimeline: Equatable, Sendable {
     var times: [Duration] { (0..<count).map(time(of:)) }
 
     public func time(of index: Int) -> Duration {
-        switch loops {
-        case false: return start + mark(index)
-        case true:
+        var loopOffset: Duration {
             let steps = Int128(max(count, 1))
             let (share, rest) = span.attoseconds.quotientAndRemainder(dividingBy: steps)
-            return start + Duration(attoseconds: share * Int128(index) + rest * Int128(index) / steps)
+            return Duration(attoseconds: share * Int128(index) + rest * Int128(index) / steps)
         }
+        return start + (loops ? loopOffset : mark(index))
     }
 
     func index(at time: Duration, strictly: Bool = false) -> Int {

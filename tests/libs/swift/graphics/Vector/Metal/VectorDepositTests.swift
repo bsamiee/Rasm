@@ -20,8 +20,7 @@ internal import VectorLayout
         ring = try FrameRing(device: device)
     }
 
-    @Test(arguments: [false, true], [false, true])
-    func aStrokeMakesTheLayersAskedForAtTheSizeOfItsPlaces(contacts: Bool, deposits: Bool) async throws {
+    @Test(arguments: [false, true], [false, true]) func aStrokeMakesTheLayersAskedForAtTheSizeOfItsPlaces(contacts: Bool, deposits: Bool) async throws {
         let choices: [vector_deposit_role?] = [contacts ? .contacts : nil, deposits ? .deposits : nil]
         let asked = choices.compactMap(\.self)
         let made = asked.isEmpty ? [.picture] : asked

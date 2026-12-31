@@ -298,7 +298,7 @@ extension MaterialBake {
     ) async throws(RenderingError) {
         let single = pictures.compactMap { file, _ in file.texel.map { texel in (file: file, texel: texel) } }
         try await single.concurrentForEach { [domain] picture async throws(RenderingError) in
-            var samples = [UInt16]()
+            var samples: [UInt16] = []
             picture.file.append(picture.texel, to: &samples)
             try await picture.file.opened(in: folder, over: domain).append(samples)
         }

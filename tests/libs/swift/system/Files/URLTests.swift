@@ -53,6 +53,16 @@ private func names(in folder: URL) throws -> [String] { try FileManager.default.
 
     // --- [REFUSALS]
 
+    @Test(arguments: ["missing/", "missing/.", "missing/..", "/"]) func aDirectoryLinkCannotSupplyTheNameOfAFile(target: String) throws {
+        let folder = try TemporaryFolder.current.url
+        let link = folder.appending(component: "link")
+        try FileManager.default.createSymbolicLink(atPath: link.path(percentEncoded: false), withDestinationPath: target)
+        let failure = #expect(throws: FileError.self) { try link.writeAtomically(Data("new".utf8)) }
+        expectNoDifference(failure?[case: \.system]?.0, .isDirectory)
+        expectNoDifference(try names(in: folder), ["link"])
+        expectNoDifference(try FileManager.default.destinationOfSymbolicLink(atPath: link.path(percentEncoded: false)), target)
+    }
+
     @Test(
         arguments: [("link", .tooManySymbolicLinkLevels), ("file/../record", .notDirectory), ("folder", .isDirectory), ("absent/.", nil), ("absent/..", nil), ("absent/record/", nil)]
             as [(String, Errno?)]) func aNameNoFileCanTakeIsRefusedAndChangesNothing(name: String, code: Errno?) throws

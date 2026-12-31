@@ -141,9 +141,11 @@ private struct ObservedParams: Decodable, Sendable {
     }
 }
 
-private enum ObservedRequest: Decodable, Sendable {
-    case inspect(ObservedParams)
-    case require(count: Int)
+private struct ObservedRequest: Decodable, Sendable {
+    struct Required: Decodable { let count: Int }
+
+    let inspect: ObservedParams?
+    let require: Required?
 }
 
 private enum StreamRequest: Decodable, Sendable { case s }
@@ -198,7 +200,7 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
             )
             try session.call(15, "unreadable", [:])
             let foreign = cause(of: try await session.transport.reply())
-            expectNoDifference([foreign.id, foreign.reasons.first?["_tag"], foreign.reasons.first?["error"]?["_tag"]], [.integer(15), .string("Fail"), .string("Errno")])
+            expectNoDifference([foreign.id, foreign.reasons.first?["_tag"], foreign.reasons.first?["error"]?["name"]], [.integer(15), .string("Fail"), .string("Errno")])
         }
     }
 
@@ -234,9 +236,9 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
         }
         let places = requests.map { request -> [String] in
             switch request {
-            case .success(.inspect(let params)): [params.member.map(String.init) ?? "", params.field ?? "", params.marker ?? ""]
+            case .success(let request): [request.inspect?.member.map(String.init) ?? "", request.inspect?.field ?? "", request.inspect?.marker ?? ""]
             case .failure(DecodingError.keyNotFound(let key, let context)): [context.codingPath.first?.intValue.map(String.init) ?? "", context.codingPath.last?.stringValue ?? "", key.stringValue]
-            case .success(.require), .failure: []
+            case .failure: []
             }
         }
         expectNoDifference(places, [["0", "params", "kept"], ["1", "params", "kept"], ["2", "params", "count"]])
@@ -445,12 +447,12 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
 
     @Test func aRepeatedRefusalCostsNothingAndTheNextOnePastTheAllowanceEndsThePeer() async throws {
         let refusal = #"{"jsonrpc":"2.0","id":9,"error":{"code":-32603,"message":"at capacity","data":{"_tag":"JSONRPCError","message":"at capacity","reason":"atCapacity","values":[]}}}"#
-        let (started, finish, drops) = (Deferred<Void, Never>(), Deferred<Void, Never>(), AsyncStream<JSONRPCError>.makeStream())
-        let ended = try await LineTransport.serving(dialect: .standard, configuration: .init(maxMessageBytes: 2 * (refusal.utf8.count + 2), maxConcurrentCalls: 1), dropping: drops.continuation) {
-            (request: SumRequest) in
+        let (started, drops) = (Deferred<Void, Never>(), AsyncStream<JSONRPCError>.makeStream())
+        let ended = try await LineTransport.serving(
+            dialect: .standard, configuration: .init(inputEndGrace: .zero, maxMessageBytes: 2 * (refusal.utf8.count + 2), maxConcurrentCalls: 1), dropping: drops.continuation
+        ) { (_: SumRequest) in
             started.resolve()
-            try await finish.value()
-            return .value(request.sum)
+            try await Task.waitForCancellation()
         } _: { wire in
             wire.push(#"[{"jsonrpc":"2.0","id":1,"method":"sum","params":[1]},{"jsonrpc":"2.0","id":9,"method":"sum","params":[1]}]"#)
             try await started.value()
@@ -458,7 +460,6 @@ private func chunk(_ id: Int, _ value: Int128) -> JSONValue { .object(["jsonrpc"
             let dropped = await drops.stream.first { _ in true }
             expectNoDifference(dropped?.reason, JSONRPCError.unexpected(.call).reason)
             wire.push(#"[{"jsonrpc":"2.0","id":2,"method":"sum","params":[1]},{"jsonrpc":"2.0","id":3,"method":"sum","params":[1]}]"#)
-            finish.resolve()
         }
         #expect(ended.failure?.is(\.atCapacity) == true)
     }

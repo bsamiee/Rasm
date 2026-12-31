@@ -8,7 +8,6 @@ internal import MemberwiseInit
 internal import Rendering
 public import ShadingLayout
 public import SwiftUI
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -51,13 +50,19 @@ internal import simd
     }
 
     fileprivate func lowered(in context: EffectContext, after first: Int) -> (line: effect_layer_line, colors: [EffectContext.ResolvedColor]) {
-        let tones =
+        let tones: [EffectContext.ResolvedColor] =
             colors.map { gradient in
                 let steps = gradient.stops.count > 1 ? min(max(1, samplesPerCycle), Self.mostSamples) : 0
                 return (0...steps).compactMap { step in gradient.color(at: Double(step) / Double(max(steps, 1))).map(EffectContext.ResolvedColor.init) }
             } ?? []
         let turns = Double(line.phase) + (drivers.isEmpty ? 0 : context.time * cyclesPerSecond)
-        return (line.with { line in (line.phase, line.first_color, line.color_count) = (Float(simd_fract(turns)), UInt32(first), UInt32(tones.count)) }, tones)
+        let phase = Float(turns - turns.rounded(.down))
+        let lowered = line.with { line in
+            line.phase = phase
+            line.first_color = UInt32(first)
+            line.color_count = UInt32(tones.count)
+        }
+        return (lowered, tones)
     }
 }
 
@@ -140,16 +145,14 @@ struct StyleRows: Sendable {
                 do throws(RenderingError) {
                     try add(style, in: context, regions: regions)
                     style.line?.excess.map { refusal in refusals.append(refusal.within("styles[\(index)]")) }
-                } catch {
-                    refusals.append(.init(.invalid, at: "styles[\(index)].\(error.refusal?.place ?? "space")", row: index, stating: error.refusal?.description ?? "\(error)"))
-                }
+                } catch { refusals.append(.init(.invalid, at: "styles[\(index)].\(error.refusal?.place ?? "space")", row: index, stating: error.refusal?.description ?? "\(error)")) }
             }
         }
     }
 
     private mutating func add(_ style: LayerStyle, in context: EffectContext, regions: Int) throws(RenderingError) {
         let own = style.source
-        let room = (Int(UInt32.max) - MemoryLayout<effect_layer_body>.size) / MemoryLayout<field_knot>.stride - knots.count
+        let room = unsafe (Int(UInt32.max) - MemoryLayout<effect_layer_body>.size) / MemoryLayout<field_knot>.stride - knots.count
         try RenderingError.require(own.ink != .regions || own.colors.count >= regions, .invalid, at: "ink", stating: "Each of the \(regions) regions needs a color")
         try RenderingError.require(count: style.curve.count, within: 0...room, at: "curve")
         let blending = try style.space.parameters(style.mode)

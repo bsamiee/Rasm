@@ -117,10 +117,11 @@ extension RecordParameter: Decodable {
             }
         }
         let integers = try bounds()
-        let hard = switch (mask, integers) {
-        case (.some, let bounds?): Double(bounds.lowerBound)...Double(bounds.upperBound)
-        default: try range(low.value, high.value, at: .most)
-        }
+        let hard =
+            switch (mask, integers) {
+            case (.some, let bounds?): Double(bounds.lowerBound)...Double(bounds.upperBound)
+            default: try range(low.value, high.value, at: .most)
+            }
         let usual = try range(endpoint(.usualLeast, default: hard.lowerBound).value, endpoint(.usualMost, default: hard.upperBound).value, at: .usualMost)
         let code = try row.decode(forKey: .unit, default: parameter_unit.one.rawValue)
         let unit: parameter_unit =
@@ -130,8 +131,8 @@ extension RecordParameter: Decodable {
             }
         try self.init(
             name: row.decode(forKey: .path), title: row.decode(forKey: .title), meaning: row.decode(forKey: .meaning, default: ""), subject: row.decodeIfPresent(String.self, forKey: .subject),
-            kind: row.decode(forKey: .kind), unit: unit, code: row.decode(forKey: .code, default: "1"), isWhole: whole, isSeed: row.contains(.seed),
-            limits: hard, usual: usual, cases: cases, mask: mask, integerLimits: integers)
+            kind: row.decode(forKey: .kind), unit: unit, code: row.decode(forKey: .code, default: "1"), isWhole: whole, isSeed: row.contains(.seed), limits: hard, usual: usual, cases: cases,
+            mask: mask, integerLimits: integers)
     }
 }
 
@@ -166,8 +167,7 @@ extension RecordParameter {
         return switch (number.isNaN, value.whole, mask) {
         case (true, _, _): .init(.invalid, at: place, row: row, stating: "\(title) is not a number")
         case (_, nil, _) where isWhole || isCombined: .init(.invalid, at: place, row: row, value: number, stating: "\(title) is \(number), and takes a whole number")
-        case (_, let word?, let mask?) where word & ~mask != 0:
-            .init(.unknown, at: place, row: row, value: Double(exactly: word), stating: "\(title) has unknown bits in \(word)")
+        case (_, let word?, let mask?) where word & ~mask != 0: .init(.unknown, at: place, row: row, value: Double(exactly: word), stating: "\(title) has unknown bits in \(word)")
         case (_, let word?, _) where integerLimits?.contains(word) == true: nil
         case _ where integerLimits == nil && limits.contains(number): nil
         default: .init(value, outside: limits, at: place, titled: title, row: row, integers: integerLimits)

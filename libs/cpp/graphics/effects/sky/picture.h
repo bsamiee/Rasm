@@ -111,7 +111,8 @@ static_assert(sizeof(effect_sky_scene) == 1000U + sizeof(shading_camera_view) &&
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Passes that draw a sky, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a scene it cannot draw") size_t effect_sky_plan(const effect_sky_scene* _Nonnull scene, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that draw a sky, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for a scene it cannot draw") size_t effect_sky_plan(
+    const effect_sky_scene* _Nonnull scene, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]]
 MEANING("Distant lamps at the eye after the air and before any cloud, in the values and axes of the picture. Writes one row per body in scene order, dark where it has set. Returns the number "

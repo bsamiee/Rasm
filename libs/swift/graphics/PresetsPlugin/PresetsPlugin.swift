@@ -1,7 +1,19 @@
+private import Darwin
 internal import Foundation
 internal import PackagePlugin
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NativeModule {
+    fileprivate func declaration(_ access: String) throws(any Error) -> String {
+        switch unsafe realpath(headers.filePath, nil) {
+        case nil: throw PluginError.declaration(headers, name)
+        case let path?:
+            defer { unsafe free(path) }
+            return unsafe "\(access) import \(name)\t\(String(cString: path))"
+        }
+    }
+}
 
 extension NativeModules {
     private var includeTargets: Set<String> {
@@ -120,9 +132,7 @@ extension NativeModules {
             let layout = request.owner
             let modules = request.modules.contains { $0.target?.id == provider.target?.id } ? request.modules : request.modules + [provider]
             let dependencies = modules.dropFirst().filter { module in module.target.map { available.contains($0.id) } ?? false }
-            let imports =
-                ["public import \(layout.name)\t\(layout.headers.resolvingSymlinksInPath().filePath)"] + (importer ? ["public import Rendering"] : [])
-                + dependencies.map { "internal import \($0.name)\t\($0.headers.resolvingSymlinksInPath().filePath)" }
+            let imports = try [layout.declaration("public")] + (importer ? ["public import Rendering"] : []) + dependencies.map { try $0.declaration("internal") }
             let records = shared ? ["LISTING_PACKAGE_RECORDS=1"] + (owner && index == 0 ? ["LISTING_PACKAGE_ROOTS=parameter_step"] : []) : []
             let assignments = swift == nil ? [] : ["LISTING_IMPORTS=\(imports.joined(separator: "\n"))", "LISTING_PROTOCOLS=\(protocols.joined(separator: "\n"))"] + records
             let output = folder.appending(component: swift == nil ? "limits.cpp" : "\(layout.name)Presets.swift")

@@ -69,10 +69,7 @@ internal import os
                     }
                     let rollback: WindowServerError? = await withTaskCancellationShield {
                         switch space {
-                        case let prior?:
-                            return await WindowServerError.failure { () async throws(WindowServerError) in
-                                try await join(prior.owner, revision: generation, timeout: settling)
-                            }
+                        case let prior?: return await WindowServerError.failure { () async throws(WindowServerError) in try await join(prior.owner, revision: generation, timeout: settling) }
                         case nil: return nil
                         }
                     }
@@ -90,12 +87,11 @@ internal import os
     private func join(_ owner: Owner, revision: UInt64, timeout: Duration, after joined: Set<UUID> = []) async throws(WindowServerError) {
         try WindowServerError.checkCancellation()
         try WindowServerError.require(revision == generation, .cancelled)
-        let arriving = panels.lazy.compactMap { [showings] panel in
-            showings[ObjectIdentifier(panel)].flatMap { showing in panel.isVisible && !joined.contains(showing) ? (panel, showing) : nil }
-        }.first
+        let arriving = panels.lazy.compactMap { [showings] panel in showings[ObjectIdentifier(panel)].flatMap { showing in panel.isVisible && !joined.contains(showing) ? (panel, showing) : nil } }
+            .first
         switch arriving {
         case nil: ()
-        case let (panel, showing)?:
+        case (let panel, let showing)?:
             let binding = try owner.space.submitBinding(panel)
             let failure = await WindowServerError.failure { () async throws(WindowServerError) in try await binding.settle(within: timeout, clock: clock) }
             switch showings[ObjectIdentifier(panel)] {
@@ -139,11 +135,7 @@ internal import os
         retire()
         showings.removeAll()
         await observer?.value
-        await withTaskCancellationShield {
-            _ = try? await transitions.withLock {
-                await bindings.values.async.forEach { task in await task.value }
-            }
-        }
+        await withTaskCancellationShield { _ = try? await transitions.withLock { await bindings.values.async.forEach { task in await task.value } } }
     }
 
     private func retire() {
@@ -186,7 +178,5 @@ internal import os
         }
     }
 
-    func release(_ window: SurfacePanelWindow?) {
-        window.flatMap { window in showings.removeValue(forKey: ObjectIdentifier(window)) }.flatMap { showing in bindings[showing] }?.cancel()
-    }
+    func release(_ window: SurfacePanelWindow?) { window.flatMap { window in showings.removeValue(forKey: ObjectIdentifier(window)) }.flatMap { showing in bindings[showing] }?.cancel() }
 }

@@ -1,7 +1,6 @@
 internal import Algorithms
 public import AppKit
 internal import AsyncAlgorithms
-internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
 public import Foundation
@@ -210,10 +209,11 @@ internal import System
         }
         var owner: Result<Self?, ApplicationError>?
         let outcome = await Result { () async throws(ApplicationError) in
-            try await slots.concurrentForEach(maxConcurrent: 1) { slot async throws(ApplicationError) in
+            try await slots.async.forEach { slot async throws(ApplicationError) in
                 let exit = try await slot.instance.requestTermination(by: deadline)
                 try await withTaskCancellationShield { () async throws(ApplicationError) in try await exit() }
             }
+            try ApplicationError.checkCancellation()
             let front = await slots.isEmpty ? nil : foreground()
             try ApplicationError.checkCancellation()
             owner = front
@@ -236,41 +236,41 @@ internal import System
     ) async -> (reopened: [Self], failures: [ApplicationError?]) {
         let after = foreground()
         func keepsOwner(_ reading: Result<Self?, ApplicationError>) -> Bool { sameProcess(after.map { $0?.process }, reading.map { $0?.process }) }
-        var failures = [before, after].map { $0?[case: \.failure] }
+        var failures = [before?.failure, after.failure]
         var isUndisturbed = before.map(keepsOwner) == true
         var reopened: [(instance: Self, activated: Bool)] = []
-        let copiesByURL = Dictionary(grouping: slots, by: \.installation.url)
         let originals = slots.map(\.instance)
         let installations = slots.map(\.installation)
+        let required = Dictionary(grouping: installations, by: \.url).mapValues(\.count)
         var inventory: [URL: Result<[Self], ApplicationError>] = [:]
         await slots.async.forEach { slot in
             do throws(ApplicationError) {
                 try ApplicationError.checkDeadline(deadline)
                 let presence = try ApplicationError.catching(slot.instance.process.presence(), as: ApplicationError.system)
-                let missing = presence != .living
                 let url = slot.installation.url
-                let copies = copiesByURL[url]?.count ?? 0
-                inventory = try await missing && inventory.isEmpty ? Installation.replacements(for: installations, including: originals + reopened.map(\.instance)) : inventory
-                let existing = try missing ? ApplicationError.require(inventory[url], or: .absent).get() : [slot.instance]
-                switch missing ? existing.count : copies {
-                case copies...: ()
-                default:
+                let copies = required[url, default: 0]
+                inventory = try await presence != .living && inventory.isEmpty ? Installation.replacements(for: installations, including: originals + reopened.map(\.instance)) : inventory
+                switch presence == .living ? nil : inventory[url] {
+                case .failure(let error)?: failures += failures.contains(error) ? [] : [error]
+                case .success(let existing)? where existing.count < copies:
+                    try ApplicationError.checkDeadline(deadline)
                     var activated = false
                     let copy = try await slot.installation.open(documents: [], existing: existing, by: deadline, stateRestoration: .restore) { configuration in
                         let current = foreground()
                         isUndisturbed = isUndisturbed && keepsOwner(current)
                         activated = slot.activates && isUndisturbed
-                        failures.append(current[case: \.failure])
+                        failures.append(current.failure)
                         (configuration.activates, configuration.hides, configuration.createsNewApplicationInstance) = (activated, slot.hides, copies > 1)
                     }
                     reopened.append((copy, activated))
                     inventory = [:]
+                default: ()
                 }
-            } catch { failures += failures.contains(error) ? [] : [error] }
+            } catch { failures += error == .deadlineExpired && failures.contains(error) ? [] : [error] }
         }
         let copies = reopened.map(\.instance)
         let activated = reopened.first { $0.activated }?.instance
-        let isContested = !copies.isEmpty && (activated == nil || copies.count > 1)
+        let isContested = !copies.isEmpty && (activated == nil || copies.count > 1) && !failures.contains(.deadlineExpired)
         @MainActor func reclaim() async throws(ApplicationError) {
             let readiness = await Task.withDeadline(at: deadline, clock: ContinuousClock()) {
                 await copies.concurrentMap { instance in await instance.wait(for: \.isFinishedLaunching, equals: true) ? nil : instance.refusal }
@@ -278,12 +278,13 @@ internal import System
             try ApplicationError.checkDeadline(deadline)
             let results = try ApplicationError.require(readiness, or: .deadlineExpired)
             try ApplicationError(results)?.raise()
-            switch activated ?? after[case: \.success].flatMap(\.self) {
+            switch activated ?? after.success.flatMap(\.self) {
             case let owner?:
                 let front = try Self.frontmost
                 let wanted = front.flatMap { front in front != owner && copies.contains(front) ? owner : nil }
+                let recipient = try activated == nil ? wanted?.living() : wanted
                 try ApplicationError.checkDeadline(deadline)
-                try wanted?.activate(unhide: false)
+                try recipient?.activate(unhide: false)
             case nil: break
             }
         }

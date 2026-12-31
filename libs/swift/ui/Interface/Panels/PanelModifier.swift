@@ -44,7 +44,7 @@ public import SwiftUI
                 }
             }
             let accepted = current.updateContent(content, at: target, moved: moved)
-            refusal = accepted || current.isPresented ? nil : refusing(presentation)
+            refusal = accepted || current.isPresented ? nil : Task.queued { presentation.commit(false) }
         }
     }
 
@@ -60,13 +60,6 @@ public import SwiftUI
             cursor = cursor ?? NSEvent.mouseLocation
             return .cursor(at: cursor, offset: offset)
         default: return placement
-        }
-    }
-
-    private func refusing(_ presentation: Binding<Bool>) -> Task<Void, any Error> {
-        Task { @MainActor in
-            try Task.checkCancellation()
-            presentation.commit(false)
         }
     }
 }

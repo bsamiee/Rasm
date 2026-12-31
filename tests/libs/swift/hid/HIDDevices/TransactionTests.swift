@@ -120,6 +120,24 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
         }
     }
 
+    @Test(arguments: [(UInt8(0x12), 7), (0x10, 6), (0x11, 7)]) func anUndeclaredReplyCannotRideBesideAValidAnswer(id: UInt8, length: Int) async throws {
+        let invalid = HIDReport.Reply.refusal(id: HIDReportID(rawValue: id), length: length, offset: 2, bytes: wire("B0"), mask: wire("F0"))
+        try await Conversation(with: unit()).open { connection in
+            await #expect(throws: DeviceError.unsupportedReport) { try await connection.exchange(command, matching: [success, invalid], until: deadline) }
+        }
+    }
+
+    @Test func onlyACollectionCanMatchReportsOutsideItsObservation() async throws {
+        let selection = HIDConnection.Selection(capacity: 1, reportIDs: [reportIDs(0x11...0x11)])
+        try await Conversation(with: unit()).open(observing: selection, object: nil) { connection in
+            await #expect(throws: DeviceError.unsupportedRoute) { try await connection.exchange(command, matching: [success], until: deadline) }
+        }
+        try await Conversation(with: unit(), ["10 02 40 03 > 10 02 A5"]).open(observing: selection) { connection in
+            let event = try await connection.exchange(command, matching: [success], until: deadline)
+            #expect(event.packet == reply.wireBytes)
+        }
+    }
+
     @Test func anExchangeNeedsAnAnswerDisjointFromItsRefusals() async throws {
         let overlapping = HIDReport.Reply.refusal(id: command.id, length: 7, offset: 2, bytes: wire("05"), mask: wire("0F"))
         try await Conversation(with: unit(), ["10 02 40 03 > 10 02 A5"]).open { connection in
@@ -151,7 +169,7 @@ private func expire(_ serial: String, on fixture: DeviceFixture) async throws {
         let conversation = Conversation(with: unit(), ["10 02 40 03"])
         try await conversation.open { connection in
             let receipt = connection.beginReceipt()
-            func waiting() -> Bool { connection.state.withLock { state in state.capture.waiting?.isResolved == false } }
+            @Sendable func waiting() -> Bool { connection.state.withLock { state in state.capture.waiting?.isResolved == false } }
             let first = Task { try await connection.send(command, until: conversation.fixture.clock.now + .seconds(1)) }
             await conversation.fixture.reached(.seconds(1), when: waiting)
             first.cancel()

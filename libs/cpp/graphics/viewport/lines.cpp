@@ -136,7 +136,10 @@ auto edged(const viewport_mesh& mesh, std::span<viewport_edge> written, std::spa
 
 }
 
-extern "C" auto viewport_edges_write(const viewport_mesh* mesh [[clang::noescape]], viewport_edge* _Nullable edges [[clang::noescape]], std::uint32_t* _Nullable sides [[clang::noescape]], std::uint32_t* _Nullable marks [[clang::noescape]]) noexcept -> viewport_edge_counts {
+extern "C" auto viewport_edges_write(const viewport_mesh* mesh [[clang::noescape]],
+    viewport_edge* _Nullable edges [[clang::noescape]],
+    std::uint32_t* _Nullable sides [[clang::noescape]],
+    std::uint32_t* _Nullable marks [[clang::noescape]]) noexcept -> viewport_edge_counts {
     return scheduling::contain([&] -> std::expected<viewport_edge_counts, scheduling::Failure> {
         const auto corners = 3UZ * mesh->triangle_count;
         const auto places = corners + mesh->line_count;

@@ -82,12 +82,14 @@ internal import os
     private lazy var notchToast: SurfacePanel<FlashToast> = {
         var profile = PanelProfile.notch
         (profile.keyFocus, profile.ignoresMouseEvents, profile.prefersMouseMovedEvents, profile.dismissal) = (.never, true, false, .manual)
-        let behavior = NotchBehavior { [weak self] screen in
-            switch self?.menuSample {
-            case let (display, area)?: display.configuration.isCurrentAttachment && display.appKitFrame == screen.frame && area.displayID == screen.displayID ? area : nil
-            case nil: NotchBehavior.defaultMenuBarClearance(on: screen)
-            }
-        }
+        let behavior = NotchBehavior(
+            clock: clock,
+            clearanceProvider: { [weak self] screen in
+                switch self?.menuSample {
+                case (let display, let area)?: display.configuration.isCurrentAttachment && display.appKitFrame == screen.frame && area.displayID == screen.displayID ? area : nil
+                case nil: NotchBehavior.defaultMenuBarClearance(on: screen)
+                }
+            })
         return SurfacePanel(profile: profile, theme: appearance.theme ?? .system, notchBehavior: behavior, host: host)
     }()
 
@@ -329,9 +331,9 @@ internal import os
                 state: state, policy: desktop.policy, configuration: settings.switcher, accent: accent, displays: desktop.displays, destination: display, thumbnails: thumbnails,
                 capture: CaptureService(connection: connection), requestingScreenCapture: requestingScreenCapture, send: send)
         }
-        switch visible && switcher.isPresented && display?.isRetired == false {
-        case true: ()
-        case false:
+        switch display {
+        case let display? where visible && switcher.isPresented && !display.isRetired: ()
+        case .some, nil:
             remove(shown.panel?.value, unlessIn: nil)
             shown.panel = nil
             send(.input(.switcher(.acted(.cancel, from: .panel(state.id)))))
@@ -430,7 +432,8 @@ internal import os
             switch display {
             case nil: dismissNotice()
             case let display?:
-                let measured = settings.avoidsOccupiedMenuBar && (display.configuration.isCurrentAttachment || fresh && !display.configuration.hasAttachment)
+                let measured =
+                    settings.avoidsOccupiedMenuBar && (display.configuration.isCurrentAttachment || fresh && !display.configuration.hasAttachment)
                     ? notice.clearances?.success?.first { area in area.displayID == display.id && area.displayBounds == display.bounds } : nil
                 let (panel, placement) = placement(on: display, measured: measured)
                 var profile = panel.profile
@@ -452,11 +455,11 @@ internal import os
         let anchor = measured.flatMap { area in display.appKitFrame.flatMap { frame in area.translated(to: frame, on: display.id) } }.flatMap { area in
             area.clearSpan.map { span in CGRect(x: span.lowerBound, y: area.displayBounds.maxY - area.menuBarHeight, width: span.upperBound - span.lowerBound, height: area.menuBarHeight) }
         }
-        let isNotched = settings.notchToasts && display.safeAreaInsets.top > 0 && (!settings.avoidsOccupiedMenuBar || measured?.notch != nil && anchor != nil && display.configuration.isCurrentAttachment)
+        let isNotched =
+            settings.notchToasts && display.safeAreaInsets.top > 0 && (!settings.avoidsOccupiedMenuBar || measured?.notch != nil && anchor != nil && display.configuration.isCurrentAttachment)
         menuSample = isNotched ? measured.map { area in (display, area) } : nil
         return isNotched
-            ? (notchToast, .notch(on: .id(display.uuid)))
-            : (toast, anchor.map { anchor in PanelPlacement.anchored(rect: anchor, edge: .bottom, flipIfOverflow: false) } ?? belowMenu(on: display))
+            ? (notchToast, .notch(on: .id(display.uuid))) : (toast, anchor.map { anchor in PanelPlacement.anchored(rect: anchor, edge: .bottom, flipIfOverflow: false) } ?? belowMenu(on: display))
     }
 
     private func belowMenu(on display: Desktop.Display) -> PanelPlacement {

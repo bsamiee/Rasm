@@ -149,9 +149,9 @@ struct ChartTests {
     @Test func aDatedTableKeepsWhatItsTimestampRoundsAway() throws {
         let moments = [0.125125, 0.12525].map(Date.init(timeIntervalSinceReferenceDate:))
         let table = ChartData([ChartSeries("Pulse", samples: [.init(moments[0], 4), .init(moments[1], nil)])]).table(
-            positions: "Time", series: "Series", values: "Value", includingGaps: true, locale: .testPOSIX
-        )
-        try #require(table.map(\.count) == [4, 4, 4])
+            positions: "Time", series: "Series", values: "Value", includingGaps: true, locale: .testPOSIX)
+        let columns = table.map(\.count)
+        try #require(columns == [4, 4, 4])
         expectNoDifference(table.first, ["Time", "Series", "Value", "Seconds since 2001-01-01 00:00 UTC"])
         let rows = table.dropFirst()
         expectNoDifference(rows.map { $0[0] }, Array(repeating: "2001-01-01T00:00:00.125Z", count: 2))
@@ -187,14 +187,14 @@ struct ChartTests {
         let data = HistogramData([0, 1e-9, 2e-9, 1e9], binCount: binCount, maximumBinCount: 50)
         #expect(data.bins.count <= 50)
         expectNoDifference([data.bins.first?.range.lowerBound, data.bins.last?.range.upperBound], [0, 1e9])
-        expectNoDifference(data.bins.reduce(0) { $0 + $1.count }, 4)
+        expectNoDifference(data.bins.lazy.map(\.count).reduce(0, +), 4)
     }
 
     @Test(arguments: [[-Double.greatestFiniteMagnitude, 0, Double.greatestFiniteMagnitude], [1, 1.0.nextUp], [0, Double.leastNonzeroMagnitude]]) func aHistogramHoldsSpansNoStrideDivides(
         samples: [Double]
     ) {
         let data = HistogramData(samples)
-        expectNoDifference(data.bins.reduce(0) { $0 + $1.count }, samples.count)
+        expectNoDifference(data.bins.lazy.map(\.count).reduce(0, +), samples.count)
         expectNoDifference(samples.filter { sample in data.index(containing: sample) == nil }, [])
     }
 
@@ -237,9 +237,7 @@ struct ChartTests {
         expectNoDifference(readings.neighbor(of: sunday, toward: .down), monday)
     }
 
-    private static var apia: ActivityCalendar {
-        get throws { try activity(in: "Pacific/Apia", from: .day(2011, 12, 18), through: .day(2011, 12, 31)) }
-    }
+    private static var apia: ActivityCalendar { get throws { try activity(in: "Pacific/Apia", from: .day(2011, 12, 18), through: .day(2011, 12, 31)) } }
 
     @Test func aDayTheCalendarLeftOutHasNoCellAndIsPassedOver() throws {
         let model = try Self.apia

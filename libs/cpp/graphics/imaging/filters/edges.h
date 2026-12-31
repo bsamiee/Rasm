@@ -193,15 +193,19 @@ static_assert(sizeof(imaging_adaptive_sharpen) == 28U && alignof(imaging_adaptiv
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Passes that trace the edges of a picture one pixel wide, and carry the sure ones on along the faint") size_t imaging_edge_trace_plan(const imaging_edge_trace* _Nonnull trace, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that trace the edges of a picture one pixel wide, and carry the sure ones on along the faint") size_t imaging_edge_trace_plan(
+    const imaging_edge_trace* _Nonnull trace, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Passes that draw where a picture is darker than its surroundings, as lines that join along its form") size_t imaging_coherent_lines_plan(const imaging_coherent_lines* _Nonnull lines, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that draw where a picture is darker than its surroundings, as lines that join along its form") size_t imaging_coherent_lines_plan(
+    const imaging_coherent_lines* _Nonnull lines, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Passes that draw lines along the marks of pictures, over a picture or a paper") RECORD(imaging_contour_role) size_t imaging_contours_plan(const imaging_contours* _Nonnull contours, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that draw lines along the marks of pictures, over a picture or a paper") RECORD(imaging_contour_role) size_t
+    imaging_contours_plan(const imaging_contours* _Nonnull contours, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Pass that marks where the light of a picture changes fast") size_t imaging_edge_matte_plan(const imaging_edge_matte* _Nonnull edge, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Pass that raises the contrast of fine detail, least where it is strong already") size_t imaging_sharpening_plan(const imaging_adaptive_sharpen* _Nonnull sharpening, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Pass that raises the contrast of fine detail, least where it is strong already") size_t imaging_sharpening_plan(
+    const imaging_adaptive_sharpen* _Nonnull sharpening, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

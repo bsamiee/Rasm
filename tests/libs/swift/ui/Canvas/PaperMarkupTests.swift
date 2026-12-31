@@ -152,12 +152,13 @@ extension PaperMarkupEditor {
         let replacement = PaperMarkup(bounds: bounds)
         var events: [PaperMarkupAdornmentEvent] = []
         let canvas = PaperMarkupCanvas(
-            Binding(get: { held }, set: { held = $0 }),
-            configureInitialScroll: duringInitialScroll ? { _ in held = replacement } : nil, adornments: .constant([pin]),
-            adornmentAnchor: duringInitialScroll ? nil : { _, anchor in
-                held = replacement
-                return anchor
-            },
+            Binding(get: { held }, set: { held = $0 }), configureInitialScroll: duringInitialScroll ? { @MainActor _ in held = replacement } : nil, adornments: .constant([pin]),
+            adornmentAnchor: duringInitialScroll
+                ? nil
+                : { @MainActor _, anchor in
+                    held = replacement
+                    return anchor
+                },
             onAdornment: { event, _ in
                 events.append(event)
                 return nil

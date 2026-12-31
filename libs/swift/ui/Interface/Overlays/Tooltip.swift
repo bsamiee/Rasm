@@ -74,7 +74,9 @@ private struct TooltipModifier<Card: View>: ViewModifier {
         let label = content.windowAnchor(anchor.follow).onHoverIntent(dwell: { session.dwell(dwell) }, isEnabled: followsPointer, { isInside in hover(label: isInside) })
         return label.overlay(
             placed, item: $place, id: \.self, onEnd: { _ in (place == nil ? isPresented : nil)?.wrappedValue = false },
-            content: { _ in TooltipCard(insets: insets, content: card).onHoverIntent(dwell: { HoverDwell(exitDelay: dwell.exitDelay) }, isEnabled: followsPointer, { isInside in hover(card: isInside) }) }
+            content: { _ in
+                TooltipCard(insets: insets, content: card).onHoverIntent(dwell: { HoverDwell(exitDelay: dwell.exitDelay) }, isEnabled: followsPointer, { isInside in hover(card: isInside) })
+            }
         ).onChange(of: stated, initial: true) { _, stated in place = stated.map { $0 ? anchor.frame : nil } ?? place }.onChange(of: anchor.settledFrame) { _, frame in
             place = place.flatMap { place in followsPointer && frame != place ? nil : frame }
         }.onChange(of: place != nil) { _, isOpen in settle(isOpen: isOpen) }.onDisappear {
@@ -113,6 +115,7 @@ private struct TooltipModifier<Card: View>: ViewModifier {
 
 extension View {
     public func tooltip<Card: View>(
-        edge: Edge = .bottom, dwell: HoverDwell = .tooltip, overlay: Overlay = .tooltip, isPresented: Binding<Bool>? = nil, insets: EdgeInsets? = nil, @ContentBuilder content: @escaping @MainActor () -> Card
+        edge: Edge = .bottom, dwell: HoverDwell = .tooltip, overlay: Overlay = .tooltip, isPresented: Binding<Bool>? = nil, insets: EdgeInsets? = nil,
+        @ContentBuilder content: @escaping @MainActor () -> Card
     ) -> some View { modifier(TooltipModifier(overlay: overlay, edge: edge, dwell: dwell, isPresented: isPresented, insets: insets, card: content)) }
 }

@@ -106,7 +106,8 @@ MEANING("Weights a layer takes: the rows of its products side by side, then a bi
     return (imaging_neural_columns(pass) + pass.layer.hidden + 1U) * pass.layer.width;
 }
 
-[[gnu::nothrow]] MEANING("Passes that evaluate a small network at every pixel, layer by layer, or over a coarse grid that grades a picture") size_t imaging_neural_plan(const imaging_neural_network* _Nonnull network, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that evaluate a small network at every pixel, layer by layer, or over a coarse grid that grades a picture") size_t imaging_neural_plan(
+    const imaging_neural_network* _Nonnull network, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

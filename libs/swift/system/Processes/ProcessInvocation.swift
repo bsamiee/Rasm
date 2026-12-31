@@ -1,4 +1,6 @@
 internal import Darwin
+internal import Encoding
+internal import Files
 public import Subprocess
 public import System
 
@@ -12,8 +14,25 @@ extension ProcessInstance {
 
     public func invocation() throws(Errno) -> Invocation {
         try read { () throws(Errno) in
-            let area = try unsafe listKernel(of: UInt8.self) { buffer, size throws(Errno) in try unsafe controlBytes([CTL_KERN, KERN_PROCARGS2, pid], into: buffer, size: size) }
-            return try Self.parseInvocation(from: area)
+            let name = [CTL_KERN, KERN_PROCARGS2, pid]
+            let maximum = try fileCall { sysconf(_SC_ARG_MAX) }
+            try Errno.require(maximum <= Int(Int32.max) - MemoryLayout<Int32>.size, .overflow)
+            let limit = maximum + MemoryLayout<Int32>.size
+            let estimate = Int(try unsafe controlBytes(name, into: nil, size: 0))
+            let capacity = min(estimate + 1, limit)
+            func load(_ size: Int) throws(Errno) -> [UInt8] {
+                try unsafe [UInt8](unsafeUninitializedCapacity: size) { buffer, count throws(Errno) in
+                    let written = Int(try unsafe controlBytes(name, into: buffer.baseAddress, size: Int32(size)))
+                    try Errno.require((0...size).contains(written), .overflow)
+                    count = written
+                }
+            }
+            let area: [UInt8]?
+            do throws(Errno) {
+                let bytes = try load(capacity)
+                area = bytes.count == capacity && capacity < limit ? nil : bytes
+            } catch where error == .noMemory && capacity < limit { area = nil }
+            return try Self.parseInvocation(from: area ?? load(limit))
         }
     }
 

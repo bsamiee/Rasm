@@ -108,9 +108,9 @@ extension ActionStep.Delivery {
         case .posting where kind == .accessibility: return .init(proof: .accepted)
         case .posting: return .init(proof: .posted)
         case .change, .pixels:
-            let found: ActionStep.StepOutcome.Evidence? = try await readBack.change == nil ? nil : observing(events, after: delivered) { _, evidence in
-                ignoringFocusAndSelection && (evidence.change == .focused || evidence.change == .selection) ? nil : evidence
-            }
+            let found: ActionStep.StepOutcome.Evidence? =
+                try await readBack.change == nil
+                ? nil : observing(events, after: delivered) { _, evidence in ignoringFocusAndSelection && (evidence.change == .focused || evidence.change == .selection) ? nil : evidence }
             let missing = ActionStep.StepOutcome(proof: .unanswered, observationFailure: .noChangeSeen)
             let textChange: Result<ActionStep.StepOutcome.Evidence.Change?, AutomationError>? =
                 switch (found, textCheck) {
@@ -154,12 +154,15 @@ extension ActionStep.Delivery {
                 }
             }
             let first = try await read()
-            let awaited: Result<AttributeScalar?, AutomationError>? = try await matches(first) ? .success(first) : observing(events, after: delivered) { _, _ in
-                switch await Result(catching: read) {
-                case .success(let value) where !matches(value): nil
-                case let matched: matched
+            let awaited: Result<AttributeScalar?, AutomationError>? =
+                try await matches(first)
+                ? .success(first)
+                : observing(events, after: delivered) { _, _ in
+                    switch await Result(catching: read) {
+                    case .success(let value) where !matches(value): nil
+                    case let matched: matched
+                    }
                 }
-            }
             let value: AttributeScalar? =
                 switch awaited {
                 case let awaited?: try awaited.get()
@@ -227,12 +230,14 @@ extension ActionStep.Delivery {
         _ match: @escaping @Sendable (ApplicationSession.Message, ActionStep.StepOutcome.Evidence) async -> Value?
     ) async throws(AutomationError) -> Value? {
         try await settling(after: delivered) { end async throws(AutomationError) in
-            try await session.policy.next({ message in
-                switch await session.evidence(of: message, target: target) {
-                case let evidence?: await match(message, evidence)
-                case nil: nil
-                }
-            }, in: events, clock: environment.clock, until: end).flatMap(\.self)
+            try await session.policy.next(
+                { message in
+                    switch await session.evidence(of: message, target: target) {
+                    case let evidence?: await match(message, evidence)
+                    case nil: nil
+                    }
+                }, in: events, clock: environment.clock, until: end
+            ).flatMap(\.self)
         }
     }
 

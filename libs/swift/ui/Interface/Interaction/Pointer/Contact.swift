@@ -472,7 +472,7 @@ private final class ClickRecognizer: NSClickGestureRecognizer, NSGestureRecogniz
     private(set) var press: (place: CGPoint, modifiers: EventModifiers, count: Int)?
 
     func gestureRecognizer(_: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
-        let path = (item == nil ? nil : event.hitView).map { hit in sequence(first: hit) { unsafe $0.superview }.prefix { $0 !== view } }
+        let path = (item == nil ? nil : event.hitView)?.ancestry.prefix { $0 !== view }
         let isOwn = path?.contains { $0 is NSControl || $0 is NSTextView } != true && event.window?.isBlockedByModalInput != true
         press = isOwn ? (event.locationInWindow, EventModifiers(appKitFlags: event.modifierFlags), event.type == .gesture ? 1 : event.clickCount) : nil
         return isOwn

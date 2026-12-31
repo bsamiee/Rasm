@@ -87,13 +87,14 @@ extension GlyphField {
         case .some: break
         }
         _ = try UInt32(rows: drawn.count)
-        let shapes = Array(drawn.compactMap(\.shape.outline).uniqued())
+        let shapes = Array(drawn.lazy.compactMap(\.shape.outline).uniqued())
         let bitmaps = drawn.compactMap(\.shape.bitmap)
-        let outlines = try Self.written(shapes, on: device)
         let offsets = bitmaps.lazy.map(\.pixels.count).offsets
         let count = offsets.last ?? 0
         _ = try UInt32(rows: count)
-        let texels = try bitmaps.isEmpty ? outlines : device.buffer(of: SIMD4<Float16>.self, count: count, options: .storageModeShared, label: "GlyphTexels")
+        let pixels = try bitmaps.isEmpty ? nil : device.buffer(of: SIMD4<Float16>.self, count: count, options: .storageModeShared, label: "GlyphTexels")
+        let outlines = try shapes.isEmpty ? RenderingError.require(pixels, or: .unavailable(.plan)) : Self.written(shapes, on: device)
+        let texels = pixels ?? outlines
         let framed = zip(bitmaps, offsets).map { bitmap, first in
             bitmap.pixels.withUnsafeBytes { source in
                 let start = unsafe texels.contents().advanced(by: first * MemoryLayout<SIMD4<Float16>>.stride)
@@ -225,7 +226,7 @@ extension GlyphField {
         let linear = CGColorSpace.extendedLinearSRGB
         let unavailable = RenderingError.unavailable(.colorSpace(linear as String))
         let space = try RenderingError.require(rasterColorSpace ?? CGColorSpace(name: linear), or: unavailable)
-        let ink = try unsafe RenderingError.require(CGColor(colorSpace: space, components: [CGFloat(color.x), CGFloat(color.y), CGFloat(color.z), 1]), or: unavailable)
+        lazy var tint = unsafe CGColor(colorSpace: space, components: [CGFloat(color.x), CGFloat(color.y), CGFloat(color.z), 1])
         lazy var measuring = try? BitmapLayout.rgba16Float.context(width: 1, height: 1, in: space)
         func bounds(of glyph: Glyph) throws(RenderingError) -> CGRect {
             switch glyph.path {
@@ -252,6 +253,7 @@ extension GlyphField {
                     return Shaped(shape: .outline(GlyphOutline(path: paths.dropFirst().reduce(first) { whole, next in whole.union(next) })), transform: line.transform, rank: rank)
                 default:
                     let bounds = inked.reduce(CGRect.null) { whole, next in whole.union(next.bounds) }
+                    let ink = try RenderingError.require(tint, or: unavailable)
                     let bitmap = try bitmap(in: bounds, scale: rasterScale, space: space, remaining: &remaining) { context in
                         context.setFillColor(ink)
                         inked.forEach { glyph, _ in glyph.draw(in: context) }
@@ -296,6 +298,7 @@ extension GlyphField {
         let font = attributes[kCTFontAttributeName as String].map { font in unsafe unsafeDowncast(font as AnyObject, to: CTFont.self) }
         let isPainted = attributes[kCTAdaptiveImageProviderAttributeName as String] != nil || font.map { font in CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) } == true
         let range = CFRange(location: 0, length: count)
+        let matrix = CTRunGetTextMatrix(run)
         return count == 0
             ? []
             : RecordArena.with { arena in
@@ -314,7 +317,7 @@ extension GlyphField {
                 return (0..<count).compactMap { offset in
                     let index = unsafe indices[offset]
                     let character = valid.contains(index) ? characters.rangeOfComposedCharacterSequence(at: index) : nil
-                    var placement = CTRunGetTextMatrix(run)
+                    var placement = matrix
                     let position = unsafe positions[offset]
                     (placement.tx, placement.ty) = (position.x, position.y)
                     let path = isPainted ? nil : font.flatMap { font in unsafe CTFontCreatePathForGlyph(font, glyphs[offset], &placement) }.flatMap { path in path.isEmpty ? nil : path }

@@ -1,4 +1,5 @@
 internal import Containers
+internal import Imaging
 internal import ImagingLayout
 internal import Testing
 

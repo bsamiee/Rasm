@@ -25,7 +25,7 @@ public struct SimulationStep: Hashable, Sendable {
     public var mostSnapshots: Int = 64
 
     fileprivate var most: Double { Double(mostSteps) }
-    fileprivate var reach: Double { max(most, (mostLag * stepsPerSecond).rounded(.down)) }
+    var reach: Double { max(most, (mostLag * stepsPerSecond).rounded(.down)) }
 
     func reaches(_ time: Double) -> Bool {
         let target = tick(reaching: time)
@@ -78,9 +78,7 @@ private struct Asked {
 
     mutating func answer(at tick: UInt64) -> (pictures: UInt32, carried: UInt64) {
         let last: (pictures: UInt32, carried: UInt64) = (1, 0)
-        do throws(RenderingError) {
-            return failure == nil ? try past(tick) : last
-        } catch {
+        do throws(RenderingError) { return failure == nil ? try past(tick) : last } catch {
             failure = error
             return last
         }

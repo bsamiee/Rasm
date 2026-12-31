@@ -112,10 +112,8 @@ struct WindowIdentityTests {
         let windows = try table.windows(through: worker)
         let again = try table.windows(through: worker)
         #expect(again === windows)
-        switch endingTable {
-        case true: await table.finish()
-        case false: worker.shutdown(.noSuchProcess)
-        }
+        let end: () async -> Void = endingTable ? { await table.finish() } : { worker.shutdown(.noSuchProcess) }
+        await end()
         #expect(throws: AccessibilityError.cancelled) { try windows.read(7) { _ in true } }
         #expect(throws: failure) { try table.windows(through: worker) }
     }

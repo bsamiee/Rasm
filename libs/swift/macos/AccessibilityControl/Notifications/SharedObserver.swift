@@ -112,9 +112,7 @@ final class SharedObserver: Sendable {
 
         var expired: Bool { end.map { now() >= $0 } == true }
 
-        func interrupt(_ cause: AccessibilityError, submitted: Bool) {
-            reply.resolve(with: .failure(submitted ? .unansweredMayHaveRun : expired ? .system(.timedOut) : cause))
-        }
+        func interrupt(_ cause: AccessibilityError, submitted: Bool) { reply.resolve(with: .failure(submitted ? .unansweredMayHaveRun : expired ? .system(.timedOut) : cause)) }
 
         @discardableResult func settle(_ answer: Result<AXError, AccessibilityError>) -> Bool {
             let isTimely = !expired

@@ -16,7 +16,7 @@ internal import SwiftUI
     public var drivers: EffectDriver { display.screen.rate > 0 && (display.cells.dither > 0 || seen.shutter > 0) ? .clock : [] }
     public var withoutFlashes: Self { with { face in face.view = seen.unshuttered } }
 
-    private var seen: imaging_display_viewing { view ?? imaging_display_view(display) }
+    private var seen: imaging_display_viewing { display.viewed(from: view) }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let size = frame.bounds.size
@@ -27,6 +27,15 @@ internal import SwiftUI
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension imaging_display {
+    func viewed(from view: imaging_display_viewing?) -> imaging_display_viewing {
+        switch view {
+        case let view? where abs(view.distance) > 0: view
+        default: imaging_display_view(self)
+        }
+    }
+}
 
 extension imaging_display_viewing {
     var unshuttered: Self {

@@ -32,13 +32,30 @@ public import ShadingLayout
             isGeographic = try fields.decode(forKey: .isGeographic, default: isGeographic)
         }
 
-        @safe public init(_ form: effect_cloud_deck, along path: [effect_cloud_station] = [], inks: [effect_cloud_ink] = [], glow: [effect_cloud_ink] = []) {
-            unsafe (stated, self.path, self.inks, self.glow) = (AuthoredRecord(form), path, inks, glow)
+        @safe public init(_ form: effect_cloud_deck, along path: [effect_cloud_station] = [], inks: [effect_cloud_ink]? = nil, glow: [effect_cloud_ink]? = nil) {
+            let paint = unsafe Self.separated(form)
+            (stated, self.path, self.inks, self.glow) = (paint.record, path, inks ?? paint.inks ?? [], glow ?? paint.glow ?? [])
         }
 
         @safe public var form: effect_cloud_deck {
             get { unsafe stated.stated() }
-            set { stated = unsafe AuthoredRecord(newValue) }
+            set {
+                let paint = unsafe Self.separated(newValue)
+                (stated, inks, glow) = (paint.record, paint.inks ?? inks, paint.glow ?? glow)
+            }
+        }
+
+        @unsafe private static func separated(_ form: effect_cloud_deck) -> (record: AuthoredRecord, inks: [effect_cloud_ink]?, glow: [effect_cloud_ink]?) {
+            var deck = unsafe form
+            func take(_ path: WritableKeyPath<effect_cloud_paint, effect_cloud_ink_rows>) -> [effect_cloud_ink]? {
+                let presets = unsafe effect_cloud_deck.presets.lazy.map { preset in unsafe preset.value.paint[keyPath: path] }
+                return unsafe form.paint[keyPath: path].preset(in: presets).map { rows in
+                    unsafe deck.paint[keyPath: path] = .init()
+                    return rows
+                }
+            }
+            let (inks, glow) = unsafe (take(\.inks), take(\.glow))
+            return unsafe (AuthoredRecord(deck), inks, glow)
         }
 
         public func encode(to encoder: any Encoder) throws(any Error) {
@@ -137,7 +154,9 @@ extension Clouds.Deck: @unsafe FieldFollower {
     fileprivate var drivers: EffectDriver {
         let deck = form
         let followed = unsafe EffectDriver(members.map { member in unsafe member.part.drivers })
-        let moves = unsafe deck.wind != .zero || deck.life.growing > 0 || deck.life.lasting > 0 || deck.edge.boiling > 0
+        let life = unsafe deck.life
+        let lives = life.begun != 0 || life.staggered > 0 || life.growing > 0 || life.lasting > 0
+        let moves = unsafe deck.wind != .zero || lives || deck.edge.boiling > 0
         let movingNoise = unsafe deck.body == .noise && (imaging_noise_rate(deck.noise.density.noise) > 0 || (deck.noise.density.bend_reach > 0 && imaging_noise_rate(deck.noise.density.bend) > 0))
         return followed.union(moves || movingNoise ? .clock : [])
     }
@@ -167,6 +186,8 @@ extension Clouds.Deck: @unsafe FieldFollower {
         return unsafe record.held
     }
 }
+
+extension effect_cloud_ink_rows: @unsafe FieldRows {}
 
 struct SkyTextures: Sendable {
     struct Followed: Sendable {

@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
 internal import Darwin
@@ -185,10 +184,10 @@ extension ServerConnection {
         let owners = current.ownerProcesses(using: transport)
         let held = members.compactMap { member in
             current[id: member.record.id].flatMap { record in
-                owners[record.ownerPID]?[case: \.success] == member.process && member.record.sameOwner(as: record)
+                owners[record.ownerPID]?.success == member.process && member.record.sameOwner(as: record)
                     ? PendingSpaceMembership.Window(record: record, process: member.process, observed: member.observed) : nil
             }
         }
-        return (held, owners.values.firstNonNil { $0[case: \.failure] })
+        return (held, owners.values.firstNonNil(\.failure))
     }
 }

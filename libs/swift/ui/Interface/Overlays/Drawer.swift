@@ -185,11 +185,11 @@ public struct Drawer<Content: View>: View {
                 false)
         }.contentShape(.interaction, .rect).pointerStyle(controls.canResize ? (vertical ? .rowResize : .columnResize) : nil).focusable(
             controls.isInteractive, interactions: controls.canResize ? .edit : .activate
-        ).focused($isGripFocused).focusEffectDisabled().focusVisibleRing(isFocused: isGripFocused, tier: .pill).onKeyPress(keys: KeyEquivalent.arrows.union([.home, .end, .return, .space]), phases: [.down, .repeat]) {
-            press in handleGripKey(press, controls: controls)
-        }.onRoutedWheel { wheel($0, source: .grip, controls: controls) }.pointerDrag(Drag.Configuration(axisLock: controls.axis.dragAxis), isEnabled: controls.isInteractive) { transition in
-            drag(transition, source: .grip, controls: controls)
-        }.layoutDirectionBehavior(.fixed).allowsHitTesting(controls.isInteractive).accessibilityRepresentation {
+        ).focused($isGripFocused).focusEffectDisabled().focusVisibleRing(isFocused: isGripFocused, tier: .pill).onKeyPress(
+            keys: KeyEquivalent.arrows.union([.home, .end, .return, .space]), phases: [.down, .repeat]
+        ) { press in handleGripKey(press, controls: controls) }.onRoutedWheel { wheel($0, source: .grip, controls: controls) }.pointerDrag(
+            Drag.Configuration(axisLock: controls.axis.dragAxis), isEnabled: controls.isInteractive
+        ) { transition in drag(transition, source: .grip, controls: controls) }.layoutDirectionBehavior(.fixed).allowsHitTesting(controls.isInteractive).accessibilityRepresentation {
             let dismiss = (controls.canDismiss ? presentation : nil).map { context in
                 Button {
                     context.dismiss(.gesture)

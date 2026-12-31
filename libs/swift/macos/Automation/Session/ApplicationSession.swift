@@ -155,9 +155,7 @@ public actor ApplicationSession {
             receiving: @escaping @Sendable (ElementNotification<AXElementHandle>) -> Void
         ) async throws(AccessibilityError) {
             self.process = process
-            observer = try await client.worker(for: process).observe(
-                on: element, startingAt: start,
-                ending: { failure in (failure == nil ? nil : ending)?() }, handler: receiving)
+            observer = try await client.worker(for: process).observe(on: element, startingAt: start, ending: { failure in (failure == nil ? nil : ending)?() }, handler: receiving)
         }
 
         mutating func update(_ names: [NSAccessibility.Notification], retryUnsupported: Bool, startingAt start: ContinuousClock.Instant? = nil) async -> [AccessibilityError] {
@@ -183,7 +181,8 @@ public actor ApplicationSession {
         static func retire(_ sessions: [Self]) async -> [AutomationError] {
             sessions.forEach { $0.observer.invalidate() }
             return await withTaskCancellationShield {
-                await sessions.concurrentMap { session in await session.observer.retirement().compactMap { _, answer in session.refusal(answer, adding: false).map { AutomationError($0) } } }.flatMap(\.self)
+                await sessions.concurrentMap { session in await session.observer.retirement().compactMap { _, answer in session.refusal(answer, adding: false).map { AutomationError($0) } } }.flatMap(
+                    \.self)
             }
         }
 

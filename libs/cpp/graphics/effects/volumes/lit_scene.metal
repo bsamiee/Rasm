@@ -206,14 +206,16 @@ template <typename Through>
     const effect_volume held = volumes[index];
     const graphics::shading::Medium<> medium = graphics::shading::medium_of(held.medium);
     const Steam_mixing mixing = Steam_mixing::of(held.vapor, held.air);
+    const float3 size(held.size);
+    const Volume_box box = Volume_box::of(held.place, size, held.form == effect_volume_form_flame ? flame_foot : float3(0.0F));
     output[index] = Volume_matter{
-        .box = Volume_box::of(held.place, float3(held.size), held.form == effect_volume_form_flame ? flame_foot : float3(0.0F)),
-        .density = Volume_box::of(held.density),
-        .temperature = Volume_box::of(held.temperature),
-        .burning = Volume_box::of(held.burning),
-        .color = Volume_box::of(held.color),
-        .origin = Volume_box::of(held.origin),
-        .alternate = Volume_box::of(held.alternate),
+        .box = box,
+        .density = box.grid(held.density, size),
+        .temperature = box.grid(held.temperature, size),
+        .burning = box.grid(held.burning, size),
+        .color = box.grid(held.color, size),
+        .origin = box.grid(held.origin, size),
+        .alternate = box.grid(held.alternate, size),
         .absorption = packed_float3(medium.absorption),
         .scattering = packed_float3(medium.scattering),
         .emission = packed_float3(medium.emission),
@@ -563,7 +565,7 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
                     const float3 point = sight.origin + sight.direction * place;
                     return unrolled<0, 3>(sum, [&](const int axis, const float3 turned) {
                         const float3 step = own.temperature.edge(uint(axis)) / cells[axis];
-                        return turned + width * (refracted(point + step) - refracted(point - step)) * step / (2.0F * metal::length_squared(step));
+                        return turned + width * safe_div(refracted(point + step) - refracted(point - step), 2.0F * metal::length_squared(step)) * step;
                     });
                 });
         };

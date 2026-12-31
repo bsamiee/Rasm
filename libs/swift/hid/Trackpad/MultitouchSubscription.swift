@@ -116,11 +116,7 @@ extension MultitouchDevice {
             extendLifetime(withdrawn)
         }
 
-        fileprivate func transition(to next: Claim?) {
-            MultitouchDevice.claims.withLock { claims in
-                claims[id] = claims[id]?.delivery === self ? next : claims[id]
-            }
-        }
+        fileprivate func transition(to next: Claim?) { MultitouchDevice.claims.withLock { claims in claims[id] = claims[id]?.delivery === self ? next : claims[id] } }
     }
 
     fileprivate enum Claim: Sendable {
@@ -180,15 +176,14 @@ extension MultitouchDevice {
     func subscribe(makeReceiver: @escaping @Sendable () -> @Sendable (Frame?) -> Void, opening: (Delivery) throws(TrackpadError) -> Stream) throws(TrackpadError) -> Subscription {
         let delivery = Delivery(id: id, makeReceiver: makeReceiver)
         try claim(delivery)
-        let stream: Stream
-        do throws(TrackpadError) { stream = try opening(delivery) } catch {
+        let stream = try Result { () throws(TrackpadError) in try opening(delivery) }.mapError { error in
             delivery.close()
             switch delivery.callbacks.wait(timeout: .now()) {
             case .success: delivery.transition(to: nil)
             case .timedOut: delivery.callbacks.notify(queue: .global()) { delivery.transition(to: nil) }
             }
-            throw error
-        }
+            return error
+        }.get()
         switch stream.start() {
         case KERN_SUCCESS:
             delivery.drain(owning: true)

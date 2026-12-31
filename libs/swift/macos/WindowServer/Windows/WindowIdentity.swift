@@ -317,18 +317,17 @@ final class ProcessWindows: Sendable {
         try resolving(desired) { lookup throws(AccessibilityError) in
             let (candidates, listing) = try worker.application.windows().windowCandidates
             let associations = candidates.map { handle in (handle: handle, window: Result { () throws(AccessibilityError) in try association(handle.element, worker.pid) }) }
-            let windows = OrderedDictionary(associations.compactMap { entry in entry.window[case: \.success].flatMap(\.self).map { ($0, entry.handle) } }) { first, _ in first }
+            let windows = OrderedDictionary(associations.compactMap { entry in entry.window.success.flatMap(\.self).map { ($0, entry.handle) } }) { first, _ in first }
             let reads = windows.filter { desired.contains($0.key) }.map { id, handle in
                 (id: id, attributes: handle.element.attributes([.role, .subrole, .document, .title]), bar: Result { () throws(AccessibilityError) in try tabBar(of: handle.element) })
             }
             try AccessibilityError.checkCancellation()
             let failure =
-                listing.first ?? associations.firstNonNil { $0.window[case: \.failure] }
+                listing.first ?? associations.firstNonNil { $0.window.failure }
                 ?? reads.firstNonNil { read in
-                    read.attributes.fields.firstNonNil { field in AccessibilityError.failure { () throws(AccessibilityError) in _ = try read.attributes.value(field.name) } }
-                        ?? read.bar[case: \.failure]
+                    read.attributes.fields.firstNonNil { field in AccessibilityError.failure { () throws(AccessibilityError) in _ = try read.attributes.value(field.name) } } ?? read.bar.failure
                 }
-            let bars = Dictionary(uniqueKeysWithValues: reads.compactMap { read in read.bar[case: \.success].map { (read.id, $0) } })
+            let bars = Dictionary(uniqueKeysWithValues: reads.compactMap { read in read.bar.success.map { (read.id, $0) } })
             let (groups, live) = try state.withLock { held throws(AccessibilityError) in
                 let live = try (held?.lookups[lookup]).required(or: .cancelled)
                 return (held?.tabs.settle(bars.filter { live.contains($0.key) }, of: Set(windows.keys).subtracting(desired.subtracting(live))) ?? [], live)
@@ -375,7 +374,7 @@ extension ServerConnection {
         in observed: Set<CGWindowID>, owner pid: pid_t, retaining previous: [CGWindowID: WindowIdentity]
     ) async -> (identities: [CGWindowID: WindowIdentity], failure: WindowServerError?) {
         let owner = Result { () throws(WindowServerError) in try transport.processInstance(pid) }
-        let process = owner[case: \.success]
+        let process = owner.success
         let prior = previous.filter { process != nil && $0.value.process == process }
         let desired = observed.union(prior.keys)
         let outcome = await Result { () async throws(WindowServerError) -> WindowReads? in
@@ -384,7 +383,7 @@ extension ServerConnection {
                 try await worker.perform { [windowAccess] () throws(AccessibilityError) in try windowAccess.processes?.windows(through: worker).inspect(desired) }
             }
         }
-        let reads = outcome[case: \.success].flatMap(\.self) ?? WindowReads(failure: outcome[case: \.failure])
+        let reads = outcome.success.flatMap(\.self) ?? WindowReads(failure: outcome.failure)
         let live = desired.subtracting(reads.invalidated)
         let tabs = TabGroups<AXElementHandle>.keys(of: reads.shown, apart: reads.separate, in: live, retaining: prior.compactMapValues(\.tabGroupID))
         let identities = live.map { id -> (CGWindowID, WindowIdentity) in

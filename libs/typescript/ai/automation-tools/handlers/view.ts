@@ -99,7 +99,7 @@ const view = (render?: (target: ApplicationInterface, id: string) => Effect.Effe
         const target = yield* Effect.cached(current);
         const windows = (selectNumbers: Parameters<typeof windowsOf>[1]) => Effect.flatMap(target, (application) => windowsOf(application, selectNumbers));
         const screen = Effect.gen(function* () {
-            yield* duration === undefined && !text && !annotations && !names ? Effect.void : McpSchema.InvalidParams.make({ message: 'of:"all" without a target takes no annotations, duration, names or text' });
+            yield* duration === undefined && !text && annotations === false && names === false ? Effect.void : McpSchema.InvalidParams.make({ message: 'of:"all" without a target takes no annotations, duration, names or text' });
             const { frames, ...outcome } = yield* client.screen({ longestSide: Option.some(longestSide) });
             yield* Effect.forEach(Array.getSuccesses(frames), ({ png }) => ShownImages.add(png), { discard: true });
             return { captures: [{ ...outcome, frames: frames.map(Result.map(Struct.omit(['png']))) }] };
@@ -164,7 +164,7 @@ const view = (render?: (target: ApplicationInterface, id: string) => Effect.Effe
                 const association = Result.getSuccess(attachment);
                 const recorded = UndefinedOr.map(movie, (url) => ({ movie: ShownImages.movieUrl(url, index) }));
                 const outline = 'target' in shot ? shot.target.read() : Effect.map(client.interface({ instance, scope: { _tag: 'application' } }), (tree) => InterfaceOutline.make({ instance, tree, ...Option.getOrUndefined(association) }));
-                const read = yield* AutomationError.toResult(annotations && Option.isSome(association) ? outline : Effect.succeed(undefined));
+                const read = yield* AutomationError.toResult(annotations !== false && Option.isSome(association) ? outline : Effect.undefined);
                 const requested = yield* ShownImages.reserve;
                 yield* 'target' in shot ? shot.target.ensureAttached : Effect.void;
                 const currentWatch = Option.filter(association, (held) => Option.contains(client.watchId(instance), held));
@@ -176,7 +176,7 @@ const view = (render?: (target: ApplicationInterface, id: string) => Effect.Effe
                     }) ?? [];
                 const mode: Capture['mode'] =
                     duration === undefined
-                        ? { _tag: 'still', annotations: labels.map(Struct.omit(['ref'])), text, ...(typeof annotations === 'object' && { annotationStyle: annotations }), ...(names && { names: true }), ...(typeof names === 'object' && { labelPolicy: names }) }
+                        ? { _tag: 'still', annotations: labels.map(Struct.omit(['ref'])), text, ...(typeof annotations === 'object' && { annotationStyle: annotations }), ...(names !== false && { names: true }), ...(typeof names === 'object' && { labelPolicy: names }) }
                         : { _tag: 'recording', keyFrameLimit: keyFrameLimit ?? keyFrames, duration, ...recorded };
                 const capture = client.capture({ instance, source, longestSide: Option.some(longestSide), mode });
                 const { frames, ...outcome } = yield* shots.length === 1 ? capture : capture.pipe(Effect.orElseSucceed((failure): typeof Capture.Outcome.Type => ({ frames: [Result.fail(AutomationError.classify(failure))] })));

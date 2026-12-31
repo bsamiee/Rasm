@@ -1,5 +1,6 @@
 internal import Algorithms
 public import AppKit
+internal import Desktop
 internal import Foundation
 internal import MacOSSPI
 internal import MemberwiseInit

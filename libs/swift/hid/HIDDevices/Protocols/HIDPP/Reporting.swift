@@ -212,11 +212,12 @@ extension HIDPP {
             let retiring = Set(scopes.filter { key, scope in scope.released == nil && (id == nil || key == id) && (target == nil || scope.target == target) }.keys)
             claims = claims.compactMap { claim -> Claim? in
                 let members = claim.members.subtracting(retiring)
-                let phase: Claim.Phase? = switch (members.isEmpty, claim.phase) {
-                case (true, .pending), (true, .unchanged): nil
-                case (true, .installed), (true, .submitted): .restoring(cleanup)
-                default: claim.phase
-                }
+                let phase: Claim.Phase? =
+                    switch (members.isEmpty, claim.phase) {
+                    case (true, .pending), (true, .unchanged): nil
+                    case (true, .installed), (true, .submitted): .restoring(cleanup)
+                    default: claim.phase
+                    }
                 return phase.map { Claim(state: claim.state, change: claim.change, interval: claim.interval, members: members, phase: $0) }
             }
             let changed = claims.filter { $0.phase == .restoring(cleanup) }

@@ -138,7 +138,8 @@ static_assert(sizeof(effect_ground_weather_frame) == 712U);
 #ifndef __METAL_VERSION__
 
 [[gnu::nothrow]]
-MEANING("Passes that wet, flood, dry, snow under or thaw a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw") size_t effect_ground_weather_plan(const effect_ground_weather_scene* _Nonnull scene, SCHEDULING_OUTPUT);
+MEANING("Passes that wet, flood, dry, snow under or thaw a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw") size_t effect_ground_weather_plan(
+    const effect_ground_weather_scene* _Nonnull scene, SCHEDULING_OUTPUT);
 
 #endif
 
@@ -268,7 +269,7 @@ struct Ground_weather {
             const float excess = metal::fdim(rain, seepage) * metal::smoothstep(0.85F, 1.0F, filled);
             const float soaking = safe_div(metal::fdim(steady, before.stored) * capacity, rain);
             const float running = metal::powr(3.0F * viscosity * excess * soil.run / (shading_standard_gravity * steep), 1.0F / 3.0F);
-            const float thinned = metal::rsqrt(1.0F / metal::max(before.film * before.film, FLT_MIN) + safe_div(shading_standard_gravity * steep * seconds, viscosity * soil.run));
+            const float thinned = before.film * metal::rsqrt(1.0F + before.film * before.film * safe_div(shading_standard_gravity * steep * seconds, viscosity * soil.run));
 
             const float level = surface(before.pooled + excess * metal::max(seconds - soaking, 0.0F));
             const float losing = metal::fdim(seepage + air, rain);

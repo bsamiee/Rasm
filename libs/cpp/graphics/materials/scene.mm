@@ -744,9 +744,7 @@ auto surroundings_of(const material_shape& shape, std::optional<const material_e
         const auto supplies = borrowed(held.supplies, held.supply_count);
         Value_key key{};
         key.add(passes.finest, borrowed(passes.cycles), borrowed(passes.exposure), borrowed(passes.weathering), borrowed(passes.wash), borrowed(passes.grouping), supplies.size());
-        std::ranges::for_each(supplies, [&](const material_supply& supply) {
-            key.add(id<MTLTexture>{supply.texture}, graphics::materials::lanes_of(supply), supply.radius, supply.basis);
-        });
+        std::ranges::for_each(supplies, [&](const material_supply& supply) { key.add(id<MTLTexture>{supply.texture}, graphics::materials::lanes_of(supply), supply.radius, supply.basis); });
         std::ranges::for_each(borrowed(passes.outline), [&](const material_outline& outline) {
             key.add(id<MTLTexture>{outline.mask}, outline.channel, outline.level, outline.diagonal, outline.capacity, outline.stock);
             std::ranges::for_each(borrowed(outline.drawing), [&](const material_drawing& drawing) { drawn(key, drawing); });
@@ -1326,8 +1324,14 @@ auto pend_mesh(const Library& library, const material_shape& shape, const Placed
     Storing storing{.memory = library.queue->memory()};
     const auto corners = triangle_corners * mesh.triangle_count;
     const auto upload = [&](const auto& list) { return list.empty() ? nil : storing.copy(list); };
-    const std::array<id<MTLBuffer> _Nullable, listed_columns> lists{upload(borrowed(mesh.positions, mesh.vertex_count)), upload(borrowed(mesh.triangles, corners)),
-        upload(borrowed(mesh.normals, corners)), upload(borrowed(mesh.coordinates, corners)), mesh.slots != nullptr ? upload(sorted) : nil, upload(grouped)};
+    const std::array<id<MTLBuffer> _Nullable, listed_columns> lists{
+        upload(borrowed(mesh.positions, mesh.vertex_count)),
+        upload(borrowed(mesh.triangles, corners)),
+        upload(borrowed(mesh.normals, corners)),
+        upload(borrowed(mesh.coordinates, corners)),
+        mesh.slots != nullptr ? upload(sorted) : nil,
+        upload(grouped)
+    };
     const auto& [positions, triangles, normals, coordinates, order, objects] = lists;
     const id<MTLBuffer> rims = placed.is_raised() ? storing.copy(ended()) : nil;
     const id<MTLBuffer> vertices = storing.room<material_vertex>(triangle_corners * mesh.triangle_count, MTLResourceStorageModeShared);
@@ -2890,8 +2894,9 @@ auto render(material_scene& scene,
     const auto& rig = lighting->rig;
     const std::array<id<MTLTexture> _Nullable, 3> panoramas{rig.panorama, rig.reflection.panorama, rig.background.panorama};
     const bool separate = independent(planes, shapes->tables().inputs, reached(shapes->plane), reached(shapes->rays), lighting->reached, std::views::keys(lighting->leveled), panoramas);
-    return valid({{.holds = separate, .reason = "the planes of the picture overlap one another or an input of the scene"}})
-        .and_then([&] { return scene.draw(filled(follows).value_or(radiance), radiance, drawn); });
+    return valid({{.holds = separate, .reason = "the planes of the picture overlap one another or an input of the scene"}}).and_then([&] {
+        return scene.draw(filled(follows).value_or(radiance), radiance, drawn);
+    });
 }
 
 }

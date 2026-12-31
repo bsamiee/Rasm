@@ -36,6 +36,7 @@ private let refusedOpens: [(cause: any Error, error: DeviceError)] = [
 
 private final class Recorder: Sendable {
     private let phases = Recorded<String>()
+    let closed = Deferred<Void, Never>()
 
     var log: [String] { phases.elements }
 
@@ -63,6 +64,7 @@ private final class Recorder: Sendable {
                 record("monitor \(selection.map { selection in selection.reportIDs.map(\.lowerBound.rawValue) } ?? [])")
             },
             close: { [self] () throws(DeviceError) in
+                defer { closed.resolve() }
                 record("close")
                 try (failure.map(Result.failure) ?? .success(())).get()
             })
@@ -160,6 +162,7 @@ private final class Recorder: Sendable {
         let attachment = try devices.attach { _ in recorder.client { reached in hooks[reached]?() } }
         let access = recorder.seizing { reached in hooks[reached]?() }
         await #expect(throws: error) { try await devices.withConnection(to: attachment, access: access, until: deadline) { _, _ in recorder.record("body") } }
+        try await recorder.closed.value()
         expectNoDifference(recorder.log, log)
     }
 

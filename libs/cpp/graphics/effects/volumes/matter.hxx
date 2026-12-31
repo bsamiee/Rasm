@@ -26,7 +26,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-CONSTANT uint32_t volume_most_crossed = effect_volume_most_filled + 8U;
+CONSTANT uint32_t volume_most_crossed = effect_volume_most;
 CONSTANT uint32_t volume_flames_constant = 0U;
 CONSTANT uint32_t volume_stored_grids = effect_volume_most_grids + 2U * effect_volume_most_filled;
 CONSTANT uint32_t volume_levels = 4U;
@@ -52,7 +52,10 @@ struct Volume_box {
         };
     }
 
-    static auto of(const field_picture field) -> Volume_box { return of(field.place, float3(field.extent)); }
+    auto grid(const field_picture field, const float3 size) const -> Volume_box {
+        const float3 extent(field.extent);
+        return metal::all(extent == 0.0F) ? *this : of(field.place, metal::select(extent, size, extent == 0.0F));
+    }
 
     auto along(const float3 way) const -> float3 { return float3(metal::dot(way, float3(axes[0])), metal::dot(way, float3(axes[1])), metal::dot(way, float3(axes[2]))); }
 

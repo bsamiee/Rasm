@@ -33,7 +33,9 @@ extension Connection<JSONRPCError> {
 
 extension Configuration {
     static func shell(_ script: String, _ arguments: String..., options: PlatformOptions = PlatformOptions()) -> Self {
-        Self(executable: .name("bash"), arguments: Arguments(["-c", script, "bash"] + arguments), platformOptions: options)
+        Self(
+            executable: .name("bash"), arguments: Arguments(["-c", script, "bash"] + arguments), environment: .custom([:]).updating(["PATH": ProcessInfo.processInfo.environment["PATH"]]),
+            platformOptions: options)
     }
 }
 

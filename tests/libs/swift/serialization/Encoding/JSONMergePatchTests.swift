@@ -1,3 +1,4 @@
+internal import CasePathsCore
 internal import CustomDump
 internal import Encoding
 internal import Testing

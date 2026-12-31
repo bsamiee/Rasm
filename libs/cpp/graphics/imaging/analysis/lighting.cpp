@@ -460,9 +460,12 @@ auto gel_through(const shading_light_rig& rig, packed_float3 color) -> shading_l
     return {.color = packed(simd_max(seen + simd_float3{rig.keeps_color, rig.keeps_color, rig.keeps_color}, simd_float3{}))};
 }
 
-auto followed_by(const shading_light_rig& rig, std::ranges::forward_range auto&& own, float level, const imaging_light& light,
-    std::span<const imaging_light_accent> accents, std::span<shading_light_rig_lamp> output)
-    -> std::uint32_t {
+auto followed_by(const shading_light_rig& rig,
+    std::ranges::forward_range auto&& own,
+    float level,
+    const imaging_light& light,
+    std::span<const imaging_light_accent> accents,
+    std::span<shading_light_rig_lamp> output) -> std::uint32_t {
     const auto in_role = [&](shading_light_rig_role role) { return data::outcomes::find(own, role, &shading_light_rig_lamp::role); };
     const auto stood = [&](shading_light_rig_lamp lamp, simd_float3 toward, float stops, packed_float3 color) {
         lamp.azimuth = std::atan2(toward.x, toward.z);

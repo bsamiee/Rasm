@@ -256,7 +256,8 @@ MEMBER(imaging_flare_element, scaled(self:by:)) static inline imaging_flare_elem
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Passes that draw the light a lens and the air add to a picture. Each part left out costs nothing") size_t imaging_flare_plan(const imaging_flare_scene* scene, SCHEDULING_OUTPUT);
+[[gnu::nothrow]]
+MEANING("Passes that draw the light a lens and the air add to a picture. Each part left out costs nothing") size_t imaging_flare_plan(const imaging_flare_scene* scene, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

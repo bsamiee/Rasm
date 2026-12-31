@@ -74,6 +74,8 @@ internal import Testing
         settings.overlays.proxy.pixelBlockSize = .nan
         expectNoDifference(settings.policy.switcherColumns, 1)
         expectNoDifference(settings.input.eventTap.holdLimit, .milliseconds(10))
+        expectNoDifference(settings.overlays.proxy.pixelBlockSize, WindowProxyStyle.standard.pixelBlockSize)
+        settings.overlays.proxy.pixelBlockSize = 0
         expectNoDifference(settings.overlays.proxy.pixelBlockSize, 1)
     }
 

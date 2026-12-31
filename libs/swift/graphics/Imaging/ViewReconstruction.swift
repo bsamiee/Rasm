@@ -227,7 +227,7 @@ private final class FrameStream: Sendable {
             motion_jittered: motionIncludesJitter ? 1 : 0, reset: restarts ? 1 : 0, exposed: exposure == nil ? 1 : 0)
         try withUnsafePointer(to: frame) { frame throws(RenderingError) in try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_prepare(handle, frame, .metal4, error) } }
         let encoded = try graph.frameworkPass(usages: reads + [PassResourceUsage(resource: output, access: .write(stages: .dispatch))]) { commands, fence throws(RenderingError) in
-            frame.fence = Unmanaged.passUnretained(fence)
+            unsafe frame.fence = Unmanaged.passUnretained(fence)
             var resources: UnsafeMutableRawPointer?
             try withUnsafePointer(to: frame) { frame throws(RenderingError) in
                 try unsafe RenderingError.settling { error in unsafe reconstruction_scaler_encode(handle, frame, commands, &resources, error) }

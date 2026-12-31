@@ -206,10 +206,10 @@ private struct HierarchyReader: Sendable {
             relationships.contains(field.name) ? field.limited(to: childLimit, scalar: request.scalarRelationships.contains(field.name)) : field
         }
         let references = OrderedSet(visible.flatMap { $0.observation.projected?.references ?? [] })
-        let bindings = hasExpired ? [:] : root.bindings(for: references).filter { _, binding in binding[case: \.success].map { allowing?($0) != false } ?? true }
+        let bindings = hasExpired ? [:] : root.bindings(for: references).filter { _, binding in binding.success.map { allowing?($0) != false } ?? true }
         let fields = visible.map { field in field.binding { bindings[$0] } }
         let fieldError = visible.firstNonNil { $0.failure(relationship: relationships.contains($0.name), childLimit: childLimit) }
-        let error = read.error ?? fieldError ?? references.firstNonNil { bindings[$0]?[case: \.failure] }
+        let error = read.error ?? fieldError ?? references.firstNonNil { bindings[$0]?.failure }
         let isCut = childLimit < arrayLimit && read.fields.contains { relationships.contains($0.name) && $0.exceeds(childLimit) }
         let limits: OrderedDictionary<TraversalLimit, Bool> = [
             .attributes: read.hasOmittedAttributes, .array: read.hasOmittedDetails || fields.contains { $0.truncated || $0.exceeds(arrayLimit) },
@@ -300,7 +300,7 @@ private struct HierarchyReader: Sendable {
         switch sampling {
         case .withheld(let evidence):
             let claim = Result(catching: evidence.isProtected)
-            return Sample(fields: Result(catching: evidence.answered)[case: \.success]?.protectionFields ?? [], error: claim[case: \.failure], protection: claim)
+            return Sample(fields: Result(catching: evidence.answered).success?.protectionFields ?? [], error: claim.failure, protection: claim)
         case .disclosed(let batch, let confirmation, let content):
             let projection = content.projection
             let fetched = content.pages.keyed(by: \.name)
@@ -312,7 +312,7 @@ private struct HierarchyReader: Sendable {
             let sampled = ElementSnapshot.protection(in: (confirmation ?? batch).fields) ?? previous?.protection
             return Sample(
                 fields: projection.occurrences.compactMap { name in retained[name] ?? observed(name) }, metadata: content.metadata, source: previous?.source == .bulk ? .recovered : .element,
-                error: Result(catching: batch.answered)[case: \.failure] ?? pageError ?? retainedError, hasOmittedAttributes: projection.truncated,
+                error: Result(catching: batch.answered).failure ?? pageError ?? retainedError, hasOmittedAttributes: projection.truncated,
                 hasOmittedDetails: content.truncated || previous?.hasOmittedDetails == true, stringTruncationRequested: previous?.stringTruncationRequested.intersection(retained.keys) ?? [],
                 protection: previous?.protection == .success(true) ? .success(true) : sampled)
         }
@@ -487,7 +487,7 @@ extension ElementSnapshot.Field where Reference == AXElementHandle {
             case .missing where relationship && childLimit == 0 && count != nil: nil
             case .null where (count ?? 0) <= offset: nil
             case .unanswered, .missing, .null, .malformed: observation.failure
-            case .value(.list(let items)) where relationship && name != .sections: items.firstNonNil { $0.reference[case: \.failure] }
+            case .value(.list(let items)) where relationship && name != .sections: items.firstNonNil { $0.reference.failure }
             case .value(.malformed): .malformed
             default: nil
             }

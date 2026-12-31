@@ -34,9 +34,7 @@ struct AudioHardware: Sendable {
             (self.objectID, property) = (objectID, PropertyAddress(selector, scope: scope, element: element))
         }
 
-        var query: HostQuery {
-            AudioDevice.Route.allCases.first { $0.address == self }.map(HostQuery.audioRoute) ?? (self == .processes ? .audioProcesses : .audioDevices)
-        }
+        var query: HostQuery { AudioDevice.Route.allCases.first { $0.address == self }.map(HostQuery.audioRoute) ?? (self == .processes ? .audioProcesses : .audioDevices) }
 
         fileprivate var object: AudioHardwareObject { AudioHardwareObject(id: objectID) }
 
@@ -59,9 +57,7 @@ struct AudioHardware: Sendable {
         }
     }
 
-    var contains: @Sendable (Address) -> Bool = { address in
-        (try? address.resolved).map { target in target.object.hasProperty(address: target.property) } ?? false
-    }
+    var contains: @Sendable (Address) -> Bool = { address in (try? address.resolved).map { target in target.object.hasProperty(address: target.property) } ?? false }
     var isSettable: @Sendable (Address) throws(any Error) -> Bool = { address in
         let target = try address.resolved
         return try target.object.isPropertySettable(address: target.property)
@@ -100,9 +96,7 @@ struct AudioHardware: Sendable {
             let device = AudioHardwareDevice(id: id)
             let streams = try device.streams.filter { stream in try directions.contains(stream.direction) }
             let formats = streams.flatMap { stream in [kAudioStreamPropertyStartingChannel, kAudioStreamPropertyVirtualFormat].map { Address($0, of: stream.id) } }
-            let controls = try device.controls.flatMap { control in
-                [kAudioControlPropertyScope, kAudioControlPropertyElement].map { Address($0, of: control.id) }
-            }
+            let controls = try device.controls.flatMap { control in [kAudioControlPropertyScope, kAudioControlPropertyElement].map { Address($0, of: control.id) } }
             return (formats + controls).filter { $0.object.hasProperty(address: $0.property) }
         }
     }
@@ -191,13 +185,9 @@ struct AudioHardware: Sendable {
 
     func require(_ claim: Claim, for query: HostQuery) throws(HostError) { try HostError.require(claims[claim.id] != nil && !restarting, .superseded(query)) }
 
-    func revision(of address: AudioHardware.Address) -> UInt64? {
-        installed[address].flatMap { entry in entry.id.map { id in entry.revision &+ pending.withLock { $0[id]?.count ?? 0 } } }
-    }
+    func revision(of address: AudioHardware.Address) -> UInt64? { installed[address].flatMap { entry in entry.id.map { id in entry.revision &+ pending.withLock { $0[id]?.count ?? 0 } } } }
 
-    private nonisolated func enqueue(_ work: @escaping @Sendable (isolated AudioListeners) -> Void) {
-        queue.async { [self] in assumeIsolated(work) }
-    }
+    private nonisolated func enqueue(_ work: @escaping @Sendable (isolated AudioListeners) -> Void) { queue.async { [self] in assumeIsolated(work) } }
 
     nonisolated func subscribe<Value: Sendable>(
         _ claim: Claim, to root: AudioHardware.Address, reading: Reading, _ read: @escaping @Sendable (AudioSystem) throws(HostError) -> Value,
@@ -206,17 +196,19 @@ struct AudioHardware: Sendable {
         enqueue { [claim] owner in
             owner.readers[claim.id] = { [weak claim, opened = owner.generation] listeners, system, discover in
                 claim.map { claim in
-                    do throws(HostError) {
-                        switch try discover ? listeners.expand(claim, root, reading, opened, system) : false {
-                        case true:
-                            listeners.enqueue { [id = claim.id] in $0.project([id]) }
-                            return
-                        case false: break
-                        }
-                        let value = try read(system)
+                    let outcome = Result { () throws(HostError) -> Value? in
+                        let changed = try discover ? listeners.expand(claim, root, reading, opened, system) : false
+                        let value = try changed ? nil : read(system)
                         try listeners.require(claim, for: root.query)
-                        publish(listeners.generation, .success(value))
-                    } catch { publish(listeners.generation, .failure(error)) }
+                        return value
+                    }
+                    switch outcome {
+                    case .success(nil):
+                        listeners.enqueue { [id = claim.id] in $0.project([id]) }
+                        return
+                    case .success(let value?): publish(listeners.generation, .success(value))
+                    case .failure(let error): publish(listeners.generation, .failure(error))
+                    }
                     claim.wake.yield()
                     switch listeners.claims[claim.id] {
                     case nil: claim.wake.finish()
@@ -240,9 +232,7 @@ struct AudioHardware: Sendable {
     }
 
     private func project(_ ids: [UUID], discover: Bool = true) {
-        func shared<Key: Hashable & Sendable, Value: Sendable, Failure: Error>(
-            _ read: @escaping @Sendable (Key) throws(Failure) -> Value
-        ) -> @Sendable (Key) throws(Failure) -> Value {
+        func shared<Key: Hashable & Sendable, Value: Sendable, Failure: Error>(_ read: @escaping @Sendable (Key) throws(Failure) -> Value) -> @Sendable (Key) throws(Failure) -> Value {
             let values = Mutex<[Key: Value]>([:])
             return { key throws(Failure) in
                 switch values.withLock({ $0[key] }) {
@@ -273,15 +263,21 @@ struct AudioHardware: Sendable {
         switch reading {
         case .process: return [kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput].map { AudioHardware.Address($0, of: id) }.filter(hardware.contains)
         case .listening:
-            return (common + [AudioHardware.Address(kAudioDevicePropertyStreamConfiguration, of: id, .output), AudioDevice.ListeningMode.address(on: id), AudioDevice.ListeningMode.capabilities(on: id)]).filter(hardware.contains)
+            return
+                (common + [AudioHardware.Address(kAudioDevicePropertyStreamConfiguration, of: id, .output), AudioDevice.ListeningMode.address(on: id), AudioDevice.ListeningMode.capabilities(on: id)])
+                .filter(hardware.contains)
         case .output, .device:
             let directions: [AudioHardwareDirection] = reading == .output ? [.output] : [.output, .input]
-            let selectors = [kAudioDevicePropertyStreams, kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioDevicePropertyPreferredChannelLayout, kAudioDevicePropertyPreferredChannelsForStereo]
+            let selectors = [
+                kAudioDevicePropertyStreams, kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyDeviceCanBeDefaultDevice, kAudioDevicePropertyPreferredChannelLayout,
+                kAudioDevicePropertyPreferredChannelsForStereo
+            ]
             let channels = try directions.map { direction throws(HostError) in
                 let elements = try [kAudioObjectPropertyElementMain] + hardware.channels(id, direction)
-                return selectors.map { AudioHardware.Address($0, of: id, direction) } + elements.flatMap { element in
-                    [kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyMute, kAudioDevicePropertyVolumeRangeDecibels].map { AudioHardware.Address($0, of: id, direction, element: element) }
-                }
+                return selectors.map { AudioHardware.Address($0, of: id, direction) }
+                    + elements.flatMap { element in
+                        [kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyMute, kAudioDevicePropertyVolumeRangeDecibels].map { AudioHardware.Address($0, of: id, direction, element: element) }
+                    }
             }.flatMap(\.self)
             let main = [kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice].map { AudioHardware.Address($0, of: id, .output) }
             return try (common + channels + main).filter(hardware.contains) + hardware.dependencies(id, directions)
@@ -321,9 +317,7 @@ struct AudioHardware: Sendable {
         }
     }
 
-    private func retire(_ keys: Set<AudioHardware.Address>) -> HostError? {
-        HostError(keys.compactMap { key in claims.values.contains { $0.addresses.contains(key) } ? nil : remove(key) })
-    }
+    private func retire(_ keys: Set<AudioHardware.Address>) -> HostError? { HostError(keys.compactMap { key in claims.values.contains { $0.addresses.contains(key) } ? nil : remove(key) }) }
 
     private func release(_ id: UUID) -> HostError? {
         readers[id] = nil
@@ -346,14 +340,15 @@ struct AudioHardware: Sendable {
 
     private func deliver() {
         let signals = pending.withLock { exchange(&$0, with: [:]) }
-        let changed = Set(signals.compactMap { id, report -> AudioHardware.Address? in
-            switch installed[report.address]?.id {
-            case .some(id):
-                installed[report.address]?.revision &+= report.count
-                return report.address
-            default: return nil
-            }
-        })
+        let changed = Set(
+            signals.compactMap { id, report -> AudioHardware.Address? in
+                switch installed[report.address]?.id {
+                case .some(id):
+                    installed[report.address]?.revision &+= report.count
+                    return report.address
+                default: return nil
+                }
+            })
         let affected = claims.filter { !$0.value.addresses.isDisjoint(with: changed) }
         switch changed {
         case _ where changed.contains(.restarts):
@@ -376,8 +371,9 @@ struct AudioHardware: Sendable {
         default:
             let discover = changed.contains { address in
                 switch address.property.mSelector {
-                case kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyMute, kAudioLevelControlPropertyScalarValue, kAudioBooleanControlPropertyValue,
-                    kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput: false
+                case kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyMute, kAudioLevelControlPropertyScalarValue,
+                    kAudioBooleanControlPropertyValue, kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput:
+                    false
                 default: true
                 }
             }
@@ -390,9 +386,7 @@ struct AudioHardware: Sendable {
     fileprivate let property: AudioObjectPropertyAddress
     fileprivate let changed: @Sendable () -> Void
 
-    func propertiesChanged(properties: [AudioObjectPropertyAddress]) {
-        properties.firstIndex(of: property).map { _ in changed() }
-    }
+    func propertiesChanged(properties: [AudioObjectPropertyAddress]) { properties.firstIndex(of: property).map { _ in changed() } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

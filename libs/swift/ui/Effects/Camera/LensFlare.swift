@@ -88,8 +88,7 @@ public import SwiftUI
         }
         return EffectDraw(
             effect_flare(lamps: UInt32(seen.count)), payload: RecordRows(seen) + RecordRows(flares.flatMap(\.elements)),
-            reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? frame.bounds.size : .zero, spread: .zero, dithers: true,
-            refusal: flares.contains(where: \.readsTextures) ? .textureInputs : nil)
+            reach: seen.contains { lamp in lamp.lamp.measured > 0 } ? frame.bounds.size : .zero, spread: .zero, dithers: true, refusal: flares.contains(where: \.readsTextures) ? .textureInputs : nil)
     }
 
     // --- [TEXTURES]

@@ -93,19 +93,108 @@ private final class Fixture: Sendable {
         let existing = Benchmark.benchmarks
         register(body, measuring: measurement)
         let registered = Benchmark.benchmarks
-        try #require(registered.count == existing.count + 1)
         try #require(registered.dropLast().elementsEqual(existing, by: { left, right in left === right }))
         let benchmark = try #require(registered.last)
-        try #require(benchmark.name == "advance/\(body)/1-step")
+        try #require(benchmark.name.elementsEqual("advance/\(body)/1-step"))
         benchmark.setupState = try acquire()
         return (benchmark, try #require(benchmark.configuration.teardown))
     }
 
-    func record(_ metric: BenchmarkMetric, value: Int) { events.withLock { $0.append(.delivered(metric, value)) } }
-}
+    private func record(_ metric: BenchmarkMetric, value: Int) { events.withLock { $0.append(.delivered(metric, value)) } }
 
-private func measured(_ values: [Int]) -> [Fixture.Event] {
-    values.flatMap { value -> [Fixture.Event] in [.operation(value), .projected(value), .delivered(.custom("count", useScalingFactor: false), value)] }
+    private func measured(_ values: [Int]) -> [Event] { values.flatMap { value -> [Event] in [.operation(value), .projected(value), .delivered(.custom("count", useScalingFactor: false), value)] } }
+
+    private func requireClosed(_ benchmark: Benchmark, after events: [Event], sourceLocation: SourceLocation = #Testing::sourceLocation) throws {
+        let expected = events + [.closed(cancelled: false)]
+        try #require(history.elementsEqual(expected), "\(benchmark.name)", sourceLocation: sourceLocation)
+        let released = benchmark.setupState == nil
+        try #require(released, "\(benchmark.name) retained its input", sourceLocation: sourceLocation)
+    }
+
+    func sample(_ body: Body, measuring selection: BenchmarkSupport.Measurement) async throws {
+        let (benchmark, teardown) = try prepared(body, measuring: selection)
+        benchmark.customMetricMeasurement = record
+        await benchmark.run()
+        await benchmark.run()
+        let samples: [Event] = selection == .timed ? measured([1, 2]) : [.operation(1), .operation(2)]
+        let observed = [Event.acquired] + samples
+        try #require(history.elementsEqual(observed), "\(body)")
+        try await Task {
+            unsafe withUnsafeCurrentTask { task in unsafe task?.cancel() }
+            try await teardown()
+        }.value
+        try requireClosed(benchmark, after: observed + [.operation(3), .compared(3)])
+        try #require(benchmark.failureReason == nil, "\(body)")
+    }
+
+    func warmUp(_ body: Body) async throws {
+        let (benchmark, teardown) = try prepared(body)
+        await benchmark.run()
+        let first = try #require(benchmark.failureReason)
+        try #require(first.contains("warmup"))
+        await benchmark.run()
+        await benchmark.run()
+        try await teardown()
+        let reported = try #require(benchmark.failureReason)
+        try #require(reported.elementsEqual(first))
+        try requireClosed(benchmark, after: [.acquired, .operation(1)])
+    }
+
+    func failDuringTeardown() async throws {
+        let (benchmark, teardown) = try prepared(.asynchronous)
+        benchmark.customMetricMeasurement = record
+        await benchmark.run()
+        await benchmark.run()
+        let samples = fault == .measured ? measured([1]) + [.operation(2)] : measured([1, 2])
+        let observed = [Event.acquired] + samples
+        try #require(history.elementsEqual(observed))
+        let failure = try await #require(throws: BenchmarkCase<Fixture, Int>.Failure.self) { try await teardown() }
+        switch failure {
+        case .teardown(let error, Fault.close):
+            switch (fault, error) {
+            case (.measured, BenchmarkCase<Fixture, Int>.Failure.operation(let reason)):
+                let reported = try #require(benchmark.failureReason)
+                try #require(reason.elementsEqual(reported))
+                try #require(reason.contains("measured"))
+                try requireClosed(benchmark, after: observed)
+            case (.mismatch, BenchmarkCase<Fixture, Int>.Failure.wrongAnswer(let name, let answer)):
+                try #require(name.elementsEqual(benchmark.name))
+                try #require(answer.elementsEqual("-3"))
+                try requireClosed(benchmark, after: observed + [.operation(3), .compared(-3)])
+            case (.answer, Fault.answer): try requireClosed(benchmark, after: observed + [.operation(3)])
+            default: throw failure
+            }
+        default: throw failure
+        }
+    }
+
+    func failDuringAcquisition() throws {
+        try #require(throws: Fault.acquisition) { _ = try prepared(.synchronous) }
+        let benchmark = try #require(Benchmark.benchmarks.last)
+        try requireClosed(benchmark, after: [.acquired])
+    }
+
+    func refuse() throws {
+        let existing = Benchmark.benchmarks
+        let power = "refused: Low Power Mode is on"
+        let states: [(ProcessInfo.ThermalState, Bool, [String])] = [
+            (.fair, false, ["refused: thermal state 1 is above nominal"]), (.serious, false, ["refused: thermal state 2 is above nominal"]), (.nominal, true, [power]),
+            (.critical, true, ["refused: thermal state 3 is above nominal", power])
+        ]
+        try states.forEach { thermal, lowPower, expected in
+            var lines: [String] = []
+            let selection = BenchmarkSupport.Measurement.select(mode: "timed", thermal: thermal, lowPower: lowPower) { lines.append($0) }
+            try #require(selection == nil)
+            register(.synchronous, measuring: selection)
+            register(.asynchronous, measuring: selection)
+            try #require(lines.elementsEqual(expected))
+            try #require(Benchmark.benchmarks.elementsEqual(existing, by: { left, right in left === right }))
+        }
+        register(.synchronous, measuring: .timed, moving: [.instructions])
+        register(.asynchronous, measuring: .timed, moving: [.counted])
+        try #require(Benchmark.benchmarks.elementsEqual(existing, by: { left, right in left === right }))
+        try #require(history.isEmpty)
+    }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -113,113 +202,23 @@ private func measured(_ values: [Int]) -> [Fixture.Event] {
 struct BenchmarkCaseTests {
     @Test(arguments: ["timed", "counted", "instructions"]) func separatesSamplingFromTheAnswer(mode: String) async {
         await #expect(processExitsWith: .success) { [mode] in
-            let selection = try #require(BenchmarkSupport.Measurement(rawValue: mode))
-            let samples: [Fixture.Event] = mode == "timed" ? measured([1, 2]) : [.operation(1), .operation(2)]
-            func sample(_ body: Body) async throws {
-                let fixture = Fixture()
-                let (benchmark, teardown) = try fixture.prepared(body, measuring: selection)
-                benchmark.customMetricMeasurement = fixture.record
-                await benchmark.run()
-                await benchmark.run()
-                try #require(fixture.history == [.acquired] + samples, "\(body)")
-                try await Task {
-                    Task.cancelCurrent()
-                    try await teardown()
-                }.value
-                try #require(fixture.history == [.acquired] + samples + [.operation(3), .compared(3), .closed(cancelled: false)], "\(body)")
-                try #require(benchmark.setupState == nil)
-                try #require(benchmark.failureReason == nil)
-            }
-            try await sample(.synchronous)
-            try await sample(.asynchronous)
-            try await sample(.mainActor)
+            let requested = BenchmarkSupport.Measurement(rawValue: mode)
+            let selection = try #require(requested)
+            try await Fixture().sample(.synchronous, measuring: selection)
+            try await Fixture().sample(.asynchronous, measuring: selection)
+            try await Fixture().sample(.mainActor, measuring: selection)
         }
     }
 
     @Test(arguments: Body.allCases) private func firstWarmupFailureStopsAllLaterWork(body: Body) async {
-        await #expect(processExitsWith: .success) { [body] in
-            let fixture = Fixture(failing: .warmup)
-            let (benchmark, teardown) = try fixture.prepared(body)
-            await benchmark.run()
-            let first = try #require(benchmark.failureReason)
-            try #require(first.contains("warmup"))
-            await benchmark.run()
-            await benchmark.run()
-            try await teardown()
-            try #require(benchmark.failureReason == first)
-            try #require(benchmark.setupState == nil)
-            try #require(fixture.history == [.acquired, .operation(1), .closed(cancelled: false)])
-        }
+        await #expect(processExitsWith: .success) { [body] in try await Fixture(failing: .warmup).warmUp(body) }
     }
 
     @Test(arguments: [Fault.measured, .answer, .mismatch]) private func preservesTheOriginalFailureWhenClosingAlsoFails(fault: Fault) async {
-        await #expect(processExitsWith: .success) { [fault] in
-            let fixture = Fixture(failing: fault, failsClose: true)
-            let (benchmark, teardown) = try fixture.prepared(.asynchronous)
-            benchmark.customMetricMeasurement = fixture.record
-            await benchmark.run()
-            await benchmark.run()
-            let samples: [Fixture.Event] = fault == .measured ? measured([1]) + [.operation(2)] : measured([1, 2])
-            try #require(fixture.history == [.acquired] + samples)
-            let failure = try await #require(throws: BenchmarkCase<Fixture, Int>.Failure.self) { try await teardown() }
-            switch failure {
-            case .teardown(let error, let cleanup):
-                try #require(cleanup as? Fault == .close)
-                switch (fault, error as? BenchmarkCase<Fixture, Int>.Failure) {
-                case (.measured, .operation(let reason)?):
-                    try #require(reason == benchmark.failureReason)
-                    try #require(reason.contains("measured"))
-                case (.mismatch, .wrongAnswer(let name, let answer)?):
-                    try #require(name == benchmark.name)
-                    try #require(answer == "-3")
-                case (.answer, nil): try #require(error as? Fault == .answer)
-                default: throw error
-                }
-            default: throw failure
-            }
-            let answer: [Fixture.Event] =
-                switch fault {
-                case .measured: []
-                case .mismatch: [.operation(3), .compared(-3)]
-                default: [.operation(3)]
-                }
-            try #require(fixture.history == [.acquired] + samples + answer + [.closed(cancelled: false)])
-            try #require(benchmark.setupState == nil)
-        }
+        await #expect(processExitsWith: .success) { [fault] in try await Fixture(failing: fault, failsClose: true).failDuringTeardown() }
     }
 
-    @Test func partialAcquisitionReleasesItsOwnResource() async {
-        await #expect(processExitsWith: .success) {
-            let fixture = Fixture(failing: .acquisition)
-            try #require(throws: Fault.acquisition) { _ = try fixture.prepared(.synchronous) }
-            try #require(fixture.history == [.acquired, .closed(cancelled: false)])
-            let benchmark = try #require(Benchmark.benchmarks.last)
-            try #require(benchmark.setupState == nil)
-        }
-    }
+    @Test func partialAcquisitionReleasesItsOwnResource() async { await #expect(processExitsWith: .success) { try Fixture(failing: .acquisition).failDuringAcquisition() } }
 
-    @Test func refusesBeforeRegisteringOrOpeningFixtures() async {
-        await #expect(processExitsWith: .success) {
-            let existing = Benchmark.benchmarks
-            let fixture = Fixture()
-            let power = "refused: Low Power Mode is on"
-            let states: [(ProcessInfo.ThermalState, Bool, [String])] = [
-                (.fair, false, ["refused: thermal state 1 is above nominal"]), (.serious, false, ["refused: thermal state 2 is above nominal"]), (.nominal, true, [power]),
-                (.critical, true, ["refused: thermal state 3 is above nominal", power])
-            ]
-            try states.forEach { thermal, lowPower, expected in
-                var lines: [String] = []
-                let refused = BenchmarkSupport.Measurement.select(mode: "timed", thermal: thermal, lowPower: lowPower) { lines.append($0) }
-                try #require(refused == nil)
-                fixture.register(.synchronous, measuring: refused)
-                fixture.register(.asynchronous, measuring: refused)
-                try #require(lines == expected)
-                try #require(Benchmark.benchmarks.elementsEqual(existing, by: { left, right in left === right }))
-            }
-            fixture.register(.synchronous, measuring: .timed, moving: [.instructions])
-            fixture.register(.asynchronous, measuring: .timed, moving: [.counted])
-            try #require(Benchmark.benchmarks.elementsEqual(existing, by: { left, right in left === right }))
-            try #require(fixture.history.isEmpty)
-        }
-    }
+    @Test func refusesBeforeRegisteringOrOpeningFixtures() async { await #expect(processExitsWith: .success) { try Fixture().refuse() } }
 }

@@ -45,14 +45,16 @@ internal import Testing
             pulls.append(Task.isCancelled)
             return .failure(failure)
         })
-        try await Task {
+        try await Task { () async throws in
             var first = stream.makeAsyncIterator()
             var second = stream.makeAsyncIterator()
             Task.cancelCurrent()
-            await #expect(throws: failure) { try await first.next() }
-            #expect(try await first.next() == nil)
-            await #expect(throws: failure) { try await second.next() }
-            #expect(try await second.next() == nil)
+            await #expect(throws: failure) { try await first.next(isolation: #isolation) }
+            let firstEnd = try await first.next(isolation: #isolation)
+            #expect(firstEnd == nil)
+            await #expect(throws: failure) { try await second.next(isolation: #isolation) }
+            let secondEnd = try await second.next(isolation: #isolation)
+            #expect(secondEnd == nil)
         }.value
         expectNoDifference(pulls.elements, [true, true])
     }

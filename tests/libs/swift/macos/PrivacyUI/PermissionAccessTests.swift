@@ -28,8 +28,9 @@ private enum Container: CaseIterable, Codable {
 
 private struct TriggerStyle: PrimitiveButtonStyle {
     let record: @MainActor (@escaping @MainActor () -> Void) -> Void
+    var removed: (@MainActor () -> Void)?
 
-    func makeBody(configuration: Configuration) -> some View { configuration.label.onAppear { record { configuration.trigger() } } }
+    func makeBody(configuration: Configuration) -> some View { configuration.label.onAppear { record { configuration.trigger() } }.onDisappear { removed?() } }
 }
 
 private func permission(_ id: String, _ status: Permission.Status = .notDetermined, request: (@Sendable () async -> Void)? = {}) -> Permission {
@@ -92,9 +93,10 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
         let registrations = Recorded<Set<Permission>>()
         let (changes, change) = AsyncStream<[Permission: Permission.Status]>.makeStream()
         let (triggers, trigger) = AsyncStream<@MainActor () -> Void>.makeStream()
+        let (removals, removed) = AsyncStream<Void>.makeStream()
         let (announcements, announce) = AsyncStream<String>.makeStream()
         let (destinations, open) = AsyncStream<URL>.makeStream()
-        let rows = PermissionList([.init(camera, symbol: .system("camera"))]).rows(
+        let rows = PermissionList([.init(camera, symbol: .system("camera"))], animation: .instant).rows(
             observe: { permissions throws(PrivacyError) in
                 registrations.append(permissions)
                 switch registrations.elements.count {
@@ -106,7 +108,7 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
                 Issue.record("A denied permission must open Settings")
                 return []
             }, center: center, announce: { message in announce.yield(message) }
-        ).buttonStyle(TriggerStyle { press in trigger.yield(press) }).environment(
+        ).buttonStyle(TriggerStyle(record: { press in trigger.yield(press) }, removed: { removed.yield() })).environment(
             \.openURL,
             OpenURLAction { url in
                 open.yield(url)
@@ -120,13 +122,16 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
             expectNoDifference(registrations.elements, [[camera]])
             center.post(NSApplication.DidBecomeActiveMessage())
             change.yield([camera: .granted])
-            let message = await announcements.first { _ in true }
+            var messages = announcements.makeAsyncIterator()
+            let message = await messages.next(isolation: #isolation)
             expectNoDifference(message, "Camera allowed")
             expectNoDifference(registrations.elements, [[camera], [camera]])
+            try #require(await removals.contains { _ in true })
             change.yield([camera: .denied])
             let press = try #require(await presses.next(isolation: #isolation))
             press()
-            let destination = await destinations.first { _ in true }
+            var links = destinations.makeAsyncIterator()
+            let destination = await links.next(isolation: #isolation)
             expectNoDifference(destination, camera.settingsURL)
         }
     }
@@ -173,16 +178,18 @@ private func permission(_ id: String, _ status: Permission.Status = .notDetermin
         ) { subviews in VStack { subviews }.onChange(of: subviews.count, initial: true) { _, count in counts.append(count) } }.buttonStyle(TriggerStyle { press in trigger.yield(press) })
         try await Offscreen().withWindow(list, size: CGSize(width: 420, height: 240)) { _ in
             var readings = reads.makeAsyncIterator()
-            let press = try #require(await triggers.first { _ in true })
-            let opening = await readings.next()
+            var presses = triggers.makeAsyncIterator()
+            var requests = questions.makeAsyncIterator()
+            let press = try #require(await presses.next(isolation: #isolation))
+            let opening = await readings.next(isolation: #isolation)
             expectNoDifference(opening, [granted, camera])
             expectNoDifference(asked.elements, [])
             press()
             press()
-            let request = try #require(await questions.first { _ in true })
+            let request = try #require(await requests.next(isolation: #isolation))
             expectNoDifference(request.input, [camera])
             request.answer([.notDetermined(camera, to: "Studio")])
-            let refreshed = await readings.next()
+            let refreshed = await readings.next(isolation: #isolation)
             expectNoDifference(refreshed, opening)
             expectNoDifference(asked.elements, [responsible])
         }

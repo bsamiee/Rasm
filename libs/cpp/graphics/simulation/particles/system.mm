@@ -58,18 +58,18 @@ public:
     auto scene(const simulation_particle_design& stated, double frame) const -> std::expected<Scene, scheduling::Failure> {
         Scene made{.stated = stated, .air = stated.fluid != nullptr ? stated.fluid->held.track : nullptr};
         const auto lists = std::make_shared<Held_lists>();
-        return plan_size(operation_of<simulation_particles_plan>(step_of(made, 0.0, frame))).and_then([&](std::size_t) {
-            return lists->followed({.fields = stated.fields, .field_count = stated.field_count}, particle_fields);
-        }).transform([&](const simulation_fields& fields) {
-            made.stated.fields = fields.fields;
-            made.stated.sources = lists->nodes(data::outcomes::borrowed(stated.sources, stated.source_count), source_sizes).data();
-            made.stated.forces = lists->nodes(data::outcomes::borrowed(stated.forces, stated.force_count), force_sizes).data();
-            made.stated.fluid = nullptr;
-            made.lists = lists;
-            made.needs = {.named = named(lists->textures(), "fields"), .passing = stated.passing != 0U};
-            made.needs.followed.append_range(made.air ? std::optional{made.air} : std::nullopt);
-            return std::move(made);
-        });
+        return plan_size(operation_of<simulation_particles_plan>(step_of(made, 0.0, frame)))
+            .and_then([&](std::size_t) { return lists->followed({.fields = stated.fields, .field_count = stated.field_count}, particle_fields); })
+            .transform([&](const simulation_fields& fields) {
+                made.stated.fields = fields.fields;
+                made.stated.sources = lists->nodes(data::outcomes::borrowed(stated.sources, stated.source_count), source_sizes).data();
+                made.stated.forces = lists->nodes(data::outcomes::borrowed(stated.forces, stated.force_count), force_sizes).data();
+                made.stated.fluid = nullptr;
+                made.lists = lists;
+                made.needs = {.named = named(lists->textures(), "fields"), .passing = stated.passing != 0U};
+                made.needs.followed.append_range(made.air ? std::optional{made.air} : std::nullopt);
+                return std::move(made);
+            });
     }
 
     auto stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure> {

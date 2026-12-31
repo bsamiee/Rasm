@@ -118,9 +118,7 @@ struct Unit_rows {
     auto outlines_listed(const Unit_module& grid) const -> void;
     auto zones_listed(const Unit_module& grid) const -> void;
 
-    auto fail(const uint reason = 1U) const -> void {
-        metal::atomic_fetch_or_explicit(&totals[3], reason, metal::memory_order_relaxed);
-    }
+    auto fail(const uint reason = 1U) const -> void { metal::atomic_fetch_or_explicit(&totals[3], reason, metal::memory_order_relaxed); }
 
     template <typename Corner>
     auto write(const material_set_unit& unit, const material_unit_seat& seat, const uint count, const Corner& corner) const -> void {

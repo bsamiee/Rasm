@@ -214,9 +214,11 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_noise_mask_role
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Rounds a picture to few levels or the colors of a palette and hides the steps in noise, a screen or passed-on errors") size_t imaging_dither_plan(const imaging_dither* _Nonnull dither, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Rounds a picture to few levels or the colors of a palette and hides the steps in noise, a screen or passed-on errors") size_t imaging_dither_plan(
+    const imaging_dither* _Nonnull dither, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Makes noise whose neighbors differ as much as they can, so the eye finds no grain or pattern in it") size_t imaging_noise_mask_plan(const imaging_noise_mask* _Nonnull mask, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Makes noise whose neighbors differ as much as they can, so the eye finds no grain or pattern in it") size_t imaging_noise_mask_plan(
+    const imaging_noise_mask* _Nonnull mask, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

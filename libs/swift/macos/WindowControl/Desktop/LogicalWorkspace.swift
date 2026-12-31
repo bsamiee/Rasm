@@ -326,13 +326,15 @@ extension DesktopState {
             let solution = tree?.layout(in: bounds, gap: policy.padding.windowGap, minimumSize: policy.minimumWindowSize)
             let frames = geometry.flatMap { solved in strip.map { strip in solved.frames(from: bounds.origin, at: strip.viewport.offset) } } ?? solution?.frames ?? [:]
             let tabs = strip?.backgroundTabs ?? tree?.backgroundTabs ?? [:]
-            let offscreen = strip.map { _ -> Set<WindowSnapshot.ID> in
-                let neighbors = displays.filter { other in other.uuid != display.uuid }.map(\.bounds)
-                return Set(frames.compactMap { id, frame in
-                    let outside = !frame.intersection(bounds).isFiniteNonEmpty || neighbors.contains { other in frame.intersection(other).isFiniteNonEmpty }
-                    return outside ? id : nil
-                })
-            } ?? []
+            let offscreen =
+                strip.map { _ -> Set<WindowSnapshot.ID> in
+                    let neighbors = displays.filter { other in other.uuid != display.uuid }.map(\.bounds)
+                    return Set(
+                        frames.compactMap { id, frame in
+                            let outside = !frame.intersection(bounds).isFiniteNonEmpty || neighbors.contains { other in frame.intersection(other).isFiniteNonEmpty }
+                            return outside ? id : nil
+                        })
+                } ?? []
             let visibleFrames = tabs.isEmpty && offscreen.isEmpty ? frames : frames.filter { id, _ in tabs[id] == nil && !offscreen.contains(id) }
             let floatingFrames = Dictionary(
                 uniqueKeysWithValues: members.filter { window in

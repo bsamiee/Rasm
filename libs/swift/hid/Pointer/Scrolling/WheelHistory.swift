@@ -15,9 +15,7 @@ public struct WheelHistory: Equatable, Sendable {
             let magnitude = (abs(lines) * Double.fixedPointScale).rounded(.down) / Double.fixedPointScale
             let least: (lines: Double, units: Double) = input == nil ? (0, 0) : (minimumLines, 1)
             let fractional = Double(signOf: lines, magnitudeOf: max(least.lines, magnitude))
-            func units(_ value: Double) throws(PointerError) -> Int {
-                try PointerError.require(Int(exactly: Double(signOf: lines, magnitudeOf: max(least.units, value))), or: .unrepresentable(value))
-            }
+            func units(_ value: Double) throws(PointerError) -> Int { try PointerError.require(Int(exactly: Double(signOf: lines, magnitudeOf: max(least.units, value))), or: .unrepresentable(value)) }
             return try (fractional, units(magnitude.rounded(.down)), units((pointsPerLine * magnitude).rounded(.up)), (pointsPerLine * fractional).finite)
         }
     }

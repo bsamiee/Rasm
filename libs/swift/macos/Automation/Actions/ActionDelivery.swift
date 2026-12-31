@@ -43,8 +43,7 @@ extension ActionStep {
             let (confirmed, route): (StepOutcome, InputRoute?) =
                 switch prepared.plan {
                 case .posting(let entry, let inputs, let readBack): (try await navigated(inputs, along: entry, readBack), nil)
-                case .pressing(let element, let action, let readBack, let expectation):
-                    (try await press(element, action: action, readBack: readBack, expectation: expectation), .accessibility)
+                case .pressing(let element, let action, let readBack, let expectation): (try await press(element, action: action, readBack: readBack, expectation: expectation), .accessibility)
                 case .proven(.accepted, let route): (await acceptedOutcome(amid: changes), route)
                 case .proven(let proof, let route): (.init(proof: proof), route)
                 case .answered(let readBack): (await confirmAccessibility(readBack, seeing: changes), .accessibility)
@@ -77,8 +76,7 @@ extension ActionStep {
 
         // --- [ACCESSIBILITY_ACTIONS]
 
-        private func press(_ element: Element, action: NSAccessibility.Action, readBack: ReadBack?, expectation: PressExpectation) async throws(AutomationError) -> StepOutcome
-        {
+        private func press(_ element: Element, action: NSAccessibility.Action, readBack: ReadBack?, expectation: PressExpectation) async throws(AutomationError) -> StepOutcome {
             let process = execution.process
             let front = try ProcessSerial.frontPID
             let windowID = target.window ?? prepared.window ?? execution.records.first { row in row.isDocumentWindow(of: process) }?.id

@@ -22,20 +22,21 @@ const toText = (text: string) => text.replaceAll('\0', '\uFFFD');
 
 const make = Effect.gen(function* () {
     const [{ functions }, handles, privacy] = yield* Effect.all([Ffi, Ffi.scopedStack, Privacy]);
+    const subsystems = new Map<string, Map<string, bigint>>();
     const write = (handle: bigint, type: number, text: string) => !handles.disposed && functions.darwin_unified_log_write(handle, type, toText(text), PRIVACY[privacy]);
     return {
         open: Effect.fnUntraced(function* (subsystem: string) {
             yield* subsystem.includes('\0') ? Effect.fail(PlatformError.badArgument({ module: SystemLog.key, method: 'open', description: 'subsystem contains NUL byte' })) : Effect.void;
             yield* handles.disposed ? Effect.fail(PlatformError.systemError({ _tag: 'BadResource', module: SystemLog.key, method: 'open', pathOrDescriptor: subsystem, description: 'unified log closed' })) : Effect.void;
-            const logs = new Map<string, bigint>();
+            const logs = subsystems.getOrInsertComputed(subsystem, () => new Map<string, bigint>());
             const openCategory = (category: string) => {
-                const handle = functions.darwin_unified_log_open(subsystem, toText(category));
-                handle !== 0n && logs.set(category, handles.adopt(handle, functions.darwin_unified_log_close));
-                return handle;
+                const handle = functions.darwin_unified_log_open(subsystem, category);
+                return handle === 0n ? handle : logs.getOrInsert(category, handles.adopt(handle, functions.darwin_unified_log_close));
             };
             return (category: string, severity: LogLevel.LogLevel, message: () => string) => {
                 const type = handles.disposed ? undefined : LOG_TYPES[severity];
-                const handle = type === undefined ? 0n : (logs.get(category) ?? openCategory(category));
+                const name = toText(category);
+                const handle = type === undefined ? 0n : (logs.get(name) ?? openCategory(name));
                 return type !== undefined && handle !== 0n && functions.darwin_unified_log_is_enabled(handle, type) !== 0 && write(handle, type, message());
             };
         }),

@@ -79,6 +79,15 @@ extension Binding where Value == Data? {
     }
 }
 
+extension NSObjectProtocol {
+    @MainActor package func assign<Value: Equatable>(_ value: Value?, to field: ReferenceWritableKeyPath<Self, Value>) {
+        switch value {
+        case let value? where self[keyPath: field] != value: self[keyPath: field] = value
+        case .some, nil: ()
+        }
+    }
+}
+
 extension Binding where Value: Equatable {
     @MainActor package func commit(_ value: Value) {
         switch value {

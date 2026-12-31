@@ -87,7 +87,7 @@ static inline auto drawn(const effect_image record, const Site& at) -> float4 {
     const float4 margin(record.margin);
     const float2 whole = at.extent() + margin.xy + margin.zw;
     const float2 place = at.local() + margin.xy;
-    const bool matched = metal::all(at.image.size() == metal::rint(whole / at.pitch)) && metal::all(place >= 0.0F && place < whole);
+    const bool matched = metal::all(at.image.size() == metal::rint(whole / at.pitch)) && metal::all(place >= 0.0F && place < whole && place / at.pitch < at.image.size());
     const float4 color = matched ? at.image.read(uint2(place / at.pitch)) : at.image.sample(place / whole);
     return at.image.held() ? convert_display_encoding(color, record.encoding, at.encoding) : at.color;
 }

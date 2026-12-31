@@ -18,6 +18,10 @@ public import SwiftUI
 extension EnvironmentValues {
     @Entry public var materialCameraSteps: (turn: Angle, zoom: Double) = (.degrees(15), 1.25)
     @Entry public var materialTileThickness: Float = 0.06
+    @Entry public var materialPreviewAngles: [(name: LocalizedStringResource, view: material_view)] = [
+        (LocalizedStringResource("Face", bundle: .module), .face), (LocalizedStringResource("Grazing", bundle: .module), .grazing), (LocalizedStringResource("Close-up", bundle: .module), .close),
+        (LocalizedStringResource("Corner", bundle: .module), .corner)
+    ]
 }
 
 public struct MaterialPreview: View {
@@ -126,25 +130,27 @@ public struct MaterialPreview: View {
 
     public var body: some View {
         let single = stage.views.count == 1
-        GeometryReader { geometry in
+        let preview = GeometryReader { geometry in
             let height = geometry.size.height
             let request = request(filling: geometry.size)
             let frame = drawing.flatMap { frame in frame.request == request ? frame : nil }
             let error: RenderingError? = subject.library.device == nil ? .unavailable(.commandQueue) : frame?.surfaceError ?? frame?.failure
             let usable = single && (move != nil || frame?.presented?.pose != nil)
             let token = interaction
-            display(frame, error: error, hasSize: request.size != nil).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect).gesture(
-                DragGesture().updating($drag) { _, marker, _ in marker = marker ?? token }.onChanged { value in change(drag ?? token, over: height, travel: value.translation) }.onEnded { value in
-                    change(drag ?? token, over: height, travel: value.translation, ended: true)
-                }, isEnabled: usable
-            ).simultaneousGesture(
-                MagnifyGesture().updating($zoom) { _, marker, _ in marker = marker ?? token }.onChanged { value in change(zoom ?? token, over: height, share: value.magnification) }.onEnded { value in
-                    change(zoom ?? token, over: height, share: value.magnification, ended: true)
-                }, isEnabled: usable
-            ).simultaneousGesture(TapGesture(count: 2).onEnded { reset() }, isEnabled: single).onChange(of: drag) { previous, current in
-                (previous == interaction && current == nil && move?.isDragging == true ? cancel : nil)?()
-            }.onChange(of: zoom) { previous, current in (previous == interaction && current == nil && move?.isZooming == true ? cancel : nil)?() }.task(id: request) { await draw(request) }
-        }.aspectRatio(CGFloat(max(1, stage.views.count)), contentMode: .fit).focusable(single).onMoveCommand(perform: single ? turn : nil).onKeyPress(characters: ["+", "=", "-", "0"]) { press in
+            let dragging = DragGesture().updating($drag) { _, marker, _ in marker = marker ?? token }.onChanged { value in change(drag ?? token, over: height, travel: value.translation) }.onEnded {
+                value in change(drag ?? token, over: height, travel: value.translation, ended: true)
+            }
+            let magnifying = MagnifyGesture().updating($zoom) { _, marker, _ in marker = marker ?? token }.onChanged { value in change(zoom ?? token, over: height, share: value.magnification) }
+                .onEnded { value in change(zoom ?? token, over: height, share: value.magnification, ended: true) }
+            let preview = display(frame, error: error, hasSize: request.size != nil).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect)
+            let movable = preview.gesture(dragging, isEnabled: usable).simultaneousGesture(magnifying, isEnabled: usable)
+            let resettable = movable.simultaneousGesture(TapGesture(count: 2).onEnded { reset() }, isEnabled: single)
+            resettable.onChange(of: drag) { previous, current in released(previous, current, during: \.isDragging) }.onChange(of: zoom) { previous, current in
+                released(previous, current, during: \.isZooming)
+            }.task(id: request) { await draw(request) }
+        }.aspectRatio(CGFloat(max(1, stage.views.count)), contentMode: .fit).focusable(single)
+        let moves: ((MoveCommandDirection) -> Void)? = single ? { direction in turn(direction) } : nil
+        let controlled = preview.onMoveCommand(perform: moves).onKeyPress(characters: CharacterSet(charactersIn: "+=-0")) { press in
             switch press.characters {
             case _ where !single || !press.modifiers.subtracting([.shift, .numericPad]).isEmpty: return .ignored
             case "0": reset()
@@ -153,10 +159,14 @@ public struct MaterialPreview: View {
             }
             return .handled
         }.onKeyPress(.escape) {
-            let active = move != nil
-            (active ? cancel : nil)?()
-            return active ? .handled : .ignored
-        }.accessibilityActions {
+            switch move {
+            case .some:
+                cancel()
+                return .handled
+            case nil: return .ignored
+            }
+        }
+        return controlled.accessibilityActions {
             single
                 ? Group {
                     Button(LocalizedStringResource("Turn left", bundle: .module)) { turn(.left) }
@@ -167,7 +177,7 @@ public struct MaterialPreview: View {
                     Button(LocalizedStringResource("Zoom out", bundle: .module)) { magnify(by: 1 / steps.zoom) }
                     Button(LocalizedStringResource("Reset view", bundle: .module), action: reset)
                 } : nil
-        }.onChange(of: stage, reset).onChange(of: subject, reset).onDisappear {
+        }.onChange(of: stage) { reset() }.onChange(of: subject) { reset() }.onDisappear {
             cancel()
             drawing = nil
         }
@@ -202,6 +212,13 @@ public struct MaterialPreview: View {
                 held = next.travel == .zero && next.zoom == 1 ? held : pose
                 cancel()
             }
+        default: ()
+        }
+    }
+
+    private func released(_ previous: UUID?, _ current: UUID?, during gesture: KeyPath<Move, Bool>) {
+        switch move {
+        case let move? where previous == interaction && current == nil && move[keyPath: gesture]: cancel()
         default: ()
         }
     }

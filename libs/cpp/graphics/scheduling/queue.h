@@ -122,7 +122,8 @@ void* _Nullable scheduling_placement_heap(const void* texture);
 
 #ifdef __OBJC__
 [[gnu::nothrow]] MEANING("Graph that hands its first input through the steps in order. Each step takes the inputs between as they are, and the last one after advance has moved it on, but for the "
-                         "first step. Null without steps or inputs") MTLFunctionStitchingGraph* _Nullable scheduling_stitching_graph(NSString* name, NSArray<NSString*>* steps, NSString* _Nullable advance, NSUInteger inputs);
+                         "first step. Null without steps or inputs")
+MTLFunctionStitchingGraph* _Nullable scheduling_stitching_graph(NSString* name, NSArray<NSString*>* steps, NSString* _Nullable advance, NSUInteger inputs);
 #endif
 
 static inline void scheduling_request_cancellation(uint32_t* flag) {

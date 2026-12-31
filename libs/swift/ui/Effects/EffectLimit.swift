@@ -35,7 +35,7 @@ public struct Limited<Base: Effect>: EffectGroup {
     var name: String?
 
     public var drivers: EffectDriver { isShown ? base.drivers.union(limit.mix.drivers) : [] }
-    public var authoredColors: [EffectColor] { base.authoredColors + limit.mix.authoredColors }
+    public var authoredColors: [EffectColor] { isShown ? base.authoredColors + limit.mix.authoredColors : [] }
     public var parts: [any Effect] { [base] }
     public var withoutFlashes: Self { with { limited in limited.base = base.withoutFlashes } }
     public var withoutTransparency: Self { with { limited in limited.base = base.withoutTransparency } }
@@ -43,8 +43,7 @@ public struct Limited<Base: Effect>: EffectGroup {
     private var isShown: Bool { limit.mix.value != 0 }
 
     public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] {
-        let (own, followed) = (effect_placement.refusals(of: limit.mix.value, at: \.mix), limit.mix.follows?.field.refusals ?? [])
-        return base.refusals(in: frame) + own + followed
+        isShown ? base.refusals(in: frame) + effect_placement.refusals(of: limit.mix.value, at: \.mix) + (limit.mix.follows?.field.refusals ?? []) : []
     }
 }
 
@@ -97,7 +96,8 @@ extension Limited: ComputeEffect where Base: ComputeEffect {
 extension Limited: SweptEffect where Base: ComputeEffect {
     func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
         let shared = frame.sharing(limit.mix, taken: base.appliesLimit && !limit.keepsReach)
-        let (own, mask) = try (isShown ? base.swept(in: shared) : [], maskReach(in: frame))
+        let own = try isShown ? base.swept(in: shared) : []
+        let mask = try own.isEmpty ? PictureWindows.Reach.zero : maskReach(in: frame)
         return own.map { sweep in
             EffectSweep(reach: mask + sweep.reach) { textures, frame, window, graph throws(RenderingError) in
                 try sweep.encode(textures.with { held in held.limit = base.appliesLimit ? limit.within(textures.limit) : nil }, frame, window, &graph)

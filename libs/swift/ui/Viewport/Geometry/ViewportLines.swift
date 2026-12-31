@@ -79,7 +79,7 @@ public struct ViewportLines: Sendable {
         let edges = count - lines.count { line in !line.isEmpty }
         try RenderingError.require(origin.isFinite && edges > 0 && points.allSatisfy(\.isFinite), .parameters)
         let places = try device.buffer(packing: points.lazy.map { point in packed_float3(point) }, label: "Viewport.LinePoints")
-        let starts = lines.lazy.map(\.count).reductions(0, +)
+        let starts = lines.lazy.reductions(0) { offset, line in offset + line.count }
         let connections = try device.buffer(writing: edges, as: viewport_edge.self, label: "Viewport.LineEdges") { output in
             zip(lines, starts).forEach { line, start in
                 line.indices.dropFirst().forEach { index in

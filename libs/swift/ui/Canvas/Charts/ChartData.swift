@@ -186,9 +186,7 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
         let keyed = added.compactMap { ordinal in item.occurrences[ordinal].position.map { (position: $0, source: Reading(series: index, ordinal: ordinal)) } }
         supplied.append(contentsOf: keyed.lazy.map(\.position))
         Dictionary(grouping: keyed, by: \.position).forEach { position, entries in
-            let place = readings[position].map { bucket in
-                (bucket.last?.series ?? index) <= index ? bucket.endIndex : bucket.partitioningIndex { $0.series > index }
-            } ?? 0
+            let place = readings[position].map { bucket in (bucket.last?.series ?? index) <= index ? bucket.endIndex : bucket.partitioningIndex { $0.series > index } } ?? 0
             readings[position, default: []].insert(contentsOf: entries.lazy.map(\.source), at: place)
         }
         let steps = item.drawable[max(0, former - 1)...].compactMap { item.occurrences[$0].position }.adjacentPairs()
@@ -390,10 +388,12 @@ extension ChartData {
         let parts = kept.chunked { first, second in
             let (start, end) = (held[first], held[second])
             let follows = start.run == end.run && end.ordinal - start.ordinal == second - first
-            return follows && (ordered || held[first...second].adjacentPairs().allSatisfy { left, right in
-                let (low, high) = start.offset <= end.offset ? (left.offset, right.offset) : (right.offset, left.offset)
-                return low <= high && visible?.overlaps(low...high) != false
-            })
+            return follows
+                && (ordered
+                    || held[first...second].adjacentPairs().allSatisfy { left, right in
+                        let (low, high) = start.offset <= end.offset ? (left.offset, right.offset) : (right.offset, left.offset)
+                        return low <= high && visible?.overlaps(low...high) != false
+                    })
         }
         return parts.map { part in part.map { index in held[index] } }
     }

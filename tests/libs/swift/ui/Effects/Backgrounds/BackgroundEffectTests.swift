@@ -11,14 +11,16 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct BackgroundEffectTests {
-    private static func record<Record: BitwiseCopyable>(of effect: some DrawnEffect, at time: Double, as _: Record.Type) -> Record {
-        let drawn = effect.draw(in: EffectFrame(size: CGSize(width: 100, height: 100), context: EffectContext(time: time)))
-        return unsafe drawn.authored.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) }
-    }
-
-    @Test func aPatternThatRanForDaysMovesAsInItsFirstMinute() {
-        let (day, frame) = (10.0 * 86_400, 1.0 / 120)
-        let steps = (0..<120).map { index in Self.record(of: Ornament.truchet, at: day + Double(index) * frame, as: effect_background_ornament.self).strap.phase }
+    @Test func aPatternThatRanForDaysMovesAsInItsFirstMinute() throws {
+        let (day, interval) = (10.0 * 86_400, 1.0 / 120)
+        let ornament = Ornament.truchet
+        let steps = try (0..<120).map { index in
+            let frame = EffectFrame(size: CGSize(width: 100, height: 100), context: EffectContext(time: day + Double(index) * interval))
+            let draw = ornament.draw(in: frame)
+            let placed = try draw.placed(as: effect_background_ornament.self, in: frame)
+            try #require(placed.payload.count >= MemoryLayout<shading_ornament_rows>.size)
+            return placed.head.strap.phase
+        }
         expectNoDifference(Set(steps).count, 120)
         #expect(steps.allSatisfy { phase in (0..<1).contains(phase) })
     }

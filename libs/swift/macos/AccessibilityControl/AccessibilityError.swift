@@ -100,8 +100,8 @@ public enum AccessibilityCall: Sendable {
         self =
             switch (error, call) {
             case (.cannotComplete, .action): .unansweredMayHaveRun
-            case (.cannotComplete, .read): Result(catching: confirm)[case: \.failure] ?? .unanswered
-            case (.invalidUIElement, _): Result(catching: confirm)[case: \.failure] ?? .notOpen
+            case (.cannotComplete, .read): Result(catching: confirm).failure ?? .unanswered
+            case (.invalidUIElement, _): Result(catching: confirm).failure ?? .notOpen
             default: .accessibility(AccessibilityStatus(error))
             }
     }

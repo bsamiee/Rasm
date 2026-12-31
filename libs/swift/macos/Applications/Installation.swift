@@ -1,6 +1,5 @@
 internal import Algorithms
 public import AppKit
-internal import CasePathsCore
 internal import Concurrency
 internal import CoreFoundation
 internal import Encoding
@@ -35,11 +34,11 @@ internal import UniformTypeIdentifiers
 
         public func encode(to encoder: any Encoder) throws(any Error) {
             try installation.encode(to: encoder)
-            let unreadable = [scriptable[case: \.failure], quarantine[case: \.failure], appIntents?[case: \.failure]].compactMap(\.self)
+            let unreadable = [scriptable.failure, quarantine.failure, appIntents?.failure].compactMap(\.self)
             var fields = encoder.container(keyedBy: CodingKeys.self)
-            try fields.encodeIfPresent(scriptable[case: \.success].flatMap(\.self), forKey: .scriptable)
-            try fields.encodeIfPresent(quarantine[case: \.success].flatMap(\.self), forKey: .quarantine)
-            try fields.encodeIfPresent(appIntents?[case: \.success], forKey: .appIntents)
+            try fields.encodeIfPresent(scriptable.success.flatMap(\.self), forKey: .scriptable)
+            try fields.encodeIfPresent(quarantine.success.flatMap(\.self), forKey: .quarantine)
+            try fields.encodeIfPresent(appIntents?.success, forKey: .appIntents)
             try fields.encodeIfPresent(unreadable.isEmpty ? nil : unreadable, forKey: .unreadable)
         }
     }
@@ -66,6 +65,7 @@ internal import UniformTypeIdentifiers
     private let plist: Data
     private let owner: URL
     private let selection: [Evidence]
+    private let strings: Evidence?
     private let resources: [Evidence]
 
     public init(at url: URL) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url)) }
@@ -80,29 +80,35 @@ internal import UniformTypeIdentifiers
     }
 
     init(resolvedDirectory bundle: URL) throws(ApplicationError) {
-        let first = try Self(reading: bundle)
-        func retry() throws(ApplicationError) -> Self {
-            let next = try Self(reading: bundle)
-            try ApplicationError.require(chain(next.selection, next.resources).allSatisfy { !$0.isKnown || $0.isCurrent }, .absent)
-            return next
+        switch try Self(reading: bundle) {
+        case let first? where first.isCurrent: self = first
+        default:
+            let next = try ApplicationError.require(Self(reading: bundle), or: .absent)
+            try ApplicationError.require(next.inputs.allSatisfy { !$0.isKnown || $0.isCurrent } && next.hasCurrentStrings, .absent)
+            self = next
         }
-        self = try first.isCurrent ? first : retry()
     }
 
-    private init(reading bundle: URL) throws(ApplicationError) {
+    private init?(reading bundle: URL) throws(ApplicationError) {
         let contents = bundle.appending(component: "Contents", directoryHint: .isDirectory)
         let wrapper = bundle.appending(component: "WrappedBundle", directoryHint: .notDirectory)
+        let outer = try Evidence(required: bundle)
+        let link = try Evidence(required: wrapper, followingLinks: false)
         let wrapped = try Evidence(required: wrapper.appending(component: "Info.plist", directoryHint: .notDirectory))
         let isWrapped = wrapped.status != nil
         let owner = isWrapped ? Self.resolvedDirectory(wrapper) : bundle
         let selected = try isWrapped ? wrapped : Evidence(required: contents.appending(component: "Info.plist", directoryHint: .notDirectory))
-        selection = try [Evidence(required: bundle), Evidence(required: wrapper, followingLinks: false), wrapped] + (isWrapped ? [Evidence(required: owner)] : [selected])
-        let plist = try ApplicationError.require(ApplicationError.catching(selected.file.contents(), as: ApplicationError.file), or: .absent)
-        let decoder = PropertyListDecoder()
-        let declaration = try ApplicationError.catching { try decoder.decode(Declaration.self, from: plist) }
+        selection = try [outer, link, wrapped, isWrapped ? Evidence(required: owner) : selected]
+        let plist: Data
+        switch try ApplicationError.catching(selected.file.contents(), as: ApplicationError.file) {
+        case let bytes?: plist = bytes
+        case nil where selected.status != nil: return nil
+        case nil: throw .absent
+        }
+        let declaration = try ApplicationError.catching { try PropertyListDecoder().decode(Declaration.self, from: plist) }
         let directory = Evidence(isWrapped ? owner : contents.appending(component: "Resources"))
-        let table = Self.resource("InfoPlist", ofType: "strings", in: owner).map { Evidence($0) }
-        let localized = (try? table?.file.contents()).flatMap { data in try? decoder.decode([String: String].self, from: data) } ?? [:]
+        strings = Self.strings(in: owner).map { Evidence($0) }
+        let localized = (try? strings?.file.contents()).flatMap { data in try? PropertyListDecoder().decode([String: String].self, from: data) } ?? [:]
         let (displayName, bundleName) = ("CFBundleDisplayName", kCFBundleNameKey as String)
         let folder = isWrapped ? owner : contents.appending(component: "MacOS", directoryHint: .isDirectory)
         let declared = declaration.executableName.map { name in folder.appending(path: name, directoryHint: .notDirectory) }
@@ -115,7 +121,7 @@ internal import UniformTypeIdentifiers
         name = names.lazy.compactMap(\.self).first { !$0.isEmpty } ?? bundle.deletingPathExtension().lastPathComponent
         executable = programs.first { program in program.status?.type == .regular }?.file
         architectures = executable.flatMap { file in CFBundleCopyExecutableArchitecturesForURL(file as CFURL) as? [NSNumber] }.map { slices in Set(slices.map(\.int32Value)) }
-        resources = [directory, table].compactMap(\.self) + programs
+        resources = [directory] + programs
         (self.declaration, self.plist, self.owner) = (declaration, plist, owner)
     }
 
@@ -126,10 +132,13 @@ internal import UniformTypeIdentifiers
 
     // --- [BUNDLE]
 
-    var isCurrent: Bool { chain(selection, resources).allSatisfy(\.isCurrent) }
+    private static func strings(in owner: URL) -> URL? { resource("InfoPlist", ofType: "strings", in: owner) }
+    private var hasCurrentStrings: Bool { Self.strings(in: owner) == strings?.file }
+    private var inputs: some Sequence<Evidence> { chain(chain(selection, resources), [strings].compactMap(\.self)) }
+    var isCurrent: Bool { inputs.allSatisfy(\.isCurrent) && hasCurrentStrings }
 
     func canReuse(after changes: Set<FilePath>) -> Bool {
-        chain(selection, resources).allSatisfy { input in
+        inputs.allSatisfy { input in
             input.isKnown && (changes.isEmpty || FilePath(input.file).map { path in !changes.contains { change in path.starts(with: change) || change.starts(with: path) } } == true)
         }
     }
@@ -173,15 +182,22 @@ internal import UniformTypeIdentifiers
 
     public func metadata(includingAppIntents: Bool = true) async throws(ApplicationError) -> Metadata {
         try await blocking { () throws(ApplicationError) in
+            try requireSelection()
             let values = try? url.currentResourceValues(forKeys: [.applicationIsScriptableKey, .quarantinePropertiesKey])
             let metadata = Metadata(
                 installation: self, scriptable: values.map { .success($0.applicationIsScriptable) } ?? Result { () throws(ApplicationError) in try scriptability },
                 quarantine: values.map { .success($0.quarantineProperties.map(Quarantine.init)) } ?? Result { () throws(ApplicationError) in try Quarantine(of: url) },
                 appIntents: includingAppIntents ? Result { () throws(ApplicationError) in try appIntents } : nil)
-            try ApplicationError.checkCancellation()
-            try selection.forEach { input throws(ApplicationError) in try ApplicationError.require(Evidence(required: input.file, followingLinks: input.followsLinks) == input, .absent) }
+            try requireSelection()
             return metadata
         }
+    }
+
+    private func requireSelection() throws(ApplicationError) {
+        try ApplicationError.checkCancellation()
+        try inputs.lazy.filter(\.isKnown).forEach { input throws(ApplicationError) in try ApplicationError.require(Evidence(required: input.file, followingLinks: input.followsLinks) == input, .absent)
+        }
+        try ApplicationError.require(hasCurrentStrings, .absent)
     }
 
     // --- [CONFORMANCES]
@@ -276,17 +292,18 @@ private struct Flag: Decodable {
 private struct Evidence: Equatable, Sendable {
     let file: URL
     let followsLinks: Bool
-    let status: Stat?
-    let isKnown: Bool
+    private let reading: Result<Stat?, ApplicationError>
+    var status: Stat? { reading.success.flatMap(\.self) }
+    var isKnown: Bool { reading.failure == nil }
 
     init(required file: URL, followingLinks followsLinks: Bool = true) throws(ApplicationError) {
-        let status = try ApplicationError.catching(file.status(followingLinks: followsLinks)?.contentVersion, as: ApplicationError.file)
-        (self.file, self.followsLinks, self.status, isKnown) = (file, followsLinks, status, true)
+        self.init(file, followingLinks: followsLinks)
+        try reading.failure?.raise()
     }
 
     init(_ file: URL, followingLinks followsLinks: Bool = true) {
-        let read = Result { () throws(FileError) in try file.status(followingLinks: followsLinks)?.contentVersion }
-        (self.file, self.followsLinks, status, isKnown) = (file, followsLinks, read[case: \.success].flatMap(\.self), read[case: \.failure] == nil)
+        (self.file, self.followsLinks) = (file, followsLinks)
+        reading = Result { () throws(FileError) in try file.status(followingLinks: followsLinks)?.contentVersion }.mapError(ApplicationError.file)
     }
 
     var isCurrent: Bool { isKnown && Self(file, followingLinks: followsLinks) == self }

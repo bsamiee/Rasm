@@ -64,10 +64,10 @@ private enum Departure: CaseIterable, Sendable {
     }
 }
 
-private func shell(_ script: String, inheriting descriptors: [FileDescriptor] = [], shutDownWithin grace: Duration = .zero) -> Configuration {
+func shell(_ script: String, inheriting descriptors: [FileDescriptor] = [], options: PlatformOptions = .session(shutDownWithin: .zero)) -> Configuration {
     Configuration(
-        executable: .path("/bin/sh"), arguments: Arguments(["-c", script] + descriptors.map { descriptor in String(descriptor.rawValue) }),
-        platformOptions: .session(shutDownWithin: grace).spawning(inheriting: descriptors))
+        executable: .name("bash"), arguments: Arguments(["-c", script] + descriptors.map { descriptor in String(descriptor.rawValue) }),
+        environment: .custom([:]).updating(["PATH": ProcessInfo.processInfo.environment["PATH"]]), platformOptions: options.spawning(inheriting: descriptors))
 }
 
 private func first(of lines: any AsyncSequence<String, ProcessError> & Sendable) async throws(ProcessError) -> String? {
@@ -154,7 +154,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
 
     @Test(arguments: [1, 2]) func aLaunchWithoutRoomForItsPipesNeverEntersItsBody(availablePipes: Int) async {
         await #expect(processExitsWith: .success) { [availablePipes] in
-            let command = Configuration(executable: .path("/bin/sh"), arguments: ["-c", ":"])
+            let command = shell(":", options: PlatformOptions())
             let entries = Recorded<Bool>()
             let failure = await #expect(throws: ProcessError.self) {
                 try await ExitTest.current?.withFileDescriptorLimit(allowingPipes: availablePipes) {
@@ -169,7 +169,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
     @Test func aGroupNoProcessCanHoldIsRefusedBeforeAnythingOpens() async {
         await #expect(processExitsWith: .success) {
             let input = try OwnedPipe()
-            var command = Configuration(executable: .path("/bin/sh"), arguments: ["-c", ":"])
+            var command = shell(":", options: PlatformOptions())
             command.platformOptions.processGroupID = -1
             let setups = Recorded<Bool>()
             unsafe command.platformOptions.preSpawnProcessConfigurator = { _, _ in setups.append(true) }
@@ -205,7 +205,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
 
     @Test func aFailedBodyClosesTheInputItsChildStillReads() async throws {
         let log = try TemporaryFolder.current.path.appending("log")
-        let command = shell("trap '' TERM; echo ready; cat; echo ended > \(log)", shutDownWithin: .seconds(5))
+        let command = shell("trap '' TERM; echo ready; cat; echo ended > \(log)", options: .session(shutDownWithin: .seconds(5)))
         let failure = await #expect(throws: ProcessError.self) {
             try await command.run(input: .inputWriter) { pipes async throws(ProcessError) -> Void in
                 _ = try await ProcessError.catching { try await pipes.standardOutput.first { _ in true } }
@@ -248,7 +248,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
     func failsWithTheStatusAndWholeStandardErrorOfItsChild(script: String, status: TerminationStatus, standardError: String) async throws {
         let failure = try await #require(throws: ProcessError.self) { try await shell(script).output() }
         let exit = try #require(failure[case: \.exit])
-        expectNoDifference(exit.0, .path("/bin/sh"))
+        expectNoDifference(exit.0, .name("bash"))
         #expect(exit.1 == status)
         expectNoDifference(exit.standardError, standardError)
     }
@@ -305,8 +305,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
     @Test func anOverflowEndsAChildOfTheCallersGroupThatStillRuns() async throws {
         let hold = try OwnedPipe()
         defer { hold.close() }
-        let command = Configuration(
-            executable: .path("/bin/sh"), arguments: ["-c", "printf 12345; read -r hold <&$0", String(hold.reader.rawValue)], platformOptions: PlatformOptions().spawning(inheriting: [hold.reader]))
+        let command = shell("printf 12345; read -r hold <&$0", inheriting: [hold.reader], options: PlatformOptions())
         let read = await Task.withDeadline(in: .seconds(5)) { await Result { () async throws(ProcessError) in try await command.output(.data(limit: 4)) } }
         expectNoDifference(read?.failure?[case: \.subprocess]?.code, .outputLimitExceeded)
     }
@@ -398,7 +397,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
         let log = try TemporaryFolder.current.path.appending("log")
         let hold = try OwnedPipe()
         let script = "trap 'echo asked >> \(log); exit 0' TERM; printf 123456 >&2; exec 1>&-; read -r hold <&$0"
-        let command = shell(script, inheriting: [hold.reader], shutDownWithin: .seconds(2))
+        let command = shell(script, inheriting: [hold.reader], options: .session(shutDownWithin: .seconds(2)))
         let drained = Deferred<Void, Never>()
         let child = Task {
             try await command.lines(errorLimit: 5) { lines async throws(ProcessError) in
@@ -437,7 +436,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
     @Test(arguments: Departure.allCases) fileprivate func endsTheDescendantThatIgnoresTermination(departure: Departure) async throws {
         let hold = try OwnedPipe()
         defer { hold.close() }
-        let command = shell(#"/bin/sh -c 'trap "" TERM; echo $$; read -r hold' <&$0 & wait"#, inheriting: [hold.reader], shutDownWithin: .seconds(2))
+        let command = shell(#""$BASH" -c 'trap "" TERM; echo $$; read -r hold' <&$0 & wait"#, inheriting: [hold.reader], options: .session(shutDownWithin: .seconds(2)))
         let descendant = try await departure.read(command) { line in try ProcessInstance(of: #require(pid_t(line))) }
         let exited = try await Task.withDeadline(in: .seconds(2)) { () async throws(Errno) in try await descendant.waitForExit() }
         _ = try #require(exited)
@@ -449,7 +448,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
         let hold = try OwnedPipe()
         defer { hold.close() }
         let script = "exec 2> /dev/null; trap 'wait; echo child >> \(log); exit' TERM; (trap 'echo grandchild >> \(log); exit' TERM; cat <&$0 & echo ready; wait) & wait"
-        let marker = try await departure.read(shell(script, inheriting: [hold.reader], shutDownWithin: .seconds(2))) { $0 }
+        let marker = try await departure.read(shell(script, inheriting: [hold.reader], options: .session(shutDownWithin: .seconds(2)))) { $0 }
         expectNoDifference(marker, "ready")
         expectNoDifference(try String(contentsOf: log.url, encoding: .utf8), "grandchild\nchild\n")
     }
@@ -461,7 +460,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
             requests.close()
         }
         let script = "trap 'printf x >&$1' TERM; cat <&$0 & echo ready; wait; read -r hold <&$0"
-        let command = shell(script, inheriting: [hold.reader, requests.writer], shutDownWithin: .seconds(2))
+        let command = shell(script, inheriting: [hold.reader, requests.writer], options: .session(shutDownWithin: .seconds(2)))
         async let marker = Departure.cancelled.read(command) { $0 }
         let chunks = requests.reader.chunks(ofSize: 1)
         let first = try await Task.withDeadline(in: .seconds(5)) { try await chunks.first { _ in true } }
@@ -487,8 +486,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
         defer { hold.close() }
         var options = PlatformOptions()
         options.teardownSequence = [.gracefulShutDown(toProcessGroup: true, allowedDurationToNextStep: .zero)]
-        let command = Configuration(
-            executable: .path("/bin/sh"), arguments: ["-c", "echo $$; read -r hold <&$0", String(hold.reader.rawValue)], platformOptions: options.spawning(inheriting: [hold.reader]))
+        let command = shell("echo $$; read -r hold <&$0", inheriting: [hold.reader], options: options)
         let child = try await Departure.cancelled.read(command) { line in try ProcessInstance(of: #require(pid_t(line))) }
         expectNoDifference(try child.presence(), .gone)
     }
@@ -513,7 +511,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
     @Test(arguments: [false, true]) func aLeaderRefusedOrCancelledAtItsExitLeavesNoDescendant(cancels: Bool) async throws {
         let hold = try OwnedPipe()
         defer { hold.close() }
-        let command = shell(#"/bin/sh -c 'trap "" TERM; echo $$; read -r hold' <&$0 & read -r release; exit 3"#, inheriting: [hold.reader])
+        let command = shell(#""$BASH" -c 'trap "" TERM; echo $$; read -r hold' <&$0 & read -r release; exit 3"#, inheriting: [hold.reader])
         let descendant = Deferred<ProcessInstance, Never>()
         let endings: [@Sendable () -> Void] = cancels ? [{ Task.cancelCurrent() }] : []
         let child = Task {
@@ -548,7 +546,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
             #expect(process?.hasExited == true)
         }
         let write = writing ? #"read -r start; printf x; printf "%*s" \#(Configuration.outputByteLimit) y >&2;"# : ""
-        let script = #"/bin/sh -c 'trap "" PIPE; printf diagnostic >&2; echo $$; \#(write) read -r hold' <&$0 & read -r release; exit 3"#
+        let script = #""$BASH" -c 'trap "" PIPE; printf diagnostic >&2; echo $$; \#(write) read -r hold' <&$0 & read -r release; exit 3"#
         let command = shell(script, inheriting: [hold.reader])
         let read = try await Task.withDeadline(in: .seconds(5)) { () async throws(ProcessError) in
             try await command.run(input: .inputWriter, accepting: { $0 == .exited(3) }) { pipes async throws(ProcessError) in
@@ -596,7 +594,7 @@ private func started(on chunks: ThrowingStream<Data, Errno>) async throws -> Pro
         let (input, hold) = (try OwnedPipe(), try OwnedPipe())
         defer { hold.close() }
         try input.send("text\n")
-        let command = shell("read -r line; echo why >&2; echo $line; \(ending)", inheriting: [hold.reader], shutDownWithin: .seconds(2))
+        let command = shell("read -r line; echo why >&2; echo $line; \(ending)", inheriting: [hold.reader], options: .session(shutDownWithin: .seconds(2)))
         let session = try await command.session(
             input: input.takeReader(), exitGrace: grace, diagnostics: { chunks in await chunks.results().reduce(into: Data()) { data, chunk in data.append(chunk[case: \.success] ?? Data()) } },
             { _, chunks in await chunks.results().first { _ in true } })

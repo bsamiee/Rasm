@@ -8,6 +8,7 @@ valid:
     - 'func run() async { do throws(Refused) { for page in pages { try await send(page) } } catch { log(error) } }'
     - 'func total<each Value>(_ values: repeat each Value) { for value in repeat each values { add(value) } }'
     - 'func drain() async { while let page = await pages.next() { send(page) } }'
+    - 'func drain() async { while !paused, await events.next() != nil { refresh() } }'
     - 'func drain() async throws { while let page = try await pages.next() { send(page) } }'
     - '@ChartContentBuilder func marks(_ lines: [Line]) -> some ChartContent { let plot = LinePlot(lines); if isDashed { plot.lineStyle(dash) } else { plot } }'
     - 'struct Series: ChartContent { var body: some Charts.ChartContent { if isDashed { line.lineStyle(dash) } else { line } } }'

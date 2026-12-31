@@ -153,6 +153,11 @@ MEANING("Share of its light a tube sheds at a distance in points, for a radius i
     return reach.x > 0.0F && reach.y > 0.0F ? open * open / (1.0F + squared) : 0.0F;
 }
 
+static inline float effect_layer_bleed_reach(const effect_layer_bleed bleed, const float pixel) {
+    const float full = __builtin_fminf(bleed.spread, __builtin_fmaxf(bleed.stroke, pixel) * bleed.share);
+    return full * __builtin_sqrtf(__builtin_fminf(__builtin_fmaxf(bleed.age, 0.0F), 1.0F));
+}
+
 #ifndef __METAL_VERSION__
 
 MEANING("Level of a line at a turn of its wave, from its trough to 1 at a crest") static inline float effect_layer_wave_level(const effect_layer_wave wave, const float turns) {
@@ -182,8 +187,6 @@ static inline float effect_layer_tube_spread(const effect_layer_tube tube) {
     const float moved = __builtin_fmaxf(__builtin_fabsf(tube.wall_offset.x), __builtin_fabsf(tube.wall_offset.y));
     return tube.place + 0.5F * tube.width + __builtin_fmaxf(tube.bloom_reach.x * tube.bloom_reach.y, tube.wall_reach.x * tube.wall_reach.y + moved);
 }
-
-static inline float effect_layer_bleed_reach(const effect_layer_bleed bleed) { return __builtin_fminf(bleed.spread, bleed.stroke * bleed.share); }
 
 #endif
 
@@ -374,7 +377,7 @@ template <typename Layer>
     const Site at = layer;
     const Shape_contour contour = Layer_mark::of(at, bleed.shape).contour;
     const float width = metal::max(bleed.stroke, at.pixel());
-    const float reach = metal::min(bleed.spread, width * bleed.share) * metal::sqrt(metal::saturate(bleed.age));
+    const float reach = effect_layer_bleed_reach(bleed, at.pixel());
     const auto soaked = [&] {
         const float2 heading(bleed.heading);
         const float2 point = at.local() / bleed.fiber;

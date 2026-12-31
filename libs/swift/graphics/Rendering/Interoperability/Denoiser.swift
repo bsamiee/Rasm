@@ -1,4 +1,3 @@
-internal import AsyncAlgorithms
 internal import Concurrency
 public import Denoising
 internal import Dispatch
@@ -47,7 +46,7 @@ internal import Synchronization
         self.queue = queue
         self.binary = binary
         self.interface = interface
-        schedule = FrameSchedule(depth: 1, limit: limit)
+        schedule = FrameSchedule(depth: 1, limit: limit, returnsOnCancellation: true)
     }
 
     public convenience init(device: any MTLDevice, library: URL? = nil, limit: Duration = .seconds(20)) throws(RenderingError) {
@@ -64,22 +63,10 @@ internal import Synchronization
     ) async throws(RenderingError) {
         try await GPUSubmission.awaitSuccess(of: producers)
         try RenderingError.checkCancellation()
-        let cancelled = AtomicCell<UInt32>(0)
-        defer { cancelled.cancel() }
-        func run(sharing share: AtomicCell<Double>?) async throws(RenderingError) {
-            try await withTaskCancellationHandler { () async throws(RenderingError) in
-                try await schedule.run(on: worker) { [self] () throws(RenderingError) in try execute(request, sharing: share, until: cancelled) }
-            } onCancel: {
-                cancelled.cancel()
-            }
-        }
-        switch progress {
-        case nil: try await run(sharing: nil)
-        case let progress?:
-            let share = AtomicCell<Double>()
-            try RenderingError.require(progressInterval > .zero, .parameters)
-            async let _: Void = AsyncTimerSequence(interval: progressInterval, clock: .continuous).forEach { _ in await progress(share.progress) }
-            try await run(sharing: share)
+        try await AtomicCell.reporting(progress, every: progressInterval) { share async throws(RenderingError) in
+            let cancelled = AtomicCell<UInt32>(0)
+            defer { cancelled.cancel() }
+            try await schedule.run(on: worker) { [self] () throws(RenderingError) in try execute(request, sharing: share, until: cancelled) }
         }
     }
 
@@ -104,16 +91,12 @@ internal import Synchronization
         @unsafe func unretained(_ texture: any MTLTexture) -> Unmanaged<any MTLTexture> { unsafe .passUnretained(texture) }
         defer { extendLifetime((self, request)) }
         try cancelled.withValue { signal throws(RenderingError) in
-            @unsafe func filterImage(_ progress: UnsafeMutablePointer<Double>?) throws(RenderingError) {
+            try AtomicCell.withProgress(share) { progress throws(RenderingError) in
                 let record = unsafe denoising_request(
                     image: unretained(request.image), output: request.output.map(unretained), albedo: (guides?.albedo).map(unretained), normal: (guides?.normal).map(unretained), cancelled: signal,
                     share: progress, finished: nil, context: nil, memory: request.memory ?? 0, kind: kind, quality: request.quality, encoding: encoding, guides: guides?.state ?? .noisy,
                     input_scale: inputScale ?? 0)
                 try withUnsafePointer(to: record) { record throws(RenderingError) in try unsafe RenderingError.settling { error in unsafe interface.filter_execute(filter, record, error) } }
-            }
-            switch share {
-            case let share?: try share.withValue { progress throws(RenderingError) in try unsafe filterImage(progress) }
-            case nil: try unsafe filterImage(nil)
             }
         }
     }

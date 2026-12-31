@@ -198,8 +198,9 @@ auto counts_groups(const Pass& pass) -> bool { return pass.unit != scheduling_un
 auto fits_indirect(const Pass& pass) -> bool {
     return std::ranges::all_of(pass.counted, [&](const Range& range) {
         const bool draw = pass.kernel.raster && pass.kernel.raster->primitive != scheduling_primitive_mesh;
-        const auto bytes = draw ? sizeof(MTLDrawPrimitivesIndirectArguments)
-                           : pass.kernel.raster || counts_groups(pass) ? sizeof(MTLDispatchThreadgroupsIndirectArguments) : sizeof(MTLDispatchThreadsIndirectArguments);
+        const auto bytes = draw                                        ? sizeof(MTLDrawPrimitivesIndirectArguments)
+                           : pass.kernel.raster || counts_groups(pass) ? sizeof(MTLDispatchThreadgroupsIndirectArguments)
+                                                                       : sizeof(MTLDispatchThreadsIndirectArguments);
         return range.offset % alignof(std::uint32_t) == 0U && range.offset <= range.buffer.length && bytes <= range.buffer.length - range.offset && (range.length == 0U || bytes <= range.length);
     });
 }
@@ -850,9 +851,7 @@ auto Workloads::learn(double elapsed, bool trial) const -> void {
 
 auto Mapping::pages_of(id<MTLAllocation> allocation) -> id<MTLHeap> _Nullable { return static_cast<id<MTLHeap>>(objc_getAssociatedObject(allocation, @selector(placementSparsePageSize))); }
 
-extern "C" auto scheduling_placement_heap(id<MTLTexture> texture) noexcept -> id<MTLHeap> _Nullable {
-    return texture.isSparse ? Mapping::pages_of(Placement::of(texture).root) : nil;
-}
+extern "C" auto scheduling_placement_heap(id<MTLTexture> texture) noexcept -> id<MTLHeap> _Nullable { return texture.isSparse ? Mapping::pages_of(Placement::of(texture).root) : nil; }
 
 auto Mapping::open(const Memory& memory, const Shape& shape, std::span<const scheduling_region> boxes) -> std::expected<Mapping, Failure> {
     const auto device = memory.device;

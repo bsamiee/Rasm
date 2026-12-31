@@ -562,8 +562,12 @@ extern "C" const char* mesh_status_describe(mesh_status status) noexcept {
     }
 }
 
-extern "C" mesh_status mesh_shapes_create(
-    const mesh_body* _Nullable bodies [[clang::noescape]], size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_shape* _Nullable* _Nullable shapes) noexcept {
+extern "C" mesh_status mesh_shapes_create(const mesh_body* _Nullable bodies [[clang::noescape]],
+    size_t count,
+    const uint32_t* _Nullable cancelled,
+    double* _Nullable share,
+    size_t* _Nullable refused,
+    mesh_shape* _Nullable* _Nullable shapes) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
         const auto make = [&](std::span<const mesh_body> rows, const auto& results) {
             return shaped(rows, progress, borrowed(refused, 1UZ)).transform([&](const std::vector<std::shared_ptr<const Shape>>& made) {
@@ -600,8 +604,12 @@ extern "C" mesh_status mesh_shape_areas_read(const mesh_shape* shape, const uint
 
 extern "C" void mesh_shape_destroy(mesh_shape* _Nullable shape) noexcept { const std::unique_ptr<mesh_shape> owned{shape}; }
 
-extern "C" mesh_status mesh_scene_create(
-    const mesh_placement* _Nullable placements [[clang::noescape]], size_t count, const uint32_t* _Nullable cancelled, double* _Nullable share, size_t* _Nullable refused, mesh_scene* _Nullable* _Nonnull scene) noexcept {
+extern "C" mesh_status mesh_scene_create(const mesh_placement* _Nullable placements [[clang::noescape]],
+    size_t count,
+    const uint32_t* _Nullable cancelled,
+    double* _Nullable share,
+    size_t* _Nullable refused,
+    mesh_scene* _Nullable* _Nonnull scene) noexcept {
     return boundary({.cancelled = cancelled, .share = share}, [&](const Progress& progress) {
         return elements(placements, count)
             .and_then([&](std::span<const mesh_placement> rows) { return opened(rows, progress, borrowed(refused, 1UZ)); })

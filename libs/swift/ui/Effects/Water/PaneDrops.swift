@@ -46,27 +46,29 @@ internal import ShadingLayout
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let weather = try storm.record()
         try textures.lit(in: shading_color_encoding(), of: frame, label: "Effects.PaneDrops", into: &graph) { light, target, graph throws(RenderingError) in
             let size = SIMD2(target.width, target.height)
-            let key = ComputeEffectSession.Identity(drops.capacity, size, frame.bounds.width, frame.bounds.height)
+            let key = ComputeEffectSession.Identity(drops.capacity, drops.size.x, drops.size.y)
             let (form, last) = try textures.streamed(Self.self, for: key, like: target, by: clock, reading: { _, _ in }, in: frame, into: &graph) { step, form, stream, _, _ throws(RenderingError) in
-                try plan(of: frame.context.looped(step), size: size, writing: [.form: .texture(form)], stream: stream)
+                try plan(of: frame.context.looped(step), under: weather, size: size, writing: [.form: .texture(form)], stream: stream)
             }
             let around = try graph.texture(of: whole?.light, as: shading_color_pixel(space: .extendedLinearSRGB), over: textures, in: frame)
             let reading: [effect_drops_role: Pass.Plan.Resource?] = .pictures([.scene: light, .whole: try graph.leveled(around), .form: form])
             let shown = frame.context.looped(last)
-            try graph.encode(try plan(of: SimulationStep(index: shown.index, time: shown.time, seconds: 0), size: size, reading: reading, writing: [.picture: .texture(target)]))
+            try graph.encode(try plan(of: SimulationStep(index: shown.index, time: shown.time, seconds: 0), under: weather, size: size, reading: reading, writing: [.picture: .texture(target)]))
         }
     }
 
     private func plan(
-        of step: SimulationStep, size: SIMD2<Int>, reading: [effect_drops_role: Pass.Plan.Resource?] = [:], writing: [effect_drops_role: Pass.Plan.Resource], stream: Pass.Plan.Stream? = nil
+        of step: SimulationStep, under weather: shading_weather_storm, size: SIMD2<Int>, reading: [effect_drops_role: Pass.Plan.Resource?] = [:], writing: [effect_drops_role: Pass.Plan.Resource],
+        stream: Pass.Plan.Stream? = nil
     ) throws(RenderingError) -> Pass.Plan {
         let longest = 0.1
         try RenderingError.require(
             step.time.isFinite && (0...longest).contains(step.seconds),
             .refused(.init(clock.stepsPerSecond, outside: 1 / longest...Double.greatestFiniteMagnitude, at: "clock.stepsPerSecond", titled: "The rate of drops")))
-        let (weather, moved) = (try storm.record(), strokes.compactMap { stroke in stroke.part(of: step) })
+        let moved = step.seconds == 0 ? [] : strokes.compactMap { stroke in stroke.part(of: step) }
         try RenderingError.require(count: moved.count, within: 0...Int(effect_drops_most_strokes), at: "strokes", of: "strokes in one step")
         let kept: Set<effect_drops_role> = stream == nil ? [] : [.drops, .film]
         return unsafe Pass.Plan(

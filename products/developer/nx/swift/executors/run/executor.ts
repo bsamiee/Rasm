@@ -58,14 +58,14 @@ const runExecutor = executor(
         const products = (rows: typeof commands, action: string) => new Set(rows.filter((argv) => argv.includes(action)).flatMap((argv) => argv.filter((_, index) => argv[index - 1] === '-testProductsPath').map((path) => resolve(root, path))));
         const paired = products(commands, 'build-for-testing').intersection(products(checks, 'test-without-building'));
         const staged = new Map(yield* Effect.forEach(paired, (path) => Effect.map(fs.makeTempDirectoryScoped({ prefix: 'swift-products-' }), (folder) => [path, join(folder, basename(path))] as const)));
-        const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { directory, runner, ...options }: Pick<NonNullable<Parameters<typeof runTests>[1]>, 'directory' | 'runner' | 'stdout' | 'timeout'> = {}) => {
-            const [tool, ...args] = argv[0] === 'clang-tidy-cache' && __unparsed__.length > 0 ? ['clang-tidy', ...argv.slice(2)] as const : argv;
+        const invoke = Effect.fnUntraced(function* (argv: Array.NonEmptyReadonlyArray<string>, { directory, runner, ...options }: Pick<NonNullable<Parameters<typeof runTests>[1]>, 'directory' | 'runner' | 'stdout' | 'timeout'> = {}) {
+            const [tool, ...args] = argv[0] === 'clang-tidy-cache' && __unparsed__.length > 0 ? (['clang-tidy', ...argv.slice(2)] as const) : argv;
             const extra = argv[0] === program ? __unparsed__ : [];
             const execution = { cwd: root, context, staged, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...(options.timeout !== undefined && { detached: true }), ...options } as const;
-            return args.includes('test-without-building')
+            yield* args.includes('test-without-building')
                 ? runTests([tool, ...args], { ...execution, directory, runner, extra })
                 : runDeveloperTool([tool, ...(tool === 'clang-tidy' ? [...__unparsed__, ...args] : [...args, ...extra]), ...(args.includes('--') ? clangFlags.slice(1) : clangFlags), ...(directory === undefined ? [] : ['-resultBundlePath', join(directory, '1.xcresult')])], execution);
-        };
+        });
         const invocations = UndefinedOr.map(compilerLog ?? undefined, (log) => resolve(root, log));
         const timeout = UndefinedOr.map(timeLimit ?? undefined, Duration.seconds);
         const sources = new Map(

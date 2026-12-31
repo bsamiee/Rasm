@@ -60,7 +60,8 @@ typedef struct effect_trails_scene {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Seed the agents on an empty trail or advance both by one step. Returns the bytes of scheduling_plan, 0 on refusal") size_t effect_trails_plan(const effect_trails_scene* _Nonnull scene, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Seed the agents on an empty trail or advance both by one step. Returns the bytes of scheduling_plan, 0 on refusal") size_t effect_trails_plan(
+    const effect_trails_scene* _Nonnull scene, SCHEDULING_OUTPUT);
 
 #endif
 

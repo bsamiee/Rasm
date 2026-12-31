@@ -83,9 +83,8 @@ package let contentProtectionAttributes: OrderedSet<NSAccessibility.Attribute> =
     public var settable: Result<Bool, AccessibilityError>? { writability[.value] }
 
     package var failures: [AccessibilityError] {
-        let fields = [actions?[case: \.failure], attributeNames?[case: \.failure], parameterizedAttributeNames?[case: \.failure], window?[case: \.failure], rowCount?[case: \.failure]]
-        return fields.compactMap(\.self) + (descriptions?.values.compactMap { $0[case: \.failure] } ?? []) + writability.values.compactMap { $0[case: \.failure] }
-            + counts.values.compactMap { $0[case: \.failure] }
+        let fields = [actions?.failure, attributeNames?.failure, parameterizedAttributeNames?.failure, window?.failure, rowCount?.failure]
+        return fields.compactMap(\.self) + (descriptions?.values.compactMap(\.failure) ?? []) + writability.values.compactMap(\.failure) + counts.values.compactMap(\.failure)
     }
 }
 
@@ -136,16 +135,16 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
 
     // --- [METADATA]
 
-    public var actions: [NSAccessibility.Action] { metadata.actions?[case: \.success] ?? [] }
-    public var window: CGWindowID? { metadata.window?[case: \.success] }
-    public var descriptions: [NSAccessibility.Action: String] { metadata.descriptions?.compactMapValues { $0[case: \.success] } ?? [:] }
-    public var settable: Bool? { metadata.settable?[case: \.success] }
+    public var actions: [NSAccessibility.Action] { metadata.actions?.success ?? [] }
+    public var window: CGWindowID? { metadata.window?.success.flatMap(\.self) }
+    public var descriptions: [NSAccessibility.Action: String] { metadata.descriptions?.compactMapValues { $0.success.flatMap(\.self) } ?? [:] }
+    public var settable: Bool? { metadata.settable?.success }
 
     public var rows: Int? {
         let collection: NSAccessibility.Attribute = role?.rowAttribute ?? .rows
-        let counted = metadata.counts[collection]?[case: \.success] ?? observations.first { $0.name == collection }?.count
+        let counted = metadata.counts[collection]?.success ?? observations.first { $0.name == collection }?.count
         return switch (metadata.rowCount, collection) {
-        case (let sampled?, _): sampled[case: \.success]
+        case (let sampled?, _): sampled.success
         case (nil, .rows): values[.rowCount]?.index ?? counted
         default: counted
         }
@@ -186,7 +185,7 @@ public struct ElementSnapshot<Reference: Hashable & Sendable>: Identifiable, Has
     package var windowCandidates: (elements: [Reference], failures: [AccessibilityError]) {
         let names: [NSAccessibility.Attribute] = [.windows, .focusedWindow, .mainWindow]
         let slots = names.flatMap { name in observations.first { $0.name == name }?.elementSlots ?? [.failure(.missing)] }
-        return (OrderedSet(slots.compactMap { $0[case: \.success] }).elements, slots.compactMap { $0[case: \.failure] })
+        return (OrderedSet(slots.compactMap(\.success)).elements, slots.compactMap(\.failure))
     }
 
     public func text(_ attribute: NSAccessibility.Attribute) -> String? { values.text(attribute) }
@@ -388,8 +387,7 @@ extension AXUIElement.Attributes {
             let sampled = confirmation?[field.name] ?? field
             let counted = metadata.counts[field.name]
             return ElementSnapshot<AXElementHandle>.Field(
-                name: field.name, observation: sampled.observation, count: counted?[case: \.success] ?? sampled.count, error: sampled.error, countError: counted?[case: \.failure],
-                truncated: sampled.truncated)
+                name: field.name, observation: sampled.observation, count: counted?.success ?? sampled.count, error: sampled.error, countError: counted?.failure, truncated: sampled.truncated)
         }
         return .init(id: AXElementHandle(element), observations: visible, metadata: metadata, protection: ElementSnapshot.protection(in: (confirmation ?? self).fields))
     }
@@ -435,7 +433,7 @@ extension AXUIElement {
     ) throws(AccessibilityError) -> Sampling<Content> {
         func withheld(_ batch: Attributes) throws(AccessibilityError) -> Attributes? {
             let claim = isProtecting ? Result(catching: batch.isProtected) : .success(false)
-            try AccessibilityError.require(claim[case: \.failure]?.cause != .cancelled, .cancelled)
+            try AccessibilityError.require(claim.failure?.cause != .cancelled, .cancelled)
             return claim == .success(false) ? nil : batch
         }
         let opening = isProtecting ? protection(decoding: decoding) : nil
@@ -506,8 +504,8 @@ extension AXUIElement {
         let parameters = requested(.parameterizedAttributes) { () throws(AccessibilityError) in try parameterizedAttributes().sorted { left, right in left.rawValue < right.rawValue } }
         let offered = requested([.actions, .actionDescriptions]) { () throws(AccessibilityError) in try OrderedSet(actions()).elements }
         let names = page(offered)
-        let lengths = [attributes?[case: \.success]?.count, parameters?[case: \.success]?.count, offered?[case: \.success]?.count]
-        let described = details.contains(.actionDescriptions) ? names?[case: \.success]?.filter { !request.excludingActionDescriptions.contains($0) } : nil
+        let lengths = [attributes?.success?.count, parameters?.success?.count, offered?.success?.count]
+        let described = details.contains(.actionDescriptions) ? names?.success?.filter { !request.excludingActionDescriptions.contains($0) } : nil
         let counts = Dictionary(uniqueKeysWithValues: OrderedSet(request.counting).map { name in (name, Result { () throws(AccessibilityError) in try attributeCount(name) }) })
         let writable = OrderedSet(request.checkingSettable).union(details.contains(.settableValue) ? [.value] : [])
         let collection: NSAccessibility.Attribute = role?.rowAttribute ?? .rows
@@ -527,7 +525,7 @@ extension AXUIElement {
 
     package func observedField(_ name: NSAccessibility.Attribute, offset: Int, limit: Int?, decoding: AttributeDecoding) -> ElementSnapshot<AXElementHandle>.Field {
         let count = limit.map { _ in Result { () throws(AccessibilityError) in try attributeCount(name) } }
-        let (total, countError) = (count?[case: \.success], count?[case: \.failure])
+        let (total, countError) = (count?.success, count?.failure)
         let start = limit.map { _ in min(max(0, offset), total ?? .max) } ?? 0
         func counted(_ field: ElementSnapshot<AXElementHandle>.Field, error: AccessibilityError? = nil) -> ElementSnapshot<AXElementHandle>.Field {
             .init(

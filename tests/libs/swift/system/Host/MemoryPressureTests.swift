@@ -87,7 +87,7 @@ private final class PressureSource: Sendable {
         await [MemoryPressure.critical, .normal, .warning, .normal].async.forEach { level in #expect(await survivor.next(isolation: #isolation) == level) }
     }
 
-    @Test(arguments: [[], [DispatchSource.MemoryPressureEvent()]]) func cancellationRetiresTheLastSourceAndRejectsItsLateReports(opening: [DispatchSource.MemoryPressureEvent]) async throws {
+    @Test(arguments: [false, true]) func cancellationRetiresTheLastSourceAndRejectsItsLateReports(opened: Bool) async throws {
         let levels = source.levels
         let reading = Task { await levels.first { $0 == .critical } }
         defer {
@@ -96,7 +96,8 @@ private final class PressureSource: Sendable {
         }
         try await source.installed.value()
         let stale = try #require(source.reports.elements.first)
-        opening.forEach(stale)
+        let opening = opened ? stale : nil
+        opening?([])
         reading.cancel()
         #expect(await reading.value == nil)
         #expect(source.ended.load(ordering: .relaxed) == 1)
@@ -109,7 +110,7 @@ private final class PressureSource: Sendable {
         report(.normal)
         report([])
         #expect(await current.next(isolation: #isolation) == .normal)
-        expectNoDifference(source.readings.elements, opening.isEmpty ? [nil] : [.normal, nil])
+        expectNoDifference(source.readings.elements, opened ? [.normal, nil] : [nil])
     }
 
     @Test func separateSequencesOwnSeparateRegistrations() async throws {

@@ -42,7 +42,8 @@ private let progressions: [(changes: [(at: TimeInterval, payload: String)], at: 
 ]
 
 private let replies: [(replies: [Playback.Report.Event], seconds: TimeInterval)] = [
-    ([], 110), ([.seekRefused(id: 1)], 110), ([.seekRefused(id: 2)], 210), ([.seekRefused(id: 1), .seekRefused(id: 2)], 40), ([.seekRefused(id: 2), .seekRefused(id: 1)], 40), ([.seekSucceeded(id: 1), .seekRefused(id: 2)], 210), ([.seekSucceeded(id: 2), .seekRefused(id: 1)], 110)
+    ([], 110), ([.seekRefused(id: 1)], 110), ([.seekRefused(id: 2)], 210), ([.seekRefused(id: 1), .seekRefused(id: 2)], 40), ([.seekRefused(id: 2), .seekRefused(id: 1)], 40),
+    ([.seekSucceeded(id: 1), .seekRefused(id: 2)], 210), ([.seekSucceeded(id: 2), .seekRefused(id: 1)], 110)
 ]
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -151,9 +152,7 @@ struct PlaybackReportTests {
 }
 
 @Suite(.temporaryFolder, .timeLimit(.minutes(1))) struct PlaybackAdapterTests {
-    private var calls: String {
-        get throws { try String(contentsOf: TemporaryFolder.current.url.appending(component: "calls.log"), encoding: .utf8) }
-    }
+    private var calls: String { get throws { try String(contentsOf: TemporaryFolder.current.url.appending(component: "calls.log"), encoding: .utf8) } }
 
     private func adapter(_ script: String = "") async throws -> Playback.Adapter {
         let file = try TemporaryFolder.current.url.appending(component: "playback adapter.bash")
@@ -274,8 +273,9 @@ struct PlaybackReportTests {
         expectNoDifference(try calls, String(repeating: "/Library/Media Adapter.framework stream --micros\n", count: 2))
     }
 
-    @Test(arguments: [(true, 200, ""), (false, 100, "/Library/Media Adapter.framework seek 100000000\n")] as [(Bool, TimeInterval, String)])
-    func aQueuedSeekIsProjectedBeforeDispatchAndCanBeWithdrawn(withdraw: Bool, position: TimeInterval, dispatch: String) async throws {
+    @Test(arguments: [(true, 200, ""), (false, 100, "/Library/Media Adapter.framework seek 100000000\n")] as [(Bool, TimeInterval, String)]) func aQueuedSeekIsProjectedBeforeDispatchAndCanBeWithdrawn(
+        withdraw: Bool, position: TimeInterval, dispatch: String
+    ) async throws {
         let stream = try NamedPipe("stream")
         let entered = try NamedPipe("entered")
         let release = try NamedPipe("release")
@@ -308,7 +308,13 @@ struct PlaybackReportTests {
         release.send()
         try await first
         let outcome = await queued.value
-        expectNoDifference(outcome[case: \.failure]?.is(\.cancelled), withdraw ? true : nil)
+        let cancelled =
+            switch outcome {
+            case .success: false
+            case .failure(.cancelled): true
+            case .failure(let error): throw error
+            }
+        #expect(cancelled == withdraw)
         let latest = try await adapter.states().first { _ in true }
         expectNoDifference(latest??.position?.seconds, position)
         let dispatched = "/Library/Media Adapter.framework stream --micros\n/Library/Media Adapter.framework seek 200000000\n"

@@ -217,15 +217,16 @@ static inline auto sighted(const effect_transition_camera& camera, const Transit
     const float2 opening = pupil(camera, at) / meters;
     const float pitch = metal::max(camera.mosaic * effect_transition_stepped(middle, camera.mosaic_steps) / unit, 0.0F);
     const float2 pixel = at.uv * at.extent;
-    const float2 place = pitch > at.pixel.x ? (metal::floor(pixel / pitch) + 0.5F) * pitch / at.extent : at.uv;
-    const float width = metal::max3(at.pixel.x, pitch, blur / unit * at.spread * metal::sqrt(M_PI_F));
+    const auto tiled = [&] { return metal::select(at.uv, (metal::floor(pixel / pitch) + 0.5F) * pitch / at.extent, at.pixel < pitch); };
+    const float2 place = pitch > metal::min(at.pixel.x, at.pixel.y) ? tiled() : at.uv;
+    const float2 width = metal::max(at.pixel, metal::max(pitch, blur / unit * at.spread * metal::sqrt(M_PI_F)));
     const float scale = metal::exp2(-camera.zoom * phase);
     const metal::float2x2 turned = scale * rotation(-camera.roll * phase);
     const float2 center(camera.center);
     const float2 arm = turned * ((place - center) * at.extent) / at.extent + center + float2(camera.travel) * phase + (parallax ? float2(0.0F) : opening);
     const bool mirrored = camera.border == effect_transition_border_mirrored;
     const float2 shown = mirrored ? 1.0F - metal::abs(2.0F * metal::fract(0.5F * arm) - 1.0F) : metal::saturate(arm);
-    const metal::float2x2 steps(turned[0] * width / at.extent, turned[1] * width / at.extent);
+    const metal::float2x2 steps(turned[0] * width.x / at.extent, turned[1] * width.y / at.extent);
     const float covered = framed(mirrored ? at.uv : arm, at.extent / at.pixel / (mirrored ? 1.0F : scale));
     const auto marched = [&] {
         constexpr uint most = effect_transition_limit_steps;

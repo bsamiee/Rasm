@@ -120,13 +120,15 @@ const connectClient = Effect.fnUntraced(function* <R>(name: string, connect: (on
 
     const handleChange = (received: Received) =>
         Effect.sync(() => {
-            const { event, referenceScope, watch } = received;
+            const { event, referenceScope } = received;
             const held = Option.getOrUndefined(watchOf(event.instance));
             const isExit = event.change._tag === 'exited';
-            const matches = held !== undefined && Option.contains(watch, held.watch);
-            const pending = !isExit && matches && 'pending' in held;
-            MutableRef.update(watches, (active) => (isExit ? HashMap.remove(active, event.instance) : pending ? HashMap.set(active, event.instance, { ...held, pending: Chunk.append(held.pending, { referenceScope, event }) }) : active));
-            return isExit ? PubSub.publishUnsafe(events, { ...received, watch: matches && 'referenceScope' in held ? watch : Option.none() }) : (Option.isNone(watch) || (matches && 'referenceScope' in held && held.referenceScope === referenceScope)) && PubSub.publishUnsafe(events, received);
+            const matches = held !== undefined && Option.contains(received.watch, held.watch);
+            const confirmed = matches && 'referenceScope' in held;
+            const enqueue = (entry: Watch): Watch => (matches && 'pending' in entry ? { ...entry, pending: Chunk.append(entry.pending, { referenceScope, event }) } : entry);
+            MutableRef.update(watches, (active) => (isExit ? HashMap.remove(active, event.instance) : HashMap.modify(active, event.instance, enqueue)));
+            const visible = isExit || Option.isNone(received.watch) || (confirmed && held.referenceScope === referenceScope);
+            return visible && PubSub.publishUnsafe(events, isExit && !confirmed ? { ...received, watch: Option.none() } : received);
         });
     const retireDeparted = (rows: Instances) =>
         Effect.sync(() => {

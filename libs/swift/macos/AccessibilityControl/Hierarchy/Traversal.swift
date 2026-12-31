@@ -166,7 +166,7 @@ public struct TraversalSequence: AsyncSequence, Sendable {
             case .collection(let attribute): return try element.elementSlots(attribute, limit: limit)
             case .element(let attribute):
                 let slot = try element.value(attribute).map(\.reference)
-                let isCut = limit == 0 && slot?[case: \.success] != nil
+                let isCut = limit == 0 && slot?.success != nil
                 return (isCut ? [] : slot.map { [$0] } ?? [], isCut)
             }
         }
@@ -227,10 +227,10 @@ public struct TraversalSequence: AsyncSequence, Sendable {
                     default: ([], false)
                     }
                 try source.client.requireOpen()
-                let bindings = visit.node.bindings(for: OrderedSet(page.slots.compactMap { $0[case: \.success] }))
+                let bindings = visit.node.bindings(for: OrderedSet(page.slots.compactMap(\.success)))
                 let children = page.slots.map { slot in slot.flatMap { bindings[$0] ?? .failure(.missing) } }
-                let failures = children.compactMap { $0[case: \.failure] }
-                source.traversal.record([visit], readings: [.init(children: children.compactMap { $0[case: \.success] }, isTruncated: page.truncated, isComplete: failures.isEmpty)])
+                let failures = children.compactMap(\.failure)
+                source.traversal.record([visit], readings: [.init(children: children.compactMap(\.success), isTruncated: page.truncated, isComplete: failures.isEmpty)])
                 return failures.map { .failure(visit.node, $0.located(file: source.file, line: source.line)) }
             } catch where error.cause != .cancelled {
                 source.traversal.record([visit], readings: [nil])

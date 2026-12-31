@@ -659,8 +659,8 @@ extension OverlaySchedule {
             let front = cards.last { !isBlocked($0.id, by: modal) }
             let folded = !unfolded.contains(group) && front.map { configured($0.overlay.lane).arrangement.deck != nil } == true
             let held = cards.contains { card in
-                card.request.isReadingHeld || (card.presence?.isHovered == true && (!folded || card.id == front?.id) && !isBlocked(card.id, by: modal)
-                    && (card.panelExposure ?? host.exposure).acceptsInput)
+                card.request.isReadingHeld
+                    || (card.presence?.isHovered == true && (!folded || card.id == front?.id) && !isBlocked(card.id, by: modal) && (card.panelExposure ?? host.exposure).acceptsInput)
             }
             return cards.compactMap { entry -> Effect? in
                 let covered = folded && entry.id != front?.id

@@ -67,7 +67,7 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
         .package(url: "https://github.com/swiftlang/swift-syntax", from: "604.0.0"),
         [
             "SwiftCompilerPlugin", "SwiftDiagnostics", "SwiftIfConfig", "SwiftParser", "SwiftSyntax", "SwiftSyntaxBuilder", "SwiftSyntaxMacroExpansion", "SwiftSyntaxMacros",
-            "SwiftSyntaxMacrosTestSupport"
+            "SwiftSyntaxMacrosGenericTestSupport", "SwiftSyntaxMacrosTestSupport"
         ]
     ),
 
@@ -241,7 +241,7 @@ let exported: [(target: Target, suite: Suite?)] = try [
                 "MemberwiseInit", "OrderedCollections"
             ], presets: ["ImagingLayout", "ReconstructionLayout"], shaders: true),
         Suite(
-            ["Concurrency", "Host", "ImagingLayout", "ParametersLayout", "Rendering", "ShadingLayout", "PropertyBased"],
+            ["Concurrency", "Host", "ImagingLayout", "ParametersLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "PropertyBased"],
             metal: ["Containers", "Host", "ImagingLayout", "ParametersLayout", "ReconstructionLayout", "Rendering", "ShadingLayout"])
     ),
     (
@@ -261,8 +261,8 @@ let exported: [(target: Target, suite: Suite?)] = try [
                 "MemberwiseInit", "OrderedCollections", "Tagged"
             ], presets: ["SchedulingLayout", "ShadingLayout"], interfaces: ["Denoising"], shaders: true),
         Suite(
-            ["Concurrency", "Denoising", "Encoding", "ParametersLayout", "SchedulingLayout", "ShadingLayout", "Subprocess", "Tagged"],
-            metal: ["Concurrency", "Imaging", "SchedulingLayout", "ShadingLayout", "AsyncAlgorithms"])
+            ["Concurrency", "Denoising", "Encoding", "ParametersLayout", "SchedulingLayout", "ShadingLayout", "Tagged"],
+            metal: ["Concurrency", "Denoising", "Imaging", "SchedulingLayout", "ShadingLayout", "AsyncAlgorithms"])
     ),
     (
         library(
@@ -292,8 +292,10 @@ let exported: [(target: Target, suite: Suite?)] = try [
     (
         library(
             "libs/swift/macos/AccessibilityControl",
-            ["Concurrency", "Containers", "Desktop", "Encoding", "MacOSSPI", "Privacy", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "DequeModule", "MemberwiseInit", "OrderedCollections"]),
-        ["Concurrency", "Processes", "AsyncAlgorithms", "PropertyBased"]
+            [
+                "Concurrency", "Containers", "Desktop", "Encoding", "MacOSSPI", "Privacy", "Processes", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "DequeModule", "MemberwiseInit",
+                "OrderedCollections"
+            ]), ["Concurrency", "Processes", "AsyncAlgorithms", "PropertyBased"]
     ),
     (
         library(
@@ -382,7 +384,10 @@ let exported: [(target: Target, suite: Suite?)] = try [
 
     (
         library("libs/swift/serialization/Encoding", ["EncodingMacros", "CasePaths", "MemberwiseInit"]),
-        ["EncodingMacros", "CasePaths", "CasePathsCore", "PropertyBased", "SwiftDiagnostics", "SwiftIfConfig", "SwiftSyntax", "SwiftSyntaxMacroExpansion", "SwiftSyntaxMacrosTestSupport"]
+        [
+            "EncodingMacros", "CasePaths", "CasePathsCore", "PropertyBased", "SwiftDiagnostics", "SwiftIfConfig", "SwiftSyntax", "SwiftSyntaxMacroExpansion", "SwiftSyntaxMacrosGenericTestSupport",
+            "SwiftSyntaxMacrosTestSupport"
+        ]
     ),
 
     // --- [SYSTEM]
@@ -425,14 +430,17 @@ let exported: [(target: Target, suite: Suite?)] = try [
         library(
             "libs/swift/ui/Effects",
             [
-                "Color", "ColorUI", "Concurrency", "Containers", "Encoding", "Host", "Imaging", "ImagingLayout", "Interface", "ParametersLayout", "ReconstructionLayout", "Rendering",
+                "Color", "ColorUI", "Concurrency", "Containers", "Desktop", "Encoding", "Host", "Imaging", "ImagingLayout", "Interface", "ParametersLayout", "ReconstructionLayout", "Rendering",
                 "SchedulingLayout", "ShadingLayout", "Vector", "VectorLayout", "Algorithms", "AsyncAlgorithms", "ConcurrencyExtras", "MemberwiseInit"
             ], presets: ["ChartsLayout", "EffectsLayout", "SimulationLayout", "ViewportLayout"], interfaces: ["SimulationLayout"], shaders: true),
         Suite(
-            ["ChartsLayout", "Color", "Containers", "EffectsLayout", "Encoding", "Host", "Imaging", "ImagingLayout", "Interface", "Rendering", "ShadingLayout", "SimulationLayout", "Tagged"],
+            [
+                "ChartsLayout", "Color", "Containers", "EffectsLayout", "Encoding", "Host", "Imaging", "ImagingLayout", "Interface", "ParametersLayout", "Rendering", "ShadingLayout",
+                "SimulationLayout", "Tagged"
+            ],
             metal: [
-                "ChartsLayout", "Color", "Concurrency", "Containers", "EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "ShadingLayout", "SimulationLayout", "Vector", "VectorLayout",
-                "AsyncAlgorithms"
+                "ChartsLayout", "Color", "Concurrency", "Containers", "EffectsLayout", "Imaging", "ImagingLayout", "Rendering", "SchedulingLayout", "ShadingLayout", "SimulationLayout", "Vector",
+                "VectorLayout", "AsyncAlgorithms"
             ])
     ),
     (
@@ -479,7 +487,7 @@ let plugins: [Target] = [
     .plugin(name: "PresetsPlugin", capability: .buildTool(), path: "libs/swift/graphics/PresetsPlugin")
 ]
 
-let testSupport = try library("tests/support/swift/TestSupport", ["Concurrency", "Files", "Fixtures", "Host", "Processes", "MemberwiseInit"], swift: suiteSwiftSettings)
+let testSupport = try library("tests/support/swift/TestSupport", ["Concurrency", "Files", "Fixtures", "Host", "Processes", "MemberwiseInit", "Subprocess"], swift: suiteSwiftSettings)
 
 let internalTargets: [Target] = [
 

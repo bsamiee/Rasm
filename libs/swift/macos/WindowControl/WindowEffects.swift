@@ -536,9 +536,11 @@ extension WindowController {
             let (change, writing): (WindowFrameChange?, WindowServerError?) =
                 switch result {
                 case .applied:
-                    (previous.windows[id].flatMap { window in
-                        next.current(window).map { settled in WindowFrameChange(windowID: request.windowID, previous: window.frame, requested: request.targetFrame, achieved: settled.frame) }
-                    }, nil)
+                    (
+                        previous.windows[id].flatMap { window in
+                            next.current(window).map { settled in WindowFrameChange(windowID: request.windowID, previous: window.frame, requested: request.targetFrame, achieved: settled.frame) }
+                        }, nil
+                    )
                 case .failure(let error): (nil, error)
                 case .superseded, nil: (nil, .cancelled)
                 }

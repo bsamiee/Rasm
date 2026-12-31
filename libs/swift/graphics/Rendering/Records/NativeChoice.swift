@@ -79,8 +79,7 @@ extension [RecordParameter.Case] {
             let word: Int128? =
                 switch part {
                 case .string(let name): first { choice in choice.name == name }?.value
-                case .integer, .unsignedInteger, .number:
-                    part.whole.flatMap { number in (isCombined ? number & ~mask == 0 : contains { choice in choice.value == number }) ? number : nil }
+                case .integer, .unsignedInteger, .number: part.whole.flatMap { number in (isCombined ? number & ~mask == 0 : contains { choice in choice.value == number }) ? number : nil }
                 default: nil
                 }
             return try RenderingError.require(

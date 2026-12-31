@@ -35,9 +35,9 @@ struct TransferTests {
     }
 
     @Test func crossingRowsInterpolateAtEveryKnotOfBoth() throws {
-        let table = try accelerationTable([(0, [(1, 8), (3, 12)]), (1, [(1, 2), (2, 10), (3, 12)])])
-        expectNoDifference(try table.points(at: 0), [SIMD2(1, 8), SIMD2(3, 12)])
-        expectNoDifference(try table.points(at: 0.5), [SIMD2(1, 5), SIMD2(2, 8.5), SIMD2(3, 12)])
+        let table = try accelerationTable([(0, [(1, 8), (2, 10)]), (1, [(1, 4), (3, 12)])])
+        expectNoDifference(try table.points(at: 0), [SIMD2(1, 8), SIMD2(2, 10)])
+        expectNoDifference(try table.points(at: 0.25), [SIMD2(1, 5), SIMD2(2, 8.5), SIMD2(3, 12)])
     }
 
     // --- [POINTER]

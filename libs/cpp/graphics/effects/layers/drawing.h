@@ -148,7 +148,8 @@ effect_layer_rows(const effect_layer* layer, effect_layer_body* counted, void* _
                          "Where not, the refusal names the control to change, its value and the nearest one that passes. effect_layer_plan refuses the same way") bool
 effect_layer_finish_fits(const effect_layer_finish* finish, packed_float2 extent, packed_float2 texel, scheduling_refusal* _Nullable refusal);
 
-MEANING("Passes that draw one layer over the whole of a texture. They measure its outline and soften it only where the layer reads that") [[gnu::nothrow]] size_t effect_layer_plan(const effect_layer_drawing* drawing, SCHEDULING_OUTPUT);
+MEANING("Passes that draw one layer over the whole of a texture. They measure its outline and soften it only where the layer reads that") [[gnu::nothrow]] size_t effect_layer_plan(
+    const effect_layer_drawing* drawing, SCHEDULING_OUTPUT);
 
 MEANING("Draws that place groups on a target, neighbors with the same pictures in one") [[gnu::nothrow]] size_t effect_layer_sheet_plan(const effect_layer_sheet* sheet, SCHEDULING_OUTPUT);
 

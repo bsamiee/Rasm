@@ -10,6 +10,7 @@
 #include <iterator>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -217,7 +218,6 @@ auto planned(const chart_series_drawing& drawing, const scheduling_request& requ
     const auto samples = bins.samples;
     constexpr auto amplitudes = scheduling::role_mask(chart_series_role_waveform);
     const auto waveform = request.wanted == amplitudes;
-    const auto lines_needed = !waveform && request.wanted != scheduling::role_mask(chart_series_role_buckets);
     return every(within("count", count, 1U, UINT16_MAX),
         buckets_within(bins, count),
         within("request.wanted", waveform ? 0U : request.wanted & amplitudes, 0U, 0U),
@@ -229,11 +229,14 @@ auto planned(const chart_series_drawing& drawing, const scheduling_request& requ
             const auto sized = [&](chart_series_role role, bool zeroed = false) { return as_role(role, buffer(chart_series_size(bins, count, role), zeroed)); };
             const auto lined = [&](chart_series_role role) { return plan.result(sized(role)); };
             const auto series = plan.required(chart_series_role_rows, sized(chart_series_role_rows));
+            const auto templates = waveform || request.wanted == scheduling::role_mask(chart_series_role_buckets) ? std::nullopt : std::optional{sized(chart_series_role_lines)};
             const auto drawing_lines = [&](const auto& draw) {
-                const auto anchors = sized(chart_series_role_anchors, true);
-                const auto held = plan.kept(anchors);
-                const auto lines = plan.required(chart_series_role_lines, sized(chart_series_role_lines));
-                draw(lines, held.previous == Resource::none ? plan.scratch(anchors) : held.previous, held.next);
+                std::ranges::for_each(templates, [&](const scheduling_resource& content) {
+                    const auto anchors = sized(chart_series_role_anchors, true);
+                    const auto held = plan.kept(anchors);
+                    const auto lines = plan.required(chart_series_role_lines, content);
+                    draw(lines, held.previous == Resource::none ? plan.scratch(anchors) : held.previous, held.next);
+                });
             };
             const auto reduced = [&](const char* function, chart_series_role role, const scheduling::Reads& reads) {
                 return plan.run({.function = function, .grid = {bins.count, count, 1U}, .unit = scheduling_unit_simdgroups, .cut = scheduling_axis_flags_all}, sized(role), reads);
@@ -245,25 +248,24 @@ auto planned(const chart_series_drawing& drawing, const scheduling_request& requ
             const auto uniform = [&] {
                 const auto buckets = reduced(
                     "chart_series_buckets", waveform ? chart_series_role_waveform : chart_series_role_buckets, {.resources = {series}, .records = {settings, shown, Record{std::uint32_t{waveform}}}});
-                const auto draw = [&](Resource lines, Resource earlier, Resource next) {
+                drawing_lines([&](Resource lines, Resource earlier, Resource next) {
                     plan.update(over_lines("chart_series_lines"),
                         std::array{
                             lined(chart_series_role_joints), lined(chart_series_role_distances), lined(chart_series_role_counts), lined(chart_series_role_runs), next, lined(chart_series_role_paths)
                         },
                         {.resources = {buckets, earlier, lines, series}, .records = {shown, settings}},
                         scheduling_access_written);
-                };
-                lines_needed ? drawing_lines(draw) : void();
+                });
             };
             const auto kept_whole = [&] {
                 const auto offsets = plan.required(chart_series_role_offsets, sized(chart_series_role_offsets));
-                const auto flags = lines_needed ? scheduling::counts(samples) : buffer<std::uint32_t>();
+                const auto flags = templates ? scheduling::counts(samples) : buffer<std::uint32_t>();
                 const auto rows = plan.run(over_samples("chart_series_samples"),
                     std::array{buffer<chart_sample>(samples), scheduling::pairs(samples), flags, flags},
-                    {.resources = {series, offsets}, .records = {settings, shown, Record{count, std::uint32_t{lines_needed}}}});
+                    {.resources = {series, offsets}, .records = {settings, shown, Record{count, std::uint32_t{templates.has_value()}}}});
                 const auto order = scheduling::indexed(plan, rows[1], {.capacity = samples, .buckets = count * bins.count});
                 const auto buckets = reduced("chart_series_summaries", chart_series_role_buckets, {.resources = {rows[0], order.sorted, order.starts}, .records = {settings}});
-                const auto draw = [&](Resource lines, Resource earlier, Resource next) {
+                drawing_lines([&](Resource lines, Resource earlier, Resource next) {
                     const auto points = scheduling::summed(plan, rows[2], samples);
                     const auto starts = scheduling::summed(plan, rows[3], samples);
                     const auto paths = lined(chart_series_role_paths);
@@ -274,8 +276,7 @@ auto planned(const chart_series_drawing& drawing, const scheduling_request& requ
                         scheduling_access_written);
                     const auto distances = vector::restarting_sums(plan, steps, samples, Resource::none, sized(chart_series_role_distances));
                     plan.update(over_lines("chart_series_anchors"), std::array{distances, next}, {.resources = {buckets, earlier, series, paths, points}, .records = {settings}});
-                };
-                lines_needed ? drawing_lines(draw) : void();
+                });
             };
             samples == 0U ? uniform() : kept_whole();
             return plan;

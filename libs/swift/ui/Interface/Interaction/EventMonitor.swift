@@ -120,16 +120,28 @@ enum WindowInputInterruption {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Clock where Duration == Swift.Duration {
-    var timeline: AnyClock<Duration> { self as? AnyClock<Duration> ?? AnyClock(self) }
+extension Task where Success == Never, Failure == Never {
+    @MainActor package static func queued(_ perform: @escaping @MainActor () -> Void) -> Task<Void, any Error> {
+        Task<Void, any Error> { @MainActor in
+            try checkCancellation()
+            perform()
+        }
+    }
 }
+
+extension Clock where Duration == Swift.Duration { var timeline: AnyClock<Duration> { self as? AnyClock<Duration> ?? AnyClock(self) } }
 
 extension SuspendingClock { package func instant(atUptime seconds: TimeInterval) -> Instant? { 0..<Double(Int64.max) ~= seconds ? systemEpoch.advanced(by: .seconds(seconds)) : nil } }
 
-extension NSWindow {
-    var isBlockedByModalInput: Bool { attachedSheet != nil || NSApp?.modalWindow.map { $0 !== self && $0 !== sheetParent && !worksWhenModal } == true }
+extension NSEvent { @MainActor var hitView: NSView? { window?.contentView?.hitTest(windowPoint: locationInWindow) } }
 
+extension NSView {
+    var ancestry: some Sequence<NSView> { sequence(first: self) { view in unsafe view.superview } }
+
+    func hitTest(windowPoint point: NSPoint) -> NSView? { hitTest((unsafe superview)?.convert(point, from: nil) ?? point) }
 }
+
+extension NSWindow { var isBlockedByModalInput: Bool { attachedSheet != nil || NSApp?.modalWindow.map { $0 !== self && $0 !== sheetParent && !worksWhenModal } == true } }
 
 extension WindowObservation {
     convenience init(for window: NSWindow, onInterruption handle: @escaping @MainActor (WindowInputInterruption) -> Void) {

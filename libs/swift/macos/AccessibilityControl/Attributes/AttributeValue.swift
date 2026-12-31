@@ -248,8 +248,8 @@ extension AttributedText.Run: Encodable where Reference: Encodable {}
         var failures: [Int: AccessibilityError] = [:]
         let value: AttributeValue<Other> = remapping { element, leaf in
             let bound = bind(element)
-            failures[leaf] = bound?[case: \.failure]
-            return bound?[case: \.success].map(AttributeValue<Other>.element(id:)) ?? .unresolved
+            failures[leaf] = bound?.failure
+            return bound?.success.map(AttributeValue<Other>.element(id:)) ?? .unresolved
         }
         return (value, failures)
     }

@@ -123,13 +123,9 @@ extension VectorScene {
 
         fileprivate init(_ scene: VectorScene, using library: PipelineLibrary, hint: VectorDrawing.Counts?) throws(RenderingError) {
             let drawing = scene.drawing
-            try RenderingError.require(drawing.images.allSatisfy { image in image.device === library.device }, .sameDevice)
-            try RenderingError.require(drawing.images.allSatisfy { image in image.textureType == .type2D }, .textureType(.type2D))
-            try RenderingError.require(drawing.images.allSatisfy { image in image.allows(.shaderRead) }, .textureUsage(.shaderRead))
-            let images = drawing.images.map { image in PassResourceUsage(resource: image, access: .read(stages: .dispatch)) }
             (self.drawing, self.library, memory) = (drawing, library, scene.memory ?? 0)
             views = try scene.views.map { view throws(RenderingError) in try view.record(in: drawing) }
-            kept = [.drawing: .buffer(try drawing.buffer(on: library.device), accesses: images)]
+            kept = [.drawing: try drawing.resource(on: library.device)]
             counts = hint
         }
 

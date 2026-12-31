@@ -220,8 +220,8 @@ auto planned(imaging_diffraction diffraction, const scheduling_request& request)
 
 extern "C" auto imaging_diffraction_viewed(const imaging_diffraction* diffraction) noexcept -> imaging_diffraction_view { return rays_of(*diffraction).view; }
 
-extern "C" auto imaging_diffraction_rows_write(const imaging_diffraction* diffraction, const imaging_diffraction_view* view, float reach, float share, packed_float4* rows __attribute__((noescape)), std::size_t count) noexcept
-    -> std::size_t {
+extern "C" auto imaging_diffraction_rows_write(
+    const imaging_diffraction* diffraction, const imaging_diffraction_view* view, float reach, float share, packed_float4* rows __attribute__((noescape)), std::size_t count) noexcept -> std::size_t {
     const auto rays = rays_of(*diffraction, view->taps);
     const auto room = data::outcomes::borrowed(rows, count);
     return room.empty() ? rays.size() : rows_of(*diffraction, rays, reach, share, room);

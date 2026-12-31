@@ -18,12 +18,14 @@ namespace graphics::scheduling {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extern "C" auto scheduling_tiles(
-    const scheduling_region* _Nullable COUNTED_BY(count) regions, std::size_t count, std::size_t width, std::size_t height, std::size_t depth, scheduling_tile_writer write,
+extern "C" auto scheduling_tiles(const scheduling_region* _Nullable COUNTED_BY(count) regions,
+    std::size_t count,
+    std::size_t width,
+    std::size_t height,
+    std::size_t depth,
+    scheduling_tile_writer write,
     void* __attribute__((noescape)) context) noexcept -> std::size_t {
-    return contain([&] -> std::expected<std::size_t, Failure> {
-        return tile_rows(data::outcomes::borrowed(regions, count), {width, height, depth}, std::bind_front(write, context));
-    }).value_or(0UZ);
+    return contain([&] -> std::expected<std::size_t, Failure> { return tile_rows(data::outcomes::borrowed(regions, count), {width, height, depth}, std::bind_front(write, context)); }).value_or(0UZ);
 }
 
 extern "C" auto scheduling_first_frame(std::uint64_t frame, std::uint64_t held, scheduling_frame_reader earlier, void* __attribute__((noescape)) context) noexcept -> std::uint64_t {

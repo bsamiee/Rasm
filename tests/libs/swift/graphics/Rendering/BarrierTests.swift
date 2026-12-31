@@ -36,6 +36,9 @@ struct BarrierTests {
             ([(.write(stages: .blit), 0..<16)], .read(stages: .dispatch), 0..<16, [written: .blit]), ([(.write(stages: .blit), 0..<16)], .write(stages: .dispatch), 0..<16, [written: .blit]),
             ([(.read(stages: .blit), 0..<16)], .write(stages: .dispatch), 0..<16, [overwritten: .blit]), ([(.read(stages: .blit), 0..<16)], .read(stages: .dispatch), 0..<16, [:]),
             ([(.write(stages: .blit), 0..<8)], .read(stages: .dispatch), 8..<16, [:]),
+            ([(.write(stages: .blit), 0..<4), (.write(stages: .fragment), 8..<16)], .read(stages: .dispatch), 0..<4, [written: .blit]),
+            ([(.write(stages: .fragment), 8..<16), (.write(stages: .blit), 0..<4)], .read(stages: .dispatch), 4..<8, [:]),
+            ([(.write(stages: .blit), 0..<4), (.write(stages: .fragment), 8..<16)], .read(stages: .dispatch), 3..<9, [written: [.blit, .fragment]]),
             ([(.write(stages: .blit), 0..<16), (.write(stages: .fragment), 4..<12)], .read(stages: .dispatch), 0..<4, [written: .blit]),
             ([(.write(stages: .blit), 0..<16), (.write(stages: .fragment), 4..<12)], .read(stages: .dispatch), 12..<16, [written: .blit])
         ] as [([(ResourceAccess, Range<Int>)], ResourceAccess, Range<Int>, [BarrierTracker.Barriers.Wait: MTLStages])]) func aCommandWaitsForTheStagesThatLeftItsBytesAndOnlyWhereOneOfThemWrites(
@@ -76,20 +79,20 @@ struct BarrierTests {
         let others = (0..<unrelated).map { _ in Memory() }
         defer { extendLifetime(others) }
         var tracker = BarrierTracker()
-        tracker.beginSubmission(completedThrough: 0)
+        tracker.beginSubmission(1, completedThrough: 0)
         tracker.record(BarrierTracker.Accesses(([memory] + others).map { memory in memory.used(.write(stages: .blit)) }))
-        tracker.beginSubmission(completedThrough: completed)
+        tracker.beginSubmission(2, completedThrough: completed)
         expectNoDifference(tracker.barriers(for: memory.used(.read(stages: .dispatch))).waits, completed == 0 ? [written: .blit] : [:])
     }
 
-    @Test func aWriteWaitsForTheLaterOfTwoReadersOnceTheFirstHasEnded() {
+    @Test(arguments: [UInt64(2), 9]) func aWriteWaitsForTheLaterOfTwoReadersOnceTheFirstHasEnded(second: UInt64) {
         let memory = Memory()
         var tracker = BarrierTracker()
-        tracker.beginSubmission(completedThrough: 0)
+        tracker.beginSubmission(1, completedThrough: 0)
         tracker.record(memory.used(.read(stages: .blit)))
-        tracker.beginSubmission(completedThrough: 0)
+        tracker.beginSubmission(second, completedThrough: 0)
         tracker.record(memory.used(.read(stages: .fragment)))
-        tracker.beginSubmission(completedThrough: 1)
+        tracker.beginSubmission(second + 1, completedThrough: second - 1)
         let waits = tracker.barriers(for: memory.used(.write(stages: .dispatch))).waits
         expectNoDifference(waits, [overwritten: .fragment])
     }
@@ -99,7 +102,7 @@ struct BarrierTests {
     @Test func whatAFrameworkWroteIsWaitedForByItsFenceAndNamesNoStage() {
         let (scaled, drawn, unrelated) = (Memory(), Memory(), Memory())
         var tracker = BarrierTracker()
-        tracker.beginSubmission(completedThrough: 0)
+        tracker.beginSubmission(1, completedThrough: 0)
         tracker.recordFramework([scaled.used(.write(stages: .dispatch))])
         tracker.record(drawn.used(.write(stages: .blit)))
         #expect(tracker.barriers(for: unrelated.used(.read(stages: .dispatch))).isEmpty)

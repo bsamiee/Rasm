@@ -88,6 +88,7 @@ package final class FrameSchedule: Sendable {
         var retiring = 0
 
         var isIdle: Bool { frames.isEmpty && retiring == 0 }
+        var next: GPUCommitMetrics.ID { last + 1 }
 
         func check() throws(RenderingError) { try (overdue ?? fault.map { fault in .ringFaulted(fault.first) })?.raise() }
 
@@ -124,15 +125,18 @@ package final class FrameSchedule: Sendable {
     }
 
     private let access: GPUAccess
+    private let returnsOnCancellation: Bool
     private let state: Mutex<State>
 
-    package init(depth: Int, limit: Duration, access: GPUAccess = .process) {
+    package init(depth: Int, limit: Duration, access: GPUAccess = .process, returnsOnCancellation: Bool = false) {
         self.access = access
+        self.returnsOnCancellation = returnsOnCancellation
         state = Mutex(State(slots: Slots(depth: depth), deadline: QueueDeadline(limit: limit)))
     }
 
     var inFlightCount: Int { state.withLock { held in held.frames.count } }
     var completedThrough: GPUCommitMetrics.ID { state.withLock(\.completed) }
+    var nextSubmission: (id: UInt64, completed: UInt64) { state.withLock { held in (held.next.rawValue, held.completed.rawValue) } }
     var fault: Fault? { state.withLock(\.fault) }
     var freeSlots: [Int] { state.withLock { held in Array(held.slots.free) } }
 
@@ -177,8 +181,8 @@ package final class FrameSchedule: Sendable {
             try access.check()
             return try state.withLock { held throws(RenderingError) in
                 try held.check()
-                held.last += 1
-                let id = held.last
+                let id = held.next
+                held.last = id
                 held.deadline.added(id, at: access.scheduler.elapsed())
                 let settle: @Sendable (Result<Feedback, RenderingError>) -> Void = { outcome in
                     answer(id, outcome)
@@ -300,7 +304,7 @@ package final class FrameSchedule: Sendable {
             complete(id, with: .unmeasured)
             return error
         }.get()
-        _ = try await answer.wait().get()
+        _ = try await returnsOnCancellation ? answer.value() : answer.wait().get()
     }
 
     package func value<Value: Sendable>(_ start: (@escaping @Sendable (Result<Value, RenderingError>) -> Void) throws(RenderingError) -> Void) async throws(RenderingError) -> Value {

@@ -194,14 +194,14 @@ extension ApplicationSession {
                 return try await Recognition.recognize(in: shot.image, frame: shot.frame, language: language, purpose: .labels(labels), policy: recognitionPolicy).text
             }
         }
-        return try Dictionary(
-            uniqueKeysWithValues: zip(windows, reads).map { window, lines throws(AutomationError) -> (CGWindowID, [RecognizedText])? in
-                switch lines {
-                case .success(let text): (window, text)
-                case .failure(let error) where error == .absent || error == .noBackingStore: nil
-                case .failure(let error): throw error
-                }
-            }.compactMap(\.self))
+        let recognized = try zip(windows, reads).map { window, lines throws(AutomationError) -> (CGWindowID, [RecognizedText])? in
+            switch lines {
+            case .success(let text): (window, text)
+            case .failure(.absent), .failure(.noBackingStore): nil
+            case .failure(let error): throw error
+            }
+        }
+        return Dictionary(uniqueKeysWithValues: recognized.compactMap(\.self))
     }
 }
 

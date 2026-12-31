@@ -18,7 +18,13 @@ internal import VectorLayout
     public func drawn(_ artwork: [VectorNode], on ring: FrameRing) async throws(RenderingError) -> VectorNode {
         let counted = try await plan(making: [.starts, .count], capacity: 0).run(label: "VectorScatter.Count", on: ring)
         let count = try unsafe counted.withRows(of: UInt32.self, for: effect_population_role.count, in: 0..<1) { $0[0] }
-        let placed = try await count > 0 ? plan(making: [.marks], capacity: count, starts: counted[effect_population_role.starts]).run(label: "VectorScatter.Marks", on: ring) : nil
+        let placed: Pass.Plan.Results? =
+            switch count {
+            case 0: nil
+            default:
+                try await plan(making: [.marks], capacity: count, starts: RenderingError.require(counted[effect_population_role.starts], or: .unavailable(.plan))).run(
+                    label: "VectorScatter.Marks", on: ring)
+            }
         let copies =
             try unsafe placed?.withRows(of: vector_placement.self, for: effect_population_role.marks, in: 0..<Int(count)) { rows in
                 rows.indices.compactMap { index in rows[index].tint.w > 0 ? rows[index] : nil }

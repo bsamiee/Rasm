@@ -90,8 +90,8 @@ extension MTLDevice {
         let descriptor = MTLTextureDescriptor.plane(format, over: SIMD2(width, height), usage: .shaderRead)
         descriptor.storageMode = .shared
         let made = try texture(descriptor, label: label)
-        values.withUnsafeBufferPointer { rows in
-            unsafe made.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: rows.baseAddress.unsafelyUnwrapped, bytesPerRow: width * block.bytes)
+        values.withUnsafeBytes { bytes in
+            unsafe made.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: width * block.bytes)
         }
         return made
     }

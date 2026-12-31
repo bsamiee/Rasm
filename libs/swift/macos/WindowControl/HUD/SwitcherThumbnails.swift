@@ -133,7 +133,7 @@ struct SwitcherThumbnailDemand: Equatable {
 
     func follow(
         _ next: SwitcherThumbnailDemand, requesting isRequesting: Bool, observe: @Sendable (@MainActor @Sendable (PrivacyError?) async -> Void) async -> Void = SwitcherThumbnails.observeAccess,
-        request: @Sendable () async -> PrivacyError? = { await Permission.request([.screenCapture]).first },
+        request: @escaping @Sendable () async -> PrivacyError? = { await Permission.request([.screenCapture]).first },
         listing list: @escaping @Sendable () async -> @Sendable (SwitcherThumbnail) async throws(PrivacyError) -> Outcome
     ) async {
         switch next.requests.first {
@@ -145,19 +145,19 @@ struct SwitcherThumbnailDemand: Equatable {
             prepare(next, listing: list)
             awaitingAccess = true
             await observe { missing in
-                let current = { @MainActor in !Task.isCancelled && self.reading == revision && next.destination?.isRetired != true }
-                let asks = isRequesting && missing?.is(\.notDetermined) == true && asked != next.session && current()
+                let current = { @MainActor in !Task.isCancelled && next.destination?.isRetired != true ? self.reading : nil }
+                let asks = isRequesting && missing?.is(\.notDetermined) == true && asked != next.session && current() == revision
                 asked = asks ? next.session : asked
                 let decision = asks ? await request() : missing
                 switch current() {
-                case true: receive(decision, for: next.requests)
-                case false: ()
+                case revision?: receive(decision, for: next.requests)
+                default: ()
                 }
             }
         }
     }
 
-    @concurrent nonisolated private static func observeAccess(_ receive: @MainActor @Sendable (PrivacyError?) async -> Void) async {
+    @concurrent private nonisolated static func observeAccess(_ receive: @MainActor @Sendable (PrivacyError?) async -> Void) async {
         let permission = Permission.screenCapture
         do throws(PrivacyError) {
             let source = try Permission.observe([permission])
@@ -201,8 +201,7 @@ struct SwitcherThumbnailDemand: Equatable {
 
     private func receive(_ missing: PrivacyError?, for requests: [SwitcherThumbnail]) {
         awaitingAccess = false
-        let wasMissing = self.missing != nil
-        self.missing = missing
+        let previous = exchange(&self.missing, with: missing)
         let decided = missing == nil || missing?.isRefusal == true
         asked = !requests.isEmpty && decided ? nil : asked
         switch missing {
@@ -211,9 +210,9 @@ struct SwitcherThumbnailDemand: Equatable {
             demand?.value.requests = []
             requests.forEach { request in picture(of: request.source.target, request.quality).outcome = isDenied ? .noPermission : .noFrame }
         case nil:
-            switch wasMissing {
-            case true: clear(pictures.keys)
-            case false: ()
+            switch previous {
+            case .some: clear(pictures.keys)
+            case nil: ()
             }
             demand?.value.requests = requests
             SwitcherThumbnail.Quality.allCases.forEach(advance)
@@ -313,8 +312,7 @@ struct SwitcherThumbnailDemand: Equatable {
                 held.removeValue(forKey: slot)
                 pictures[slot]?.outcome = nil
             }
-        case (.failure(let refusal)?, _):
-            receive(refusal, for: demand?.value.requests ?? [])
+        case (.failure(let refusal)?, _): receive(refusal, for: demand?.value.requests ?? [])
         case (.success(let outcome)?, let bytes?):
             let absent = held.insert((request, bytes), forKey: request.slot).absent
             let removed = Set(absent.lazy.map(\.key))
@@ -350,10 +348,12 @@ extension CaptureService {
                     }
                 }
             }
-            let captured = try current() ? await Result { () async throws(WindowServerError) in
-                try await captureWindow(
-                    source.window.id.rawValue, options: CaptureOptions(scale: source.scale, longestSide: request.longestSide), catalog: catalog.get(), ownerPID: source.window.pid)
-            } : nil
+            let captured =
+                try current()
+                ? await Result { () async throws(WindowServerError) in
+                    try await captureWindow(
+                        source.window.id.rawValue, options: CaptureOptions(scale: source.scale, longestSide: request.longestSide), catalog: catalog.get(), ownerPID: source.window.pid)
+                } : nil
             return switch captured {
             case .failure(.privacy(let missing)): throw missing
             case nil: .stale

@@ -154,7 +154,8 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_warp_role : uint3
 
 typedef struct imaging_warp {
     imaging_warp_sampling sampling;
-    const void* _Nonnull SIZED_BY(bytes) moments MEANING("Chain of each moment, then that of the fields the sampling follows. A parameter_step opens a chain and each of its maps, the latest effect first");
+    const void* _Nonnull SIZED_BY(bytes) moments
+        MEANING("Chain of each moment, then that of the fields the sampling follows. A parameter_step opens a chain and each of its maps, the latest effect first");
     size_t bytes MEANING("Length of the moments");
     const imaging_warp_frame* _Nullable COUNTED_BY(frame_count) frames
         MEANING("Pictures of the first plane, the newest first, then those of the next plane. They and the pictures of the maps stand as IDs, so the caller lists them in graphics_operation.reached");

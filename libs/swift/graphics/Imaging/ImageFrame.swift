@@ -135,7 +135,7 @@ extension ImagingQueue {
             defer { lend.finish() }
             var groups = drawn.makeAsyncIterator()
             try await (0..<timeline.count).async.forEach { index async throws(RenderingError) in
-                let (frames, submissions) = try RenderingError.require(await groups.next(), or: .cancelled)
+                let (frames, submissions) = try RenderingError.require(await groups.next(isolation: #isolation), or: .cancelled)
                 try await submissions.async.forEach { submission async throws(RenderingError) in _ = try await submission?.completion() }
                 try ending.requireWriting()
                 try await keep(frames, remaining)
@@ -149,7 +149,7 @@ extension ImagingQueue {
             await ending.failing { () async throws(RenderingError) in
                 var slots = free.makeAsyncIterator()
                 try await (0..<timeline.count).async.forEach { index async throws(RenderingError) in
-                    try RenderingError.require(await slots.next() != nil, .cancelled)
+                    try RenderingError.require(await slots.next(isolation: #isolation) != nil, .cancelled)
                     let frames = zip(eyes, textures[index % depth]).map { eye, texture in ImageFrame(queue: self, timeline: timeline, index: index, eye: eye, texture: texture, pace: pace) }
                     var submissions: [GPUSubmission?] = []
                     try await frames.async.forEach { frame async throws(RenderingError) in

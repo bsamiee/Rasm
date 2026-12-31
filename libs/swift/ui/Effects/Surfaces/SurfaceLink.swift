@@ -4,6 +4,8 @@ internal import Foundation
 @unsafe @preconcurrency internal import QuartzCore
 internal import Synchronization
 
+private import struct os.OSAllocatedUnfairLock
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 final class SurfaceLink: Sendable {
@@ -14,15 +16,15 @@ final class SurfaceLink: Sendable {
 
     private let loop: RenderLoop
     private let id: ObjectIdentifier
-    private let link: Mutex<CAMetalDisplayLink?>
+    private let link: OSAllocatedUnfairLock<CAMetalDisplayLink?>
     private let isWanted: @Sendable () -> Bool
 
     @MainActor init(to layer: CAMetalLayer, on loop: RenderLoop, for delegate: any CAMetalDisplayLinkDelegate & Sendable, while isWanted: @escaping @Sendable () -> Bool) {
-        nonisolated(unsafe) let made = CAMetalDisplayLink(metalLayer: layer)
-        unsafe (made.delegate, made.isPaused) = (delegate, true)
+        let made = CAMetalDisplayLink(metalLayer: layer)
+        (made.delegate, made.isPaused) = (delegate, true)
         (self.loop, self.isWanted) = (loop, isWanted)
-        id = unsafe ObjectIdentifier(made)
-        link = unsafe Mutex(made)
+        id = ObjectIdentifier(made)
+        link = OSAllocatedUnfairLock(uncheckedState: made)
         loop.perform { [self] in link.withLock { link in link?.add(to: .current, forMode: .common) } }
     }
 

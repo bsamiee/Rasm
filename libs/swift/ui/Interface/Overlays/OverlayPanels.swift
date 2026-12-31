@@ -14,9 +14,7 @@ internal import SwiftUI
         weak var controller: OverlayController?
         var cards: [OverlayController.Card]
 
-        init(_ id: Overlay.Presentation.ID, controller: OverlayController?, cards: [OverlayController.Card]) {
-            (self.id, self.controller, self.cards) = (id, controller, cards)
-        }
+        init(_ id: Overlay.Presentation.ID, controller: OverlayController?, cards: [OverlayController.Card]) { (self.id, self.controller, self.cards) = (id, controller, cards) }
     }
 
     private struct Member {
@@ -40,9 +38,7 @@ internal import SwiftUI
     func owns(_ target: NSWindow) -> Bool { members.values.contains { member in member.panel.panelWindow.map { $0.owns(target) || member.panel.overlays.owns(target, from: $0) } == true } }
     // --- [PRESENTING]
 
-    func draw(_ cards: [Overlay.Presentation.ID?: [OverlayController.Card]]) {
-        members.forEach { id, member in member.mount.cards = cards[id] ?? [] }
-    }
+    func draw(_ cards: [Overlay.Presentation.ID?: [OverlayController.Card]]) { members.forEach { id, member in member.mount.cards = cards[id] ?? [] } }
 
     func update(_ entries: some Sequence<OverlaySchedule.Entry>, cards: [Overlay.Presentation.ID?: [OverlayController.Card]]) {
         let groups = OrderedDictionary(grouping: entries, by: \.panel)
@@ -78,8 +74,8 @@ internal import SwiftUI
             let panel = makePanel(mount, for: entry, from: base, sharing: isShared ? placement.edge : nil)
             members[id] = Member(mount: mount, panel: panel, placement: entry.overlay.placement, lane: lane.id, step: step)
             let isShown = panel.show(at: placement, size: size, referenceScreen: controller?.hostWindow?.screen, cascade: CGFloat(step) * lane.cascade)
-            switch isShown {
-            case false where members[id]?.mount === mount:
+            switch members[id] {
+            case let member? where member.mount === mount && !isShown:
                 close(id)
                 controller?.send(.terminated(controller?.members(of: id).map(\.id) ?? [], .placementUnavailable))
             default: ()
@@ -160,16 +156,12 @@ struct OverlayPanelContent: View {
             switch (controller, sharedPlacement, presentation) {
             case (let controller?, let placement?, _):
                 OverlayStack(controller: controller, placement: placement, cards: cards, focusStack: focusStack, takesKeys: windowObserver?.isKey == true).coordinateSpace(.named(OverlaySpace.canvas))
-            case (_, nil, let presentation?):
-                InlineOverlay(presentation, isVisible: isVisible).suppressesPointerHover(
-                    !(isVisible && acceptsInput && presentation.phase.isLive))
+            case (_, nil, let presentation?): InlineOverlay(presentation, isVisible: isVisible).suppressesPointerHover(!(isVisible && acceptsInput && presentation.phase.isLive))
             case (_, _, _): EmptyView()
             }
         }.onChange(of: Shown(cards: sharedPlacement == nil ? [mount.id] : cards.map(\.id), exposure: exposure), initial: true) { _, shown in
             mount.controller?.send(shown.cards.map { .exposed($0, shown.exposure) })
-        }.onChange(of: windowObserver?.isKey) {
-            mount.controller?.disarmEscape()
-        }
+        }.onChange(of: windowObserver?.isKey) { mount.controller?.disarmEscape() }
     }
 }
 

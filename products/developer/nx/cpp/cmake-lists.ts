@@ -58,23 +58,25 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
             const bracket = this.text[end] === ']';
             const keyword = bracket || this.text[start - 1] === '"' ? '' : value;
             const literal = bracket ? value : value.replaceAll(/\\\r?\n/gv, '').replaceAll(/\\(?<character>[\s\S])/gv, '$<character>');
-            const expansion = !bracket && /(?<!\\)\$(?:<|(?:ENV|CACHE)?\{)/v.test(value);
+            const expansion = !bracket && /(?<!\\)\$(?:<|(?:CACHE|ENV)?\{)/v.test(value);
             return { keyword, path: literal === '' || expansion ? undefined : literal };
         };
-        const recursive = commands.filter(({ name, words }) => name === 'file' && words[0]?.value === 'GLOB_RECURSE')
-            .flatMap(({ words }) => words.slice(2).flatMap((word, index) => words[index + 1]?.value === 'RELATIVE' ? [] : Array.fromNullishOr(argument(word).path)));
-        const sets = commands.filter(({ name }) => name === 'target_sources').flatMap(({ words }) => {
-            const args = words.slice(1).map(argument);
-            return Array.mapAccum(args, { exported: false, section: '', headers: false }, (state: { readonly exported: boolean; readonly section: string; readonly headers: boolean }, { keyword, path }, index) => {
-                const scope = ['PRIVATE', 'PUBLIC', 'INTERFACE'].includes(keyword);
-                const start = keyword === 'FILE_SET';
-                const next = scope ? { exported: keyword !== 'PRIVATE', section: '', headers: false }
-                    : start ? { ...state, section: keyword, headers: args[index + 1]?.path === 'HEADERS' || (args[index + 2]?.keyword === 'TYPE' && args[index + 3]?.path === 'HEADERS') }
-                    : state.section !== '' && ['TYPE', 'BASE_DIRS', 'FILES'].includes(keyword) ? { ...state, section: keyword } : state;
-                const member = next === state ? path : undefined;
-                return [next, { file: state.section === 'FILES' ? member : undefined, base: state.exported && state.headers && state.section === 'BASE_DIRS' ? member : undefined }] as const;
-            })[1];
-        });
+        const recursive = commands.filter(({ name, words }) => name === 'file' && words[0]?.value === 'GLOB_RECURSE').flatMap(({ words }) => words.slice(2).flatMap((word, index) => (words[index + 1]?.value === 'RELATIVE' ? [] : Array.fromNullishOr(argument(word).path))));
+        const sets = commands
+            .filter(({ name }) => name === 'target_sources')
+            .flatMap(({ words }) => {
+                const args = words.slice(1).map(argument);
+                return Array.mapAccum(args, { exported: false, section: '', headers: false }, (state: { readonly exported: boolean; readonly section: string; readonly headers: boolean }, { keyword, path }, index) => {
+                    const next = Match.value(keyword).pipe(
+                        Match.whenOr('PRIVATE', 'PUBLIC', 'INTERFACE', (scope) => ({ exported: scope !== 'PRIVATE', section: '', headers: false })),
+                        Match.when('FILE_SET', () => ({ ...state, section: keyword, headers: args[index + 1]?.path === 'HEADERS' || (args[index + 2]?.keyword === 'TYPE' && args[index + 3]?.path === 'HEADERS') })),
+                        Match.whenOr('TYPE', 'BASE_DIRS', 'FILES', () => (state.section === '' ? state : { ...state, section: keyword })),
+                        Match.orElse(() => state),
+                    );
+                    const member = next === state ? path : undefined;
+                    return [next, { file: state.section === 'FILES' ? member : undefined, base: state.exported && state.headers && state.section === 'BASE_DIRS' ? member : undefined }] as const;
+                })[1];
+            });
         return { recursive, files: Array.flatMapNullishOr(sets, Struct.get('file')), bases: Array.flatMapNullishOr(sets, Struct.get('base')) };
     }
 

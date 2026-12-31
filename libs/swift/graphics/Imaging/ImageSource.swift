@@ -124,8 +124,8 @@ public enum ImageSource: Hashable, Sendable {
             let place: TimeZone? = (exif[kCGImagePropertyExifOffsetTimeOriginal] as? String).map(TimeZone.init(exifOffset:)) ?? zone
             let type = frame.type
             return ImageProperties(
-                type: type, pixelWidth: frame.width, pixelHeight: frame.height,
-                orientation: frame.orientation, bitsPerComponent: frame.bits, isFloating: frame.isFloating, hasAlpha: frame.properties[kCGImagePropertyHasAlpha] as? Bool ?? false,
+                type: type, pixelWidth: frame.width, pixelHeight: frame.height, orientation: frame.orientation, bitsPerComponent: frame.bits, isFloating: frame.isFloating,
+                hasAlpha: frame.properties[kCGImagePropertyHasAlpha] as? Bool ?? false,
                 isComplete: CGImageSourceGetStatusAtIndex(frame.source, frame.index) == .statusComplete && (type != .jpeg || endsWhole),
                 colorProfileName: frame.properties[kCGImagePropertyProfileName] as? String, captured: taken.flatMap { text in place.flatMap { zone in try? Date(text, strategy: .exif(in: zone)) } },
                 camera: (tiff[kCGImagePropertyTIFFModel] ?? tiff[kCGImagePropertyTIFFMake]) as? String, lens: exif[kCGImagePropertyExifLensModel] as? String, auxiliaryKinds: frame.auxiliaryKinds,
@@ -133,9 +133,7 @@ public enum ImageSource: Hashable, Sendable {
         }
     }
 
-    public func metadata(at index: Int? = nil) throws(RenderingError) -> CGImageMetadata? {
-        try withFrame(at: index) { frame in CGImageSourceCopyMetadataAtIndex(frame.source, frame.index, nil) }
-    }
+    public func metadata(at index: Int? = nil) throws(RenderingError) -> CGImageMetadata? { try withFrame(at: index) { frame in CGImageSourceCopyMetadataAtIndex(frame.source, frame.index, nil) } }
 
     public func auxiliaryImage(_ kind: AuxiliaryImageKind, at index: Int? = nil) throws(RenderingError) -> AuxiliaryImage? {
         try RenderingError.checkCancellation()

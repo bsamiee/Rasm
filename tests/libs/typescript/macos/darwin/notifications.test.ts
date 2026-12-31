@@ -111,7 +111,7 @@ layer(DarwinNotifications.layer, { excludeTestServices: true })('DarwinNotificat
     );
 });
 
-layer(Layer.mergeAll(DarwinNotifications.layer, Ffi.layer))('DarwinNotifications of a scripted notifyd', (suite) => {
+layer(DarwinNotifications.layerNoDeps.pipe(Layer.provideMerge(Ffi.layer)))('DarwinNotifications of a scripted notifyd', (suite) => {
     suite.effect(
         'holds its token until its scope closes',
         Effect.fnUntraced(function* () {
@@ -208,42 +208,37 @@ layer(Layer.mergeAll(DarwinNotifications.layer, Ffi.layer))('DarwinNotifications
 
     suite.effect(
         'transfers the name to dispatch before activation and cancels the source before release',
-        Effect.fnUntraced(function* (test) {
+        Effect.fnUntraced(function* () {
             const [{ ffi, functions, symbols }, notifications] = yield* Effect.all([Ffi, DarwinNotifications]);
             const { _dispatch_source_type_memorypressure } = symbols;
-            const stack = yield* Ffi.scopedStack;
-            const finalize = vi.fn<(name: bigint) => void>(functions.free);
-            const context = stack.adopt(functions.strdup(FIRST.name), finalize);
+            using stack = new DisposableStack();
+            const context = stack.adopt(functions.strdup(FIRST.name), functions.free);
             const copied = vi.spyOn(functions, 'strdup').mockReturnValue(context);
             const created = vi.spyOn(functions, 'dispatch_source_create').mockReturnValue(SOURCE);
             const installed = vi.spyOn(functions, 'dispatch_set_context').mockReturnValue(undefined);
             const finalizer = vi.spyOn(functions, 'dispatch_set_finalizer_f').mockReturnValue(undefined);
             const handler = vi.spyOn(functions, 'dispatch_source_set_event_handler_f').mockReturnValue(undefined);
-            const activated = vi.spyOn(functions, 'dispatch_activate').mockReturnValue(undefined);
-            const canceled = vi.spyOn(functions, 'dispatch_source_cancel').mockReturnValue(undefined);
-            const released = vi.spyOn(functions, 'dispatch_release').mockReturnValue(undefined);
+            const activated = vi.spyOn(functions, 'dispatch_activate').mockImplementation(() => {
+                assert.deepStrictEqual(installed.mock.calls, [[SOURCE, context]]);
+                assert.deepStrictEqual(finalizer.mock.calls, [[SOURCE, functions.free.pointer]]);
+                assert.deepStrictEqual(handler.mock.calls, [[SOURCE, functions.darwin_notify_relay.pointer]]);
+                assert.strictEqual(ffi.toString(context), FIRST.name);
+            });
+            const canceled = vi.spyOn(functions, 'dispatch_source_cancel').mockImplementation(() => {
+                assert.deepStrictEqual(activated.mock.calls, [[SOURCE]]);
+            });
+            const released = vi.spyOn(functions, 'dispatch_release').mockImplementation(() => {
+                assert.deepStrictEqual(canceled.mock.calls, [[SOURCE]]);
+                stack.dispose();
+            });
             yield* Effect.scoped(notifications.relay(FIRST.name, { _tag: 'MemoryPressure', levels: ['DISPATCH_MEMORYPRESSURE_WARN', 'DISPATCH_MEMORYPRESSURE_CRITICAL'] }));
             assert.deepStrictEqual(
                 created.mock.calls.map((callArguments) => callArguments.slice(0, 3)),
                 [[_dispatch_source_type_memorypressure(), 0n, 0x06n]],
             );
             assert.deepStrictEqual(copied.mock.calls, [[FIRST.name]]);
-            assert.deepStrictEqual(installed.mock.calls, [[SOURCE, context]]);
-            assert.deepStrictEqual(finalizer.mock.calls, [[SOURCE, functions.free.pointer]]);
-            assert.deepStrictEqual(handler.mock.calls, [[SOURCE, functions.darwin_notify_relay.pointer]]);
-            assert.deepStrictEqual([activated.mock.calls, canceled.mock.calls, released.mock.calls], [[[SOURCE]], [[SOURCE]], [[SOURCE]]]);
-
-            test.expect(installed).toHaveBeenCalledBefore(activated);
-            test.expect(finalizer).toHaveBeenCalledBefore(activated);
-            test.expect(handler).toHaveBeenCalledBefore(activated);
-            test.expect(activated).toHaveBeenCalledBefore(canceled);
-            test.expect(canceled).toHaveBeenCalledBefore(released);
-
-            assert.strictEqual(ffi.toString(context), FIRST.name);
-            stack.dispose();
-            assert.deepStrictEqual(finalize.mock.calls, [[context]]);
-
-            test.expect(released).toHaveBeenCalledBefore(finalize);
+            assert.deepStrictEqual(released.mock.calls, [[SOURCE]]);
+            assert.isTrue(stack.disposed);
         }),
     );
 });

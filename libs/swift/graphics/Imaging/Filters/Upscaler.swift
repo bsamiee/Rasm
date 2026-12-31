@@ -167,9 +167,11 @@ public struct ImageUpscaler: Sendable {
 
     static func depth(of format: OSType) -> Int? {
         switch CVPixelFormatDescription.Registry.shared[CVPixelFormatType(rawValue: format)]?.planeConfiguration {
-        case .nonPlanar(let plane)?: plane.bitsPerComponent
-        case .planar(let planes)?: planes.allSatisfy { plane in plane.bitsPerComponent != nil } ? planes.lazy.compactMap(\.bitsPerComponent).min() : nil
-        default: nil
+        case .nonPlanar(let plane)?: return plane.bitsPerComponent ?? pixelPlane(for: format, at: 0)?.depth
+        case .planar(let planes)? where !planes.isEmpty:
+            let depths = planes.enumerated().compactMap { index, plane in plane.bitsPerComponent ?? pixelPlane(for: format, at: index)?.depth }
+            return depths.count == planes.count ? depths.min() : nil
+        default: return pixelPlane(for: format, at: 0)?.depth
         }
     }
 

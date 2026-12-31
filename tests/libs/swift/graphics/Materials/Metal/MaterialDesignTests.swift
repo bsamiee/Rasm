@@ -32,7 +32,8 @@ struct MaterialDesignTests {
         let curve = FieldResponse(knots: [.init(0, 0.25), .init(1, 0.75)], blend: .step, measure: .area)
         let base = try library.sheet()
         let stopped = try base.applying(
-            .follow(sheetRoughness, "across", response: curve).within(variant: "worn"), .set(sheetRoughness, 0.5).within(variant: "worn"), .respond(sheetRoughness, FieldResponse()).within(variant: "worn"))
+            .follow(sheetRoughness, "across", response: curve).within(variant: "worn"), .set(sheetRoughness, 0.5).within(variant: "worn"),
+            .respond(sheetRoughness, FieldResponse()).within(variant: "worn"))
         let resumed = try stopped.applying(.resume(sheetRoughness).within(variant: "worn"))
         #expect(base.control(at: sheetRoughness)?.following == [])
         try [(stopped, true), (resumed, false)].forEach { design, isHeld in

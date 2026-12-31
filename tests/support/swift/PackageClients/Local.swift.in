@@ -2,18 +2,17 @@
 
 let localCoatings = @LOCAL@
 let coatingRendering = @RENDERING@
-let coatingSettings: [SwiftSetting] = [.unsafeFlags(["-Xcc", cDialect]), .define("PRESETS_CoatLayout"), .define("PACKAGE_RECORDS")] + (coatingRendering ? [.define("HAS_RENDERING")] : [])
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-package.products += coatingRendering ? [.library(name: testSupport.name, targets: [testSupport.name])] : []
+package.products.append(.library(name: testSupport.name, targets: [testSupport.name]))
 package.products += localCoatings ? [.library(name: "Coatings", targets: ["Coatings", "CoatLayout"])] : []
 
 package.targets += localCoatings ? [
     .target(
         name: "CoatLayout", dependencies: ["ParametersLayout", .target(name: nativeHeaders.name)], exclude: ["studio/coat.json"], publicHeadersPath: ".",
         cxxSettings: layoutSettings, plugins: ["PresetsPlugin"]),
-    .target(
-        name: "Coatings", dependencies: ["CoatLayout", "ParametersLayout", .target(name: coatingRendering ? "Rendering" : nativeHeaders.name)],
-        swiftSettings: coatingSettings, plugins: ["PresetsPlugin"])
+    try library(
+        "Sources/Coatings", ["ParametersLayout", coatingRendering ? "Rendering" : nativeHeaders.name],
+        swift: [.unsafeFlags(["-Xcc", cDialect])] + (coatingRendering ? [.define("HAS_RENDERING")] : []), presets: ["CoatLayout"])
 ] : []

@@ -72,13 +72,15 @@ struct PanelsTests {
         expectNoDifference(fitting.frame(size), CGRect(origin: origin, size: size))
     }
 
-    @MainActor @Test(arguments: [
-        (.bottom, 400, true, CGPoint(x: 400, y: 274)), (.top, 400, true, CGPoint(x: 400, y: 436)), (.leading, 400, true, CGPoint(x: 244, y: 355)),
-        (.trailing, 400, true, CGPoint(x: 556, y: 355)), (.bottom, 10, true, CGPoint(x: 400, y: 46)), (.bottom, 10, false, CGPoint(x: 400, y: 0))
-    ] as [(Edge, CGFloat, Bool, CGPoint)]) func anchoredPanelFlipsOrClampsAtTheScreenEdge(edge: Edge, y: CGFloat, flips: Bool, origin: CGPoint) {
+    @MainActor
+    @Test(
+        arguments: [
+            (.bottom, 400, true, CGPoint(x: 400, y: 274)), (.top, 400, true, CGPoint(x: 400, y: 436)), (.leading, 400, true, CGPoint(x: 244, y: 355)), (.trailing, 400, true, CGPoint(x: 556, y: 355)),
+            (.bottom, 10, true, CGPoint(x: 400, y: 46)), (.bottom, 10, false, CGPoint(x: 400, y: 0))
+        ] as [(Edge, CGFloat, Bool, CGPoint)]) func anchoredPanelFlipsOrClampsAtTheScreenEdge(edge: Edge, y: CGFloat, flips: Bool, origin: CGPoint)
+    {
         let frame = PanelPlacementResolver.resolveAnchored(
-            anchorRect: CGRect(x: 450, y: y, width: 100, height: 30), size: place.size, edge: edge, margin: 6, flipIfOverflow: flips,
-            visibleBounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+            anchorRect: CGRect(x: 450, y: y, width: 100, height: 30), size: place.size, edge: edge, margin: 6, flipIfOverflow: flips, visibleBounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
         expectNoDifference(frame, CGRect(origin: origin, size: place.size))
     }
 

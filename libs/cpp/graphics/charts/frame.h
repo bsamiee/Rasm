@@ -168,7 +168,8 @@ MEANING("Shares of the two scales under a point of the page") MEMBER(chart_frame
     return shares;
 }
 
-MEANING("Share of a value, infinite for one that is missing or has no place on its scale") MEMBER(chart_frame, share(on:of:)) static inline float chart_value_share(const shading_value_scale scale, const float value) {
+MEANING("Share of a value, infinite for one that is missing or has no place on its scale") MEMBER(chart_frame, share(on:of:)) static inline float chart_value_share(
+    const shading_value_scale scale, const float value) {
 #ifdef __METAL_VERSION__
 #pragma METAL fp math_mode(safe)
 #endif
@@ -206,8 +207,7 @@ chart_frame_heights(const chart_frame frame, const float from, const float to) {
     return heights;
 }
 
-MEANING("Shares of both ends of a bar, optionally clipped to the vertical scale")
-MEMBER(chart_frame, shares(self:from:to:clipped:)) METAL_INLINE packed_float4 chart_frame_interval(
+MEANING("Shares of both ends of a bar, optionally clipped to the vertical scale") MEMBER(chart_frame, shares(self:from:to:clipped:)) METAL_INLINE packed_float4 chart_frame_interval(
     const chart_frame frame, const packed_float2 from, const packed_float2 to, const bool clipped) {
     const packed_float2 full = {chart_value_share(frame.up, from.y), chart_value_share(frame.up, to.y)};
     const packed_float2 up = clipped ? chart_frame_heights(frame, from.y, to.y) : full;
@@ -235,7 +235,8 @@ MEANING("Page whose units are the pixels of a target") MEMBER(chart_page, init(w
 
 // --- [CONTOURS]
 
-MEANING("Box or part of a ring an interval covers") MEMBER(chart_frame, sector(self:over:edge:)) METAL_INLINE chart_sector chart_sector_over(const chart_frame frame, const chart_interval interval, const chart_edge edge) {
+MEANING("Box or part of a ring an interval covers") MEMBER(chart_frame, sector(self:over:edge:)) METAL_INLINE chart_sector chart_sector_over(
+    const chart_frame frame, const chart_interval interval, const chart_edge edge) {
     const bool turning = frame.layout == chart_layout_round;
     const float across = 0.5F * (interval.low.x + interval.high.x);
     const float up = 0.5F * (interval.low.y + interval.high.y);
@@ -270,7 +271,8 @@ MEANING("Radius of the corner nearest a place beside its middle, as far as the s
     return SCALAR(fmin)(SCALAR(fmax)(outward * sector.sides.y > 0.0F ? high : low, 0.0F), room);
 }
 
-MEANING("Edge of a sector from a place in its own axes, along its heading and a quarter turn on") MEMBER(chart_sector, contour(self:at:)) static inline chart_contour chart_sector_contour(const chart_sector sector, const packed_float2 at) {
+MEANING("Edge of a sector from a place in its own axes, along its heading and a quarter turn on") MEMBER(chart_sector, contour(self:at:)) static inline chart_contour chart_sector_contour(
+    const chart_sector sector, const packed_float2 at) {
     const bool turning = sector.layout == chart_layout_round;
     const float length = turning ? SCALAR(sqrt)(at.x * at.x + at.y * at.y) : 0.0F;
     const float outward = turning ? length - sector.middle : at.y;
@@ -295,7 +297,8 @@ MEANING("Edge of a sector from a place in its own axes, along its heading and a 
     return contour;
 }
 
-MEANING("Edge of a sector from a point of the page") MEMBER(chart_sector, contour(self:right:down:)) static inline chart_contour chart_sector_edge(const chart_sector sector, const float right, const float down) {
+MEANING("Edge of a sector from a point of the page") MEMBER(chart_sector, contour(self:right:down:)) static inline chart_contour chart_sector_edge(
+    const chart_sector sector, const float right, const float down) {
     const float x = right - sector.center.x;
     const float y = down - sector.center.y;
     const packed_float2 at = {sector.heading.x * x + sector.heading.y * y, sector.heading.x * y - sector.heading.y * x};

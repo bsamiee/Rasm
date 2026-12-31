@@ -115,10 +115,18 @@ struct ColorResolutionTests {
 
     // --- [LIGHT]
 
-    @Test func quartzColorsWithoutAnExposureKeepNoHeadroom() throws {
-        let color = try #require(PerceptualColor(cgColor: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.5)))
+    @Test func quartzDistinguishesUnknownHeadroomFromStandardRange() throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearSRGB))
+        let unknown = try #require(CGColor(headroom: 0, colorSpace: space, red: 1, green: 0, blue: 0, alpha: 0.5))
+        let standard = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.5)
+        let color = try #require(PerceptualColor(cgColor: unknown))
+        let tagged = try #require(PerceptualColor(cgColor: standard))
+        #expect(unknown.contentHeadroom == 0)
+        #expect(standard.contentHeadroom == 1)
         expect(color, is: SIMD4(1, 0, 0, 0.5))
+        expect(tagged, is: SIMD4(1, 0, 0, 0.5))
         #expect(color.headroom == nil)
+        #expect(tagged.headroom == 1)
     }
 
     @Test func lightOutsideSRGBKeepsItsHeadroomThroughSwiftUI() {

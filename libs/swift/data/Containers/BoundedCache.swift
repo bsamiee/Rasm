@@ -33,7 +33,7 @@ public struct BoundedCache<Key: Hashable, Value> {
         }
         _modify {
             var value = removeValue(forKey: key)
-            defer { _ = value.map { admit($0, forKey: key, replacing: nil) } }
+            defer { value.map { updated in _ = admit(updated, forKey: key, replacing: nil) } }
             yield &value
         }
     }

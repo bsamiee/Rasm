@@ -69,8 +69,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_poisson_role : 
 
 [[gnu::nothrow]] MEANING("Solves the screened Poisson equation for the smoothest picture of a stated curvature: domes under a mask, height from slopes, seamless fills, tone from gradients. It has "
                          "the size the request states, "
-                         "and every picture bound beside it has its pixels")
-size_t imaging_poisson_plan(const imaging_poisson_problem* problem, SCHEDULING_OUTPUT);
+                         "and every picture bound beside it has its pixels") size_t imaging_poisson_plan(const imaging_poisson_problem* problem, SCHEDULING_OUTPUT);
 
 #pragma clang assume_nonnull end
 

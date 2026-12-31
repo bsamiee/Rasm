@@ -215,8 +215,8 @@ MEANING("Number of the cell a pair of values falls into, counted row after row. 
 #pragma clang unsafe_buffer_usage begin
 #endif
 
-MEANING("Rows in a cell of the size asked for around one cell, mixed with those of the cells it is still one with") MEMBER(chart_lattice, rows(self:in:count:cell:)) static inline float chart_lattice_counted(
-    const chart_lattice lattice, CHART_BINS bins, const size_t count, const uint32_t cell) {
+MEANING("Rows in a cell of the size asked for around one cell, mixed with those of the cells it is still one with")
+MEMBER(chart_lattice, rows(self:in:count:cell:)) static inline float chart_lattice_counted(const chart_lattice lattice, CHART_BINS bins, const size_t count, const uint32_t cell) {
     const size_t cells = STATIC_CAST(size_t, lattice.columns) * lattice.rows;
     const bool inside = cell < cells && cells <= count && cells <= 0xFFFFFFFFU;
     const uint32_t column = inside ? cell % lattice.columns : 0U;
@@ -268,9 +268,8 @@ MEMBER(chart_lattice, point(self:on:across:up:)) METAL_INLINE packed_float2 char
     return chart_frame_point(frame, shares.x, shares.y);
 }
 
-MEANING("Edge of a hexagonal cell about a place among the cells, from a point of the page")
-MEMBER(chart_lattice, hexagon(self:on:right:down:across:up:shown:gap:)) METAL_INLINE chart_contour chart_hexagon_edge(
-    const chart_lattice lattice, const chart_frame frame, const float right, const float down, const float across, const float up, const float shown, const float gap) {
+MEANING("Edge of a hexagonal cell about a place among the cells, from a point of the page") MEMBER(chart_lattice, hexagon(self:on:right:down:across:up:shown:gap:)) METAL_INLINE chart_contour
+chart_hexagon_edge(const chart_lattice lattice, const chart_frame frame, const float right, const float down, const float across, const float up, const float shown, const float gap) {
     const float inner = 0.8660254F;
     const packed_float2 middle = chart_lattice_point(lattice, frame, across, up);
     const packed_float2 start = chart_lattice_point(lattice, frame, across - 0.5F, up);
@@ -295,9 +294,8 @@ MEMBER(chart_lattice, hexagon(self:on:right:down:across:up:shown:gap:)) METAL_IN
     return contour;
 }
 
-MEANING("Edge of a cell drawn with a share of its side, from a point of the page")
-MEMBER(chart_lattice, contour(self:on:right:down:column:row:shown:edge:)) METAL_INLINE chart_contour chart_lattice_edge(
-    const chart_lattice lattice, const chart_frame frame, const float right, const float down, const float column, const float row, const float shown, const chart_edge edge) {
+MEANING("Edge of a cell drawn with a share of its side, from a point of the page") MEMBER(chart_lattice, contour(self:on:right:down:column:row:shown:edge:)) METAL_INLINE chart_contour
+chart_lattice_edge(const chart_lattice lattice, const chart_frame frame, const float right, const float down, const float column, const float row, const float shown, const chart_edge edge) {
     const bool hexagonal = lattice.cell == chart_cell_hexagonal;
     const float shifted = hexagonal ? 0.5F * (row - 2.0F * SCALAR(floor)(0.5F * row)) : 0.0F;
     const float across = column + 0.5F + shifted;
@@ -396,8 +394,7 @@ MEANING("Bytes of the bins and their categories, 0 for a lattice too large to pl
 
 // --- [PLANS]
 
-[[gnu::nothrow]] MEANING("Passes that color a picture of values on its scale") size_t chart_scaled_plan(
-    const chart_scaled_drawing* _Nonnull drawing, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that color a picture of values on its scale") size_t chart_scaled_plan(const chart_scaled_drawing* _Nonnull drawing, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Passes that sort rows into cells and state what each holds. The columns stay where they are, so the caller keeps their memory on the GPU") size_t chart_bins_plan(
     const chart_binning* _Nonnull binning, SCHEDULING_OUTPUT);

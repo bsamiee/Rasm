@@ -79,12 +79,15 @@ auto grown(const effect_ground_cover_scene& scene, std::span<const effect_ground
         const auto bent = (plant.flexibility * blown) + std::max(std::abs(plant.lean.x), std::abs(plant.lean.y)) + (plant.yielding * load.total());
         return (plant.height.y * (1.0F + ((1.0F + plant.droop) * bent))) + (std::max(plant.half_width, plant.head_width) * cover.widening);
     };
-    const auto total = std::max(cover.density * cover.area.x * cover.area.y, 1.0F);
-    const auto patches = std::ceil(total / static_cast<float>(effect_ground_cover_group));
-    const auto across = std::max(std::ceil(std::sqrt(patches * cover.area.x / cover.area.y)), 1.0F);
-    const auto down = std::max(std::ceil(patches / across), 1.0F);
-    const auto blades = std::clamp(std::round(total / (across * down)), 1.0F, static_cast<float>(effect_ground_cover_group));
-    const auto aspect = cover.area.y * across / (cover.area.x * down);
+    const auto total = std::max(double{cover.density} * double{cover.area.x} * double{cover.area.y}, 1.0);
+    const auto patches = std::ceil(total / double{effect_ground_cover_group});
+    const auto [shorter, longer] = std::minmax({double{cover.area.x}, double{cover.area.y}});
+    const auto narrow = std::ceil(std::sqrt(patches * shorter / longer));
+    const auto wide = std::ceil(patches / narrow);
+    const auto across = cover.area.x < cover.area.y ? narrow : wide;
+    const auto down = cover.area.x < cover.area.y ? wide : narrow;
+    const auto blades = std::clamp(std::round(total / (across * down)), 1.0, double{effect_ground_cover_group});
+    const auto aspect = double{cover.area.y} * across / (double{cover.area.x} * down);
     return {
         .cover = cover,
         .snow_color = scene.snow.color,
@@ -101,7 +104,7 @@ auto grown(const effect_ground_cover_scene& scene, std::span<const effect_ground
         .across = static_cast<std::uint32_t>(across),
         .down = static_cast<std::uint32_t>(down),
         .blades = static_cast<std::uint32_t>(blades),
-        .rows = static_cast<std::uint32_t>(std::clamp(std::round(std::sqrt(blades * aspect)), 1.0F, blades)),
+        .rows = static_cast<std::uint32_t>(std::clamp(std::round(std::sqrt(blades * aspect)), 1.0, blades)),
         .first = 0U,
         .end = 0U
     };

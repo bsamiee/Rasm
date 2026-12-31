@@ -87,16 +87,21 @@ auto sprite_buffers(Plan& plan, const effect_sprites& drawing, const Tiles& tile
 }
 
 auto planned(const effect_sprites& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+    const auto slices = scheduling::includes(request.held, effect_sprites_role_froxel_light);
     return every(within_limits(drawing, drawing.tiles, drawing.rounds, drawing.support, drawing.bokeh.clipping, drawing.flash.share, drawing.flash.moment, drawing.flash.decay),
         within("capacity", static_cast<double>(drawing.capacity) * drawing.tiles, 0.0, std::numeric_limits<std::uint32_t>::max()),
+        scheduling::supplies(request, effect_sprites_role_sprites, "sprites", drawing.capacity > 0U),
+        scheduling::supplies(request, effect_sprites_role_froxel_transmission, "froxel_transmission", slices),
+        slices ? every(within_limits(drawing.froxels), within("froxels.reach", drawing.froxels.reach, scheduling::least_normal, scheduling::greatest_finite))
+               : std::expected<void, scheduling_refusal>{},
         sized(request))
         .transform([&] {
             Plan plan{request, effect_sprites_role_picture};
             draw_sprites(plan,
                 drawing,
                 request,
-                {.sprites = plan.supplied(effect_sprites_role_sprites, buffer<effect_sprite>(drawing.capacity)),
-                    .count = plan.supplied(effect_sprites_role_count, buffer<std::uint32_t>()),
+                {.sprites = drawing.capacity > 0U ? plan.supplied(effect_sprites_role_sprites, buffer<effect_sprite>(drawing.capacity)) : Resource::none,
+                    .count = drawing.capacity > 0U ? scheduling::bounded_count(plan, effect_sprites_role_count, drawing.capacity) : Resource::none,
                     .scene = plan.supplied(effect_sprites_role_scene),
                     .depth = plan.supplied(effect_sprites_role_depth),
                     .pictures = plan.supplied(effect_sprites_role_pictures, scheduling::standing_whole({.kind = scheduling_resource_kind_planes})),
@@ -119,7 +124,11 @@ auto draw_sprites(Plan& plan, effect_sprites drawing, const scheduling_request& 
     auto& iris = drawing.bokeh.iris;
     iris.circumradius = iris.blades >= 3 && iris.squeeze > 0.0F ? imaging_iris_circumradius(iris.blades, iris.roundness) : 0.0F;
     const auto tiles = Tiles::of(drawing, request);
-    const auto buffers = sprite_buffers(plan, drawing, tiles, reads);
+    const auto empty = [&] {
+        const auto pair = plan.scratch(pairs(1U));
+        return std::array{plan.scratch(buffer<effect_sprite>()), pair, pair, plan.scratch(buffer<std::uint32_t>(std::uint64_t{tiles.every} + 1U, true))};
+    };
+    const auto buffers = drawing.capacity == 0U ? empty() : sprite_buffers(plan, drawing, tiles, reads);
     const std::array targets{reads.picture, reads.nearest, reads.surface, reads.motion, reads.identity};
     const std::array sources{reads.scene, reads.depth, reads.pictures, reads.light, reads.transmission, reads.froxel_light, reads.froxel_transmission};
     std::array queued{Resource::none, Resource::none};

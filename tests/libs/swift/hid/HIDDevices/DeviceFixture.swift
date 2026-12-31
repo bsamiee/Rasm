@@ -116,7 +116,7 @@ struct DeviceFixture: Sendable {
         return try await body()
     }
 
-    func reached(_ delay: Duration, when waiting: () -> Bool = { true }) async { _ = await sleeps.first { call in call.input == delay && waiting() } }
+    func reached(_ delay: Duration, when waiting: @Sendable () -> Bool = { true }) async { _ = await sleeps.first { call in call.input == delay && waiting() } }
 
     func discovery(onCancel: @escaping @Sendable () -> Void = {}) -> HIDDiscovery { HIDDiscovery(registry: registry, clock: clock, cancel: onCancel) }
 
@@ -195,13 +195,14 @@ final class Conversation: Sendable {
     var count: Int { log.withLock(\.sent.count) }
 
     @discardableResult func open<Value: Sendable>(
-        observing selection: HIDConnection.Selection? = nil, id: UInt64 = 41, until limit: ContinuousClock.Instant = deadline, _ body: @escaping @Sendable (HIDConnection) async throws -> Value
+        observing selection: HIDConnection.Selection? = nil, id: UInt64 = 41, object: UInt64? = 101, until limit: ContinuousClock.Instant = deadline,
+        _ body: @escaping @Sendable (HIDConnection) async throws -> Value
     ) async throws -> Value {
         defer {
             let (sent, expected) = log.withLock { log in (log.sent, log.expected) }
             expectNoDifference(sent, expected + script.dropFirst(expected.count).map { exchange in "\(exchange.direction) \(exchange.request)" })
         }
-        return try await fixture.open(descriptor, id: id, observing: selection, until: limit, transport: transport, body)
+        return try await fixture.open(descriptor, id: id, object: object, observing: selection, until: limit, transport: transport, body)
     }
 
     @discardableResult func mouse<Value: Sendable>(observing selection: HIDConnection.Selection? = nil, _ body: @escaping @Sendable (HIDPP.Device) async throws -> Value) async throws -> Value {

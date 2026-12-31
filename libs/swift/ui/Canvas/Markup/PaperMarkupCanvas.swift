@@ -150,18 +150,13 @@ final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewContr
         let headroom = inputs?.headroom ?? 1
         let exposure = session?.paper.supportedFeatureSet.colorMaximumLinearExposure ?? 1
         let range: CALayer.DynamicRange = headroom.isFinite && headroom > 1 && exposure > 1 ? .high : .standard
-        let layers = [layout.layer, session?.paper.view.layer, toolbar?.view.layer].compactMap(\.self).filter { $0.preferredDynamicRange != range }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layers.forEach { $0.preferredDynamicRange = range }
-        CATransaction.commit()
+        CATransaction.withoutActions { [layout.layer, session?.paper.view.layer, toolbar?.view.layer].forEach { layer in layer?.assign(range, to: \.preferredDynamicRange) } }
     }
 
     private func reconcile(when stale: Bool = true) {
         switch reconciliation {
         case nil where stale && inputs != nil:
-            reconciliation = Task { [weak self, generation] in
-                try Task.checkCancellation()
+            reconciliation = Task.queued { [weak self, generation] in
                 self?.reconciliation = nil
                 self?.correctSelection()
                 self?.synchronize(at: generation)
@@ -183,19 +178,13 @@ final class PaperMarkupEditor: NSViewController, @MainActor PaperMarkupViewContr
     }
 
     private func configure(_ paper: PaperMarkupViewController, for markup: PaperMarkup, options: PaperMarkupCanvas, glides: Bool) {
-        func assign<Value: Equatable>(_ value: Value, to field: ReferenceWritableKeyPath<PaperMarkupViewController, Value>) {
-            switch value {
-            case paper[keyPath: field]: ()
-            default: paper[keyPath: field] = value
-            }
-        }
         let requested = options.selection?.wrappedValue ?? paper.selection
         let selection = markup.selection(in: requested)
-        assign(markup, to: \.markup)
-        assign(selection, to: \.selection)
-        assign(options.validZoomRange ?? session?.defaultZoomRange ?? paper.zoomRange, to: \.zoomRange)
-        assign(options.adornments?.wrappedValue ?? [], to: \.adornments)
-        assign(isEditable, to: \.isEditable)
+        paper.assign(markup, to: \.markup)
+        paper.assign(selection, to: \.selection)
+        paper.assign(options.validZoomRange ?? session?.defaultZoomRange ?? paper.zoomRange, to: \.zoomRange)
+        paper.assign(options.adornments?.wrappedValue ?? [], to: \.adornments)
+        paper.assign(isEditable, to: \.isEditable)
         session?.accepted = markup
         session?.restoring = false
         paper.delegate = self

@@ -149,9 +149,7 @@ struct WorkspacePlacementPlan: Equatable, Sendable {
     }
 
     fileprivate func candidates(in windows: [WindowSnapshot]) -> [Match] {
-        let inventory = windows.compactMap { window in
-            usedWindows[window.id] == window.creationRank ? nil : (window: window, document: window.documentURL?.standardized)
-        }
+        let inventory = windows.compactMap { window in usedWindows[window.id] == window.creationRank ? nil : (window: window, document: window.documentURL?.standardized) }
         let byBundle = inventory.grouped(by: \.window.bundleID)
         let byOwner = inventory.grouped(by: \.window.process)
         return phases.indices.flatMap { index -> [Match] in
@@ -231,9 +229,7 @@ extension DesktopState {
     mutating func saveWorkspaceLayout(_ layout: WorkspaceLayoutSnapshot, captured: Bool = false) -> [DesktopEffect] {
         workspaceLayouts[layout.id] = layout
         let saved = DesktopEffect.persistWorkspaceLayout(layout)
-        return captured
-            ? [saved, .flashToast(title: layout.name, subtitle: String(localized: "Captured \(layout.apps.count) windows", bundle: .module), displayID: activeDisplayID)]
-            : [saved]
+        return captured ? [saved, .flashToast(title: layout.name, subtitle: String(localized: "Captured \(layout.apps.count) windows", bundle: .module), displayID: activeDisplayID)] : [saved]
     }
 
     mutating func finishWorkspaceCapture(_ opening: UUID, saving layout: WorkspaceLayoutSnapshot?) -> [DesktopEffect] {
@@ -242,9 +238,7 @@ extension DesktopState {
         return (isOpen ? layout : nil).map { layout in saveWorkspaceLayout(layout, captured: true) } ?? []
     }
 
-    mutating func captureWorkspaceLayout(named name: String, id: WorkspaceLayoutSnapshot.ID) -> [DesktopEffect] {
-        saveWorkspaceLayout(captureModel(named: name, id: id).snapshot, captured: true)
-    }
+    mutating func captureWorkspaceLayout(named name: String, id: WorkspaceLayoutSnapshot.ID) -> [DesktopEffect] { saveWorkspaceLayout(captureModel(named: name, id: id).snapshot, captured: true) }
 
     mutating func beginWorkspaceCapture(named name: String, id: WorkspaceLayoutSnapshot.ID) -> [DesktopEffect] {
         let teardown = exitInteractionMode()
@@ -269,8 +263,8 @@ extension DesktopState {
 
     private func zoneIndices(covering window: WindowSnapshot, on surface: ZoneSurfaceKey, in layout: ZoneLayout.Resolved) -> [Int] {
         func exact(_ indices: [Int]) -> [Int]? { layout.combinedZonesRect(indices) == window.frame ? indices : nil }
-        return exact(rememberedIndices(for: window, on: surface, in: layout))
-            ?? exact(layout.rects.indices.filter { index in layout.rects[index].isFiniteNonEmpty && window.frame.contains(layout.rects[index]) }) ?? []
+        return exact(rememberedIndices(for: window, on: surface, in: layout)) ?? exact(
+            layout.rects.indices.filter { index in layout.rects[index].isFiniteNonEmpty && window.frame.contains(layout.rects[index]) }) ?? []
     }
 
     // --- [PLACEMENT]
@@ -340,9 +334,8 @@ extension DesktopState {
     }
 
     private func workspaceFrame(for app: WorkspaceAppSnapshot, on display: Display, usingZones: Bool) -> CGRect {
-        (usingZones ? resolvedZones(on: display) : nil).flatMap { zones in
-            app.zoneIndices.allSatisfy { index in zones.rect(at: index) != nil } ? zones.combinedZonesRect(app.zoneIndices) : nil
-        } ?? app.normalizedFrame.denormalized(in: display.usableBounds).clamped(to: display.usableBounds, minSize: policy.minimumWindowSize)
+        (usingZones ? resolvedZones(on: display) : nil).flatMap { zones in app.zoneIndices.allSatisfy { index in zones.rect(at: index) != nil } ? zones.combinedZonesRect(app.zoneIndices) : nil }
+            ?? app.normalizedFrame.denormalized(in: display.usableBounds).clamped(to: display.usableBounds, minSize: policy.minimumWindowSize)
     }
 
     mutating func settleWorkspacePlacement(_ write: WorkspacePlacementPlan.Write?, accepted: Bool) {

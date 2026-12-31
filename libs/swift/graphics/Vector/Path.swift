@@ -102,8 +102,8 @@ public struct VectorPath: Hashable, Sendable {
         let points = try unsafe arena.column(paths, \.points)
         let weights = try unsafe arena.column(paths, \.weights)
         return unsafe vector_paths(
-            paths: arena.buffer(rows), path_count: rows.count, verbs: verbs.baseAddress, verb_count: verbs.count, points: points.baseAddress, point_count: points.count,
-            weights: weights.baseAddress, weight_count: weights.count, samples: nil, sample_count: 0)
+            paths: arena.buffer(rows), path_count: rows.count, verbs: verbs.baseAddress, verb_count: verbs.count, points: points.baseAddress, point_count: points.count, weights: weights.baseAddress,
+            weight_count: weights.count, samples: nil, sample_count: 0)
     }
 }
 
@@ -194,7 +194,8 @@ extension VectorStrokeStyle: Ranged { public func refusals(in _: Void) -> [Rende
     private func placed(firstDash: Int = 0, firstStation: Int = 0, row: Int = 0) throws(RenderingError) -> vector_stroke {
         let firstDash = try UInt32(rows: firstDash, adding: style.dashes.count)
         let firstStation = try UInt32(rows: firstStation, adding: style.stations.count)
-        try RenderingError.require(style.dashes.count <= vector_dash_limit, .refused(.init(Double(style.dashes.count), outside: 0...Double(vector_dash_limit), at: "strokes.dash_count[\(row)]", titled: "Dashes", row: row)))
+        try RenderingError.require(
+            style.dashes.count <= vector_dash_limit, .refused(.init(Double(style.dashes.count), outside: 0...Double(vector_dash_limit), at: "strokes.dash_count[\(row)]", titled: "Dashes", row: row)))
         let placed = record(firstDash: firstDash, firstStation: firstStation)
         try RenderingError.require(none: placed.refusals)
         try RenderingError.require(none: style.stations.refusals)
@@ -203,9 +204,9 @@ extension VectorStrokeStyle: Ranged { public func refusals(in _: Void) -> [Rende
 
     fileprivate func record(firstDash: UInt32 = 0, firstStation: UInt32 = 0) -> vector_stroke {
         unsafe vector_stroke(
-            width: width, miter_limit: style.miterLimit, tip: style.tip, start: style.start, end: style.end, dash_phase: style.dashPhase, dash_fade: style.dashFade,
-            first_dash: firstDash, dash_count: UInt32(exactly: style.dashes.count) ?? .max, dash_fit: style.fitsDashes ? 1 : 0, first_station: firstStation,
-            station_count: UInt32(exactly: style.stations.count) ?? .max, join: style.join, unit: style.space, excursion: vector_stroke_excursion(width, style.stations, style.stations.count))
+            width: width, miter_limit: style.miterLimit, tip: style.tip, start: style.start, end: style.end, dash_phase: style.dashPhase, dash_fade: style.dashFade, first_dash: firstDash,
+            dash_count: UInt32(exactly: style.dashes.count) ?? .max, dash_fit: style.fitsDashes ? 1 : 0, first_station: firstStation, station_count: UInt32(exactly: style.stations.count) ?? .max,
+            join: style.join, unit: style.space, excursion: vector_stroke_excursion(width, style.stations, style.stations.count))
     }
 }
 
@@ -216,11 +217,11 @@ public enum VectorSegment: Hashable, Sendable {
 }
 
 extension VectorSegment {
-    var points: [SIMD2<Float>] {
+    package var isFinite: Bool {
         switch self {
-        case .line(let start, let end): [start, end]
-        case .quadratic(let start, let control, let end): [start, control, end]
-        case .cubic(let start, let first, let second, let end): [start, first, second, end]
+        case .line(let start, let end): start.isFinite && end.isFinite
+        case .quadratic(let start, let control, let end): start.isFinite && control.isFinite && end.isFinite
+        case .cubic(let start, let first, let second, let end): start.isFinite && first.isFinite && second.isFinite && end.isFinite
         }
     }
 
@@ -229,8 +230,6 @@ extension VectorSegment {
         case .line(let start, let end), .quadratic(let start, _, let end), .cubic(let start, _, _, let end): (start, end)
         }
     }
-
-    package var isFinite: Bool { points.allSatisfy(\.isFinite) }
 
     // --- [CURVES]
 
@@ -334,23 +333,25 @@ extension VectorSegment {
 
     package static func places(along path: CGPath, every spacing: Float, tolerance: CGFloat = 0.25, maximumSteps: Int = 1 << 16) -> [SIMD2<Float>] {
         let valid = spacing.isFinite && tolerance.isFinite && tolerance > 0
-        return valid ? contours(of: path.flattened(threshold: tolerance)).flatMap { contour -> [SIMD2<Float>] in
-            let ends = contour.map(\.endpoints)
-            let lengths = ends.lazy.map { ends in simd_distance(SIMD2<Double>(ends.start), SIMD2<Double>(ends.end)) }.offsets
-            let whole = lengths.last ?? 0
-            let stated = whole.isFinite && spacing > 0 ? (whole / Double(spacing)).rounded() : 1
-            let steps = min(max(1, Int(exactly: stated) ?? maximumSteps), max(1, maximumSteps))
-            let last = ends.first?.start == ends.last?.end ? steps - 1 : steps
-            return whole.isFinite ? (0...last).map { step in
-                let along = whole * Double(step) / Double(steps)
-                let beyond = lengths.partitioningIndex { length in length > along }
-                let piece = min(max(0, beyond - 1), ends.count - 1)
-                let length = lengths[piece + 1] - lengths[piece]
-                let share = length > 0 ? (along - lengths[piece]) / length : 0
-                let segment = ends[piece]
-                return SIMD2<Float>(simd_mix(SIMD2<Double>(segment.start), SIMD2<Double>(segment.end), SIMD2(repeating: share)))
+        return valid
+            ? contours(of: path.flattened(threshold: tolerance)).flatMap { contour -> [SIMD2<Float>] in
+                let ends = contour.map(\.endpoints)
+                let lengths = ends.lazy.map { ends in simd_distance(SIMD2<Double>(ends.start), SIMD2<Double>(ends.end)) }.offsets
+                let whole = lengths.last ?? 0
+                let stated = whole.isFinite && spacing > 0 ? (whole / Double(spacing)).rounded() : 1
+                let steps = min(max(1, Int(exactly: stated) ?? maximumSteps), max(1, maximumSteps))
+                let last = ends.first?.start == ends.last?.end ? steps - 1 : steps
+                return whole.isFinite
+                    ? (0...last).map { step in
+                        let along = whole * Double(step) / Double(steps)
+                        let beyond = lengths.partitioningIndex { length in length > along }
+                        let piece = min(max(0, beyond - 1), ends.count - 1)
+                        let length = lengths[piece + 1] - lengths[piece]
+                        let share = length > 0 ? (along - lengths[piece]) / length : 0
+                        let segment = ends[piece]
+                        return SIMD2<Float>(simd_mix(SIMD2<Double>(segment.start), SIMD2<Double>(segment.end), SIMD2(repeating: share)))
+                    } : []
             } : []
-        } : []
     }
 }
 
@@ -369,7 +370,7 @@ extension Array where Element: BitwiseCopyable {
     @unsafe fileprivate init(writing write: (UnsafeMutablePointer<Element>?) -> Int) throws(RenderingError) {
         let count = write(nil)
         _ = try UInt32(rows: count)
-        try RenderingError.require(count >= 0 && count <= Int.max / MemoryLayout<Element>.stride, .parameters)
+        try RenderingError.require(count <= Int.max / MemoryLayout<Element>.stride, .parameters)
         self = unsafe count == 0 ? [] : Array(unsafeUninitializedCapacity: count) { rows, filled in filled = unsafe write(rows.baseAddress) }
     }
 }
@@ -384,12 +385,9 @@ extension Span where Element: Copyable {
 
 extension RecordArena {
     @unsafe func column<Source, Row: BitwiseCopyable>(_ sources: [Source], _ key: KeyPath<Source, [Row]>) throws(RenderingError) -> UnsafeBufferPointer<Row> {
-        var count = 0
-        try sources.forEach { source throws(RenderingError) in
-            let (total, overflow) = count.addingReportingOverflow(source[keyPath: key].count)
-            try RenderingError.require(!overflow && total <= Int.max / MemoryLayout<Row>.stride, .parameters)
-            count = total
-        }
+        let total = sources.reduce(Int128.zero) { total, source in total + Int128(source[keyPath: key].count) }
+        try RenderingError.require(total <= Int.max / MemoryLayout<Row>.stride, .parameters)
+        let count = Int(total)
         let start: UnsafeMutablePointer<Row>? = unsafe count == 0 ? nil : rows(count)
         var output = unsafe UnsafeMutableBufferPointer(start: start, count: count)
         sources.forEach { source in

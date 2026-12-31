@@ -122,8 +122,11 @@ extension NativeModules {
             let policy = try override.kind == nil ? checkout.appending(path: ".config/metal.cfg") : override
             let configuration = [policy] + local.filter { $0.pathExtension == "cfg" }.ordered
             let textures = checkout.appending(path: ".config/metal-textures", directoryHint: .isDirectory)
+            let textureFiles = try files(in: textures, skippingHidden: true).ordered
             let map = textures.appending(component: "module.modulemap")
-            let textureFiles = try [map] + files(in: textures, skippingHidden: true).filter { $0.filePath != map.filePath }.ordered
+            let identity = map.resolvingSymlinksInPath().filePath
+            let entry = textureFiles.first { $0.resolvingSymlinksInPath().filePath == identity } ?? map
+            let moduleFiles = [entry] + textureFiles.filter { $0.resolvingSymlinksInPath().filePath != identity }
             let nearby = try scopedFiles(in: folders + parents, skippingHidden: true).filter { $0.isShaderInput && !resources.contains($0.filePath) }
             let textual = try includes(from: units, in: metal + system.filter { $0.flag == "-isystem" }.map(\.file), generated: generated)
             let omitted = Set((units + configuration).map { $0.resolvingSymlinksInPath() })
@@ -137,9 +140,9 @@ extension NativeModules {
             let constant = context.pluginWorkDirectoryURL.appending(component: "ShaderInterface.swift")
             let library = context.pluginWorkDirectoryURL.appending(component: "default.metallib")
             let command = [library.filePath, client.filePath, target.name, digest.script.filePath, digest.executable.filePath] + digest.arguments
-            let groups = [configuration, (units + produced).ordered, remaining, textureFiles]
+            let groups = [configuration, (units + produced).ordered, remaining, moduleFiles]
             let common = Set(digest.inputs.map(\.filePath))
-            let inputs = (configuration + sources + possible + textureFiles + settings).filter { !common.contains($0.filePath) }.inputs + generated + [compiler]
+            let inputs = (configuration + sources + possible + [map] + textureFiles + settings).filter { !common.contains($0.filePath) }.inputs + generated + [compiler]
             let overrides = environment.filter { name, _ in
                 ["MTL_MATH_MODE", "MTL_MATH_FP32_FUNCTIONS", "MTL_OPTIMIZATION_LEVEL", "MTL_ENABLE_DEBUG_INFO", "CONFIGURATION", "METAL_AIR_CACHE_DIR", "CCHROOT", "XDG_CACHE_HOME"].contains(name)
             }

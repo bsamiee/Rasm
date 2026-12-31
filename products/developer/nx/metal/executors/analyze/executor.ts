@@ -122,11 +122,7 @@ const analyzeExecutor = executor.batch(
                 const { stdout } = yield* runProcess(['pkg-config', '--cflags', name], { cwd: root });
                 const flags = String.hasNonWhitespace(stdout) ? yield* Effect.fromOption((yield* parser)(stdout), NxError.undecodable(name)) : [];
                 const searches = Array.takeWhile(Includes.options(flags), ({ word }) => word !== '--').filter(({ search }) => search === '-I' || search === '-isystem' || search === '-F');
-                return yield* Effect.forEach(searches, ({ word, search, path }) =>
-                    path === undefined || path === ''
-                        ? NxError.of({ _tag: 'Missing', expected: `an operand for ${word}` }, name)
-                        : Effect.succeed(`${search === '-I' ? '-isystem' : search}${absolute(path)}`),
-                );
+                return yield* Effect.forEach(searches, ({ word, search, path }) => (path === undefined || path === '' ? NxError.of({ _tag: 'Missing', expected: `an operand for ${word}` }, name) : Effect.succeed(`${search === '-I' ? '-isystem' : search}${absolute(path)}`)));
             });
             const packages = yield* Cache.make({ capacity: Infinity, lookup: packageOptions });
             const argumentsFor = Effect.fnUntraced(function* ({ includes, pkgConfig, options }: typeof Group.Type) {
@@ -139,11 +135,15 @@ const analyzeExecutor = executor.batch(
                 const selected = new Map(units.map((unit) => [reached.real(unit), unit]));
                 const cwd = presets.binaryDir(preset);
                 const { stdout } = yield* runProcess(['ninja', '-t', 'compdb', 'CUSTOM_COMMAND'], { cwd });
-                const rows = (yield* decodeCommands(stdout)).flatMap((row) => Array.fromNullishOr(row.output).filter((output) => extname(output) === '.air').flatMap((output) => {
-                    const directory = reached.resolve(cwd, row.directory);
-                    const file = reached.real(reached.resolve(directory, row.file));
-                    return Array.fromNullishOr(selected.get(file)).map((unit) => ({ row, directory, file, unit, output: reached.real(reached.resolve(directory, output)) }));
-                }));
+                const rows = (yield* decodeCommands(stdout)).flatMap((row) =>
+                    Array.fromNullishOr(row.output)
+                        .filter((output) => extname(output) === '.air')
+                        .flatMap((output) => {
+                            const directory = reached.resolve(cwd, row.directory);
+                            const file = reached.real(reached.resolve(directory, row.file));
+                            return Array.fromNullishOr(selected.get(file)).map((unit) => ({ row, directory, file, unit, output: reached.real(reached.resolve(directory, output)) }));
+                        }),
+                );
                 const parse = rows.some(({ row }) => row.arguments === undefined && row.command !== undefined) ? yield* parser : undefined;
                 return rows.flatMap(({ row, directory, file, unit, output }) => {
                     const matches = (path: string | undefined, expected: string) => path !== undefined && path !== '' && reached.real(reached.resolve(directory, path)) === expected;
@@ -191,12 +191,13 @@ const analyzeExecutor = executor.batch(
                 const all = indexed(shaders);
                 const found = paths.map((path) => {
                     const chosen = all.values().filter(readersOf(path)).toArray();
-                    const headers = Includes.header(path) && reached.present(path)
-                        ? chosen.flatMap((reader) => {
-                            const file = dependencies(reader).files.find((file) => reached.real(file) === reached.real(path));
-                            return file === undefined || file === reader.unit ? [] : [{ ...reader, unit: file }];
-                        })
-                        : [];
+                    const headers =
+                        Includes.header(path) && reached.present(path)
+                            ? chosen.flatMap((reader) => {
+                                  const header = dependencies(reader).files.find((file) => reached.real(file) === reached.real(path));
+                                  return header === undefined || header === reader.unit ? [] : [{ ...reader, unit: header }];
+                              })
+                            : [];
                     return { path, shaders: [...chosen, ...headers] };
                 });
                 return { id, total: all.size, found, units: paths.length === 0 ? all : indexed(found.flatMap(Struct.get('shaders'))) };
@@ -217,7 +218,10 @@ const analyzeExecutor = executor.batch(
             const missing = yield* Effect.filter(uncovered, (path) => {
                 const reads = readersOf(path);
                 const groups = (byPath.get(path) ?? []).flatMap(Struct.get('groups'));
-                return Effect.map(Effect.findFirst(groups, (group) => Effect.map(argumentsFor(group), (words) => group.units.some((unit) => reads({ unit, words })))), Option.isNone);
+                return Effect.map(
+                    Effect.findFirst(groups, (group) => Effect.map(argumentsFor(group), (words) => group.units.some((unit) => reads({ unit, words })))),
+                    Option.isNone,
+                );
             });
             yield* missing.length === 0 ? Effect.void : NxError.of({ _tag: 'Refused', detail: `no shader of ${[...owners].join(', ')} is there or includes a file there` }, missing.join(', '));
 

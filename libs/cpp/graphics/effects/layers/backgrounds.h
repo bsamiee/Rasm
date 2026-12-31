@@ -205,7 +205,8 @@ static_assert(sizeof(effect_background_silk) == 116U && sizeof(effect_background
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Pass that fills a picture with colors that run together from points") size_t effect_background_points_plan(const effect_background_points_scene* _Nonnull scene, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Pass that fills a picture with colors that run together from points") size_t effect_background_points_plan(
+    const effect_background_points_scene* _Nonnull scene, SCHEDULING_OUTPUT);
 
 #endif
 

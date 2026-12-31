@@ -83,37 +83,45 @@ extension FilePath {
     }
 
     func followingLinks(creatingParents: Bool = false, crossing: (FilePath) -> Void = { _ in }) throws(Errno) -> (path: FilePath, links: [FilePath]) {
-        func follow(_ path: FilePath, from directory: FilePath, crossing links: [FilePath]) throws(Errno) -> (path: FilePath, links: [FilePath]) {
-            switch path.components.first {
-            case nil: return (directory, links)
-            case let component?:
-                let candidate = directory.appending(component)
-                let remaining = FilePath(root: nil, path.components.dropFirst())
-                switch component.kind {
-                case .currentDirectory, .parentDirectory:
-                    _ = try candidate.stat()
-                    return try follow(remaining, from: component.kind == .parentDirectory ? directory.removingLastComponent() : directory, crossing: links)
-                case .regular:
-                    switch Result(catching: candidate.linkTarget) {
-                    case .success(let target):
-                        crossing(candidate)
-                        try Errno.require(links.count < Int(MAXSYMLINKS), .tooManySymbolicLinkLevels)
-                        return try follow(target.appending(remaining.components), from: target.isAbsolute ? "/" : directory, crossing: links + [candidate])
-                    case .failure(.invalidArgument): return try follow(remaining, from: candidate, crossing: links)
-                    case .failure(.noSuchFileOrDirectory) where creatingParents && !remaining.isEmpty:
-                        let refusal = Errno.failure { () throws(Errno) in try candidate.makeDirectory(permissions: [.ownerReadWriteExecute, .groupReadWriteExecute, .otherReadWriteExecute]) }
-                        try refusal.flatMap { refusal in refusal == .fileExists ? nil : refusal }?.raise()
-                        return try follow(path, from: directory, crossing: links)
-                    case .failure(.noSuchFileOrDirectory): return (candidate.appending(remaining.components), links)
-                    case .failure(let error): throw error
-                    }
-                }
+        var directory: FilePath = try isAbsolute ? "/" : FilePath(".").resolved()
+        var pending = Array(components.reversed())
+        var links: [FilePath] = []
+        while let component = pending.popLast() {
+            let candidate = directory.appending(component)
+            switch component.kind {
+            case .currentDirectory, .parentDirectory:
+                _ = try candidate.stat()
+                directory = component.kind == .parentDirectory ? directory.removingLastComponent() : directory
+            case .regular:
+                do throws(Errno) {
+                    let target = try candidate.linkTarget(requiringFile: creatingParents && pending.isEmpty)
+                    crossing(candidate)
+                    try Errno.require(links.count < Int(MAXSYMLINKS), .tooManySymbolicLinkLevels)
+                    links.append(candidate)
+                    directory = target.isAbsolute ? "/" : directory
+                    pending.append(contentsOf: target.components.reversed())
+                } catch .invalidArgument { directory = candidate } catch .noSuchFileOrDirectory where creatingParents && !pending.isEmpty {
+                    do throws(Errno) {
+                        try candidate.makeDirectory(permissions: [.ownerReadWriteExecute, .groupReadWriteExecute, .otherReadWriteExecute])
+                        directory = candidate
+                    } catch .fileExists { pending.append(component) }
+                } catch .noSuchFileOrDirectory { return (candidate.appending(pending.reversed()), links) }
             }
         }
-        return try follow(self, from: isAbsolute ? "/" : FilePath(".").resolved(), crossing: [])
+        return (directory, links)
     }
 
-    private func linkTarget() throws(Errno) -> FilePath { try FilePath { buffer, capacity in unsafe withPlatformString { path in Int32(unsafe readlink(path, &buffer, capacity)) } } }
+    private func linkTarget(requiringFile: Bool) throws(Errno) -> FilePath {
+        try withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(MAXPATHLEN)) { buffer throws(Errno) in
+            let bytes = try unsafe Errno.require(buffer.baseAddress, or: .noMemory)
+            let count = try fileCall(retryingInterrupts: true) { unsafe withPlatformString { path in unsafe readlink(path, bytes, buffer.count) } }
+            try Errno.require(count < buffer.count, .fileNameTooLong)
+            unsafe bytes[count] = 0
+            let target = unsafe FilePath(platformString: bytes)
+            try unsafe Errno.require(!requiringFile || (target.lastComponent?.kind == .regular && bytes[count - 1] != CChar(UInt8(ascii: "/"))), .isDirectory)
+            return target
+        }
+    }
 
     // --- [TRAVERSAL]
 

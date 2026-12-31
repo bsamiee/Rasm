@@ -339,13 +339,14 @@ extension ActionStep.Execution {
         let read = try await !revealed && surfaced == nil ? initial : AutomationError.catching { try await element.snapshot(placement) }
         let sample = try AutomationError.require(ActionStep.Sample.aimed(within: read.frame, at: read.activation), or: .absent)
         _ = try await isAccessible && contact == .hover ? element.performIfSupported(.showAlternateUI, recording: &progress.tried) : nil
-        let drawing = try await AutomationError.catching { () async throws(AccessibilityError) in
+        do throws(AccessibilityError) {
             switch try read.metadata.window.required(or: .missing).get() {
-            case let number?: number
-            case nil: try await Result { () throws(AccessibilityError) in try read.value(\.window) }.observedValue?.reportedWindow
+            case let number?: return (sample, number)
+            case nil:
+                let parent = try Result { () throws(AccessibilityError) in try read.value(\.window) }.observedValue
+                return (sample, try await parent?.reportedWindow)
             }
-        }
-        return (sample, drawing)
+        } catch { throw AutomationError(error) }
     }
 }
 

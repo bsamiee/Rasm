@@ -12,6 +12,12 @@ snapshots:
       style: primary
       start: 92
       end: 102
+  "struct Exporting: ViewModifier { @Environment(\\.self) var environment; func body(content view: Content) -> some View { view.draggable(Picture(locale: environment.locale) { picture().environment(\\.self, model.environment) }) } }":
+    labels:
+    - source: environment.locale
+      style: primary
+      start: 150
+      end: 168
   "struct Exporting: ViewModifier { @Environment(\\.self) var first; @Environment(\\.self) var second; func body(content: Content) -> some View { content.overlay(Text(first.locale.identifier)).environment(\\.self, second) } }":
     labels:
     - source: first.locale

@@ -1,6 +1,5 @@
 internal import Algorithms
 public import Foundation
-internal import MemberwiseInit
 internal import OrderedCollections
 public import SwiftUI
 public import Tagged
@@ -13,10 +12,12 @@ public enum WorkbenchTabKind: String, Codable, Sendable {
     case preview
 }
 
-@MemberwiseInit(.public) public struct WorkbenchTab<Document: Hashable & Sendable>: Identifiable, Equatable, Sendable {
-    @Init(label: "_") public let document: Document
-    @Init(default: ID()) public let id: Tagged<Self, UUID>
-    @Init(default: WorkbenchTabKind.regular) public let kind: WorkbenchTabKind
+public struct WorkbenchTab<Document: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+    public let document: Document
+    public let id: Tagged<Self, UUID>
+    public let kind: WorkbenchTabKind
+
+    public init(_ document: Document, id: ID = .init(UUID()), kind: WorkbenchTabKind = .regular) { (self.document, self.id, self.kind) = (document, id, kind) }
 
     func isPinned(in panels: [ID: WorkbenchPaneDescriptor]) -> Bool { kind == .pinned || panels[id]?.isPinned == true }
 }

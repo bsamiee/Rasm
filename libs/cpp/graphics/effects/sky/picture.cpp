@@ -327,9 +327,8 @@ auto bodied(const effect_cloud_deck& deck, std::uint32_t row) -> std::expected<v
         return entry_within_limits<&effect_cloud_deck::sheet>(
             sheet, row, sheet.cell, sheet.roll, sheet.gap, sheet.wave > 0.0F ? sheet.wavelength : sheet.cell, sheet.hanging > 0.0F ? sheet.pouch : sheet.cell);
     case effect_cloud_body_streaks:
-        return within("decks.streaks.path.count", streaks.path.count, 0.0, effect_cloud_most_stations, row).and_then([&] {
-            return entry_within_limits<&effect_cloud_deck::streaks>(streaks, row, streaks.spacing, streaks.radius, streaks.roll, streaks.strand);
-        });
+        return within("decks.streaks.path.count", streaks.path.count, streaks.path.count == 0U ? 0U : 2U, streaks.path.first != nullptr ? std::uint32_t{effect_cloud_most_stations} : 0U, row)
+            .and_then([&] { return entry_within_limits<&effect_cloud_deck::streaks>(streaks, row, streaks.spacing, streaks.radius, streaks.roll, streaks.strand); });
     case effect_cloud_body_volume:
         return entry_within_limits<&effect_cloud_deck::volume>(
             volume, row, volume.size, volume.lane, volume.scale, volume.z_up, volume.kind == effect_cloud_grid_density ? volume.threshold : volume.size.x);
@@ -357,10 +356,16 @@ auto shaped(Seen_sky& sky, const scheduling_request& request, std::uint32_t row)
         return within(control, held ? 1.0 : 0.0, 1.0, 1.0, row);
     };
     const auto followed = following.transform([&](const effect_cloud_following& held) {
-        return entry_within_limits<&effect_cloud_drawing::following>(held, row).and_then(
-            [&] { return data::outcomes::each(std::views::indices(chain.header.pictures), [&](std::uint32_t slot) { return given("clouds.following.pictures", held.pictures + slot); }); });
+        return every(entry_within_limits<&effect_cloud_drawing::following>(held, row), chain.fits(effect_sky_role_cloud_textures, "clouds.following.fields")).and_then([&] {
+            return data::outcomes::each(std::views::indices(chain.header.pictures), [&](std::uint32_t slot) { return given("clouds.following.pictures", held.pictures + slot); });
+        });
     });
+    const auto inks = [row](Control_name name, const effect_cloud_ink_rows& colors) {
+        return within(name, colors.count, 0U, colors.first != nullptr ? std::numeric_limits<std::uint32_t>::max() / sizeof(effect_cloud_ink) : 0UZ, row);
+    };
     return every(bodied(stated, row),
+        inks("decks.paint.inks.count", stated.paint.inks),
+        inks("decks.paint.glow.count", stated.paint.glow),
         stands(base.min, depth.min == 0.0F ? depth.max : depth.min),
         stands(base.max, depth.max),
         followed.value_or(std::expected<void, scheduling_refusal>{}),
@@ -385,7 +390,15 @@ auto drawable(Seen_sky& sky, const scheduling_request& request) -> std::expected
         counted("clouds.lamp_count", clouds.lamp_count, clouds.lamps != nullptr, effect_cloud_most_lamps),
         within_limits(clouds))
         .and_then([&] { return each_row(borrowed(clouds.lamps, clouds.lamp_count), bare); })
-        .and_then([&] { return each_row(sky.decks(), [&](const effect_cloud_deck&, std::uint32_t row) { return shaped(sky, request, row); }); });
+        .and_then([&] { return each_row(sky.decks(), [&](const effect_cloud_deck&, std::uint32_t row) { return shaped(sky, request, row); }); })
+        .and_then([&] {
+            const auto bytes = std::ranges::fold_left(sky.decks(), 0UZ, [](std::size_t held, const effect_cloud_deck& deck) static {
+                const auto stations = deck.body == effect_cloud_body_streaks ? deck.streaks.path.count : 0U;
+                const auto inks = std::size_t{deck.paint.inks.count} + deck.paint.glow.count;
+                return held + sizeof(Cloud_row) + stations * sizeof(effect_cloud_station) + inks * sizeof(effect_cloud_ink);
+            });
+            return within("clouds.decks", bytes, 0UZ, std::numeric_limits<std::uint32_t>::max());
+        });
 }
 
 auto drawable(const effect_sky_scene& scene) -> std::expected<void, scheduling_refusal> {
@@ -399,8 +412,10 @@ auto drawable(const effect_sky_scene& scene) -> std::expected<void, scheduling_r
             within("bodies.direction", std::hypot(shown.direction.x, shown.direction.y, shown.direction.z), least_normal, greatest_finite, row));
     };
     const auto fog = [](const effect_sky_fog& painted, std::uint32_t row) static {
-        const auto read = scheduling::fields_of(painted.fields).header.pictures;
+        const auto fields = scheduling::fields_of(painted.fields);
+        const auto read = fields.header.pictures;
         return every(entry_within_limits<&effect_sky_scene::fogs>(painted, row),
+            fields.fits(effect_sky_role_cloud_textures, "fogs.fields"),
             within("fogs.colors", painted.colors, 1U, effect_cloud_most_textures, row),
             within("fogs.glow", painted.glow, 0U, effect_cloud_most_textures, row),
             within("fogs.pictures", painted.pictures, std::min(read, 1U), effect_cloud_most_textures, row),
@@ -958,6 +973,11 @@ auto planned(const effect_sky_scene& scene, const Seen_sky& above, const schedul
     });
     const auto output = [&](effect_sky_role role, scheduling_format format, bool needed = false) { return needed || plan.wants(role) ? as_role(role, plan.picture(format)) : scheduling_resource{}; };
     const bool marched = airy || plan.wants(effect_sky_role_air) || plan.wants(effect_sky_role_transmission) || plan.wants(effect_sky_role_distances);
+    const auto rain = [&] {
+        auto handles = std::move(inputs->handles);
+        std::ranges::fill(handles | std::views::transform(&Handle::record), 4UZ);
+        return handles;
+    };
     const auto air = plan.run({.function = "effect_air", .weight = marched ? static_cast<float>(scene.samples * std::max(scene.count, 1U)) : 1.0F},
         std::array{
             output(effect_sky_role_air, scheduling_format_rgba16_float, airy),
@@ -965,7 +985,10 @@ auto planned(const effect_sky_scene& scene, const Seen_sky& above, const schedul
             output(effect_sky_role_distances, scheduling_format_rg32_float),
             output(effect_sky_role_sunlight, scheduling_format_rgba16_float)
         },
-        {.resources = lighting, .records = {matter, seen, Record{layer}, Record{march}, decks, Record{shade_of(scene)}}, .reach = {Reach{}, Reach{}, Reach{}}});
+        {.resources = lighting,
+            .records = {matter, seen, Record{layer}, Record{march}, decks, Record{shade_of(scene)}},
+            .handles = plan.wants(effect_sky_role_sunlight) && inputs ? rain() : std::vector<Handle>{},
+            .reach = {Reach{}, Reach{}, Reach{}}});
 
     const auto picture = plan.picture();
     const auto intermediate = plan.picture(scheduling_format_rgba16_float);
@@ -988,10 +1011,20 @@ auto planned(const effect_sky_scene& scene, const Seen_sky& above, const schedul
 }
 
 auto planned(const effect_sky_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(drawable(scene), supplies(request, effect_sky_role_shade, "shade", scene.shade != nullptr)).and_then([&] {
-        auto above = sky_of(scene, request);
-        return (scene.clouds != nullptr ? drawable(above, request) : std::expected<void, scheduling_refusal>{}).transform([&] { return planned(scene, above, request); });
-    });
+    const auto bound = [&](const effect_sky_fog& fog, std::uint32_t row) {
+        const auto supplied = [&](Control_name name, std::uint32_t slot) { return supplies(request, effect_sky_role_cloud_textures + slot - 1U, name, slot != 0U, row); };
+        const auto fields = scheduling::fields_of(fog.fields);
+        return every(supplied("fogs.colors", fog.colors), supplied("fogs.glow", fog.glow), data::outcomes::each(std::views::indices(fields.header.pictures), [&](std::uint32_t index) {
+            return supplied("fogs.pictures", fog.pictures + index);
+        }));
+    };
+    const bool painted = request.wanted == 0U || includes(request.wanted, effect_sky_role_picture) || includes(request.wanted, effect_sky_role_radiance);
+    return every(drawable(scene), supplies(request, effect_sky_role_shade, "shade", scene.shade != nullptr))
+        .and_then([&] { return painted ? each_row(fogs(scene), bound) : std::expected<void, scheduling_refusal>{}; })
+        .and_then([&] {
+            auto above = sky_of(scene, request);
+            return (scene.clouds != nullptr ? drawable(above, request) : std::expected<void, scheduling_refusal>{}).transform([&] { return planned(scene, above, request); });
+        });
 }
 
 // --- [PLACES]
@@ -1030,7 +1063,7 @@ auto haze_of(const effect_sky_place& place, const effect_sky_matter& haze) -> fl
     const std::chrono::year_month_day today{std::chrono::floor<std::chrono::days>(instant)};
     const auto month = today.year() / today.month();
     const auto start = std::chrono::sys_days{month / 1};
-    const auto end = std::chrono::sys_days{(month + std::chrono::months{1}) / 1};
+    const auto end = std::chrono::sys_days{month / std::chrono::last} + std::chrono::days{1};
     const auto fraction = static_cast<float>((instant - start) / (end - start)) - 0.5F;
     const auto index = static_cast<unsigned>(today.month()) - 1U;
     const auto depths = std::span{sites.front().second->depth};
@@ -1073,7 +1106,7 @@ extern "C" auto effect_sky_lights_read(const effect_sky_scene* scene, shading_li
 
 extern "C" auto effect_sky_scene_read(const effect_sky_place* place, effect_sky_night* night) noexcept -> effect_sky_scene {
     const auto seen = effect_sky_bodies_read(place);
-    auto scene = scene_over(*place, seen);
+    auto scene = seen.sun.angular_radius > 0.0F && std::isfinite(seen.sun.direction.y) && std::isfinite(seen.moon.direction.y) ? scene_over(*place, seen) : effect_sky_scene{};
     std::ranges::for_each(borrowed(night, 1UZ), [&](effect_sky_night& held) {
         held.turn = seen.stars;
         scene.night = &held;

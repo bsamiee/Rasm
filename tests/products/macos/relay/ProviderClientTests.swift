@@ -23,7 +23,7 @@ private struct Tools: Sendable {
     let locations: FileLocations
 
     init() throws {
-        home = try TemporaryFolder.current.url
+        home = try TemporaryFolder.current.url.resolvingSymlinksInPath()
         let folder = try home.localPath
         environment = [
             "HOME": folder.string, "XDG_STATE_HOME": folder.appending("state").string, "XDG_CONFIG_HOME": folder.string, "XDG_CACHE_HOME": folder.string, "XDG_DATA_HOME": folder.string,
@@ -66,7 +66,7 @@ private struct Tools: Sendable {
             _ = try input.writeAll("done\n".utf8)
             try result.get()
         }()
-        let lines = input.chunks().flatMap { $0.async }.lines.prefix(while: { $0 != "done" })
+        let lines = try input.chunks().flatMap { $0.async }.lines.prefix(while: { $0 != "done" })
         let frames = try await Array(
             lines.map { @Sendable line in
                 var frame = try JSONDecoder().decode([String: JSONValue].self, from: Data(line.utf8))
@@ -134,10 +134,8 @@ extension NamedPipe {
         }
         try await ready.cancel(reading)
         #expect(await reading.value[case: \.failure]?.isCancellation == true)
-        var bytes = worker.descriptor.chunks().makeAsyncIterator()
-        let written = try await bytes.next()
-        expectNoDifference(written, Data("W".utf8))
-        #expect(try await bytes.next() == nil)
+        let last = try await #require(throws: LinePeer.Truncated.self) { try await worker.line(within: .seconds(5)) }
+        #expect(last.text == "W")
     }
 
     private enum Exit: CaseIterable, Codable, Sendable { case signedIn, refused, canceled, undeletable }
@@ -180,8 +178,7 @@ extension NamedPipe {
         let arguments = try tools.log(of: "gcloud")
         let staging = FilePath(try #require(arguments.first))
         expectNoDifference(staging.removingLastComponent(), try folder.localPath)
-        let cwd = try #require(arguments.dropFirst().first)
-        expectNoDifference(URL(filePath: cwd).resolvingSymlinksInPath(), URL(filePath: staging.string).resolvingSymlinksInPath())
+        expectNoDifference(arguments.dropFirst().first, staging.string)
         let scopes = "openid,https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/colaboratory"
         expectNoDifference(Array(arguments.dropFirst(2)), ["auth", "application-default", "login", "ada@example.com", "--scopes=\(scopes)"])
         let remaining: [String] =

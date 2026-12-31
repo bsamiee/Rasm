@@ -286,8 +286,8 @@ extension InputRoute {
     }
 
     private func aimed(
-        at expected: (window: WindowRecord, process: ProcessInstance)?, pointing points: some Collection<CGPoint>, landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)?, isTyping: Bool, isHolding: Bool,
-        on host: Host
+        at expected: (window: WindowRecord, process: ProcessInstance)?, pointing points: some Collection<CGPoint>, landing: (owner: pid_t, frame: CGRect, tolerance: CGFloat)?, isTyping: Bool,
+        isHolding: Bool, on host: Host
     ) throws(AutomationError) -> Target {
         let number = try AutomationError.require(number, or: .refused)
         let described = try AutomationError.require(host.window(number), or: .absent)

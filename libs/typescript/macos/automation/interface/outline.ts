@@ -428,7 +428,6 @@ class InterfaceOutline extends Data.Class<{
                 this.containerReads,
                 [...read.keys(), ...closedRefs].map((ref) => [ref, { sequence: newTree.sequence, whole: isWhole || snapshotOf(ref)?.whole === true }] as const),
             ),
-            rowsRead: HashMap.filter(this.rowsRead, ({ owner, ref }) => !closedRefs.has(owner) && !treeRefs.has(ref) && !omitted.has(ref)),
             staleNodes: stillStale.pipe(
                 HashMap.map((each) => (Option.isSome(each.closeFacts) && ownerOf(each.node).ref === closed ? { ...each, closeFacts: Option.some(facts) } : each)),
                 HashMap.setMany(missingNodes),
@@ -439,7 +438,8 @@ class InterfaceOutline extends Data.Class<{
                 HashMap.filter(sourcePaths, (_, ref) => reachable.has(ref) && !isNewer(ref)),
             ),
         });
-        return { outline, accepted, acceptedPointer };
+        const rowsRead = HashMap.filter(this.rowsRead, (each) => Option.contains(outline.collection(each.ref), each));
+        return { outline: HashMap.size(rowsRead) === HashMap.size(this.rowsRead) ? outline : new InterfaceOutline({ ...outline, rowsRead }), accepted, acceptedPointer };
     }
 }
 

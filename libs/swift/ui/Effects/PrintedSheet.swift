@@ -102,7 +102,7 @@ internal import ShadingLayout
             texel: texel, size: texel * SIMD2(Float(picture.width), Float(picture.height)), draw: frame.context.period(sheetsPerSecond),
             interval: frame.context.frameTiming.map { timing in Float(timing.elapsed) })
         let shown = try steps.isEmpty ? picture : graph.effectTexture(like: picture, format: .rgba16Float, label: "Effects.Page")
-        let pages = try textures.with { held in held.destination = shown }.path(from: picture, passes: max(steps.count, 1)) { count throws(RenderingError) in
+        let pages = try textures.with { held in held.destination = shown }.path(from: picture, passes: steps.count) { count throws(RenderingError) in
             try (0..<count).map { _ throws(RenderingError) in try graph.effectTexture(like: picture, format: .rgba16Float, label: "Effects.Page") }
         }
         var made: [Plane: any MTLTexture] = [:]
@@ -131,7 +131,9 @@ internal import ShadingLayout
         try textures.present(shown, as: encoding, in: frame, into: &graph)
     }
 
-    private func reads(after index: Int) -> [imaging_scan_role: imaging_print_role] { steps.indices.contains(index) && steps[index].sheet != nil ? steps.dropFirst(index + 1).first?.planes ?? [:] : [:] }
+    private func reads(after index: Int) -> [imaging_scan_role: imaging_print_role] {
+        steps.indices.contains(index) && steps[index].sheet != nil ? steps.dropFirst(index + 1).first?.planes ?? [:] : [:]
+    }
 
     private func pictures(
         of step: Step, as encoding: shading_color_pixel, over textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph

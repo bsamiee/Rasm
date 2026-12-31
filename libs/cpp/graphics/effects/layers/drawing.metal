@@ -47,6 +47,8 @@ INSTANTIATE_EFFECT(effect_spotlight);
 
 // --- [GROUPS]
 
+[[kernel]] void effect_layer_clear(metal::texture2d<float, metal::access::write> target [[texture(0)]]) { target.write(float4(0.0F), grid_position()); }
+
 [[vertex]] auto effect_layer_vertex(
     const uint corner [[vertex_id]], const uint index [[instance_id]], constant effect_layer_canvas& canvas [[buffer(0)]], const device effect_layer_group* const groups [[buffer(1)]])
     -> Group_vertex {

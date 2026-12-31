@@ -104,7 +104,7 @@ const Step = Schema.Union([
         }),
         { unsafePreserveChecks: true },
     ),
-    Action.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: Schema.NonEmptyArray(Shortcut.Modifier), hold: timing.hold.schema })),
+    Action.Step.cases.hold.mapFields((fields) => ({ ...fields, _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), hold: timing.hold.schema })),
 ]);
 
 const ViewSubject = Schema.Literals(['front', 'all', 'document', 'object']);
@@ -138,16 +138,17 @@ const flattenScalar = Match.type<typeof InterfaceElement.AttributeValue.Type>().
 );
 
 const ShownValue = Schema.Union([InterfaceElement.Scalar, InterfaceElement.AttributeValue]).pipe(Schema.decodeTo(InterfaceElement.AttributeValue, { decode: encodeOnly, encode: SchemaGetter.transform(flattenScalar) }));
-const shownChildren = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<ShownElement, Schema.Json> => ShownElement)), []);
 
 type ShownElement = { readonly [Tag in keyof typeof HIDDEN]: Omit<(typeof InterfaceElement.cases)[Tag]['Type'], (typeof HIDDEN)[Tag][number] | 'children'> & { readonly children: readonly ShownElement[] } }[keyof typeof HIDDEN];
-const ShownElement: Schema.Codec<ShownElement, Schema.Json> = Schema.Union([
-    Schema.Struct({ ...Struct.omit(InterfaceElement.cases.container.fields, ['children', ...HIDDEN.container]), _tag: Schema.tagDefaultOmit(InterfaceElement.cases.container.fields._tag.schema.literal), children: shownChildren }),
-    Schema.Struct({ ...Struct.omit(InterfaceElement.cases.control.fields, ['children', ...HIDDEN.control]), _tag: Schema.tagDefaultOmit(InterfaceElement.cases.control.fields._tag.schema.literal), label: Schema.optionalKey(Label), value: Schema.optionalKey(ShownValue), children: shownChildren }),
-    Schema.Struct({ ...Struct.omit(InterfaceElement.cases.option.fields, ['children', ...HIDDEN.option]), _tag: Schema.tagDefaultOmit(InterfaceElement.cases.option.fields._tag.schema.literal), children: shownChildren }),
-]);
+const ShownElement: Schema.Codec<ShownElement, Schema.Json> = omitDefault(Schema.Array(Schema.suspend((): Schema.Codec<ShownElement, Schema.Json> => ShownElement)), []).pipe((children) =>
+    Schema.Union([
+        Schema.Struct({ ...Struct.omit(InterfaceElement.cases.container.fields, ['children', ...HIDDEN.container]), _tag: Schema.tagDefaultOmit(InterfaceElement.cases.container.fields._tag.schema.literal), children }),
+        Schema.Struct({ ...Struct.omit(InterfaceElement.cases.control.fields, ['children', ...HIDDEN.control]), _tag: Schema.tagDefaultOmit(InterfaceElement.cases.control.fields._tag.schema.literal), label: Schema.optionalKey(Label), value: Schema.optionalKey(ShownValue), children }),
+        Schema.Struct({ ...Struct.omit(InterfaceElement.cases.option.fields, ['children', ...HIDDEN.option]), _tag: Schema.tagDefaultOmit(InterfaceElement.cases.option.fields._tag.schema.literal), children }),
+    ]),
+);
 
-const ShownTree = InterfaceTree.mapFields(Struct.assign({ elements: shownChildren }));
+const ShownTree = InterfaceTree.mapFields(Struct.assign({ elements: omitDefault(Schema.Array(ShownElement), []) }));
 const tree = ShownTree.pipe(Schema.revealCodec, Schema.optionalKey);
 const Pasteboard = Action.Pasteboard.mapFields(({ content, ...fields }) => ({ ...Struct.omit(fields, ['locator']), content: Schema.optionalKey(Schema.Union(Record.values(Struct.evolve(content.schema.cases, { image: (image) => image.mapFields(Struct.omit(['data'])) })))) }));
 const ListedInstance = Instance.mapFields(Struct.omit(['usage', 'powerAssertions', 'referenceScope']));

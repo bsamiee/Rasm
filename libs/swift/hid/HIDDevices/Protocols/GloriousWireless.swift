@@ -30,9 +30,7 @@ public struct GloriousWireless: HIDConnection.Peripheral {
     public static let collections: [HIDDiscovery.ReportCollection] = [UInt32(0x2011)...0x2014, 0x2022...0x2025].joined().map { .init(vendorID: 0x258A, productID: $0) }
 
     public func battery(until deadline: ContinuousClock.Instant) async throws(DeviceError) -> Battery {
-        try await turn(until: deadline) { turn async throws(DeviceError) in
-            Battery(target: target, report: try await turn.query(HIDReport(.feature, id: nil, length: 64, payload: Self.query)))
-        }
+        try await turn(until: deadline) { turn async throws(DeviceError) in Battery(target: target, report: try await turn.query(HIDReport(.feature, id: nil, length: 64, payload: Self.query))) }
     }
 }
 

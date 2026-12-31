@@ -100,12 +100,11 @@ public struct PlotArea: View {
         ).onPointerSample(isEnabled: onPointing != nil, perform: follow).onChange(of: shown) {
             (displayed, tapped) = (current, nil)
             (displayed == nil ? onPointing : nil)?(.success(nil))
-        }.onChange(of: tap) { tapped = tap }.modifier(Query(request: tap, receive: onSelection)).modifier(Query(request: hover, receive: onPointing))
-            .onDisappear {
-                (displayed, tapped, pointed) = (nil, nil, nil)
-                onPresentation?(nil)
-                onPointing?(.success(nil))
-            }
+        }.onChange(of: tap) { tapped = tap }.modifier(Query(request: tap, receive: onSelection)).modifier(Query(request: hover, receive: onPointing)).onDisappear {
+            (displayed, tapped, pointed) = (nil, nil, nil)
+            onPresentation?(nil)
+            onPointing?(.success(nil))
+        }
     }
 
     private var target: (any MTLDevice)? { device ?? renderer?.device }

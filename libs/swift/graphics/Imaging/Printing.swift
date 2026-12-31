@@ -115,7 +115,7 @@ public import ShadingLayout
         of picture: (any MTLTexture)? = nil, reading held: [imaging_print_role: any MTLTexture] = [:], writing planes: [imaging_print_role: any MTLTexture], window: SIMD2<Int>? = nil,
         on stream: Pass.Plan.Stream? = nil, time: Double = 0, made: (any PictureSource) throws(RenderingError) -> any MTLTexture = { _ throws(RenderingError) in throw .unmet(.requiredInput) }
     ) throws(RenderingError) -> Pass.Plan {
-        let counts = [
+        let counts: [Int] = [
             plates.count, alternatives.count, impression, exposedRows, sheet.folds.count, sheet.curls.count, sheet.rips.count, sheet.points.count, sheet.fasteners.count, sheet.waves.count,
             sheet.marks.count
         ]

@@ -226,10 +226,8 @@ internal import Tagged
         defer { questions[id] = nil }
         let task: Task<Void, Never>?
         switch (accepts, supplied, target) {
-        case (true, let answer?, _):
-            task = Task.immediate { @MainActor in _ = answered.resolve(await answer(alert)) }
-        case (true, nil, let window?):
-            task = Task.immediate { @MainActor in _ = answered.resolve(await alert.beginSheetModal(for: window)) }
+        case (true, let answer?, _): task = Task.immediate { @MainActor in _ = answered.resolve(await answer(alert)) }
+        case (true, nil, let window?): task = Task.immediate { @MainActor in _ = answered.resolve(await alert.beginSheetModal(for: window)) }
         default: return nil
         }
         defer {
@@ -277,14 +275,10 @@ internal import Tagged
         schedule.entries.contains { $0.sharedPanel == panel && $0.isReachable && cardFrames[$0.id]?.contains(point) == true }
     }
 
-    func handlesEscape(in window: NSWindow) -> Bool {
-        hostWindow === window && host.exposure.acceptsInput && (routeEscape() || onUnhandledEscape?() == true)
-    }
+    func handlesEscape(in window: NSWindow) -> Bool { hostWindow === window && host.exposure.acceptsInput && (routeEscape() || onUnhandledEscape?() == true) }
 
     func routeEscape(in panel: Overlay.Presentation.ID? = nil) -> Bool {
-        let target = schedule.entries.last { entry in
-            (panel == nil || !entry.request.isInWindow && entry.panel == panel) && entry.takesEscape && isMounted(entry)
-        }
+        let target = schedule.entries.last { entry in (panel == nil || !entry.request.isInWindow && entry.panel == panel) && entry.takesEscape && isMounted(entry) }
         switch target {
         case let entry? where panel == nil && !entry.request.isInWindow && panels.panel(entry.panel)?.overlays.routeEscape() == true: return true
         case let entry?:
@@ -328,10 +322,11 @@ internal import Tagged
 
     private func receive(_ input: OverlaySchedule.Input) {
         let now = epoch.duration(to: clock.now)
-        let reply: Overlay.Presentation.ID? = switch input {
-        case .reply(let id), .answer(let id, .programmatic, true): id
-        default: nil
-        }
+        let reply: Overlay.Presentation.ID? =
+            switch input {
+            case .reply(let id), .answer(let id, .programmatic, true): id
+            default: nil
+            }
         let effects: [OverlaySchedule.Effect] =
             switch input {
             case .presented(let id) where schedule.entries[id: id].map(isMounted) != true: []
@@ -345,9 +340,9 @@ internal import Tagged
             presentation?.isEscapeArmed = entry.isEscapeArmed
             let changed = presentation?.exposure != entry.exposure
             presentation?.exposure = entry.exposure
-            switch changed && cardFrames[entry.id] != nil {
-            case true: reportCards(in: entry.sharedPanel)
-            case false: ()
+            switch cardFrames[entry.id] {
+            case .some where changed: reportCards(in: entry.sharedPanel)
+            default: ()
             }
         }
         consumesEscape = schedule.topInteractive != nil
@@ -390,15 +385,13 @@ internal import Tagged
         scope.theme.motion.apply(.custom(animation), to: &transaction, policy: scope.motionPolicy)
         transaction.overlayAnimations = transitions
         let (instant, animated) = changed.partitioned { (transitions[$0.id] ?? nil) != nil }
-        switch animated.isEmpty {
-        case false:
+        switch animation {
+        case .some:
             transaction.addAnimationCompletion(criteria: .removed) { [weak self, root, completions = animated.map({ ($0.id, $0.slot, $0.isLive) })] in
-                let finished = completions.filter { id, slot, arriving in
-                    self?.root == root && self?.schedule.entries[id: id].map { $0.slot == slot && $0.isLive == arriving } == true
-                }
+                let finished = completions.filter { id, slot, arriving in self?.root == root && self?.schedule.entries[id: id].map { $0.slot == slot && $0.isLive == arriving } == true }
                 self?.send(finished.map { id, _, arriving in arriving ? .presented(id) : .removed(id) })
             }
-        case true: ()
+        case nil: ()
         }
         withTransaction(transaction) {
             (cards, modal, host, heldBack) = (following[nil] ?? [], next, schedule.host, schedule.heldBack)
@@ -427,8 +420,7 @@ internal import Tagged
         switch effect {
         case .confirmClose(let id, let reason): presentations[id]?.confirmClose(reason) { [weak self] closes in self?.send(.answer(id, reason, closes: closes)) }
         case .announce(let id): (presentations[id]?.takeAnnouncement(in: scope.locale)).map { AccessibilityNotification.Announcement($0) }?.post()
-        case .announceEscape:
-            schedule.entries.last(where: \.isEscapeArmed).map { AccessibilityNotification.Announcement($0.overlay.escapeHint.resolved(in: scope.locale)) }?.post()
+        case .announceEscape: schedule.entries.last(where: \.isEscapeArmed).map { AccessibilityNotification.Announcement($0.overlay.escapeHint.resolved(in: scope.locale)) }?.post()
         case .publish(let event):
             broadcast.yield(event)
             switch event {

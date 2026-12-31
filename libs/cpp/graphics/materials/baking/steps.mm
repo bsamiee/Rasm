@@ -72,7 +72,8 @@ auto laid(const Operation& operation, const scheduling_request& request) -> Laid
     const auto written = [&](std::span<std::byte> room) { return operation.planner(operation.record, &request, room.data(), room.size(), nullptr); };
     std::vector<std::byte> storage(written({}));
     const auto size = storage.empty() ? 0UZ : written(storage);
-    const auto plan = size >= sizeof(scheduling_plan) && size <= storage.size() ? *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))) : scheduling_plan{};
+    const auto plan =
+        size >= sizeof(scheduling_plan) && size <= storage.size() ? *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan))) : scheduling_plan{};
     return {.storage = std::move(storage), .plan = plan};
 }
 

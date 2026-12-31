@@ -303,8 +303,7 @@ final class EventTapRouter: Sendable {
     private func install(_ policy: EventTapPolicy, keeping buttons: Set<MouseButton>, at revision: UInt64) throws(WindowControlError) {
         let id = UUID()
         let pointer = try policy.trackPointerMovement ? InstalledTap(pointerTap(at: policy.tapLocation, source: id)) : nil
-        let filter = try InstalledTap(
-            client.start(policy.tapLocation, policy.eventMask(keeping: buttons), .defaultTap) { [weak self] kind, event in self?.route(kind, event, source: id) == .swallow })
+        let filter = try InstalledTap(client.start(policy.tapLocation, policy.eventMask(keeping: buttons), .defaultTap) { [weak self] kind, event in self?.route(kind, event, source: id) == .swallow })
         let modifiers = client.initialModifiers()
         let claimed = mutate { current -> (Set<MouseButton>?, [InputEvent]) in
             let isCurrent = current.revision == revision && current.unmet.isEmpty

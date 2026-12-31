@@ -61,24 +61,31 @@ package enum StorageIdentity: Hashable, Sendable {
         }
 
         func subtracting(_ written: Self) -> [Self] {
+            let isPlaced = automaticBacking == written.automaticBacking && (written.bytes == nil || bytes != nil)
+            let isAlike = written.subresources.map { part in part.texture == subresources?.texture && (part.depthPlanes == nil || subresources?.depthPlanes != nil) } ?? true
+            return isPlaced && isAlike && overlaps(written) ? remainder(outside: written) : [self]
+        }
+
+        private func remainder(outside written: Self) -> [Self] {
             var (core, rest) = (self, [Self]())
             func clip(_ held: Range<Int>?, to taken: Range<Int>?, _ set: (inout Self, Range<Int>) -> Void) {
-                held.flatMap { held in taken.map { taken in (held, held.clamped(to: taken)) } }.map { held, inner in
+                switch (held, taken) {
+                case (let held?, let taken?):
+                    let inner = held.clamped(to: taken)
                     rest += [held.lowerBound..<inner.lowerBound, inner.upperBound..<held.upperBound].filter { tail in !tail.isEmpty }.map { tail in
                         var piece = core
                         set(&piece, tail)
                         return piece
                     }
                     set(&core, inner)
+                default: ()
                 }
             }
             clip(bytes, to: written.bytes) { piece, range in piece.bytes = range }
             clip(subresources?.levels, to: written.subresources?.levels) { piece, range in piece.subresources?.levels = range }
             clip(subresources?.slices, to: written.subresources?.slices) { piece, range in piece.subresources?.slices = range }
             clip(subresources?.depthPlanes, to: written.subresources?.depthPlanes) { piece, range in piece.subresources?.depthPlanes = range }
-            let isPlaced = automaticBacking == written.automaticBacking && (written.bytes == nil || bytes != nil)
-            let isAlike = written.subresources.map { part in part.texture == subresources?.texture && (part.depthPlanes == nil || subresources?.depthPlanes != nil) } ?? true
-            return overlaps(written) && isPlaced && isAlike ? rest : [self]
+            return rest
         }
     }
 

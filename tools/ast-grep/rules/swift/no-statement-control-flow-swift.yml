@@ -70,7 +70,7 @@ rule:
                   - has: { kind: await_expression }
                   - has: { kind: value_binding_pattern }
                     any: [{ has: { kind: try_expression } }, { matches: fed-back }]
-                  - has: { kind: try_expression, has: { kind: await_expression } }
+                  - has: { kind: 'try_expression, infix_expression, equality_expression', has: { kind: await_expression } }
                   - has: { stopBy: { kind: statements }, kind: call_expression, has: { nthChild: 1, regex: '\.withLock$' } }
                   - inside: { stopBy: { matches: swift-function-scope }, kind: function_declaration, has: { kind: modifiers, has: { regex: '^mutating$' } } }
         - { kind: switch_statement, has: { matches: boolean-arm }, not: { has: { matches: unknown-arm } } }

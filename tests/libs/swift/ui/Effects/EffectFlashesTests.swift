@@ -31,18 +31,20 @@ struct EffectFlashesTests {
         #expect(storm.flashesPerSecond * Double(storm.strokes) <= 3)
     }
 
-    @Test func aTapeWithoutFlashesKeepsItsViewAndHoldsItsShutterShut() {
+    @Test(arguments: [Float.zero, 3]) func aTapeWithoutFlashesKeepsItsViewAndHoldsItsShutterShut(distance: Float) {
         let given = {
             var view = imaging_display_viewing()
-            (view.distance, view.shutter) = (2, 0.5)
+            (view.distance, view.shutter) = (distance, 0.5)
             return view
         }()
+        let still = PlayedVideo(view: given).withoutFlashes
+        let face = DisplayFace(view: given).withoutFlashes
         let tape = PlayedVideo(view: given, changes: EffectChanges { video, _ in video.view = given }).withoutFlashes
         var moved = tape
         tape.changes?(&moved, at: 1)
-        let views = [PlayedVideo().withoutFlashes.view, tape.view, moved.view]
-        expectNoDifference(views.map { view in view?.shutter }, [0, 0, 0])
-        expectNoDifference([tape.view?.distance, moved.view?.distance], [2, 2])
-        #expect((views[0]?.distance ?? 0) > 0)
+        let views = [still.view, face.view, tape.view, moved.view]
+        #expect(still.changes == nil)
+        expectNoDifference(views.map { view in view?.shutter }, [0, 0, 0, 0])
+        #expect(views.allSatisfy { view in distance > 0 ? view?.distance == distance : (view?.distance ?? 0) > 0 })
     }
 }

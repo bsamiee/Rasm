@@ -42,7 +42,7 @@ extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer
         let host = RegionLineLayer()
         host.show(Self.drawing(.rotating, colors: ColorGradient(colors: [edge, middle].map { color in PerceptualColor(gamut: .displayP3, linear: color) }, interpolation: .linear)))
         let tones = try #require(host.layer.cone).map { color in PerceptualColor(cgColor: color)?.linear(.displayP3) ?? .zero }
-        #expect(tones.count > 2)
+        try #require(tones.count > 2)
         #expect(simd_distance(tones[0], edge) < 1e-5)
         #expect(simd_distance(tones[tones.count / 2], middle) < 1e-5)
         #expect(simd_distance(tones[tones.count - 1], edge) < 1e-5)
@@ -71,8 +71,32 @@ extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer
         #expect(frame.maxX == span.upperBound)
     }
 
-    @Test func anOutlineKeepsItsCornerAndCurveAtEveryScale() {
-        let edges = [1, 0x1p-80, 0x1p80].map { (side: Double) -> [effect_layer_side] in
+    @Test func disjointDisksStaySeparateEvenWhenTheirBoundsOverlap() {
+        let disk = CGRect(x: 0, y: 0, width: 10, height: 10)
+        let path = Path { path in
+            path.addEllipse(in: disk)
+            path.addEllipse(in: disk.offsetBy(dx: 8, dy: 8))
+        }
+        let edge = PathOutline(path).edge(in: EffectFrame(size: CGSize(width: 18, height: 18)))
+        #expect(edge.regions.count == 2)
+        #expect(edge.sides.count { side in side.opens != 0 } == 2)
+    }
+
+    @Test func aHoleStartsAnotherContourOfTheSameRegion() throws {
+        let path = Path { path in
+            path.addLines([.zero, CGPoint(x: 10, y: 0), CGPoint(x: 10, y: 10), CGPoint(x: 0, y: 10)])
+            path.closeSubpath()
+            path.addLines([CGPoint(x: 2, y: 2), CGPoint(x: 2, y: 8), CGPoint(x: 8, y: 8), CGPoint(x: 8, y: 2)])
+            path.closeSubpath()
+        }
+        let edge = PathOutline(path).edge(in: EffectFrame(size: CGSize(width: 10, height: 10)))
+        try #require(edge.regions.count == 1)
+        #expect(Int(edge.regions[0].sides) == edge.sides.count)
+        #expect(edge.sides.count { side in side.opens != 0 } == 2)
+    }
+
+    @Test(arguments: [0x1p-80, 1, 0x1p80] as [CGFloat]) func anOutlineKeepsItsCornerAndCurveAtEveryScale(side: CGFloat) throws {
+        func edges(_ side: CGFloat) -> [effect_layer_side] {
             let contour = Path { path in
                 path.move(to: .zero)
                 path.addQuadCurve(to: CGPoint(x: side, y: side), control: CGPoint(x: side, y: 0))
@@ -80,15 +104,14 @@ extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer
             }
             return PathOutline(contour, drawnIn: CGSize(width: side, height: side)).edge(in: EffectFrame(size: CGSize(width: 64, height: 64))).sides
         }
-        #expect(edges[0].contains { side in side.bulge != 0 })
-        #expect(edges[0].first?.corner == edges[0].last?.corner)
-        let counts: [Int] = edges.map(\.count)
-        #expect(counts.allSatisfy { count in count == counts[0] })
-        edges.forEach { sides in
-            let moved: [Float] = zip(sides, edges[0]).map { side, reference in simd_distance(side.corner, reference.corner) }
-            let bent: [Float] = zip(sides, edges[0]).map { side, reference in abs(side.bulge - reference.bulge) }
-            #expect(moved.allSatisfy { distance in distance < 1e-3 })
-            #expect(bent.allSatisfy { change in change < 1e-5 })
-        }
+        let (sides, reference) = (edges(side), edges(1))
+        try #require(!sides.isEmpty)
+        try #require(sides.count == reference.count)
+        #expect(sides.contains { side in side.bulge != 0 })
+        #expect(sides.first?.corner == sides.last?.corner)
+        let moved = zip(sides, reference).map { side, reference in simd_distance(side.corner, reference.corner) }
+        let bent = zip(sides, reference).map { side, reference in abs(side.bulge - reference.bulge) }
+        #expect(moved.allSatisfy { distance in distance < 1e-3 })
+        #expect(bent.allSatisfy { change in change < 1e-5 })
     }
 }

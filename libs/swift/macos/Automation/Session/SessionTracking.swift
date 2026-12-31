@@ -130,9 +130,7 @@ extension ElementSnapshot {
         }
     }
 
-    fileprivate func isSurface(created: Bool = false) -> Bool {
-        isTransientSurface || (role == .window && (flag(.modal) == true || subrole.map(Self.dialogSubroles.contains) == true || created))
-    }
+    fileprivate func isSurface(created: Bool = false) -> Bool { isTransientSurface || (role == .window && (flag(.modal) == true || subrole.map(Self.dialogSubroles.contains) == true || created)) }
 }
 
 extension ElementSnapshot<ElementID> {

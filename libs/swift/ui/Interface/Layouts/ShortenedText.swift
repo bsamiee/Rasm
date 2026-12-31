@@ -12,12 +12,14 @@ public import SwiftUI
             let nesting: [Character: Int] = ["(": 1, "[": 1, "{": 1, "<": 1, ")": -1, "]": -1, "}": -1, ">": -1]
             let depths = name.reductions(0) { depth, character in depth + (nesting[character] ?? 0) }
             let isWhole = depths.last != 0 || depths.contains { $0 < 0 } || name.contains { "\"'`".contains($0) }
-            return isWhole ? [] : zip(name.indices, depths).compactMap { start, depth in
-                let scope = name[..<start]
-                let owner = ["::", "."].firstNonNil { separator in scope.hasSuffix(separator) ? scope.dropLast(separator.count).last : nil }
-                let isMember = depth == 0 && (name[start].isLetter || name[start] == "_") && owner.map { $0.isLetter || $0.isNumber || $0 == "_" || nesting[$0] == -1 } == true
-                return isMember ? start : nil
-            }
+            return isWhole
+                ? []
+                : zip(name.indices, depths).compactMap { start, depth in
+                    let scope = name[..<start]
+                    let owner = ["::", "."].firstNonNil { separator in scope.hasSuffix(separator) ? scope.dropLast(separator.count).last : nil }
+                    let isMember = depth == 0 && (name[start].isLetter || name[start] == "_") && owner.map { $0.isLetter || $0.isNumber || $0 == "_" || nesting[$0] == -1 } == true
+                    return isMember ? start : nil
+                }
         }
 
         private let starts: @Sendable (String) -> [String.Index]

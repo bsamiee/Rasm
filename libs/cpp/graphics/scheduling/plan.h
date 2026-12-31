@@ -82,7 +82,8 @@ typedef struct scheduling_resource {
                 "copy of the whole picture does, so that no read of it widens one");
     uint32_t earlier MEANING("For a kept pair that forgets: pictures that decide its state to a step of its format, counted back from the one that wrote it, which is 1. 0 where the passes tell, and "
                              "UINT32_MAX where this picture writes the state before it on unchanged");
-    const scheduling_region* _Nullable COUNTED_BY(region_count) regions MEANING("Nonempty boxes within a placement sparse volume, in texels. A positive count requires the list. Zero backs the whole volume");
+    const scheduling_region* _Nullable COUNTED_BY(region_count) regions
+        MEANING("Nonempty boxes within a placement sparse volume, in texels. A positive count requires the list. Zero backs the whole volume");
     size_t region_count;
 } scheduling_resource;
 
@@ -271,16 +272,14 @@ typedef struct scheduling_refusal {
     uint32_t reserved;
 } scheduling_refusal;
 
-#define SCHEDULING_OUTPUT const scheduling_request* _Nonnull request, void* _Nullable SIZED_BY(size) storage, size_t size, scheduling_refusal* _Nullable refusal
+#define SCHEDULING_OUTPUT const scheduling_request *_Nonnull request, void *_Nullable SIZED_BY(size) storage, size_t size, scheduling_refusal *_Nullable refusal
 
 typedef size_t (*scheduling_planner MEANING("Answers the bytes a plan takes, and 0 where it refuses. Storage that holds them gets the plan at its start, with every list, record and name it leads to, "
                                             "so the plan outlives the library that wrote it. "
-                                            "Equal requests write equal bytes into storage at one address, which is a multiple of 16"))(
-    const void* record, SCHEDULING_OUTPUT);
+                                            "Equal requests write equal bytes into storage at one address, which is a multiple of 16"))(const void* record, SCHEDULING_OUTPUT);
 
 typedef uint32_t (*scheduling_frame_reader MEANING("Answers earlier of the plan of a frame, asked with every pair kept, and writes its carried where it has any. A jump asks back to the first "
-                                                   "frame while a pair is carried, so a caller keeps the answers of settings that stand still"))(
-    void* context, uint64_t frame, uint64_t* carried);
+                                                   "frame while a pair is carried, so a caller keeps the answers of settings that stand still"))(void* context, uint64_t frame, uint64_t* carried);
 
 typedef void (*scheduling_tile_writer)(void* context, size_t x, size_t y, size_t z, size_t width, size_t offset);
 
@@ -292,7 +291,8 @@ static_assert(sizeof(scheduling_draw) == 48U && sizeof(scheduling_function) == 2
 
 [[gnu::nothrow]]
 MEANING("Visit disjoint rows synchronously in z, y, x order. Coordinates and offsets are in tiles. Return the tile count or zero for an empty cover or failure. Discard any rows on failure") size_t
-scheduling_tiles(const scheduling_region* _Nullable COUNTED_BY(count) regions, size_t count, size_t width, size_t height, size_t depth, scheduling_tile_writer write, void* __attribute__((noescape)) context);
+scheduling_tiles(
+    const scheduling_region* _Nullable COUNTED_BY(count) regions, size_t count, size_t width, size_t height, size_t depth, scheduling_tile_writer write, void* __attribute__((noescape)) context);
 
 [[gnu::nothrow]]
 MEANING("Frame from which a stream runs, with no state before it, to show a frame as it looks after every one before it. held is the last frame whose state the caller has, 0 for none, and "

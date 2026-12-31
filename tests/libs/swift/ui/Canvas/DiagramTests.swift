@@ -142,7 +142,8 @@ struct DiagramTests {
                 .orthogonalVertices()
             let legs = vertices.adjacentPairs().map { from, to in CGVector(dx: to.x - from.x, dy: to.y - from.y) }
             func outward(_ leg: CGVector, _ edge: Edge) -> CGFloat { leg.dx * edge.outwardNormal.dx + leg.dy * edge.outwardNormal.dy }
-            #expect(legs.filter { $0.dx != 0 && $0.dy != 0 } == [], "to \(end)")
+            let orthogonal = legs.allSatisfy { leg in leg.dx == 0 || leg.dy == 0 }
+            #expect(orthogonal, "to \(end)")
             try #require(legs.count >= 2, "to \(end)")
             #expect(outward(legs[0], startEdge) > 0, "to \(end)")
             #expect(outward(legs[1], startEdge) >= 0, "to \(end)")

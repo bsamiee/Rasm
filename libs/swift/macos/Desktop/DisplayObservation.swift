@@ -68,7 +68,7 @@ final class DisplayObservation: Sendable {
     private let hardware = Mutex(Hardware())
     private let hardwareEvents = Broadcast<Void>()
     private let settingEvents = Broadcast<Void>()
-    private let settingsSource = Mutex<(id: UUID, windowManager: UserDefaults?, dock: UserDefaults?)?>(nil)
+    private let settingsSource = Mutex<UUID?>(nil)
 
     init(windowManager: String?, dock: String?, register: @escaping @Sendable (@escaping @Sendable (Display.ID, CGDisplayChangeSummaryFlags) -> Void) throws(DesktopError) -> @Sendable () -> Void) {
         suites = (windowManager, dock)
@@ -79,7 +79,8 @@ final class DisplayObservation: Sendable {
 
     var observation: Display.Observation? {
         hardware.withLock { state in
-            state.installation?.pending = state.installation?.pending.map { _ in [()] }
+            let pending: [Void]? = state.installation?.pending
+            state.installation?.pending = pending.map { _ in [()] }
             return state.observation
         }
     }
@@ -117,9 +118,11 @@ final class DisplayObservation: Sendable {
 
     // --- [SETTINGS]
 
-    private var defaults: (windowManager: UserDefaults?, dock: UserDefaults?) { (suites.windowManager.flatMap(UserDefaults.init(suiteName:)), suites.dock.flatMap(UserDefaults.init(suiteName:))) }
+    private func defaults() -> sending (windowManager: UserDefaults?, dock: UserDefaults?) {
+        (suites.windowManager.flatMap(UserDefaults.init(suiteName:)), suites.dock.flatMap(UserDefaults.init(suiteName:)))
+    }
 
-    @MainActor private lazy var domains = defaults
+    @MainActor private lazy var domains = defaults()
 
     @MainActor var preferences: (stageManagerEdge: Direction?, systemTiling: Display.SystemTiling) {
         (domains.windowManager?.stageManagerEdge(besideDock: domains.dock), .init(windowManager: domains.windowManager, dock: domains.dock, separateSpaces: NSScreen.screensHaveSeparateSpaces))
@@ -128,18 +131,18 @@ final class DisplayObservation: Sendable {
     func settingChanges() -> AsyncStream<Void> {
         settingEvents.stream(bufferingPolicy: .bufferingNewest(1)) {
             let source = UUID()
-            settingsSource.withLock { $0 = (source, nil, nil) }
+            settingsSource.withLock { $0 = source }
             func observing<Value>(_ domain: UserDefaults?, _ key: KeyPath<UserDefaults, Value>) -> NSKeyValueObservation? {
-                domain?.observe(key) { [self] _, _ in settingsSource.withLock { held in held?.id == source ? settingEvents.enqueue([()]) : nil }?() }
+                domain?.observe(key) { [self] _, _ in settingsSource.withLock { held in held == source ? settingEvents.enqueue([()]) : nil }?() }
             }
-            let domains = defaults
+            let domains = defaults()
             let observations =
                 [\UserDefaults.stageManagerIsOn, \.stageManagerHidesStrip, \.tilesAtEdges, \.tilesAtTop, \.tilesWithOptionKey].map { key in observing(domains.windowManager, key) } + [
                     observing(domains.dock, \.opensMissionControlAtTop), observing(domains.dock, \.dockOrientation)
                 ]
-            settingsSource.withLock { $0 = (source, domains.windowManager, domains.dock) }
+            let retained = Disconnected(domains)
             return { [self] in
-                let retained = settingsSource.withLock { $0.take() }
+                settingsSource.withLock { $0 = nil }
                 observations.forEach { observation in observation?.invalidate() }
                 extendLifetime(retained)
             }

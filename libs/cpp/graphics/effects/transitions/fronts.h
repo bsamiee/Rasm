@@ -330,7 +330,11 @@ template <typename Pictures>
     const bool fronted = scene.front_count > 0U;
     const uint last = metal::min(scene.front_count, uint(effect_transition_limit_fronts)) - uint(fronted);
     const effect_transition_front& front = scene.fronts[last];
-    const auto seen = [&] { return with<&Transition_location::uv, &Transition_location::pixel>(at, uv, float2(metal::max(metal::length(steps[0] * at.extent), narrowest))); };
+    const auto seen = [&] {
+        const auto axes = metal::transpose(steps);
+        const float2 pixel = float2(metal::length(axes[0]), metal::length(axes[1])) * at.extent;
+        return with<&Transition_location::uv, &Transition_location::pixel>(at, uv, metal::max(pixel, narrowest));
+    };
     const Fronts fronts = fronted ? fronts_at(scene, seen(), pictures) : Fronts{};
     const Held before = passed(scene, at, fronts, last, float4(0.0F));
     const float lag = before.lag + front.lag;

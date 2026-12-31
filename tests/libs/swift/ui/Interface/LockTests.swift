@@ -26,15 +26,19 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
     var delta: (x: Int32, y: Int32) = (0, 0)
 
     func driver(changes: AsyncStream<Void>? = nil) -> PointerLockDriver {
-        let invalidations: Result<AsyncStream<Void>, DesktopError>? = registrationFailure.map(Result.failure) ?? changes.map(Result.success)
+        let invalidations: (@Sendable () throws(DesktopError) -> any AsyncSequence<Void, Never> & Sendable)? =
+            switch (registrationFailure, changes) {
+            case (let error?, _): { () throws(DesktopError) in throw error }
+            case (nil, let stream?): { stream }
+            case (nil, nil): nil
+            }
         return PointerLockDriver(
             events: .owner,
             associateCursor: { connected in
                 self.operations.append(.associate(connected))
                 return self.association
             }, hideCursor: { self.operations.append(.hide) }, unhideCursor: { self.operations.append(.unhide) }, readDelta: { exchange(&self.delta, with: (0, 0)) },
-            isSessionAvailable: { () throws(DesktopError) in try self.available.get() },
-            sessionInvalidations: invalidations.map { result in { @Sendable () throws(DesktopError) -> any AsyncSequence<Void, Never> & Sendable in try result.get() } })
+            isSessionAvailable: { () throws(DesktopError) in try self.available.get() }, sessionInvalidations: invalidations)
     }
 }
 

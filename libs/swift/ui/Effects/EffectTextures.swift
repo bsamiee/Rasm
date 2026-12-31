@@ -32,8 +32,9 @@ extension EffectTextures {
     }
 
     func path(from source: any MTLTexture, passes: Int, allocating make: (Int) throws(RenderingError) -> [any MTLTexture]) throws(RenderingError) -> [any MTLTexture] {
-        let links = try passes > 1 ? make(min(passes - 1, 2)) : []
-        return [source] + links.cycled().prefix(passes - 1) + [destination]
+        let count = max(passes, 1) - 1
+        let links = try count > 0 ? make(min(count, 2)) : []
+        return [source] + links.cycled().prefix(count) + [destination]
     }
 
     func working(_ transfer: shading_color_transfer, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> (picture: any MTLTexture, encoding: shading_color_pixel) {

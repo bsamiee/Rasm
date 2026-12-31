@@ -179,9 +179,11 @@ static_assert(sizeof(imaging_debanding) == 256U && alignof(imaging_debanding) ==
 
 [[gnu::nothrow]] MEANING("Passes that blend the stairs along edges by the length of each step") size_t imaging_antialiasing_plan(const imaging_antialias* _Nonnull edges, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Pass that evens the steps a code leaves in smooth light") RECORD(imaging_restoration_role) size_t imaging_debanding_plan(const imaging_debanding* _Nonnull debanding, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Pass that evens the steps a code leaves in smooth light") RECORD(imaging_restoration_role) size_t
+    imaging_debanding_plan(const imaging_debanding* _Nonnull debanding, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Pass that takes the colored fringe of a lens off the edges") RECORD(imaging_restoration_role) size_t imaging_fringe_removal_plan(const imaging_fringe_removal* _Nonnull fringes, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Pass that takes the colored fringe of a lens off the edges") RECORD(imaging_restoration_role) size_t
+    imaging_fringe_removal_plan(const imaging_fringe_removal* _Nonnull fringes, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Pass that brings the areas of a picture to the exposure they hold over time") size_t imaging_flicker_plan(const imaging_flicker_removal* _Nonnull flicker, SCHEDULING_OUTPUT);
 

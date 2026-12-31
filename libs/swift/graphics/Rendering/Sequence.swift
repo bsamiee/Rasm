@@ -3,7 +3,7 @@ internal import Encoding
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Sequence {
-    func folded<Value, Failure: Error>(from start: Value, _ step: (Value, Element) throws(Failure) -> Value) throws(Failure) -> Value {
+    package func folded<Value, Failure: Error>(from start: Value, _ step: (Value, Element) throws(Failure) -> Value) throws(Failure) -> Value {
         var value = start
         try forEach { element throws(Failure) in value = try step(value, element) }
         return value

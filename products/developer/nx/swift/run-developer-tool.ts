@@ -16,12 +16,12 @@ const LOCKED_FLAGS = ['-derivedDataPath', '-clonedSourcePackagesDirPath', '-test
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const runDeveloperTool = Effect.fnUntraced(function* <E = never, R = never>([program, ...words]: readonly [program: string, ...args: readonly CommandLine.Word[]], { context, staged, ...options }: NonNullable<Parameters<typeof runProcess<E, R>>[1]> & {
-    readonly staged?: ReadonlyMap<string, string>;
-    readonly context?: Pick<ExecutorContext, 'targetName' | 'projectGraph'> & { readonly project: ProjectGraphProjectNode };
-} = {}) {
-    const inputs = context?.targetName === undefined ? [] : context.project.data.targets?.[context.targetName]?.inputs ?? [];
-    const names = inputs.flatMap((input) => typeof input !== 'string' && 'externalDependencies' in input ? input.externalDependencies : []);
+const runDeveloperTool = Effect.fnUntraced(function* <E = never, R = never>(
+    [program, ...words]: readonly [program: string, ...args: readonly CommandLine.Word[]],
+    { context, staged, ...options }: NonNullable<Parameters<typeof runProcess<E, R>>[1]> & { readonly staged?: ReadonlyMap<string, string>; readonly context?: Pick<ExecutorContext, 'targetName' | 'projectGraph'> & { readonly project: ProjectGraphProjectNode } } = {},
+) {
+    const inputs = context?.targetName === undefined ? [] : (context.project.data.targets?.[context.targetName]?.inputs ?? []);
+    const names = inputs.flatMap((input) => (typeof input !== 'string' && 'externalDependencies' in input ? input.externalDependencies : []));
     const scanners = names.filter((name) => context?.projectGraph.externalNodes?.[name]?.type === 'swift-scanner').toSorted();
     const count = yield* Config.withDefault(Config.Int('GIT_CONFIG_COUNT'), 0);
     const clearedVariables = Record.map(
@@ -36,7 +36,9 @@ const runDeveloperTool = Effect.fnUntraced(function* <E = never, R = never>([pro
         const valuesOf = (flag: string) => args.flatMap((word, index) => (word === flag ? args.slice(index + 1, index + 2).filter(Predicate.isString) : [])).map((path) => resolve(options.cwd ?? '.', path));
         const products = valuesOf('-testProductsPath').at(-1);
         const isolated = products === undefined ? undefined : staged?.get(products);
-        const locks = Array.dedupe(LOCKED_FLAGS.flatMap(valuesOf)).filter((path) => isolated === undefined || path !== products).toSorted();
+        const locks = Array.dedupe(LOCKED_FLAGS.flatMap(valuesOf))
+            .filter((path) => isolated === undefined || path !== products)
+            .toSorted();
         yield* Effect.forEach(locks, (path) => NxRuntime.lock(`${path}.lock`), { discard: true });
         const published = isolated === undefined && products !== undefined && args.includes('build-for-testing') ? products : undefined;
         const output = published === undefined ? isolated : join(yield* fs.makeTempDirectoryScoped({ directory: dirname(published) }), basename(published));

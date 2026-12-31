@@ -193,9 +193,8 @@ extension Playback.Adapter {
                 lastSeek += 1
                 let id = playback == nil ? nil : lastSeek
                 apply(id.map { .seek(id: $0, to: target) }, from: source)
-                let reply: Result<Bool, ProcessError>
-                do throws(CancellationError) {
-                    reply = try await turns.withLock {
+                let reply = await Result { () async throws(CancellationError) in
+                    try await turns.withLock {
                         let result = await Result { () async throws(ProcessError) in
                             try ProcessError.checkCancellation()
                             let sent = apply(id.map(Playback.Report.Event.sent), from: source)
@@ -205,11 +204,11 @@ extension Playback.Adapter {
                         apply(id.map { result.success == true ? .seekSucceeded(id: $0) : .seekRefused(id: $0) }, from: source)
                         return result
                     }
-                } catch {
+                }.mapError { error in
                     apply(id.map(Playback.Report.Event.seekRefused), from: source)
-                    throw .cancelled
+                    return ProcessError(classifying: error)
                 }
-                return try reply.get()
+                return try reply.get().get()
             }
         }
     }

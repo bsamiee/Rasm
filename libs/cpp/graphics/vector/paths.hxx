@@ -240,7 +240,8 @@ struct Outline_tree {
     auto write(std::span<std::byte> room) const -> std::size_t {
         const auto count = static_cast<std::uint32_t>(leaves.size());
         const auto needed = field_outline_tree_size(count);
-        needed != 0UZ && needed <= room.size() ? field_outline_tree_write(leaves.data(), count, seam, static_cast<field_tree*>(__builtin_assume_aligned(room.data(), alignof(field_tree)))) : void();
+        auto* const tree = needed != 0UZ && needed <= room.size() ? static_cast<field_tree*>(__builtin_assume_aligned(room.data(), alignof(field_tree))) : nullptr;
+        std::ranges::for_each(data::outcomes::borrowed(tree), [&](field_tree& target) { field_outline_tree_write(leaves.data(), count, seam, &target); });
         return needed;
     }
 };

@@ -64,7 +64,7 @@ extension AuxiliaryImage {
             switch (prefix, count, headroom("BaseHeadroom"), headroom("AlternateHeadroom"), working) {
             case (let prefix?, let count?, let base?, let alternate?, let working?)
             where (count == 1 || count == 3) && min(base, alternate) >= 1 && base.isFinite && alternate.isFinite && base != alternate && ["true", "false", "1", "0"].contains(working):
-                let format = layout[kCGImagePropertyPixelFormat as String].flatMap { code in UInt32(exactly: code) }.flatMap { format in metalFormat(for: format, plane: 0) }
+                let format = layout[kCGImagePropertyPixelFormat as String].flatMap { code in UInt32(exactly: code) }.flatMap { format in pixelPlane(for: format, at: 0)?.format }
                 let shared = format.map { format in format.layout.channels == 1 } ?? colorSpace.map { space in space.numberOfComponents == 1 } ?? (count == 1)
                 let fields = imaging_gain_map.fields(reversed: base > alternate)
                 let decoded = fields.compactMap { name, field, direction -> (WritableKeyPath<imaging_gain_map, packed_float3>, packed_float3)? in

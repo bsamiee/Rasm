@@ -455,14 +455,16 @@ public:
             const bool overprints = rows_.inks != 0U && node.kind == vector_node_kind_shape && rows_.shapes[node.item].overprint != 0U;
             mixing_.push_back(mixing_.back() + (blends || overprints ? 1U : 0U));
         };
-        return each(rows_.paints, mix, at_row).and_then([&] {
-            std::ranges::for_each(std::views::indices(rows_.nodes.size()), remember);
-            open_batch({.transform = Projective{}.plane(), .cells = {1U, 1U}});
-            return visit(0U, rows_.nodes.size(), {.look = look_of(rows_.encoding, std::uint64_t{rows_.inks}, std::uint64_t{rows_.process})});
-        }).transform([this] {
-            close_batch();
-            first_items_.back() = static_cast<std::uint32_t>(items_.size());
-        });
+        return each(rows_.paints, mix, at_row)
+            .and_then([&] {
+                std::ranges::for_each(std::views::indices(rows_.nodes.size()), remember);
+                open_batch({.transform = Projective{}.plane(), .cells = {1U, 1U}});
+                return visit(0U, rows_.nodes.size(), {.look = look_of(rows_.encoding, std::uint64_t{rows_.inks}, std::uint64_t{rows_.process})});
+            })
+            .transform([this] {
+                close_batch();
+                first_items_.back() = static_cast<std::uint32_t>(items_.size());
+            });
     }
 
     auto write(std::span<std::byte> room) const -> std::size_t {

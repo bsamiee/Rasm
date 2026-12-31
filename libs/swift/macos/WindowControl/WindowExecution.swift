@@ -180,9 +180,10 @@ extension WindowController {
                 from.spaceID != 0 && surface.spaceID != 0 && (current.isSticky || from.spaceID == current.spaceID) && (state.managedSurfaces.isEmpty || state.managedSurfaces.contains(surface))
             let solution = isReachable ? state.solution(for: placement, window: current, on: destination) : nil
             return try solution.flatMap { solution throws(WindowControlError) -> Preview? in
-                try isConfirmed(current, in: from.spaceID) ? Preview(
-                    display: destination, surface: surface, placement: placement, window: window, issuer: identity, source: source, sourceSurface: from, padding: state.policy.padding,
-                    minimumSize: state.policy.minimumWindowSize, solution: solution) : nil
+                try isConfirmed(current, in: from.spaceID)
+                    ? Preview(
+                        display: destination, surface: surface, placement: placement, window: window, issuer: identity, source: source, sourceSurface: from, padding: state.policy.padding,
+                        minimumSize: state.policy.minimumWindowSize, solution: solution) : nil
             }
         default: return nil
         }
@@ -213,9 +214,13 @@ extension WindowController {
         let updates = placements.stream()
         let started = try await execute(.workspace(.apply(id: id))).placement
         let revision = try WindowControlError.require(started, or: .layoutNotFound(id.rawValue.uuidString)).revision
-        let settled = await updates.filter { placement in placement.revision == revision }.first { placement in
-            onProgress(placement)
-            return placement.pending == 0
+        let settled = await updates.first { @Sendable placement in
+            switch placement.revision {
+            case revision:
+                onProgress(placement)
+                return placement.pending == 0
+            default: return false
+            }
         }
         try WindowControlError.require(settled != nil, Task.isCancelled ? .cancelled : .windowServer(.notOpen))
     }

@@ -204,9 +204,7 @@ extension HIDConnection.Turn {
 
     // --- [REQUESTS]
 
-    func query(_ id: UInt16, _ function: UInt8 = 0, isLong: Bool = false) async throws(DeviceError) -> HIDPP.Reading {
-        try await query(require(id), function, isLong: isLong)
-    }
+    func query(_ id: UInt16, _ function: UInt8 = 0, isLong: Bool = false) async throws(DeviceError) -> HIDPP.Reading { try await query(require(id), function, isLong: isLong) }
 
     func settings(_ feature: HIDPP.Feature, isLong: Bool = false) async throws(DeviceError) -> (capabilities: HIDPP.Reading, reading: HIDPP.Reading) {
         let capabilities = try await query(feature, 0, isLong: isLong)
@@ -240,7 +238,7 @@ extension HIDConnection.Turn {
         }
         let origin = HIDConnection.Origin(connection, connection.descriptor)
         switch expected {
-        case let reply? where !connection.watch.registry.state.withLock(\.replies).blocks([reply], from: origin): return (request, reply)
+        case let reply? where !connection.watch.registry.state.withLock(\.replies).blocks(reply, from: origin): return (request, reply)
         case _ where tag < 15 && !feature.isRegister: return try exchange(command, tag: tag + 1)
         default: throw .ambiguousReply
         }

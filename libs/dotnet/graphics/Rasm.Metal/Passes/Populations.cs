@@ -71,14 +71,17 @@ public static class Populations {
     // --- [PICTURES]
 
     internal static unsafe Fin<Work> Encode(PopulationLayer layer, PixelExtent extent)
-        => Outline(layer).Bind(outline => DrawnEffect.Of(
-            nameof(Planners.effect_population_layer_plan), (effect_population_layer_role.picture, effect_population_layer_role.followed),
-            BoundRecord.Of(bind => Record(layer, outline, source => bind(source))),
-            layer.Points.Clusters.Fold(Followed(new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, Field.Offset(static (ref effect_population_scatter held) => ref held.elements)),
-                static (graph, clusters) => Followed(graph, clusters.Places, Field.Offset(static (ref effect_population_scatter held) => ref held.clusters))),
-            DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), extent,
-            static (effect_population_layer drawn, nint steps, effect_canvas canvas) => new effect_population_layer_scene { layer = drawn, outline = (void*)steps, canvas = canvas },
-            layer.Window, outline.Map(static held => new BoundRecord(default, []).Followed(KernelRecord.Walked(held)).Bytes).IfNone(ReadOnlyMemory<byte>.Empty)));
+        => from outline in Outline(layer)
+           let steps = outline.Map(static held => new BoundRecord(default, []).Followed(KernelRecord.Walked(held)).Bytes).IfNone(ReadOnlyMemory<byte>.Empty)
+           from work in DrawnEffect.Of(
+               nameof(Planners.effect_population_layer_plan), (effect_population_layer_role.picture, effect_population_layer_role.followed),
+               BoundRecord.Of(bind => Record(layer, outline, source => bind(source))),
+               layer.Points.Clusters.Fold(Followed(new FieldGraph { Time = (float)layer.Points.Elements.Time }, layer.Points.Elements, Field.Offset(static (ref effect_population_scatter held) => ref held.elements)),
+                   static (graph, clusters) => Followed(graph, clusters.Places, Field.Offset(static (ref effect_population_scatter held) => ref held.clusters))),
+               DrawnEffect.Inks([.. layer.Colors.Samples, layer.Ink]), extent,
+               (effect_population_layer drawn, nint address, effect_canvas canvas) => new effect_population_layer_scene { layer = drawn, outline = (void*)address, outline_size = (nuint)steps.Length, canvas = canvas },
+               layer.Window, steps)
+           select work;
 
     internal static unsafe Fin<EffectReach> Reach(PopulationLayer layer, PixelExtent whole)
         => Outline(layer).Map(outline => {

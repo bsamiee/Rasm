@@ -39,7 +39,7 @@ extension DrawnEffect {
         let draws = stated.map { draw in textures.limit.map(draw.limited) ?? draw }.flatMap(\.steps)
         let isSplit = draws.count > 1
         try textures.with { held in held.limit = isSplit ? draws[0].mixing : nil }.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in
-            let pictures = try textures.path(from: textures.content(), passes: max(1, draws.count)) { count throws(RenderingError) in
+            let pictures = try textures.path(from: textures.content(), passes: draws.count) { count throws(RenderingError) in
                 try (0..<count).map { _ throws(RenderingError) in try graph.effectTexture(like: textures.destination, label: "Effects.Step") }
             }
             try zip(draws.isEmpty ? [.unchanged] : draws, pictures.adjacentPairs()).forEach { draw, ends throws(RenderingError) in
@@ -214,9 +214,8 @@ extension EffectDraw {
     private func shown(in frame: EffectFrame, passes: Int) throws(RenderingError) -> InlinePass {
         let (shader, added) = try shader(in: frame, passes: passes, from: frame.window)
         return switch reach {
-        case let reach?:
-            .layer(shader, maxSampleOffset: CGSize(width: max(reach.width, spread.width) + added, height: max(reach.height, spread.height) + added), spread: spread).checked(within: frame.readable)
-        case nil: added > 0 || spread != .zero ? .unsupported(.samplingExtent) : .color(shader)
+        case let reach?: .layer(shader, maxSampleOffset: reach, spread: spread).checked(within: frame.readable, fieldReach: added)
+        case nil: added == 0 && spread == .zero ? .color(shader) : .unsupported(.samplingExtent)
         }
     }
 
@@ -247,7 +246,8 @@ extension EffectDraw {
         }
         let (reach, pitch) = (reach ?? .zero, frame.pixelSize)
         let texels = SIMD2(Double((reach.width + placed.reach) / pitch.width), Double((reach.height + placed.reach) / pitch.height))
-        return isUnbounded || !(texels.max() < Double(Int32.max)) ? .whole : PictureWindows.Reach(margin: SIMD2<Int>(texels.rounded(.up)))
+        let bounded = all(texels .>= .zero) && all(texels .< SIMD2(repeating: Double(Int32.max)))
+        return isUnbounded || !bounded ? .whole : PictureWindows.Reach(margin: SIMD2<Int>(texels.rounded(.up)))
     }
 
     func encode(_ textures: EffectTextures, in frame: EffectFrame, passes: Int = 1, into graph: inout PassGraph) throws(RenderingError) {
@@ -302,4 +302,8 @@ extension [EffectDraw] {
 
 extension Angle { var direction: SIMD2<Float> { SIMD2(Float(cos(radians)), Float(sin(radians))) } }
 
-extension CGSize { static func square(_ points: Float) -> Self { Self(width: CGFloat(points), height: CGFloat(points)) } }
+extension CGSize {
+    static func square(_ points: Float) -> Self { Self(width: CGFloat(points), height: CGFloat(points)) }
+
+    func covering(_ other: Self) -> Self { Self(width: max(width, other.width), height: max(height, other.height)) }
+}

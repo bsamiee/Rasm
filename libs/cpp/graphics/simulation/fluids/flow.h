@@ -362,8 +362,7 @@ simulation_fluid_field_place(const simulation_fluid_step* step, simulation_quant
 
 [[gnu::nothrow]]
 MEANING("Carry a volume from either end of the interval along the velocity of that end. Forward and backward take staggered velocity, before and after take the quantity to carry") RECORD(
-    simulation_blend_role) size_t
-    simulation_fluid_blend_plan(const simulation_fluid_blend* blend, SCHEDULING_OUTPUT);
+    simulation_blend_role) size_t simulation_fluid_blend_plan(const simulation_fluid_blend* blend, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("A frame of this flow alone at the requested time between two held frames. Neither the stored states nor the clock advance") scheduling_status simulation_fluid_play(
     const simulation_fluid* fluid,

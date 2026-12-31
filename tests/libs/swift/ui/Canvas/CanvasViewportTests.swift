@@ -143,9 +143,7 @@ struct CanvasViewportTests {
         expectNoDifference(viewport.drawablePixels(changing: world, since: viewport), CGRect(x: 20, y: 20, width: 40, height: 20))
         expectNoDifference(viewport.drawablePixels(changing: .null, since: viewport), .null)
         expectNoDifference(viewport.drawablePixels(changing: nil, since: viewport), whole)
-        [viewport.translated(by: CGSize(width: 1, height: 0)), nil].forEach { previous in
-            expectNoDifference(viewport.drawablePixels(changing: world, since: previous), whole)
-        }
+        [viewport.translated(by: CGSize(width: 1, height: 0)), nil].forEach { previous in expectNoDifference(viewport.drawablePixels(changing: world, since: previous), whole) }
         let denser = viewport.resized(to: viewport.viewportSize, backingScale: 3)
         expectNoDifference(denser.offset, viewport.offset)
         expectNoDifference(denser.scale, viewport.scale)

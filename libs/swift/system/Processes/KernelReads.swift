@@ -26,7 +26,7 @@ func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] {
     return try unsafe listKernel(of: proc_fdinfo.self) { buffer, size throws(Errno) in try processByteCount { unsafe proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer, size) } }
 }
 
-func listKernel<Element>(of _: Element.Type, capacity: Int = 0, _ query: (UnsafeMutablePointer<Element>?, Int32) throws(Errno) -> Int32) throws(Errno) -> [Element] {
+func listKernel<Element: BitwiseCopyable>(of _: Element.Type, capacity: Int = 0, _ query: (UnsafeMutablePointer<Element>?, Int32) throws(Errno) -> Int32) throws(Errno) -> [Element] {
     let stride = MemoryLayout<Element>.stride
     let limit = Int(Int32.max) / stride
     try Errno.require((0...limit).contains(capacity), .overflow)
@@ -56,13 +56,11 @@ func processByteCount(allowingEmpty: Bool = false, _ operation: () -> Int32) thr
 
 func controlBytes(_ name: [Int32], into buffer: UnsafeMutableRawPointer?, size: Int32) throws(Errno) -> Int32 {
     var (name, length) = (name, Int(size))
-    do throws(Errno) {
-        _ = try fileCall(retryingInterrupts: true) {
-            length = Int(size)
-            return unsafe sysctl(&name, u_int(name.count), buffer, &length, nil, 0)
-        }
-        return try Errno.require(Int32(exactly: length), or: .overflow)
-    } catch where error == .noMemory && size > 0 { return size }
+    _ = try fileCall(retryingInterrupts: true) {
+        length = Int(size)
+        return unsafe sysctl(&name, u_int(name.count), buffer, &length, nil, 0)
+    }
+    return try Errno.require(length >= 0 ? Int32(exactly: length) : nil, or: .overflow)
 }
 
 func checkPOSIX(_ status: Int32) throws(Errno) { try Errno.require(status == 0, Errno(rawValue: status)) }

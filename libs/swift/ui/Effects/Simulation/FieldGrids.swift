@@ -70,9 +70,7 @@ internal import Synchronization
 
         func refusal(of reader: Reader) -> RenderingError? { lost[reader] }
 
-        mutating func lookups(for reader: Reader, after waits: SubmissionWaits) -> SubmissionWaits? {
-            lost[reader] == nil && !waits.isEmpty && pending.insert(reader).inserted ? waits : nil
-        }
+        mutating func lookups(for reader: Reader, after waits: SubmissionWaits) -> SubmissionWaits? { lost[reader] == nil && !waits.isEmpty && pending.insert(reader).inserted ? waits : nil }
 
         mutating func settle(_ reader: Reader, by error: RenderingError?) {
             pending.remove(reader)

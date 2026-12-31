@@ -326,9 +326,7 @@ extension RecordLayout {
     }
 
     func unused(in record: RawSpan) -> Set<Range<Int>> {
-        groups.isEmpty ? [] : groups.subtracting(active(in: record, among: \.leaves).filter { leaf in
-            !leaf.groups.isEmpty && leaf.place.contains { offset in record[offset] != 0 }
-        }.flatMap(\.groups))
+        groups.isEmpty ? [] : groups.subtracting(active(in: record, among: \.leaves).filter { leaf in !leaf.groups.isEmpty && leaf.place.contains { offset in record[offset] != 0 } }.flatMap(\.groups))
     }
 
     package func unowned<Element: BitwiseCopyable>(in values: Span<Element>, supplying supplied: Set<Int> = []) -> [RenderingError.Refusal] {
@@ -368,13 +366,13 @@ extension RecordLayout {
         let stride = MemoryLayout<Element>.stride
         let held = !owned && occupied.isEmpty ? [0..<MemoryLayout<Element>.size] : occupied
         let fixed = hasFixedIdentity || !owned && leaves.allSatisfy { leaf in leaf.conditions.isEmpty }
-        values.withUnsafeBufferPointer { rows in
-            let source = UnsafeRawBufferPointer(rows)
+        let indices = 0..<values.count
+        values.withUnsafeBytes { source in
             switch held.first {
             case let range? where fixed && range == 0..<stride: unsafe destination.copyMemory(from: source)
             default:
                 _ = unsafe destination.initializeMemory(as: UInt8.self, repeating: 0)
-                rows.indices.forEach { index in
+                indices.forEach { index in
                     let base = index * stride
                     let ranges = unsafe fixed ? held : identity(of: source.bytes.extracting(base..<(base + size)), includingBorrowed: !owned)
                     ranges.forEach { range in
@@ -418,9 +416,7 @@ extension RecordLayout {
 
     @unsafe func hold(in record: UnsafeMutableRawBufferPointer, at place: @autoclosure () -> String, row: Int? = nil) -> [RenderingError.Refusal] {
         let unused = unsafe unused(in: record.bytes)
-        let held = unsafe active(in: record.bytes).compactMap { field in
-            unsafe field.isFigure && unused.isDisjoint(with: field.groups) ? field.hold(in: record, of: place, row: row) : nil
-        }
+        let held = unsafe active(in: record.bytes).compactMap { field in unsafe field.isFigure && unused.isDisjoint(with: field.groups) ? field.hold(in: record, of: place, row: row) : nil }
         return [refusal].compactMap(\.self) + held
     }
 

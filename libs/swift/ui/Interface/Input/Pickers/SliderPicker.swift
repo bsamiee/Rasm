@@ -22,7 +22,7 @@ public struct SliderPicker<ID: Hashable, Options: View>: View {
 
     public var body: some View {
         Group(subviews: options) { options in
-            let tagged = options.compactMap { option in option.containerValues.tag(for: ID.self).map { Choice(id: $0, label: option, explain: option.containerValues.unavailableOption) } }
+            let tagged = options.compactMap { option in option.containerValues.tag(for: ID.self).map { Choice(id: $0, label: option, explain: option.containerValues.unavailableOption?.value) } }
             let choices = tagged.uniqued(on: \.id)
             let current = choices.firstIndex { $0.id == selection }
             LabeledContent {

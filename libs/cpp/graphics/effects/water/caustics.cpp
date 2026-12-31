@@ -75,34 +75,41 @@ auto thrown(const effect_light_net& net, double seconds, float side) -> effect_c
 }
 
 auto planned(const effect_light_net_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return every(supplies(request, effect_light_net_role_scene, "scene"), within_limits(scene.net)).transform([&] {
-        const auto& margin = scene.margin;
-        const auto side = std::max(std::min(static_cast<float>(request.width) - margin.x - margin.z, static_cast<float>(request.height) - margin.y - margin.w), 1.0F);
-        const auto reach = static_cast<std::uint16_t>(std::ceil(scene.net.bending * side) + 1.0F);
-        const auto& tint = scene.net.tint;
-        const effect_placement placement{
-            .mix = 1.0F,
-            .reads = 1U,
-            .blending = {.white = 1.0F},
-            .margin = margin,
-            .texel = {1.0F, 1.0F},
-            .encoding = scene.encoding,
-            .across = shading_texture_wrap_clamp,
-            .down = shading_texture_wrap_clamp
-        };
-        const std::array colors{simd_half4{static_cast<_Float16>(tint.x), static_cast<_Float16>(tint.y), static_cast<_Float16>(tint.z), 1.0F16}};
-        Plan plan{request, effect_light_net_role_picture};
-        draw(plan,
-            effect_light_net_role_picture,
-            {.function = "effect_caustics",
-                .placement = placement,
-                .record = Record{thrown(scene.net, scene.seconds, side)},
-                .colors = colors,
-                .beneath = plan.supplied(effect_light_net_role_scene),
-                .reach = around(reach),
-                .weight = 4.0F});
-        return plan;
-    });
+    const auto& margin = scene.margin;
+    const auto width = static_cast<float>(request.width) - margin.x - margin.z;
+    const auto height = static_cast<float>(request.height) - margin.y - margin.w;
+    return every(supplies(request, effect_light_net_role_scene, "scene"),
+        within_limits(scene.net),
+        scheduling::within("seconds", scene.seconds, -scheduling::greatest_finite, scheduling::greatest_finite),
+        scheduling::within("margin", width, scheduling::least_normal, scheduling::greatest_finite),
+        scheduling::within("margin", height, scheduling::least_normal, scheduling::greatest_finite))
+        .transform([&] {
+            const auto side = std::max(std::min(width, height), 1.0F);
+            const auto reach = scene.net.bending * side + 1.0F;
+            const auto& tint = scene.net.tint;
+            const effect_placement placement{
+                .mix = 1.0F,
+                .reads = 1U,
+                .blending = {.white = 1.0F},
+                .margin = margin,
+                .texel = {1.0F, 1.0F},
+                .encoding = scene.encoding,
+                .across = shading_texture_wrap_clamp,
+                .down = shading_texture_wrap_clamp
+            };
+            const std::array colors{simd_half4{static_cast<_Float16>(tint.x), static_cast<_Float16>(tint.y), static_cast<_Float16>(tint.z), 1.0F16}};
+            Plan plan{request, effect_light_net_role_picture};
+            draw(plan,
+                effect_light_net_role_picture,
+                {.function = "effect_caustics",
+                    .placement = placement,
+                    .record = Record{thrown(scene.net, scene.seconds, side)},
+                    .colors = colors,
+                    .beneath = plan.supplied(effect_light_net_role_scene),
+                    .reach = reach >= scheduling::everywhere.across ? scheduling::everywhere : around(scheduling::texels(reach)),
+                    .weight = 4.0F});
+            return plan;
+        });
 }
 
 }

@@ -124,7 +124,7 @@ extension WindowController {
                     pacer.stop()
                     continuation.finish()
                 }
-                _ = await ticks.first { elapsed in
+                _ = await ticks.first { @Sendable [weak self] elapsed in
                     let retired = motion.display.isRetired
                     await self?.dispatch(.stripMotionTick(workspace: key, motion: motion, elapsed: elapsed))
                     return retired || elapsed >= motion.duration || Task.isCancelled

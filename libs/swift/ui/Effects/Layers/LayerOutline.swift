@@ -42,9 +42,10 @@ internal import simd
         let reach = frame.points(orbit) * (center.drivers.isEmpty ? 1 : 1 - Double(context.decorativeInteraction.presence))
         let turns = SIMD2(context.cycle(turnsPerSecond.x), context.cycle(turnsPerSecond.y))
         let step = 1 / Double(max(count, 1)) + context.cycle(spreadsPerSecond)
-        return (0..<max(count, 0)).map { index in
+        let radii = 0...CGFloat(frame.points(radius))
+        return (0..<count).map { index in
             let place = 2 * Double.pi * (turns + Double(index) * step)
-            return .ring(center: CGPoint(x: middle.x + reach * cos(place.x), y: middle.y + reach * sin(place.y)), radii: 0...max(frame.points(radius), 0))
+            return .ring(center: CGPoint(x: middle.x + reach * cos(place.x), y: middle.y + reach * sin(place.y)), radii: radii)
         }
     }
 }
@@ -59,16 +60,15 @@ internal import simd
 
     fileprivate func regions(in frame: EffectFrame) -> [effect_layer_region] {
         let size = frame.bounds.size
-        let kept = max(count, 0)
-        return (0..<kept).map { index in
+        return (0..<count).map { index in
             let lived = life > 0 ? frame.context.time / life + simd_fract(Double(index) * 0.618_033_988_7) : 0.5
-            let place = Double(index) + Double(kept) * lived.rounded(.down) + Double(seed) * 97
+            let place = Double(index) + Double(count) * lived.rounded(.down) + Double(seed) * 97
             let age = simd_fract(lived)
             let shown = life > 0 ? min(1, fade.x > 0 ? age / fade.x : 1, fade.y > 0 ? (1 - age) / fade.y : 1) : 1
             let share = pow(simd_fract(place * 0.414_213_562_4), max(gathering, 0))
             let radius = shown * (Double(radii.lowerBound) + Double(radii.upperBound - radii.lowerBound) * share)
             let center = CGPoint(x: simd_fract(0.5 + place * 0.754_877_666_2) * size.width, y: simd_fract(0.5 + place * 0.569_840_291) * size.height)
-            return .ring(center: center, radii: 0...CGFloat(max(radius, 0)))
+            return .ring(center: center, radii: 0...CGFloat(max(0, radius)))
         }
     }
 }
@@ -89,15 +89,19 @@ internal import simd
         }
     }
 
-    fileprivate func counts() throws(RenderingError) -> (regions: Int, sides: Int) {
+    fileprivate func counts(in frame: EffectFrame) throws(RenderingError) -> (regions: Int, sides: Int) {
         switch self {
         case .region(let region):
             try RenderingError.require(region.sides == 0, .invalid, at: "outline.figures", stating: "A region drawn by sides needs its path")
             return (1, 0)
         case .rounded, .traced: return (1, 0)
         case .path(let path): return path.counts
-        case .drops(let drops): return (drops.count, 0)
-        case .beads(let beads): return (beads.count, 0)
+        case .drops(let drops):
+            try RenderingError.require((0..<Double.infinity).contains(frame.points(drops.radius)), .invalid, at: "drops.radius", stating: "Drops need a finite nonnegative radius")
+            return (drops.count, 0)
+        case .beads(let beads):
+            try RenderingError.require(beads.radii.lowerBound >= 0 && beads.radii.upperBound.isFinite, .invalid, at: "beads.radii", stating: "Beads need finite nonnegative radii")
+            return (beads.count, 0)
         case .window(let columns, let rows, _, _, _):
             try RenderingError.require(count: columns, within: 0...Int(UInt8.max), at: "outline.columns")
             try RenderingError.require(count: rows, within: 0...Int(UInt8.max), at: "outline.rows")
@@ -187,8 +191,8 @@ internal import simd
     func edge(in frame: EffectFrame) -> LayerEdge {
         let figures = stated.figures
         do throws(RenderingError) {
-            let counts = try figures.reduce((regions: 0, sides: 0)) { total, figure throws(RenderingError) in
-                let count = try figure.counts()
+            let counts = try figures.folded(from: (regions: 0, sides: 0)) { total, figure throws(RenderingError) in
+                let count = try figure.counts(in: frame)
                 try RenderingError.require(count: count.regions, within: 0...(Int(effect_layer_most_regions) - total.regions), at: "outline.figures", of: "regions")
                 try RenderingError.require(count: count.sides, within: 0...(Int(effect_layer_most_sides) - total.sides), at: "outline.figures", of: "sides")
                 return (total.regions + count.regions, total.sides + count.sides)
@@ -196,9 +200,7 @@ internal import simd
             var edge = figures.lazy.map { figure in figure.edge(in: frame) }.joined(source: stated.source, reserving: counts)
             (edge.flow, edge.picture) = (frame.points(stated.flow), stated.drawing)
             return edge
-        } catch {
-            return LayerEdge(source: stated.source, refusal: error)
-        }
+        } catch { return LayerEdge(source: stated.source, refusal: error) }
     }
 }
 
@@ -214,8 +216,9 @@ struct LayerEdge: Sendable {
 
     func rows(after head: RecordRows = RecordRows(), followedBy rest: RecordRows = RecordRows()) -> RecordRows {
         let before = UInt32(head.bytes.count + regions.count * MemoryLayout<effect_layer_region>.stride + rest.bytes.count)
-        let placed = regions.map { region in region.with { region in region.first_side = before + region.first_side * UInt32(MemoryLayout<effect_layer_side>.stride) } }
-        return head + RecordRows(placed) + rest + RecordRows(sides)
+        let placed = sides.isEmpty ? regions : regions.map { region in region.with { region in region.first_side = before + region.first_side * UInt32(MemoryLayout<effect_layer_side>.stride) } }
+        let rows = head + RecordRows(placed) + rest
+        return sides.isEmpty ? rows : rows + RecordRows(sides)
     }
 
     func widest(in frame: EffectFrame) -> EffectFrame {
@@ -246,7 +249,7 @@ extension effect_layer_region {
     public init(_ frame: CGRect, radius: CGFloat, smoothness: CGFloat = 1) { self.init(frame, radii: .init(even: radius), smoothness: smoothness) }
 
     public var frame: CGRect { CGRect(x: CGFloat(rectangle.x), y: CGFloat(rectangle.y), width: CGFloat(rectangle.z), height: CGFloat(rectangle.w)) }
-    var isDrawable: Bool { (0..<4).allSatisfy { lane in rectangle[lane].isFinite } && min(rectangle.z, rectangle.w) > 0 && hole < 1 }
+    var isDrawable: Bool { rectangle.isFinite && min(rectangle.z, rectangle.w) > 0 && hole < 1 }
 
     public static func ring(center: CGPoint, radii: ClosedRange<CGFloat>, arc: (middle: Angle, width: Angle)? = nil, rounding: CGFloat = 0) -> Self {
         let outer = radii.upperBound

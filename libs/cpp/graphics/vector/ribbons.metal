@@ -122,9 +122,7 @@ struct Ribbon_run {
     const device vector_joint* joints;
     const device float* distances;
 
-    auto index(const ulong place) const -> size_t {
-        return path.first_joint + (path.closed != 0U ? place % path.joint_count : metal::min(place, ulong(path.joint_count - 1U)));
-    }
+    auto index(const ulong place) const -> size_t { return path.first_joint + (path.closed != 0U ? place % path.joint_count : metal::min(place, ulong(path.joint_count - 1U))); }
 
     auto joint(const ulong place) const -> Ribbon_spot {
         const ulong laps = path.closed != 0U ? place / path.joint_count : 0UL;

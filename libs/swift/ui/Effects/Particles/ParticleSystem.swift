@@ -51,9 +51,7 @@ extension ParticleSystem {
         return animation?.isEmpty == true ? [] : asked.union(touched).union(.clock)
     }
 
-    public var authoredColors: [EffectColor] {
-        sources.authoredColors + forces.authoredColors + looks.authoredColors + pictures.authoredColors + (pointer?.authoredColors ?? [])
-    }
+    public var authoredColors: [EffectColor] { sources.authoredColors + forces.authoredColors + looks.authoredColors + pictures.authoredColors + (pointer?.authoredColors ?? []) }
 
     private var hasGrid: Bool { sources.contains { source in source.type == simulation_particle_grid_source.number } }
 

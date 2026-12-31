@@ -548,9 +548,10 @@ def _layout(text: str, /) -> TextureFile | None:
     """Reads a declared layout, leaving the filename to describe a file with malformed addresses."""
     try:
         file = msgspec.json.decode(text, type=TextureFile)
-        return file if file.lanes else None
+        lanes = file.lanes
     except (msgspec.DecodeError, ValueError):
         return None
+    return file if lanes else None
 
 
 @cache

@@ -333,8 +333,9 @@ private struct SettingsPage: View {
             Group {
                 switch metadata?.presentation {
                 case .scrolling:
-                    ScrollView { page.padding(padding ?? defaultPadding).frame(maxWidth: .infinity, alignment: .topLeading).scrollTargetLayout() }.scrollPosition($position)
-                        .scrollBounceBehavior(.basedOnSize).scrollEdgeEffectStyle(.soft, for: .vertical)
+                    ScrollView { page.padding(padding ?? defaultPadding).frame(maxWidth: .infinity, alignment: .topLeading).scrollTargetLayout() }.scrollPosition($position).scrollBounceBehavior(
+                        .basedOnSize
+                    ).scrollEdgeEffectStyle(.soft, for: .vertical)
                 case .native, nil: page
                 }
             }.onChange(of: target.map(ObjectIdentifier.init), initial: true) {

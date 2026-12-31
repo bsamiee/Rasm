@@ -276,7 +276,12 @@ private final class FakeBluetooth: Sendable {
         bluetooth.set(true, "a")
         let device = try await connected
         expectNoDifference(device, BluetoothDevice(id: "a", name: "Headphones", isConnected: true))
-        #expect(bluetooth.requests.elements.elementsEqual([("a", pairing, true, 2_000)], by: ==))
+        let requests = bluetooth.requests.elements
+        try #require(requests.count == 1)
+        #expect(requests[0].id == "a")
+        #expect(requests[0].device == pairing)
+        #expect(requests[0].connected)
+        #expect(requests[0].timeout == 2_000)
     }
 
     @Test func aRefusalKeepsItsStatusThoughTheLinkOpened() async throws {

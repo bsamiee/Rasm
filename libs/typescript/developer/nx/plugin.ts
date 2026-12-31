@@ -220,7 +220,7 @@ const hashInstalled = (path: string, { root, installed } = memory()): string | n
     const real = realpathMemo(path);
     return installed.hashes.getOrInsertComputed(real, () => {
         const stat = statSync(real, { bigint: true, throwIfNoEntry: false });
-        const identity = `${stat?.ino}-${stat?.size}-${stat?.mtimeNs}-${stat?.ctimeNs}`;
+        const identity = `${stat?.dev}-${stat?.ino}-${stat?.size}-${stat?.mtimeNs}`;
         const cached = stat?.isFile() === true && root !== undefined ? installed.stores.getOrInsertComputed(root, () => new PluginCache(installedStore(root))).get(real) : undefined;
         const hash = cached?.identity === identity ? cached.hash : hashFileMemo(real);
         (stat?.isFile() === true && hash !== null && cached?.identity !== identity ? [hash] : []).forEach((digest) => {

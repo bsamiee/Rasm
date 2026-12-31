@@ -1,7 +1,7 @@
 internal import AppKit
 internal import CasePaths
-internal import ConcurrencyExtras
 internal import Concurrency
+internal import ConcurrencyExtras
 internal import Containers
 internal import Encoding
 

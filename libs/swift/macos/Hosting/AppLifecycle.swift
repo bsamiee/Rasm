@@ -1,5 +1,4 @@
 public import AppKit
-internal import CasePathsCore
 internal import Concurrency
 internal import Encoding
 public import Files
@@ -216,17 +215,17 @@ public import UnixSignals
 
     private func register(_ services: [LaunchdService], to logger: Logger) async throws(HostingError) {
         let results = await services.concurrentMap { [register = operations.register] service in await Result { () async throws(HostingError) in try await register(service) } }
-        switch results.count(where: { $0[case: \.success] == .requestedApproval }) {
+        switch results.count(where: { $0.success == .requestedApproval }) {
         case 0: ()
         case let approvals:
             LaunchdService.openSettings()
             logger.notice("Login item approval required", metadata: ["registrations": .stringConvertible(approvals)])
         }
-        switch zip(services, results).first(where: { service, outcome in service.startsCurrentProcess && [.registered, .unchanged].contains(outcome[case: \.success]) }) {
+        switch zip(services, results).first(where: { service, outcome in service.startsCurrentProcess && [.registered, .unchanged].contains(outcome.success) }) {
         case .some: NSApp?.disableRelaunchOnLogin()
         case nil: ()
         }
-        try HostingError(results.map { $0[case: \.failure] })?.raise()
+        try HostingError(results.map(\.failure))?.raise()
     }
 
     private static func launchContext() -> InstrumentationContext {

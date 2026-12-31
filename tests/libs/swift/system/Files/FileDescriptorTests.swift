@@ -222,7 +222,7 @@ private func next(_ chunks: ThrowingStream<Data, Errno>) async -> Result<Data?, 
     {
         var sizes: [Int] = []
         let result = unsafe ChunkReader.drain(queued) { buffer throws(Errno) in
-            let room = unsafe buffer.count
+            let room = buffer.count
             sizes.append(room)
             let count = try sizes.count == 2 ? subsequent.get() : 2
             (0..<max(0, min(count, room))).forEach { index in unsafe buffer[index] = UInt8(room - index) }

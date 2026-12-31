@@ -30,8 +30,8 @@ extension HIDPP {
             func reports(_ type: HIDReportType) -> [UInt8] { [0x10, 0x11].filter { descriptor.wireLength(type, id: HIDReportID(rawValue: $0)) == HIDPP.length($0) } }
             let (input, output) = (reports(.input), reports(.output))
             let usages = HIDPP.collections.filter { $0.matches(descriptor) }
-            return input.isEmpty || output.isEmpty || usages.isEmpty ? nil :
-                Self(input: input, receiver: Receiver.Kind(descriptor.productID), output: output, isBluetooth: usages.contains { $0.usage?.page == 0xFF43 })
+            return input.isEmpty || output.isEmpty || usages.isEmpty
+                ? nil : Self(input: input, receiver: Receiver.Kind(descriptor.productID), output: output, isBluetooth: usages.contains { $0.usage?.page == 0xFF43 })
         }
 
         func accepts(_ target: HIDConnection.Target) -> Bool { target == directDevice || target.position.flatMap { positions[$0] }.map { $0.target == target || $0.device == target } == true }

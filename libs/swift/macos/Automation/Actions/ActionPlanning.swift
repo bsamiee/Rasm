@@ -199,8 +199,7 @@ extension ActionStep {
         func delegated(to child: Element) async throws(AutomationError) -> PlannedStep {
             let inner = try await execution.pressing(step.target).plan(on: child, presented: presented, menuBudget: menuBudget)
             switch inner.plan {
-            case .opening(let opening, _):
-                return try await acknowledged(opening, on: child, expecting: .change).with { $0.window = inner.window ?? located }
+            case .opening(let opening, _): return try await acknowledged(opening, on: child, expecting: .change).with { $0.window = inner.window ?? located }
             case .proven, .answered, .uncertain, .pressing, .posting: return inner
             }
         }
@@ -295,7 +294,9 @@ extension ActionStep {
             }
         }
 
-        private func acknowledged(_ action: NSAccessibility.Action, on target: Element, after tried: [StepOutcome.Attempt] = [], expecting readBack: ReadBack? = nil) async throws(AutomationError) -> PlannedStep {
+        private func acknowledged(
+            _ action: NSAccessibility.Action, on target: Element, after tried: [StepOutcome.Attempt] = [], expecting readBack: ReadBack? = nil
+        ) async throws(AutomationError) -> PlannedStep {
             do throws(AutomationError) {
                 try await session.press(target, action: action)
                 return planned(readBack.map(ExecutionPlan.answered) ?? .proven(.accepted), tried)
@@ -526,8 +527,7 @@ extension ActionStep.Execution {
             case (.some, _, _), (nil, nil, _), (nil, .some, nil): nil
             }
         let planner = ActionStep.Planner(
-            execution: self, read: read, presented: presented, sample: sample, located: named ?? drawn?.number,
-            foreignWindow: drawn.map { $0.owner != owner } == true, menuBudget: menuBudget)
+            execution: self, read: read, presented: presented, sample: sample, located: named ?? drawn?.number, foreignWindow: drawn.map { $0.owner != owner } == true, menuBudget: menuBudget)
         return switch step.action {
         case .arrange, .copy: throw .refused
         case .press(let action): try await planner.press(action)
@@ -626,9 +626,8 @@ extension Element {
 extension [Element] {
     func cancelled(after error: AutomationError) async -> AutomationError {
         await withTaskCancellationShield {
-            let failures = await [AccessibilityError](self.async.compactMap { menu async -> AccessibilityError? in
-                await AccessibilityError.failure { () async throws(AccessibilityError) in try await menu.cancel() }
-            })
+            let failures = await [AccessibilityError](
+                self.async.compactMap { menu async -> AccessibilityError? in await AccessibilityError.failure { () async throws(AccessibilityError) in try await menu.cancel() } })
             return AutomationError([failures.first.map(AutomationError.init), error]) ?? error
         }
     }

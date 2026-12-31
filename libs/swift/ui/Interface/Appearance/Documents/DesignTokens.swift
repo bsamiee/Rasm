@@ -270,10 +270,10 @@ private enum ColorSpace: String {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension JSONValue {
-    fileprivate var group: [String: Self]? {
-        object.flatMap { fields in
-            let keys = fields.keys
-            return keys.contains(DesignTokens.Key.value.rawValue) || keys.contains(DesignTokens.Key.reference.rawValue) ? nil : fields
+    fileprivate var group: [String: JSONValue]? {
+        switch self {
+        case .object(let fields) where fields[DesignTokens.Key.value.rawValue] == nil && fields[DesignTokens.Key.reference.rawValue] == nil: return fields
+        default: return nil
         }
     }
 

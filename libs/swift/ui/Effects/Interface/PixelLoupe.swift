@@ -86,7 +86,3 @@ extension PixelLoupe.Lens {
             spread: CGSize(width: max(0, -shown.minX, shown.maxX - size.width), height: max(0, -shown.minY, shown.maxY - size.height)))
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension CGSize { func covering(_ other: Self) -> Self { Self(width: max(width, other.width), height: max(height, other.height)) } }

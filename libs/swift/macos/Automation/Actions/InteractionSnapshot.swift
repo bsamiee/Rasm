@@ -149,9 +149,7 @@ extension InteractionSnapshot {
             try? await clock.sleep(until: deadline, tolerance: .zero)
             return last
         }
-        let reads = chain([false].async, merge(changes, timeout)).map { last in
-            (read: Result { () throws(AutomationError) -> Self in try Self(on: connection) }, last: last)
-        }
+        let reads = chain([false].async, merge(changes, timeout)).map { last in (read: Result { () throws(AutomationError) -> Self in try Self(on: connection) }, last: last) }
         let settled = await disturbances(broken, rekeyed: rekeyed, settling: reads, by: target, aimed: aimed, granted: granted)
         return (settled.disturbances, AutomationError([settled.failure, reorders.failure, held.failure, key.failure] + raised.failures))
     }

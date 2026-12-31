@@ -1,4 +1,5 @@
 internal import AppKit
+internal import AsyncAlgorithms
 internal import ConcurrencyExtras
 internal import Encoding
 internal import Foundation
@@ -90,14 +91,7 @@ private let logger = Logger(label: "Interface.Workbench")
         }
     }
 
-    @discardableResult func close(_ id: ID, _ closing: Closing) async -> Bool {
-        let task = requestClose(id, closing)
-        return await withTaskCancellationHandler {
-            await task?.value ?? false
-        } onCancel: {
-            task?.cancel()
-        }
-    }
+    func close(_ id: ID?, _ closing: Closing) async { _ = await id.flatMap { requestClose($0, closing) }?.cancellableValue }
 
     func requestClose(_ ids: [ID], _ closing: Closing) {
         let targets = ids.compactMap(occurrence)
@@ -123,17 +117,13 @@ private let logger = Logger(label: "Interface.Workbench")
     }
 
     func close(_ targets: [Occurrence], _ closing: Closing) async {
-        var remaining = targets.makeIterator()
-        var target = remaining.next()
-        while let current = target, !Task.isCancelled, await closes(current, closing) { target = remaining.next() }
-    }
-
-    private func closes(_ occurrence: Occurrence, _ closing: Closing) async -> Bool {
-        switch panel(of: occurrence) {
-        case let panel? where !panel.isPinned:
-            let accepted = await close(occurrence.id, closing)
-            return accepted || self.panel(of: occurrence)?.isPinned != false
-        case .some, nil: return true
+        _ = await targets.async.allSatisfy { @MainActor occurrence in
+            switch panel(of: occurrence) {
+            case let current? where !current.isPinned:
+                await close(occurrence.id, closing)
+                return panel(of: occurrence)?.isPinned != false
+            case .some, nil: return true
+            }
         }
     }
 
@@ -388,7 +378,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         let hasNeighbors = tree.visiblePanes.count > 1
         let layoutCommands: [Command] =
             [
-                Command("interface.workbench.close", LocalizedStringResource.closePanel, systemImage: "xmark", isEnabled: canClose) { await close(activePane) }.targeting(activePane),
+                Command("interface.workbench.close", LocalizedStringResource.closePanel, systemImage: "xmark", isEnabled: canClose) { await window.close(activePane, closing) }.targeting(activePane),
                 Command("interface.workbench.zoom", zoom.title, systemImage: zoom.systemImage, isEnabled: activePane != nil && tree.count > 1) { commit(layout.tree.settingZoom(zoom.pane)) }.targeting(
                     activePane),
                 Command("interface.workbench.equalize", LocalizedStringResource.equalizePanels, systemImage: "rectangle.split.2x1", isEnabled: tree != tree.equalized()) {
@@ -417,7 +407,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
                     let isInsertable = members.contains(pane) || canInsert
                     let (label, enabled): (LocalizedStringResource, Bool) =
                         hides ? (LocalizedStringResource("Hide \(title)", bundle: .module), isClosable) : (LocalizedStringResource("Show \(title)", bundle: .module), isInsertable)
-                    return ids[pane].map { id in Command(id, label, systemImage: panel?.systemImage, isEnabled: enabled) { await hides ? close(pane) : reveal(pane) }.targeting(hides) }
+                    return ids[pane].map { id in Command(id, label, systemImage: panel?.systemImage, isEnabled: enabled) { await hides ? window.close(pane, closing) : reveal(pane) }.targeting(hides) }
                 }
         case nil: return layoutCommands
         }
@@ -455,12 +445,6 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         }
     }
 
-    private func close(_ pane: Pane?) async {
-        switch pane {
-        case let pane?: await window.close(pane, closing)
-        case nil: ()
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

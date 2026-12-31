@@ -459,7 +459,8 @@ effect_transition_footprint(const effect_transition* _Nonnull transition, const 
     }
 }
 
-[[gnu::nothrow]] MEANING("Passes that carry one picture into the next. Answers the bytes the plan takes, 0 for a transition it cannot carry") size_t effect_transition_plan(const effect_transition* _Nonnull transition, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that carry one picture into the next. Answers the bytes the plan takes, 0 for a transition it cannot carry") size_t effect_transition_plan(
+    const effect_transition* _Nonnull transition, SCHEDULING_OUTPUT);
 
 #endif
 

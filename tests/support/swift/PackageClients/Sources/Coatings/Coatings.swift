@@ -6,9 +6,7 @@ public import CoatLayout
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-#if !HAS_RENDERING
-    public let limeCoat = studio_coat.lime
-#endif
+public let limeCoat = studio_coat.lime
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -72,9 +72,7 @@ package final class SubmissionWaits: Sendable {
     package func blocks(_ error: RenderingError) -> Bool { state.withLock { held in held.waits.values.contains { wait in wait.refusal == error } } }
 
     package func collecting<Value>(on renderer: Renderer? = nil, _ body: () throws(RenderingError) -> Value) throws(RenderingError) -> Value {
-        try Renderer.$active.withValue(renderer ?? Renderer.active) {
-            Self.$current.withValue(self) { Result { () throws(RenderingError) in try body() } }
-        }.get()
+        try Renderer.$active.withValue(renderer ?? Renderer.active) { Self.$current.withValue(self) { Result { () throws(RenderingError) in try body() } } }.get()
     }
 
     package func arrive() async throws(RenderingError) {

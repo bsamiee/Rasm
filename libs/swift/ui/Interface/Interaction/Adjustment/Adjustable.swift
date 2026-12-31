@@ -52,7 +52,7 @@ struct Adjusting: ViewModifier {
     var receivesPointer = true
     var valueOfSecondClick: Double?
     var onHold: (Int) -> Void = { _ in }
-    var onEdit: ((Int) -> Void)?
+    var onEdit: (@MainActor (Int) -> Void)?
     var onReset: (@MainActor () -> Void)?
     var onCursor: ((Int, Double?) -> Void)?
 

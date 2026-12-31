@@ -237,7 +237,8 @@ MEANING("Pictures since the last one the encoder sent whole, 0 for that one") st
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Passes that save a picture as JPEG any number of times, each with its own tables, crop and size") size_t imaging_jpeg_plan(const imaging_jpeg_history* history, SCHEDULING_OUTPUT);
+[[gnu::nothrow]]
+MEANING("Passes that save a picture as JPEG any number of times, each with its own tables, crop and size") size_t imaging_jpeg_plan(const imaging_jpeg_history* history, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Type of imaging_codec_measurement, for the graph of the fields a stream follows") const struct field_type* imaging_codec_measurement_type(void);
 

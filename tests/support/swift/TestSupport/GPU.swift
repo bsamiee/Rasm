@@ -1,10 +1,12 @@
 internal import Concurrency
 internal import Darwin
+internal import Dispatch
 internal import Files
 internal import Foundation
 internal import Host
 internal import MemberwiseInit
 public import Metal
+internal import Synchronization
 public import Testing
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -17,7 +19,8 @@ public struct GPU: CaseResource {
         @Init(.public, escaping: true) fileprivate let isMet: @Sendable (any MTLDevice) -> Bool
     }
 
-    private static let commands = Watchdog(limit: .seconds(3))
+    package static let commandLimit = Duration.seconds(3)
+    private static let commands = Watchdog(limit: commandLimit)
 
     private static let shared = Result {
         let epoch = try ProcessInfo.processInfo.bootSessionUUID
@@ -47,6 +50,29 @@ public struct GPU: CaseResource {
     }
 }
 
+extension MTL4CommandQueue {
+    package func held<Value>(by gate: any MTLSharedEvent, sourceLocation: SourceLocation = #Testing::sourceLocation, _ body: () async throws -> Value) async throws -> Value {
+        let opened = gate.signaledValue + 1
+        let pending = Mutex<(any MTLSharedEvent)?>(gate)
+        @Sendable func open() -> Bool {
+            let closed = pending.withLock { $0.take() }
+            closed?.signaledValue = opened
+            return closed != nil
+        }
+        let rescue = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
+        rescue.setEventHandler { _ = open() }
+        rescue.schedule(deadline: .now() + GPU.commandLimit / .seconds(1))
+        rescue.activate()
+        waitForEvent(gate, value: opened)
+        defer {
+            let timely = open()
+            rescue.cancel()
+            #expect(timely, "The emergency release opened the event before the observation finished", sourceLocation: sourceLocation)
+        }
+        return try await body()
+    }
+}
+
 extension ExitTest {
     package func withoutShaderValidation(_ body: @Sendable (GPU) async throws -> Void) async throws {
         let setting = "MTL_SHADER_VALIDATION"
@@ -54,7 +80,7 @@ extension ExitTest {
         case nil: try await GPU.provide(.metal4, to: body)
         case let value?:
             _ = try fileCall { unsafe unsetenv(setting) }
-            try await Result { try await GPU.provide(.metal4, to: body) }.get { _ = try fileCall { unsafe setenv(setting, value, 1) } }
+            try await Swift.Result { try await GPU.provide(.metal4, to: body) }.get { _ = try fileCall { unsafe setenv(setting, value, 1) } }
         }
     }
 }

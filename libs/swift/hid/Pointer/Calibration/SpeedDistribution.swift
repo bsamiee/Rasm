@@ -48,10 +48,11 @@ public struct SpeedDistribution: Equatable, Sendable {
             })
         let gaps: [Duration?] = groups.adjacentPairs().map { start, end in start.count.sign == end.count.sign && end.timestamp > start.timestamp ? end.timestamp - start.timestamp : nil }
         return zip(groups, chain([nil], chain(gaps, [nil])).adjacentPairs()).compactMap { group, neighbors in
-            let interval: Duration? = switch neighbors {
-            case (let previous?, let next?) where previous > burst: min(previous, next)
-            case (let previous, let next): previous ?? next
-            }
+            let interval: Duration? =
+                switch neighbors {
+                case (let previous?, let next?) where previous > burst: min(previous, next)
+                case (let previous, let next): previous ?? next
+                }
             return interval.map { gap in abs(group.count) / (gap / .seconds(1)) }
         }
     }

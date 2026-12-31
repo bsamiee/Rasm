@@ -43,32 +43,33 @@ public import SwiftUI
     // --- [VIEWS]
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
-        let record = record(in: frame, share: 1)
-        let (wide, narrow) = (abs(Double(record.radius.x)), abs(Double(record.radius.y)))
+        let blur = record(in: frame, share: 1)
+        let (wide, narrow) = (Double(blur.radius.x), Double(blur.radius.y))
         let (along, across) = (cos(angle.radians), sin(angle.radians))
         let reach: CGSize =
             switch opening {
             case .even: CGSize(width: hypot(wide * along, narrow * across), height: hypot(wide * across, narrow * along))
-            case .lens: .square(imaging_lens_reach(record.pupil) * Float(max(wide, narrow)))
+            case .lens: .square(imaging_lens_reach(blur.pupil) * Float(max(wide, narrow)))
             case .picture: CGSize(width: abs(wide * along) + abs(narrow * across), height: abs(wide * across) + abs(narrow * along))
             }
-        var draw = EffectDraw(record, picture: opening.drawing, reach: edge.reach(reach, in: frame), spread: edge.spread(reach), dithers: true)
-        let rows: @Sendable (Double) -> [EffectDraw] = { share in lines(in: frame, share: share) }
-        draw.rows = imaging_blur_lines(record) == 0 ? nil : rows
+        let failure = blur.radiusFailure
+        var draw = EffectDraw(blur, picture: opening.drawing, reach: edge.reach(reach, in: frame), spread: edge.spread(reach), dithers: true, refusal: failure)
+        let rows: @Sendable (Double) -> [EffectDraw] = { share in
+            let scaled = record(in: frame, share: share)
+            return (0..<imaging_blur_lines(scaled)).map { index in MotionBlur.draw(imaging_blur_line(scaled, index), in: frame) }
+        }
+        draw.rows = failure == nil && imaging_blur_lines(blur) > 0 ? rows : nil
         return draw
-    }
-
-    private func lines(in frame: EffectFrame, share: Double) -> [EffectDraw] {
-        let record = record(in: frame, share: share)
-        return (0..<imaging_blur_lines(record)).map { index in MotionBlur.draw(imaging_blur_line(record, index), in: frame) }
     }
 
     // --- [TEXTURES]
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         try textures.drawing(in: frame, into: &graph) { share, textures, frame, graph throws(RenderingError) in
+            let stated = record(in: frame, share: share.value)
+            try stated.radiusFailure?.raise()
             let opened = try graph.texture(of: opening.drawing, over: textures, in: frame)
-            let work = imaging_blur_work(blur: record(in: frame, share: share.value).held, frame: imaging_blur_frame(frame, of: try textures.content()).held)
+            let work = imaging_blur_work(blur: stated.held, frame: imaging_blur_frame(frame, of: try textures.content()).held)
             try textures.filter(in: frame, into: &graph) { input, output, _ throws(RenderingError) in [.plan(work.plan(of: input, share: share.picture, opening: opened, into: output))] }
         }
     }
@@ -85,6 +86,13 @@ extension Blur.Opening {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension imaging_blur {
+    fileprivate var radiusFailure: RenderingError? {
+        let valid = 0..<Float.infinity
+        return valid.contains(radius.x) && valid.contains(radius.y) ? nil : .refused(.init(.invalid, at: "radius", stating: "A blur needs a finite nonnegative radius along both axes"))
+    }
+}
+
 extension imaging_blur_frame {
     init(_ frame: EffectFrame, of picture: any MTLTexture) {
         let format = picture.pixelFormat
@@ -96,7 +104,7 @@ extension imaging_blur_frame {
 extension imaging_blur_edge {
     func reach(_ reach: CGSize, in frame: EffectFrame) -> CGSize {
         switch self {
-        case .periodic, .mirror: CGSize(width: max(reach.width, frame.bounds.width), height: max(reach.height, frame.bounds.height))
+        case .periodic, .mirror: reach.covering(frame.bounds.size)
         case .transparent, .clamp, .normalize, .layer: reach
         }
     }

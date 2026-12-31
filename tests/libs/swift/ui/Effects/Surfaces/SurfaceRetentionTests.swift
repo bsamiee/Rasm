@@ -60,7 +60,8 @@ struct SurfaceRetentionTests {
             case .pressureAfterRest:
                 {
                     deadline.answer()
-                    let rested = await changes.first { _ in true }
+                    var updates = changes.makeAsyncIterator()
+                    let rested = await updates.next(isolation: #isolation)
                     #expect(rested == .rested)
                     send(spike)
                     return [.rested, .empty]

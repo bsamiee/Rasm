@@ -18,8 +18,9 @@ const supplyPower = Effect.fnUntraced(function* (estimate: number, adapter?: Par
     const [{ functions, createValue }, stack] = yield* Effect.all([Ffi, Ffi.scopedStack]);
     const create = (value: NonNullable<typeof adapter>) => Effect.fromResult(createValue(value, stack));
     const [snapshot, sources, providing] = yield* Effect.all([create('snapshot'), create([{ Name: 'InternalBattery-0', 'Current Capacity': 85 }, { Name: 'Desk UPS' }]), create('AC Power')]);
-    vi.spyOn(functions, 'IOPSCopyPowerSourcesInfo').mockImplementation(functions.CFRetain.bind(functions, snapshot));
-    vi.spyOn(functions, 'IOPSCopyPowerSourcesList').mockImplementation(functions.CFRetain.bind(functions, sources));
+    const copy = (reference: bigint) => () => (reference === 0n ? 0n : functions.CFRetain(reference));
+    vi.spyOn(functions, 'IOPSCopyPowerSourcesInfo').mockImplementation(copy(snapshot));
+    vi.spyOn(functions, 'IOPSCopyPowerSourcesList').mockImplementation(copy(sources));
     vi.spyOn(functions, 'IOPSGetProvidingPowerSourceType').mockReturnValue(providing);
     vi.spyOn(functions, 'IOPSGetBatteryWarningLevel').mockReturnValue(2);
     vi.spyOn(functions, 'IOPSGetTimeRemainingEstimate').mockReturnValue(estimate);
@@ -28,7 +29,7 @@ const supplyPower = Effect.fnUntraced(function* (estimate: number, adapter?: Par
         return decodePointer(source);
     });
     const details = adapter === undefined ? 0n : yield* create(adapter);
-    vi.spyOn(functions, 'IOPSCopyExternalPowerAdapterDetails').mockImplementation(details === 0n ? () => 0n : functions.CFRetain.bind(functions, details));
+    vi.spyOn(functions, 'IOPSCopyExternalPowerAdapterDetails').mockImplementation(copy(details));
 });
 
 const readPower = (...args: Parameters<typeof supplyPower>) =>
@@ -36,6 +37,19 @@ const readPower = (...args: Parameters<typeof supplyPower>) =>
         supplyPower(...args),
         DarwinHost.use(({ power }) => power),
     );
+
+const supplyPressure = Effect.gen(function* () {
+    const [{ functions, createValue }, stack] = yield* Effect.all([Ffi, Ffi.scopedStack]);
+    const advisory = yield* Effect.fromResult(createValue({ cpu: 1, battery: 3 }, stack));
+    const memory = vi.spyOn(functions, 'sysctlbyname').mockImplementation((name, value) => {
+        assertInstanceOf(value, Int32Array);
+        value.set([name === 'kern.memorystatus_vm_pressure_level' ? 2 : 34]);
+        return 0;
+    });
+    const lowPower = vi.spyOn(functions, 'darwin_low_power_mode_read').mockReturnValue(1);
+    const load = vi.spyOn(functions, 'IOCopySystemLoadAdvisoryDetailed').mockImplementation(functions.CFRetain.bind(functions, advisory));
+    return { functions, memory, lowPower, load };
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -45,62 +59,50 @@ layer(Ffi.layer)('DarwinHost.changes', (suite) => {
         { observer: 0n, result: 'fails before sampling' },
     ])(
         '$result and releases the subscription for observer $observer',
-        Effect.fnUntraced(function* ({ observer }, context) {
-            const [{ functions, createValue }, stack] = yield* Effect.all([Ffi, Ffi.scopedStack]);
-            const advisory = yield* Effect.fromResult(createValue({ cpu: 1 }, stack));
+        Effect.fnUntraced(function* ({ observer }) {
+            const { functions, memory, lowPower, load } = yield* supplyPressure;
             yield* supplyPower(1800);
-            const watch = vi.fn<() => void>();
-            const relay = vi.fn<() => void>();
-            const unsubscribe = vi.fn<() => void>();
+            lowPower.mockReturnValueOnce(0);
+            const observed = vi.spyOn(functions, 'darwin_low_power_mode_observe').mockReturnValue(observer);
+            const stopped = vi.spyOn(functions, 'darwin_low_power_mode_stop').mockReturnValue(undefined);
+            const unsubscribe = vi.fn<() => void>(() => {
+                assert.deepStrictEqual(stopped.mock.calls, observer === 0n ? [] : [[observer]]);
+            });
+            const relay = vi.fn<DarwinNotifications['Service']['relay']>((name, source) =>
+                Effect.sync(() => {
+                    const channel = observed.mock.calls[0]?.[0];
+                    assert.strictEqual(name, typeof channel === 'string' ? `${channel}/memory` : assert.fail('Expected a notification channel'));
+                    assert.strictEqual(source._tag, 'MemoryPressure');
+                    assert.deepStrictEqual([memory.mock.calls, load.mock.calls, lowPower.mock.calls], [[], [], []]);
+                }),
+            );
             const signals = Layer.mock(DarwinNotifications, {
                 register,
+                relay,
                 watch: (names) =>
                     Effect.acquireRelease(
                         Effect.sync(() => {
-                            watch();
+                            assert.deepStrictEqual(observed.mock.calls, []);
                             const [, name] = names;
                             assertDefined(name);
                             assert.includeMembers([...names], Object.values(sdk.strings.notify));
-                            return Stream.succeed(name).pipe(Stream.concat(Stream.succeed(name)));
+                            return Stream.fromIterable([name, name], { chunkSize: 1 });
                         }),
                         () => Effect.sync(unsubscribe),
                     ),
-                relay: (name, source) =>
-                    Effect.sync(() => {
-                        assert.strictEqual(name, `${Schema.decodeUnknownSync(Schema.String)(observed.mock.calls[0]?.[0])}/memory`);
-                        assert.strictEqual(source._tag, 'MemoryPressure');
-                        relay();
-                    }),
             });
-            const observed = vi.spyOn(functions, 'darwin_low_power_mode_observe').mockReturnValue(observer);
-            const stopped = vi.spyOn(functions, 'darwin_low_power_mode_stop').mockReturnValue(undefined);
-            const lowPower = vi.spyOn(functions, 'darwin_low_power_mode_read').mockReturnValueOnce(0).mockReturnValue(1);
-            const memory = vi.spyOn(functions, 'sysctlbyname').mockImplementation((name, value) => {
-                assertInstanceOf(value, Int32Array);
-                value.set([name === 'kern.memorystatus_vm_pressure_level' ? 2 : 34]);
-                return 0;
-            });
-            const load = vi.spyOn(functions, 'IOCopySystemLoadAdvisoryDetailed').mockImplementation(functions.CFRetain.bind(functions, advisory));
             const updates = yield* DarwinHost.use(({ changes }) => changes.pipe(Stream.take(2), Stream.runCollect)).pipe(Effect.provide(DarwinHost.layerNoDeps.pipe(Layer.provide(signals))), Effect.result);
-
-            context.expect(watch).toHaveBeenCalledBefore(observed);
-
-            assert.strictEqual(unsubscribe.mock.calls.length, 1);
-            assert.deepStrictEqual(stopped.mock.calls, observer === 0n ? [] : [[observer]]);
+            assert.deepStrictEqual([observed.mock.calls.length, unsubscribe.mock.calls.length], [1, 1]);
             Result.match(updates, {
                 onFailure: (error) => {
                     assert.strictEqual(observer, 0n);
                     assert.include(error.reason, { _tag: 'BadResource', method: 'changes' });
-                    assert.deepStrictEqual([relay.mock.calls, lowPower.mock.calls, memory.mock.calls], [[], [], []]);
+                    assert.deepStrictEqual([relay.mock.calls, lowPower.mock.calls, memory.mock.calls, load.mock.calls], [[], [], [], []]);
                 },
                 onSuccess: (states) => {
                     assert.strictEqual(observer, 37n);
 
-                    context.expect(observed).toHaveBeenCalledBefore(relay);
-                    context.expect(relay).toHaveBeenCalledBefore(lowPower);
-                    context.expect(relay).toHaveBeenCalledBefore(memory);
-
-                    assert.deepStrictEqual([memory.mock.calls.length, load.mock.calls.length, lowPower.mock.calls.length], [2, 1, 2]);
+                    assert.deepStrictEqual([relay.mock.calls.length, memory.mock.calls.length, load.mock.calls.length, lowPower.mock.calls.length], [1, 2, 1, 2]);
                     assert.deepStrictEqual(
                         states.map(({ lowPowerMode }) => lowPowerMode),
                         [false, true],
@@ -108,8 +110,6 @@ layer(Ffi.layer)('DarwinHost.changes', (suite) => {
                     const [first, next] = states;
                     assertDefined(first);
                     assert.strictEqual(first.power.provider, 'kIOPMACPowerKey');
-
-                    context.expect(stopped).toHaveBeenCalledBefore(unsubscribe);
 
                     assert.deepStrictEqual(next, { ...first, lowPowerMode: true });
                 },
@@ -122,18 +122,10 @@ layer(DarwinHost.layerNoDeps.pipe(Layer.provide(Layer.mock(DarwinNotifications, 
     suite.effect(
         'names each pressure level the kernel and IOKit report',
         Effect.fnUntraced(function* () {
-            const [{ functions, createValue }, stack, host] = yield* Effect.all([Ffi, Ffi.scopedStack, DarwinHost]);
-            const loadAdvisory = yield* Effect.fromResult(createValue({ cpu: 1, battery: 3 }, stack));
-            const queried = vi.spyOn(functions, 'sysctlbyname').mockImplementation((name, value) => {
-                assertInstanceOf(value, Int32Array);
-                value.set([name === 'kern.memorystatus_vm_pressure_level' ? 2 : 34]);
-                return 0;
-            });
-            vi.spyOn(functions, 'darwin_low_power_mode_read').mockReturnValue(1);
-            vi.spyOn(functions, 'IOCopySystemLoadAdvisoryDetailed').mockReturnValue(functions.CFRetain(loadAdvisory));
+            const [{ memory }, host] = yield* Effect.all([supplyPressure, DarwinHost]);
             assert.deepStrictEqual(yield* host.pressure, { memory: { pressure: 'DISPATCH_MEMORYPRESSURE_WARN', freePercentage: 34 }, thermal: 'kOSThermalPressureLevelHeavy', loadAdvisory: { cpu: 'kIOSystemLoadAdvisoryLevelBad', battery: 'kIOSystemLoadAdvisoryLevelGreat' }, lowPowerMode: true });
             assert.sameDeepMembers(
-                queried.mock.calls.map(([name]) => name),
+                memory.mock.calls.map(([name]) => name),
                 ['kern.memorystatus_level', 'kern.memorystatus_vm_pressure_level'],
             );
         }),

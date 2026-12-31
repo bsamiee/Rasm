@@ -508,10 +508,10 @@ extension CMStereoViewComponents {
 extension CMFormatDescription {
     fileprivate var eyes: [Int64: ImageFrame.Eye] {
         get throws(RenderingError) {
-            let named = try (tagCollections ?? []).compactMap { tags throws(RenderingError) -> (Int64, ImageFrame.Eye)? in
+            let named = try (tagCollections ?? []).map { tags throws(RenderingError) -> (Int64, ImageFrame.Eye)? in
                 let (eye, layer) = try tags.view
                 return eye.flatMap { eye in layer.map { layer in (layer, eye) } }
-            }
+            }.compactMap(\.self)
             let count = ImageFrame.Eye.allCases.count
             try RenderingError.require(
                 named.isEmpty || named.count == count && Set(named.map(\.0)).count == count && Set(named.map(\.1)).count == count, .malformed,

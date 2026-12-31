@@ -19,15 +19,15 @@ public struct PathOutline: Equatable, Sendable {
     var counts: (regions: Int, sides: Int) { (drawn.regions.count, drawn.sides.count) }
 
     public init(_ path: Path, drawnIn size: CGSize? = nil, growth: EffectLength = 0) {
-        let extent = max(path.boundingRect.width, path.boundingRect.height)
+        let bounds = path.cgPath.boundingBox
+        let extent = max(bounds.width, bounds.height)
         let unit = extent.isNormal ? extent.binade : 1
-        var shrink = CGAffineTransform(scaleX: 1 / unit, y: 1 / unit)
-        let outline = (unsafe path.cgPath.copy(using: &shrink) ?? path.cgPath).normalized(using: .winding)
-        let components = outline.componentsSeparated(using: .winding)
+        let outline = path.applying(CGAffineTransform(scaleX: 1 / unit, y: 1 / unit))
+        let components = extent.isFinite ? outline.cgPath.normalized(using: .winding).componentsSeparated(using: .winding) : []
         let isAdmitted = extent.isFinite && components.count <= Int(effect_layer_most_regions)
         let figures = (isAdmitted ? components : []).map { figure in (bounds: figure.boundingBox, contours: VectorSegment.contours(of: figure, closingOpenSubpaths: true)) }
         let tolerances = sequence(first: Float(extent / unit) / 2048) { held in held * 2 }
-        let fitting = tolerances.prefix(isAdmitted ? 8 : 0).lazy.compactMap { tolerance in Self.edge(of: figures, within: tolerance) }.first { _ in true }
+        let fitting = tolerances.prefix(isAdmitted ? 8 : 0).lazy.compactMap { tolerance in try? Self.edge(of: figures, within: tolerance) }.first { _ in true }
         let excess = RenderingError.refused(
             .init(.invalid, at: "path", stating: "An outline takes \(effect_layer_most_regions) finite figures and \(effect_layer_most_sides) sides, and this path asks for more"))
         (self.path, self.size, self.growth, self.unit, drawn) = (path, size, growth, unit, fitting ?? LayerEdge(source: .regions, refusal: excess))
@@ -45,23 +45,29 @@ public struct PathOutline: Equatable, Sendable {
         return edge
     }
 
-    private static func edge(of figures: [(bounds: CGRect, contours: [[VectorSegment]])], within tolerance: Float) -> LayerEdge? {
+    private static func edge(of figures: [(bounds: CGRect, contours: [[VectorSegment]])], within tolerance: Float) throws(RenderingError) -> LayerEdge {
         let most = Int(effect_layer_most_sides)
-        let pieces = figures.map { figure in
-            let sides = figure.contours.flatMap { contour in Self.sides(of: contour, within: tolerance) }
-            let region = effect_layer_region(figure.bounds).with { region in region.sides = UInt32(min(most, sides.count)) }
-            return LayerEdge(source: .regions, regions: sides.isEmpty ? [] : [region], sides: sides)
+        var edge = LayerEdge(source: .regions)
+        edge.regions.reserveCapacity(figures.count)
+        try figures.forEach { figure throws(RenderingError) in
+            let first = edge.sides.count
+            try figure.contours.forEach { contour throws(RenderingError) in
+                let start = edge.sides.count
+                let bends = contour.lazy.flatMap { segment in segment.quadratics(within: tolerance) }
+                let corners = bends.lazy.flatMap { bend in arcs(SIMD2<Double>(bend.p0), SIMD2<Double>(bend.p1), SIMD2<Double>(bend.p2)) }
+                try corners.forEach { corner, bulge throws(RenderingError) in
+                    let side = effect_layer_side(corner: SIMD2<Float>(corner), bulge: Float(bulge), opens: edge.sides.count == start ? 1 : 0)
+                    try RenderingError.require(edge.sides.count + 1 < most && side.corner.isFinite && side.bulge.isFinite, .parameters)
+                    edge.sides.append(side)
+                }
+                let closing = edge.sides[start...].prefix(1).map { side in effect_layer_side(corner: side.corner, bulge: 0, opens: 0) }
+                edge.sides.append(contentsOf: closing)
+            }
+            let count = edge.sides.count - first
+            let region = effect_layer_region(figure.bounds).with { region in (region.first_side, region.sides) = (UInt32(first), UInt32(count)) }
+            edge.regions.append(contentsOf: count > 0 ? [region] : [])
         }
-        let sides = pieces.lazy.flatMap(\.sides)
-        return sides.count <= most && sides.allSatisfy { side in side.corner.x.isFinite && side.corner.y.isFinite && side.bulge.isFinite } ? pieces.joined(source: .regions) : nil
-    }
-
-    private static func sides(of contour: [VectorSegment], within tolerance: Float) -> [effect_layer_side] {
-        let bends = contour.flatMap { segment in segment.quadratics(within: tolerance) }
-        let corners = bends.flatMap { bend in arcs(SIMD2<Double>(bend.p0), SIMD2<Double>(bend.p1), SIMD2<Double>(bend.p2)) }
-        return (corners + corners.prefix(1).map { first in (first.corner, 0) }).enumerated().map { index, side in
-            effect_layer_side(corner: SIMD2<Float>(side.corner), bulge: Float(side.bulge), opens: index == 0 ? 1 : 0)
-        }
+        return edge
     }
 
     private static func arcs(_ start: SIMD2<Double>, _ control: SIMD2<Double>, _ end: SIMD2<Double>, depth: Int = 6) -> [(corner: SIMD2<Double>, bulge: Double)] {

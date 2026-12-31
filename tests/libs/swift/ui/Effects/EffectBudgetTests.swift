@@ -4,6 +4,7 @@ internal import EffectsLayout
 internal import Foundation
 internal import ImagingLayout
 internal import Interface
+internal import ParametersLayout
 internal import Rendering
 internal import ShadingLayout
 internal import SwiftUI
@@ -41,25 +42,68 @@ enum CrowdedDrawing: String, CaseIterable, Codable {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EffectBudgetTests {
-    private static func field<Record: BitwiseCopyable>(_ field: KeyPath<Record, UInt32>, in record: Data) -> UInt32 {
-        unsafe record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self)[keyPath: field] }
+    @Test func aParticleOutlineOwnsItsWholeStepAndRemovingItClearsTheProgram() throws {
+        let frame = EffectFrame(size: CGSize(width: 100, height: 100))
+        var population = Population.rectangles()
+        population.sprite.crowding = 1
+        let outlined = try population.draw(in: frame).placed(as: effect_population_layer.self, in: frame)
+        let header = MemoryLayout<parameter_step>.stride
+        let end = header + MemoryLayout<field_instruction>.size
+        try #require(outlined.payload.count >= end)
+        let stride = outlined.payload.bytes.load(fromByteOffset: 0, as: UInt32.self)
+        #expect(outlined.head.sprite.program.count == 1)
+        #expect(outlined.head.sprite.crowding == 1)
+        #expect(Int(stride) == outlined.payload.count)
+        #expect(outlined.payload.count.isMultiple(of: header))
+        #expect(outlined.payload.dropFirst(end).allSatisfy { byte in byte == 0 })
+
+        population.sprite = outlined.head.sprite
+        population.outline = nil
+        population.elements.density.follows = .linear(start: .leading, end: .trailing)
+        let disc = try population.draw(in: frame).placed(as: effect_population_layer.self, in: frame)
+        #expect(disc.head.sprite.program.count == 0)
+        #expect(disc.head.sprite.program.depth == 0)
+        #expect(disc.head.sprite.crowding == 0)
+        #expect(disc.payload.isEmpty)
     }
 
-    private static func field<Record: BitwiseCopyable>(_ field: KeyPath<Record, UInt32>, of effect: some DrawnEffect) -> UInt32 {
-        Self.field(field, in: effect.draw(in: EffectFrame(size: CGSize(width: 100, height: 100))).authored.bytes)
+    @Test func aHairlineBleedsAcrossTheWiderPixelAxis() throws {
+        var ink = BledInk(spread: 4, stroke: 0)
+        (ink.ink.share, ink.ink.age) = (3, 1)
+        let frame = EffectFrame(bounds: CGRect(x: 0, y: 0, width: 25, height: 50), context: .idle, raster: SIMD2(50, 50))
+        let placed = try ink.draw(in: frame).placed(in: frame, passes: 1)
+        #expect(placed.placement.spread.x == 3)
+        #expect(placed.placement.spread.y == 3)
     }
 
-    @Test func aCountOfACallerStaysWithinWhatEachPixelHasTimeToRead() {
-        let regions = (0..<5_000).map { index in effect_layer_region(CGRect(x: 10 * index, y: 0, width: 8, height: 8), radius: 2) }
-        let counts: [UInt32] = unsafe [
-            Self.field(\imaging_warp_waves.count, in: AuthoredRecord(Warp.Waves(count: .max, cyclesPerSecond: 1).record(at: 0)).bytes),
-            Self.field(\effect_spotlight.shape.regions, of: Spotlight(outline: .joined(regions, flow: 0))),
-            Self.field(\effect_layer_body.regions, of: LayerBody(outline: .joined(regions, flow: 10), surface: nil)),
-            Self.field(\effect_background_points.points, of: PointGradient(points: regions.map { _ in .init(position: .zero, color: .stated(.red)) }))
-        ]
-        #expect(counts == [64, 256, 256, 256])
+    @Test func aCountOfACallerStaysWithinWhatEachPixelHasTimeToRead() throws {
+        let frame = EffectFrame(size: CGSize(width: 100, height: 100))
+        let waves = AuthoredRecord(Warp.Waves(count: .max, cyclesPerSecond: 1).record(at: 0))
+        let gradient = PointGradient(points: Array(repeating: .init(position: .zero, color: .stated(.red)), count: 5_000))
+        let points = try gradient.draw(in: frame).placed(as: effect_background_points.self, in: frame)
+        try #require(waves.bytes.count == MemoryLayout<imaging_warp_waves>.stride)
+        #expect(waves.stated(as: imaging_warp_waves.self).count == 64)
+        #expect(points.head.points == 256)
+        #expect(points.payload.count == 256 * MemoryLayout<effect_background_point>.stride)
         let reads = [1, 16_384].map { side in EffectFrame(size: CGSize(width: side, height: side)).reads() }
         expectNoDifference(reads, [256, 8])
+    }
+
+    @Test func spotlightAndStylesKeepEveryRegionOrRefuseTheOutline() throws {
+        let frame = EffectFrame(size: CGSize(width: 100, height: 100))
+        let limit = Int(effect_layer_most_regions)
+        let regions = (0..<limit).map { index in effect_layer_region(CGRect(x: 10 * index, y: 0, width: 8, height: 8), radius: 2) }
+        let light = Spotlight(outline: .joined(regions, flow: 0)).draw(in: frame)
+        let layer = LayerBody(outline: .joined(regions, flow: 10), surface: nil).draw(in: frame)
+        let spotlight = try light.placed(as: effect_spotlight.self, in: frame)
+        let styles = try unsafe layer.placed(as: effect_layer_styles.self, in: frame).head
+        #expect(Int(spotlight.head.shape.regions) == limit)
+        #expect(spotlight.payload.count == regions.count * MemoryLayout<effect_layer_region>.stride)
+        let placed = unsafe Int(styles.body.regions)
+        #expect(placed == limit)
+        let excess = LayerOutline.joined(regions + [effect_layer_region(.zero)], flow: 0)
+        let refused = [Spotlight(outline: excess).draw(in: frame), LayerBody(outline: excess, surface: nil).draw(in: frame)]
+        refused.forEach { draw in #expect(draw.refusals.contains { refusal in refusal.place == "outline.figures" }) }
     }
 
     @Test(arguments: CrowdedDrawing.allCases) func workPastALimitIsRefusedByNameInPlaceOfCutShort(drawing: CrowdedDrawing) {
@@ -71,19 +115,20 @@ struct EffectBudgetTests {
         expectNoDifference(refusals.map(\.value), [Double(limit + 1)])
     }
 
-    @Test func anEffectKeepsItsLengthsOnBattery() {
-        func expectKept<Record: BitwiseCopyable>(_ effect: some DrawnEffect, _: Record.Type, _ location: SourceLocation = #Testing::sourceLocation) {
-            let records = [1, 0.5].map { share in
-                let drawn = effect.draw(in: EffectFrame(size: CGSize(width: 100, height: 100), budget: EffectBudget(sampleScale: share)))
-                return String(customDumping: unsafe drawn.authored.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) })
-            }
-            #expect(records[0] == records[1], sourceLocation: location)
-        }
-        expectKept(Blur(), imaging_blur.self)
-        expectKept(MotionBlur(travel: 24), imaging_path_blur.self)
-        expectKept(Kuwahara(), imaging_kuwahara.self)
-        expectKept(LayerBody.clearGlass, shading_surface_properties.self)
-        expectKept(Debanding(), imaging_deband.self)
-        expectKept(BlockGlitch(), imaging_glitch_settings.self)
+    @Test(arguments: [1.0, 0.5]) func theSamplingBudgetLeavesAuthoredLengthsInTheirOwnUnits(scale: Double) throws {
+        let frame = EffectFrame(size: CGSize(width: 200, height: 100), budget: EffectBudget(sampleScale: scale))
+        let blur = try Blur(radius: 8, across: 13).draw(in: frame).placed(as: imaging_blur.self, in: frame).head
+        let motion = try MotionBlur(travel: 24).draw(in: frame).placed(as: imaging_path_blur.self, in: frame).head
+        let brush = try Kuwahara(radius: 2.5).draw(in: frame).placed(as: imaging_kuwahara.self, in: frame).head
+        let thickness = try unsafe LayerBody.clearGlass.draw(in: frame).placed(as: effect_layer_body.self, in: frame).head.backing.thickness
+        let deband = try Debanding(radius: .share(0.125)).draw(in: frame).placed(as: imaging_deband.self, in: frame).head
+        let glitch = try BlockGlitch().draw(in: frame).placed(as: imaging_glitch_settings.self, in: frame).head
+        #expect(blur.radius.x == 8)
+        #expect(blur.radius.y == 13)
+        #expect(motion.travel.x == 24)
+        #expect(brush.radius == 0.025)
+        #expect(thickness == 6)
+        #expect(deband.radius == 12.5)
+        #expect(glitch.blocks.spacing == 0.035)
     }
 }

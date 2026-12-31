@@ -16,7 +16,7 @@ struct FluidTests {
         let ink = unsafe simulation_fluid_scene.injectedInk
         let copy = unsafe ink
         let presets = unsafe simulation_fluid_scene.presets
-        let index = unsafe presets.firstIndex { preset in preset.name == "injectedInk" }
+        let index = unsafe presets.firstIndex { preset in unsafe preset.name == "injectedInk" }
         let listed = unsafe presets[try #require(index)]
         let rows = unsafe ink.sources
         let entry = unsafe listed.value.sources

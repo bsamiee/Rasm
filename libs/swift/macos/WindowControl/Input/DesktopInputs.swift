@@ -222,7 +222,8 @@ extension WindowController {
             let first = await group.next()
             observer.end(watch)
             group.cancelAll()
-            let failures = await group.reduce(into: [first.flatMap(\.self)]) { failures, failure in failures.append(failure == .cancelled ? nil : failure) }
+            var failures = [first.flatMap(\.self)]
+            while let failure = await group.next() { failures.append(failure == .cancelled ? nil : failure) }
             return WindowControlError(failures)
         }
         try failure?.raise()

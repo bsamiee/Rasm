@@ -45,12 +45,14 @@ struct RecognizedDocumentTests {
 
     @Test func aBarcodePreservesBothBinaryPayloadsWithoutText() {
         let barcode = RecognizedDocument.Barcode(
-            symbology: .qr, payloadText: nil, payloadData: Data([0, 255]), supplementalPayloadText: nil, supplementalPayloadData: Data([1, 2]),
-            supplementalCompositeType: .linked, isGS1DataCarrier: true, isColorInverted: false, quad: nil, confidence: nil)
-        expectNoDifference(try JSONValue(encoding: barcode), .object([
-            "symbology": .string("qr"), "payloadData": .string("AP8="), "supplementalPayloadData": .string("AQI="), "supplementalCompositeType": .string("linked"),
-            "isGS1DataCarrier": .bool(true), "isColorInverted": .bool(false)
-        ]))
+            symbology: .qr, payloadText: nil, payloadData: Data([0, 255]), supplementalPayloadText: nil, supplementalPayloadData: Data([1, 2]), supplementalCompositeType: .linked,
+            isGS1DataCarrier: true, isColorInverted: false, quad: nil, confidence: nil)
+        expectNoDifference(
+            try JSONValue(encoding: barcode),
+            .object([
+                "symbology": .string("qr"), "payloadData": .string("AP8="), "supplementalPayloadData": .string("AQI="), "supplementalCompositeType": .string("linked"), "isGS1DataCarrier": .bool(true),
+                "isColorInverted": .bool(false)
+            ]))
     }
 
     @Test(arguments: branches) private func aListRepeatingAnOpenBranchStaysClosedBetweenItsSiblings(

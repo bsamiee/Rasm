@@ -50,7 +50,10 @@ struct BarrierTracker: Sendable {
         var producers: MTLStages { waits.values.reduce(into: []) { stages, after in stages.formUnion(after) } }
 
         mutating func include(after: MTLStages, before: MTLStages, visibility: MTL4VisibilityOptions) {
-            waits.merge(after.isEmpty || before.isEmpty ? [:] : [Wait(before: before, visibility: visibility): after]) { known, after in known.union(after) }
+            switch (after.isEmpty, before.isEmpty) {
+            case (false, false): waits[Wait(before: before, visibility: visibility), default: []].formUnion(after)
+            default: ()
+            }
         }
 
         mutating func waitForFramework(before stages: MTLStages, isAlias: Bool = false) {
@@ -94,9 +97,8 @@ struct BarrierTracker: Sendable {
 
     // --- [SUBMISSIONS]
 
-    mutating func beginSubmission(completedThrough: UInt64) {
-        submission += 1
-        completed = max(completed, completedThrough)
+    mutating func beginSubmission(_ id: UInt64, completedThrough: UInt64) {
+        (submission, completed) = (id, completedThrough)
         let isDue = recorded > sweepsPast
         history =
             !isDue

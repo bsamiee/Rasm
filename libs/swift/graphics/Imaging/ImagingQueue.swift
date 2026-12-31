@@ -234,7 +234,7 @@ public final class ImagingQueue: MemoryPressureResponder {
         let (width, height) = planes > 0 ? (IOSurfaceGetWidthOfPlane(surface, planeIndex), IOSurfaceGetHeightOfPlane(surface, planeIndex)) : (IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface))
         let fourCC = IOSurfaceGetPixelFormat(surface)
         let format = try RenderingError.require(
-            pixelFormat ?? metalFormat(for: fourCC, plane: planeIndex), or: .refused(.init(.unsupported, stating: "No texture reads plane \(planeIndex) of the pixel format \(fourCC)")))
+            pixelFormat ?? pixelPlane(for: fourCC, at: planeIndex)?.format, or: .refused(.init(.unsupported, stating: "No texture reads plane \(planeIndex) of the pixel format \(fourCC)")))
         return try device.texture(width: width, height: height, format: format, storage: .shared, usage: usage, over: (surface, planeIndex))
     }
 
@@ -297,15 +297,15 @@ final class ImageResources: MemoryPressureResponder {
 
     private static func shared(on device: any MTLDevice, color: PixelContract) throws(RenderingError) -> ImageResources {
         let key = Context(device: ObjectIdentifier(device), space: color.drawableColorSpace.linear, isDeep: color.isDeep)
-        let (resources, displaced) = try contexts.withLock { cache throws(RenderingError) in
+        let entry = try contexts.withLock { cache throws(RenderingError) in
             try cache.resolve(forKey: key) { () throws(RenderingError) in
                 let resources = try ImageResources(device: device, color: color, label: "Imaging.Context")
                 resources.observeSystemPressure()
                 return resources
             }
         }
-        defer { extendLifetime(displaced) }
-        return resources
+        extendLifetime(entry.displaced)
+        return entry.value
     }
 
     func applyMemoryPressure(_ level: MemoryPressure) { release(rings.withLock { held in held.compactMap(\.ring) }, under: level) }
@@ -337,32 +337,34 @@ extension Renderer {
     public func imageContext(color: PixelContract = .sdr) throws(RenderingError) -> ImagingQueue { try ImagingQueue(ring: offscreenRing(), colorContract: color, of: self) }
 }
 
-func metalFormat(for fourCC: OSType, plane: Int) -> MTLPixelFormat? {
+func pixelPlane(for fourCC: OSType, at plane: Int) -> (format: MTLPixelFormat, depth: Int)? {
     switch (fourCC, plane) {
-    case (kCVPixelFormatType_32BGRA, 0): .bgra8Unorm
-    case (kCVPixelFormatType_ARGB2101010LEPacked, 0): .bgr10a2Unorm
-    case (kCVPixelFormatType_422YpCbCr8, 0): .bgrg422
-    case (kCVPixelFormatType_422YpCbCr8_yuvs, 0): .gbgr422
-    case (kCVPixelFormatType_32RGBA, 0): .rgba8Unorm
-    case (kCVPixelFormatType_64RGBALE, 0): .rgba16Unorm
-    case (kCVPixelFormatType_64RGBAHalf, 0): .rgba16Float
-    case (kCVPixelFormatType_128RGBAFloat, 0): .rgba32Float
-    case (kCVPixelFormatType_OneComponent8, 0): .r8Unorm
-    case (kCVPixelFormatType_TwoComponent8, 0): .rg8Unorm
-    case (kCVPixelFormatType_OneComponent10, 0), (kCVPixelFormatType_OneComponent12, 0), (kCVPixelFormatType_OneComponent16, 0): .r16Unorm
-    case (kCVPixelFormatType_TwoComponent16, 0): .rg16Unorm
-    case (kCVPixelFormatType_OneComponent16Half, 0), (kCVPixelFormatType_DepthFloat16, 0), (kCVPixelFormatType_DisparityFloat16, 0): .r16Float
-    case (kCVPixelFormatType_OneComponent32Float, 0), (kCVPixelFormatType_DepthFloat32, 0), (kCVPixelFormatType_DisparityFloat32, 0): .r32Float
-    case (kCVPixelFormatType_TwoComponent16Half, 0): .rg16Float
-    case (kCVPixelFormatType_TwoComponent32Float, 0): .rg32Float
-    case (kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, _), (kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, _), (kCVPixelFormatType_422YpCbCr8BiPlanarVideoRange, _),
-        (kCVPixelFormatType_422YpCbCr8BiPlanarFullRange, _), (kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange, _), (kCVPixelFormatType_444YpCbCr8BiPlanarFullRange, _),
-        (kCVPixelFormatType_420YpCbCr8VideoRange_8A_TriPlanar, _):
-        plane == 1 ? .rg8Unorm : .r8Unorm
-    case (kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, _), (kCVPixelFormatType_420YpCbCr10BiPlanarFullRange, _), (kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange, _),
-        (kCVPixelFormatType_422YpCbCr10BiPlanarFullRange, _), (kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange, _), (kCVPixelFormatType_444YpCbCr10BiPlanarFullRange, _),
-        (kCVPixelFormatType_422YpCbCr16BiPlanarVideoRange, _), (kCVPixelFormatType_444YpCbCr16BiPlanarVideoRange, _):
-        plane == 1 ? .rg16Unorm : .r16Unorm
+    case (kCVPixelFormatType_32BGRA, 0): (.bgra8Unorm, 8)
+    case (kCVPixelFormatType_ARGB2101010LEPacked, 0): (.bgr10a2Unorm, 10)
+    case (kCVPixelFormatType_422YpCbCr8, 0): (.bgrg422, 8)
+    case (kCVPixelFormatType_422YpCbCr8_yuvs, 0): (.gbgr422, 8)
+    case (kCVPixelFormatType_32RGBA, 0): (.rgba8Unorm, 8)
+    case (kCVPixelFormatType_64RGBALE, 0): (.rgba16Unorm, 16)
+    case (kCVPixelFormatType_64RGBAHalf, 0): (.rgba16Float, 16)
+    case (kCVPixelFormatType_128RGBAFloat, 0): (.rgba32Float, 32)
+    case (kCVPixelFormatType_OneComponent8, 0): (.r8Unorm, 8)
+    case (kCVPixelFormatType_TwoComponent8, 0): (.rg8Unorm, 8)
+    case (kCVPixelFormatType_OneComponent10, 0): (.r16Unorm, 10)
+    case (kCVPixelFormatType_OneComponent12, 0): (.r16Unorm, 12)
+    case (kCVPixelFormatType_OneComponent16, 0): (.r16Unorm, 16)
+    case (kCVPixelFormatType_TwoComponent16, 0): (.rg16Unorm, 16)
+    case (kCVPixelFormatType_OneComponent16Half, 0), (kCVPixelFormatType_DepthFloat16, 0), (kCVPixelFormatType_DisparityFloat16, 0): (.r16Float, 16)
+    case (kCVPixelFormatType_OneComponent32Float, 0), (kCVPixelFormatType_DepthFloat32, 0), (kCVPixelFormatType_DisparityFloat32, 0): (.r32Float, 32)
+    case (kCVPixelFormatType_TwoComponent16Half, 0): (.rg16Float, 16)
+    case (kCVPixelFormatType_TwoComponent32Float, 0): (.rg32Float, 32)
+    case (kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, 0...1), (kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, 0...1), (kCVPixelFormatType_422YpCbCr8BiPlanarVideoRange, 0...1),
+        (kCVPixelFormatType_422YpCbCr8BiPlanarFullRange, 0...1), (kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange, 0...1), (kCVPixelFormatType_444YpCbCr8BiPlanarFullRange, 0...1),
+        (kCVPixelFormatType_420YpCbCr8VideoRange_8A_TriPlanar, 0...2):
+        (plane == 1 ? .rg8Unorm : .r8Unorm, 8)
+    case (kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, 0...1), (kCVPixelFormatType_420YpCbCr10BiPlanarFullRange, 0...1), (kCVPixelFormatType_422YpCbCr10BiPlanarVideoRange, 0...1),
+        (kCVPixelFormatType_422YpCbCr10BiPlanarFullRange, 0...1), (kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange, 0...1), (kCVPixelFormatType_444YpCbCr10BiPlanarFullRange, 0...1):
+        (plane == 1 ? .rg16Unorm : .r16Unorm, 10)
+    case (kCVPixelFormatType_422YpCbCr16BiPlanarVideoRange, 0...1), (kCVPixelFormatType_444YpCbCr16BiPlanarVideoRange, 0...1): (plane == 1 ? .rg16Unorm : .r16Unorm, 16)
     default: nil
     }
 }

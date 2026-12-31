@@ -1,5 +1,4 @@
 internal import Algorithms
-internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
 public import CoreMedia
@@ -171,7 +170,7 @@ final class CaptureStreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, SCR
                 await Task.withDeadline(in: movie.timeout, clock: clock) { [recorded] in await recorded.outcome() }.flatMap(\.self) ?? .failure(.unansweredMayHaveRun)
             default: .success(())
             }
-        return [stopped, removed, written[case: \.failure]].compactMap(\.self) + state.withLock(\.failures) + detached
+        return [stopped, removed, written.failure].compactMap(\.self) + state.withLock(\.failures) + detached
     }
 
     private func stop(_ stream: SCStream) async -> WindowServerError? {
@@ -238,7 +237,7 @@ extension CaptureService {
         }
         let teardown = await withTaskCancellationShield { await output.disconnect(from: stream, types: attached, receiving: receiving, movie: movie) }.flatMap(\.errors)
         let outcome = result.flatMap { Task.isCancelled ? .failure(.cancelled) : .success($0) }
-        let reported = outcome[case: \.failure]?.errors ?? []
+        let reported = outcome.failure?.errors ?? []
         let failures = teardown.indexed().compactMap { index, failure -> WindowServerError? in reported.contains(failure) || teardown[..<index].contains(failure) ? nil : failure }
         return try outcome.joined(with: WindowServerError(failures))
     }

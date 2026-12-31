@@ -41,12 +41,13 @@ struct WheelEventTests {
         expectNoDifference(timing.stage, .momentum(.ended))
     }
 
-    @Test func aMomentumOptionAloneStaysOnTheRecordWithoutTiming() throws {
+    @Test func aMomentumOptionOnlyProvidesTimingWithAPhase() throws {
+        expectNoDifference(WheelEvent.Timing(SIMD3(0, 0, 1), at: now), nil)
         let event = try scroll([.scrollWheelEventMomentumOptionPhase: 1])
         let record = try #require(WheelEvent.Quartz(event))
-        expectNoDifference(record.phaseWords, SIMD3(0, 0, 1))
-        expectNoDifference(record.timing(readAt: now), nil)
-        expectNoDifference(WheelEvent.Timing(scrollEvent: event, readAt: now), nil)
+        expectNoDifference(record.phaseWords, SIMD3(0, 1, 1))
+        expectNoDifference(record.timing(readAt: now)?.stage, .momentum(.began))
+        expectNoDifference(WheelEvent.Timing(scrollEvent: event, readAt: now), record.timing(readAt: now))
         expectNoDifference(try WheelEvent.Timing(scrollEvent: scroll([:]), readAt: now)?.stage, .impulse)
     }
 

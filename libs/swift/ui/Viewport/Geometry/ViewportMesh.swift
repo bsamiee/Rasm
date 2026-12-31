@@ -141,7 +141,7 @@ public struct ViewportMesh: Sendable {
 
     @unsafe func rows<Row: BitwiseCopyable>(at address: UInt64, count: Int, as _: Row.Type = Row.self) throws(RenderingError) -> UnsafeBufferPointer<Row> {
         switch try column(at: address) {
-        case let (buffer, offset)?:
+        case (let buffer, let offset)?:
             let bytes = try buffer.region(offset: offset, length: count * MemoryLayout<Row>.stride)
             try RenderingError.require(bytes.lowerBound.isMultiple(of: MemoryLayout<Row>.alignment), .region)
             try RenderingError.require(buffer.storageMode == .shared, .storageMode(.shared))

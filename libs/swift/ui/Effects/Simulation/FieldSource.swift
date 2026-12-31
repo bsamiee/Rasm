@@ -19,9 +19,7 @@ public protocol FieldSource: Codable, Hashable, Sendable {
 extension FieldSource {
     public var authoredColors: [EffectColor] { [] }
 
-    public func reading(_ reading: Reading, unit: parameter_unit = .one, cells: Int = 128) -> Field {
-        .picture(.made(FieldReading(self, reading, cells: cells), holds: .data), unit: unit)
-    }
+    public func reading(_ reading: Reading, unit: parameter_unit = .one, cells: Int = 128) -> Field { .picture(.made(FieldReading(self, reading, cells: cells), holds: .data), unit: unit) }
 }
 
 struct FieldReading: PictureSource {

@@ -26,7 +26,10 @@ cmake_path(RELATIVE_PATH oidn_rpath BASE_DIRECTORY "${CMAKE_INSTALL_FULL_LIBDIR}
 
 add_library(${PROJECT_NAME} SHARED denoising.mm)
 target_interface(${PROJECT_NAME})
-target_link_libraries(${PROJECT_NAME} PRIVATE ${oidn_api} rasm-outcomes rasm-parameters rasm-scheduling)
+target_link_libraries(
+    ${PROJECT_NAME}
+    PRIVATE ${oidn_api} rasm-outcomes rasm-parameters rasm-scheduling rasm-shading
+)
 target_exports(${PROJECT_NAME} denoising_)
 target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalPerformanceShaders)
 set_target_properties(${PROJECT_NAME} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH "@loader_path/${oidn_rpath}")

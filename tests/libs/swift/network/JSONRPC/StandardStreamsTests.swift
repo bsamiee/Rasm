@@ -64,6 +64,8 @@ private enum Request: Decodable, Sendable {
             }
             let flagsAfter = fcntl(STDIN_FILENO, F_GETFL)
             expectNoDifference(flagsAfter, flagsBefore)
+            try FileDescriptor.standardInput.close()
+            try FileDescriptor.standardOutput.close()
         }
     }
 }

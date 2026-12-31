@@ -186,7 +186,8 @@ typedef enum __attribute__((enum_extensibility(open))) effect_population_layer_r
 
 typedef struct effect_population_layer_scene {
     effect_population_layer layer MEANING("Its tables are bound by their roles, or hold textures the caller keeps resident");
-    const void* _Nullable outline MEANING("Steps of the outline one after another, each behind its header, as many as its program counts. Null for a disc");
+    const void* _Nullable SIZED_BY(outline_size) outline MEANING("Steps of the outline one after another, each behind its header, as many as its program counts. Null for a disc");
+    size_t outline_size MEANING("Bytes of the steps including headers and padding");
     effect_canvas canvas MEANING("Colors of the ramp, then that of the outline");
 } effect_population_layer_scene;
 
@@ -234,7 +235,8 @@ MEANING("Farthest an element shows from its place, by its size and the scale of 
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t effect_population_plan(const effect_population* population, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t effect_population_plan(
+    const effect_population* population, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Whether a pixel of a layer of this extent can visit every place the layer asks for, both in points and the texel being one pixel. Past that the picture would miss elements. "
                          "Where not, the refusal names the control to change, its value and the nearest one that passes. "

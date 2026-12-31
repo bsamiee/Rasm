@@ -266,7 +266,7 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
             effect_layer_sheet_plan, reading: Dictionary(uniqueKeysWithValues: pictures), writing: [Pass.Plan.Role(effect_layer_sheet_role.target): .texture(target)],
             library: EffectLibrary.planLibrary
         ) { storage in
-            storage.keep(arena)
+            unsafe storage.keep(arena)
             return unsafe sheet
         }
     }
@@ -274,9 +274,7 @@ public indirect enum RegionPicture: Codable, Equatable, Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension CGRect {
-    fileprivate var isDrawable: Bool { !isInfinite && origin.x.isFinite && origin.y.isFinite && size.width.isFinite && size.width > 0 && size.height.isFinite && size.height > 0 }
-}
+extension CGRect { fileprivate var isDrawable: Bool { !isInfinite && origin.x.isFinite && origin.y.isFinite && size.width.isFinite && size.width > 0 && size.height.isFinite && size.height > 0 } }
 
 extension RenderingError {
     fileprivate static func located<Value>(at path: String, _ operation: () throws(Self) -> Value) throws(Self) -> Value {

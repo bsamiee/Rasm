@@ -177,9 +177,7 @@ material_exchanged(const material_texel texel, const packed_float3 glow) {
         .metal = {red.metal, green.metal, blue.metal},
         .index = surface.ior,
         .reflectance =
-            {SCALAR(fmin)(surface.specular.x * facing, 1.0F) * red.veil,
-                SCALAR(fmin)(surface.specular.y * facing, 1.0F) * green.veil,
-                SCALAR(fmin)(surface.specular.z * facing, 1.0F) * blue.veil},
+            {SCALAR(fmin)(surface.specular.x * facing, 1.0F) * red.veil, SCALAR(fmin)(surface.specular.y * facing, 1.0F) * green.veil, SCALAR(fmin)(surface.specular.z * facing, 1.0F) * blue.veil},
         .opacity = surface.opacity,
         .attenuation =
             {PRECISE(exp)(-material_exchange_density(surface.transmission.x, 1.0F - surface.scattering.x)),

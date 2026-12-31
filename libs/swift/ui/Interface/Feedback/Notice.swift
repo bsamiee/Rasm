@@ -159,7 +159,8 @@ public struct NoticeBanner: View {
             details
             notice.actions.isEmpty ? nil : actions
         }.fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(theme.spacing.contentPadding).surface(tier, in: theme.surfaceShape(metrics.corners))
-            .onChange(of: isReading, initial: true) { card?.holdReading(isReading, by: mount) }.onChange(of: isAssisted, initial: true) { card?.holdAutomaticTimeout(isAssisted, by: mount) }.onDisappear {
+            .onChange(of: isReading, initial: true) { card?.holdReading(isReading, by: mount) }.onChange(of: isAssisted, initial: true) { card?.holdAutomaticTimeout(isAssisted, by: mount) }
+            .onDisappear {
                 card?.holdReading(false, by: mount)
                 card?.holdAutomaticTimeout(nil, by: mount)
             }.accessibilityElement(children: .contain)

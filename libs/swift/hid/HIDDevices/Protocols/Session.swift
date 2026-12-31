@@ -43,9 +43,7 @@ extension HIDConnection {
     }
 
     func recognized<Model: Session>(_: Model.Type) throws(DeviceError) -> (target: Target, session: Model, descriptor: Descriptor) {
-        try state.withLock { state throws(DeviceError) in
-            (state.endpoint, try DeviceError.require(state.session as? Model, or: .unsupportedRoute), state.descriptor)
-        }
+        try state.withLock { state throws(DeviceError) in (state.endpoint, try DeviceError.require(state.session as? Model, or: .unsupportedRoute), state.descriptor) }
     }
 }
 

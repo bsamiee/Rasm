@@ -17,8 +17,7 @@ public struct Halo: DrawnEffect {
 
     public static let shaders = ShaderBundle(.module, digest: shaderInterfaceDigest)
 
-    private let storage: RecordStorage<Ring>
-
+    public let storage: RecordStorage<Ring>
     public var radius: EffectLength
     public var color: EffectColor
 
@@ -41,7 +40,7 @@ public struct Halo: DrawnEffect {
 
     private func draw(in frame: EffectFrame, following: Following?) -> EffectDraw {
         let distance = Varying(frame.points(radius), follows: following)
-        let record = Ring(radius: Float(distance.value), color: color.displayP3(in: frame.context))
+        let record = Ring(radius: distance.value, color: color.displayP3(in: frame.context))
         let members = distance.members(at: \Ring.radius, storage: storage)
         return EffectDraw(record, in: Self.shaders, storage: storage, members: members)
     }
@@ -50,6 +49,8 @@ public struct Halo: DrawnEffect {
 public struct Ring: BitwiseCopyable, Sendable {
     public let radius: Float
     public let color: SIMD4<Float>
+
+    public init(radius: Double, color: SIMD4<Float>) { (self.radius, self.color) = (Float(radius), color) }
 
     public var diameter: Float { 2 * radius }
 }

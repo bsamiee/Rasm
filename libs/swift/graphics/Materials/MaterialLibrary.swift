@@ -224,10 +224,11 @@ protocol LibraryRecord {
         let storage = try RecordArena.with { arena throws(RenderingError) in
             let path = { (file: URL) in unsafe arena.text(file.path(percentEncoded: false)) }
             let sources = unsafe zip(shaders, listings).map { source, listing in
-                let (shader, file): (scheduling_shaders, URL?) = switch source.library {
-                case .file(let url): unsafe (scheduling_shaders(path: path(url), bytes: nil, size: 0), url)
-                case .bytes(let data): unsafe (scheduling_shaders(path: nil, bytes: arena.copy(data), size: data.count), nil)
-                }
+                let (shader, file): (scheduling_shaders, URL?) =
+                    switch source.library {
+                    case .file(let url): unsafe (scheduling_shaders(path: path(url), bytes: nil, size: 0), url)
+                    case .bytes(let data): unsafe (scheduling_shaders(path: nil, bytes: arena.copy(data), size: data.count), nil)
+                    }
                 let text = unsafe arena.copy(listing.text).bindMemory(to: CChar.self, capacity: listing.text.count)
                 return unsafe (file: file, record: material_source(shaders: shader, listing: text, listing_size: listing.text.count))
             }

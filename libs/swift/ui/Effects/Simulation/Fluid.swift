@@ -209,13 +209,9 @@ internal import Synchronization
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
-    public var drivers: EffectDriver {
-        [.clock, sources.drivers, bodies.drivers, [numbers, around, look.record].drivers, lamps.flatMap(\.pictures).drivers]
-    }
+    public var drivers: EffectDriver { [.clock, sources.drivers, bodies.drivers, [numbers, around, look.record].drivers, lamps.flatMap(\.pictures).drivers] }
 
-    public var authoredColors: [EffectColor] {
-        sources.authoredColors + bodies.authoredColors + [numbers, around, look.record].authoredColors + lamps.flatMap(\.pictures).authoredColors
-    }
+    public var authoredColors: [EffectColor] { sources.authoredColors + bodies.authoredColors + [numbers, around, look.record].authoredColors + lamps.flatMap(\.pictures).authoredColors }
 
     private var numbers: AuthoredRecord {
         var falling = fluid
@@ -377,7 +373,7 @@ internal import Synchronization
 extension Fluid {
     public func varying(_ member: KeyPath<simulation_air, some FieldNumber>, following: Following) -> Self { with { fluid in fluid.airMembers.append(.varying(member, following: following)) } }
 
-    public func displacement(over seconds: Double) -> Field { reading(.velocity, unit: .meterPerSecond).combined(.product, with: .value(Float(seconds) / space.metersAcross)) }
+    public func displacement(over seconds: Double) -> Field { reading(.velocity, unit: .meter_per_second).combined(.product, with: .value(Float(seconds) / space.metersAcross)) }
 
     public func pushed(by velocity: Field, within cover: Following? = nil, perSecond rate: Double = 60) -> Self {
         var push = simulation_fluid_source.plain
@@ -396,9 +392,7 @@ final class FluidActivity: Sendable {
 
     func expect(_ step: SimulationStep) { held.withLock { held in held = (step, []) } }
 
-    func answer(_ step: SimulationStep, with awake: @autoclosure () -> [UInt32]) {
-        held.withLock { held in held = held?.step == step ? (step, awake()) : held }
-    }
+    func answer(_ step: SimulationStep, with awake: @autoclosure () -> [UInt32]) { held.withLock { held in held = held?.step == step ? (step, awake()) : held } }
 }
 
 private struct FluidDesign: @unsafe RecordOverRows, Sendable {
@@ -431,9 +425,7 @@ private struct FluidDesign: @unsafe RecordOverRows, Sendable {
         let count = readings + blocks.x * blocks.y * blocks.z
         let buffer = try graph.commandQueue.device.buffer(of: UInt32.self, count: count, options: .storageModeShared)
         graph.onSubmission(of: activity) { activity.expect(step) }
-        graph.onCompletion {
-            activity.answer(step, with: (try? unsafe buffer.rows(of: UInt32.self, offset: readings * MemoryLayout<UInt32>.stride, count: count - readings)) ?? [])
-        }
+        graph.onCompletion { activity.answer(step, with: (try? unsafe buffer.rows(of: UInt32.self, offset: readings * MemoryLayout<UInt32>.stride, count: count - readings)) ?? []) }
         return buffer
     }
 

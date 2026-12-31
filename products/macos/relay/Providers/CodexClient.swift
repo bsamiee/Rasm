@@ -128,7 +128,9 @@ actor CodexClient: ProviderClient {
         let (overrides, sessions) = (try daemonOverrides(), try clients(activeHome).filter { client in client.terminal != nil })
         try AccountError.checkCancellation()
         switch sessions {
-        case []: try await withTaskCancellationShield { () async throws(AccountError) in try await daemon("stop", executable: executable, within: Self.daemonLimit) }
+        case []:
+            let stopped = Task.immediate { await Result { () async throws(AccountError) in try await self.daemon("stop", executable: executable, within: Self.daemonLimit) } }
+            try await stopped.value.get()
         case let sessions: throw AccountError.sessionsOnDaemon(sessions)
         }
         return try await AccountError.withCleanup(admitted) { () async throws(AccountError) in try await daemon("start", executable: executable, within: Self.daemonLimit, overrides: overrides) }

@@ -73,7 +73,8 @@ typedef struct simulation_particle_design {
     size_t field_count;
     const field_node* _Nullable COUNTED_BY(source_count) sources RECORD(simulation_particle_origin) MEANING("What gives birth");
     size_t source_count;
-    const field_node* _Nullable COUNTED_BY(force_count) forces RECORD(simulation_particle_force) MEANING("What moves and changes a particle, from the first to the last. Forces add up until a move applies them");
+    const field_node* _Nullable COUNTED_BY(force_count) forces RECORD(simulation_particle_force)
+        MEANING("What moves and changes a particle, from the first to the last. Forces add up until a move applies them");
     size_t force_count;
     const simulation_fluid* _Nullable fluid MEANING("Fluid of the same world, made before, whose air carries the particles and whose bodies stop them");
 } simulation_particle_design;
@@ -112,8 +113,8 @@ static_assert(sizeof(simulation_particle_design) == 80U && sizeof(simulation_par
 extern "C" {
 #endif
 
-[[gnu::nothrow]] MEANING("One step from the state before it to a fresh one, by which the same design gives the same bytes") size_t simulation_particles_plan(
-    const simulation_particle_step* step, SCHEDULING_OUTPUT);
+[[gnu::nothrow]]
+MEANING("One step from the state before it to a fresh one, by which the same design gives the same bytes") size_t simulation_particles_plan(const simulation_particle_step* step, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Counts the pictures and volumes a step reads, 0 for one the plan refuses, and names the first of them. Each takes the role as far past simulation_particles_role_pictures as "
                          "its place") size_t

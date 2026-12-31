@@ -86,13 +86,12 @@ struct RecordLayoutTests {
 
     // --- [SHADERS]
 
-    @Test(arguments: try [
-        (Glow.storage.layout, nil), (Grown.storage.layout, .recordSize(binding: "glow", host: 48, shader: 32)), (Table.storage.layout, .recordSize(binding: "glow", host: 16, shader: 32)),
-        (Swapped.storage.layout, .recordField(binding: "glow", host: "gain", shader: "count", offset: 0))
-    ] as [(RecordLayout, RenderingError.Requirement?)])
-    func refusesARecordInAnotherLayoutThanItsShader(host: RecordLayout, refusal: RenderingError.Requirement?) {
-        #expect(Glow.shader.refusal(of: host, named: "glow") == refusal)
-    }
+    @Test(
+        arguments: try [
+            (Glow.storage.layout, nil), (Grown.storage.layout, .recordSize(binding: "glow", host: 48, shader: 32)), (Table.storage.layout, .recordSize(binding: "glow", host: 16, shader: 32)),
+            (Swapped.storage.layout, .recordField(binding: "glow", host: "gain", shader: "count", offset: 0))
+        ] as [(RecordLayout, RenderingError.Requirement?)]) func refusesARecordInAnotherLayoutThanItsShader(host: RecordLayout, refusal: RenderingError.Requirement?)
+    { #expect(Glow.shader.refusal(of: host, named: "glow") == refusal) }
 
     @Test(arguments: [
         (RecordLayout(of: Float.self), RecordLayout(.float4)), (RecordLayout(of: SIMD4<Float>.self), RecordLayout(.float)), (RecordLayout(of: SIMD4<Float>.self), RecordLayout(.float4x4)),
@@ -126,6 +125,19 @@ struct RecordLayoutTests {
     }
 
     // --- [BYTES]
+
+    @Test func anEmptyListOfAlignedRecordsLeavesTheFollowingRowsAtTheStart() throws {
+        let storage = try Glow.storage
+        let empty: [Glow] = []
+        let color = Glow(gain: 2, tint: SIMD4(1, 2, 3, 4))
+        let rows = RecordRows(empty, storage: storage) + RecordRows([color], storage: storage)
+        #expect(rows.refusals.isEmpty)
+        try #require(rows.bytes.count == MemoryLayout<Glow>.stride)
+        let tint = rows.bytes.bytes.load(fromByteOffset: 16, as: SIMD4<Float>.self)
+        let bytes = storage.layout.bytes(copying: empty.span)
+        #expect(tint == color.tint)
+        #expect(bytes.isEmpty)
+    }
 
     @Test(arguments: [UInt32(0x3F80_0000), 0x8000_0000, 0x7FC0_0123], [UInt8.zero, .max]) func copiesEveryStatedBitAndZeroesThePadding(gain: UInt32, padding: UInt8) throws {
         var rows = [Grown](repeating: Grown(), count: 2)
@@ -161,18 +173,12 @@ struct RecordLayoutTests {
         (#""least":2,"most":7,"flags":true,"cases":[{"name":"near","title":"Near","value":1},{"name":"far","title":"Far","value":8}]"#, "most")
     ]) func anEmptyRangeIsRefusedAtItsUpperBound(limits: String, endpoint: String) {
         let row = #"{"path":"options","title":"Options","kind":"choice","scalar":"uint64",\#(limits)}"#
-        #expect {
-            try JSONDecoder().decode(RecordParameter.self, from: Data(row.utf8))
-        } throws: { error in
-            switch error {
-            case DecodingError.dataCorrupted(let context): context.codingPath.map(\.stringValue) == [endpoint]
-            default: false
-            }
-        }
+        let error = #expect(throws: DecodingError.self) { try JSONDecoder().decode(RecordParameter.self, from: Data(row.utf8)) }
+        let path = if case .dataCorrupted(let context) = error { context.codingPath.map(\.stringValue) } else { [String]() }
+        #expect(path == [endpoint])
     }
 
-    @Test(arguments: [(0, []), (3, nil), (7, ["first", "pair", "both"])] as [(Int128, [String]?)])
-    func overlappingOptionsKeepEveryBitWhenNamesAloneCannot(value: Int128, names: [String]?) throws {
+    @Test(arguments: [(0, []), (3, nil), (7, ["first", "pair", "both"])] as [(Int128, [String]?)]) func overlappingOptionsKeepEveryBitWhenNamesAloneCannot(value: Int128, names: [String]?) throws {
         let flags: [RecordParameter.Case] = [
             .init(name: "first", title: "First", meaning: nil, value: 1), .init(name: "pair", title: "Pair", meaning: nil, value: 6), .init(name: "both", title: "Both", meaning: nil, value: 5)
         ]
@@ -217,10 +223,12 @@ struct RecordLayoutTests {
         #expect(RecordLayout(of: [2 of Glow].self).refusal?.reason == .unknown)
     }
 
-    @Test(arguments: [
-        ([.init("brightness", \.brightness)], .absent), ([.init("count", \.count), .init("count", \.gain)], .repeated), ([.init("count", \.count), .init("first", \.count)], .unfit)
-    ] as [([RecordStorage<Glow>.Member], RenderingError.Refusal.Reason)])
-    private func membersThatHoldNoBytesOfTheirOwnAreRefused(fields: [RecordStorage<Glow>.Member], reason: RenderingError.Refusal.Reason) {
+    @Test(
+        arguments: [([.init("brightness", \.brightness)], .absent), ([.init("count", \.count), .init("count", \.gain)], .repeated), ([.init("count", \.count), .init("first", \.count)], .unfit)]
+            as [([RecordStorage<Glow>.Member], RenderingError.Refusal.Reason)]) private func membersThatHoldNoBytesOfTheirOwnAreRefused(
+            fields: [RecordStorage<Glow>.Member], reason: RenderingError.Refusal.Reason
+        )
+    {
         let refused = #expect(throws: RenderingError.self) { try RecordStorage(fields: fields) }
         #expect(refused?.refusal?.reason == reason)
     }

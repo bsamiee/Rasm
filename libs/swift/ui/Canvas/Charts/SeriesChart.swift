@@ -81,9 +81,7 @@ public import SwiftUI
     @Init(.public, default: MetalSurfaceConfiguration()) private let configuration: MetalSurfaceConfiguration
     @Init(.public, default: nil) private let device: (any MTLDevice)?
 
-    private var selected: Binding<Position.PrimitivePlottable?> {
-        selection?.chartPosition(reading: { $0.primitivePlottable }, storing: { Position(primitivePlottable: $0) }) ?? $pinned
-    }
+    private var selected: Binding<Position.PrimitivePlottable?> { selection?.chartPosition(reading: { $0.primitivePlottable }, storing: { Position(primitivePlottable: $0) }) ?? $pinned }
 
     private var text: SeriesText<Position> { SeriesText(positions: positions, values: values, domain: data.positions, locale: locale, calendar: calendar, supplied: data.supplied) }
 
@@ -93,11 +91,7 @@ public import SwiftUI
     // --- [PRESENTATION]
 
     public var body: some View {
-        if data.positions.isEmpty {
-            chartStyle.empty(symbol: "chart.xyaxis.line")
-        } else {
-            chart(of: shown).chartExport(description?.title ?? values.title, table: table) { picture(of: data) }
-        }
+        if data.positions.isEmpty { chartStyle.empty(symbol: "chart.xyaxis.line") } else { chart(of: shown).chartExport(description?.title ?? values.title, table: table) { picture(of: data) } }
     }
 
     private var table: @Sendable () -> [[String]] {
@@ -110,7 +104,8 @@ public import SwiftUI
         let length = domains?.held.map(\.length) ?? visibleLength
         let visible = length != nil && plot.origin == data.origin ? plot.visible : nil
         let cached = picture?.input
-        let reusable = cached?.plot == plot && cached?.visible == visible && cached?.scale == displayScale && cached?.drawing.style == style && cached?.drawing.settings == chartStyle && cached?.data == data
+        let reusable =
+            cached?.plot == plot && cached?.visible == visible && cached?.scale == displayScale && cached?.drawing.style == style && cached?.drawing.settings == chartStyle && cached?.data == data
         let marks = marks(of: data, in: visible, size: plot.size, scale: displayScale, reusing: reusable ? cached?.drawing.rows : nil)
         let bounds = domains?.held ?? bounds(of: marks, on: data, length: length)
         let readings = SeriesReadings(data, text: text, style: style, visible: plot.frames?.interval(on: style.positionAxis), direction: direction, rows: marks.rows)
@@ -248,8 +243,7 @@ public import SwiftUI
     private func present(_ result: Result<Void, RenderingError>?, of id: UUID) {
         let presented = result?.success != nil
         switch picture {
-        case let current? where current.id == id && invocation == id && current.isPresented != presented:
-            withTransaction(Transaction(animation: nil)) { picture?.isPresented = presented }
+        case let current? where current.id == id && invocation == id && current.isPresented != presented: withTransaction(Transaction(animation: nil)) { picture?.isPresented = presented }
         default: ()
         }
     }
@@ -258,8 +252,8 @@ public import SwiftUI
         let measured =
             frames.map { frames in
                 Plot(
-                    frames: frames, mapping: domains.map { _ in ChartDomains.Mapping(proxy, in: frames) }, bounds: domains == nil ? nil : bounds, frame: frame(of: data, in: frames, on: proxy), origin: data.origin,
-                    visible: [frames.visible.minX, frames.visible.maxX].compactMap { x in data.offset(atX: x, in: proxy) }.extent)
+                    frames: frames, mapping: domains.map { _ in ChartDomains.Mapping(proxy, in: frames) }, bounds: domains == nil ? nil : bounds, frame: frame(of: data, in: frames, on: proxy),
+                    origin: data.origin, visible: [frames.visible.minX, frames.visible.maxX].compactMap { x in data.offset(atX: x, in: proxy) }.extent)
             } ?? Plot()
         return Color.clear.onChange(of: measured, initial: true) {
             plot = measured
@@ -295,10 +289,10 @@ public import SwiftUI
         let (ids, plot, shown) = (data.series.map(\.id), frames.plot, frames.visible.insetBy(dx: -margin, dy: -margin))
         let colors = palette.chartColors(for: ids, overrides: data.statedColors)
         func printed() -> some View {
-            domained(Chart { marks.content(.printed) }, of: data, within: bounds).chartForegroundStyleScale(domain: ids, range: colors, type: .category).chartXAxis(.hidden).chartYAxis(
-            .hidden
-        ).chartLegend(.hidden).frame(width: plot.width, height: plot.height).position(x: plot.width / 2 - shown.minX, y: plot.height / 2 - shown.minY).frame(width: shown.width, height: shown.height)
-            .clipped()
+            domained(Chart { marks.content(.printed) }, of: data, within: bounds).chartForegroundStyleScale(domain: ids, range: colors, type: .category).chartXAxis(.hidden).chartYAxis(.hidden)
+                .chartLegend(.hidden).frame(width: plot.width, height: plot.height).position(x: plot.width / 2 - shown.minX, y: plot.height / 2 - shown.minY).frame(
+                    width: shown.width, height: shown.height
+                ).clipped()
         }
         return ZStack {
             PlotArea(

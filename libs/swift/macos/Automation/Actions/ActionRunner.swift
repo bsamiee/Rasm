@@ -222,12 +222,12 @@ extension ApplicationSession {
                     report.state = state ?? report.state
                     report.frames = frames
                     report.released += [failure].compactMap(\.self)
-                    report.outcomes = restored == .success(.restored(back: true))
+                    report.outcomes =
+                        restored == .success(.restored(back: true))
                         ? report.outcomes.map { entry in entry.map { outcome in outcome.with { $0.restored = $0.restored?.returningFront } } } : report.outcomes
                     return report
                 }
-                return try await observations.contains(.foreground)
-                    ? foregroundGrant.holding(excluding: instance.matches, run) : (value: Result(catching: run), released: AutomationError?.none)
+                return try await observations.contains(.foreground) ? foregroundGrant.holding(excluding: instance.matches, run) : (value: Result(catching: run), released: AutomationError?.none)
             }
             let observed = try await observations.contains(.files) ? FileEvent.written(await documentFiles, during: work) : nil
             let hold =

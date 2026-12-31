@@ -122,7 +122,7 @@ private:
     std::vector<id<MTLLibrary>> libraries_{};
     std::shared_ptr<Compilation> compilation_;
     std::set<std::filesystem::path> read_archives_{};
-    std::filesystem::path pending_archive_{};
+    std::optional<std::filesystem::path> pending_archive_{};
     NSData* _Nullable pending_script_{};
     mutable std::mutex lock_{};
     std::mutex saving_{};

@@ -34,9 +34,7 @@ private func snapshot(
     _ name: String, opened: TimeInterval = 0, at: TimeInterval, build: String = "1", language: String = "en", kind: Container.Kind = .window, page: [String]? = nil
 ) throws -> ApplicationSession.SessionSnapshot {
     let locator = try Locator().appending(.window, matching: .identifier(name))
-    let controls = (page ?? []).enumerated().map { index, button in
-        observedControl(ref: index + 1, named: button, in: locator, kind: .action, role: .button)
-    }
+    let controls = (page ?? []).enumerated().map { index, button in observedControl(ref: index + 1, named: button, in: locator, kind: .action, role: .button) }
     let container = observedContainer(ref: 0, locator: locator, kind: kind, truncated: page != nil, controls: controls)
     let observation = try InterfaceSnapshot(container, in: [0: container], build: build, opener: nil, opened: Date.testEpoch + opened, at: Date.testEpoch + at, locator: { _ in locator })
     return .init(instance: process, identifier: nil, language: language, observation: observation, user: .init(username: "alice", fullName: "Alice Doe", homedir: "/Users/alice"))

@@ -126,6 +126,7 @@ private func links(in events: [HIDConnection.Event]) -> [String] {
             expectNoDifference(slots[1].pairing, .failure(.staleTarget))
             #expect(slots[1].occupancy == .unknown)
             #expect(slots[1].name == nil)
+            await receiver.connection.queue.drain()
             let first = try await receiver.device(in: slots[0], until: deadline)
             #expect(first.target.position == 1)
             await #expect(throws: DeviceError.staleTarget) { try await receiver.device(in: slots[1], until: deadline) }

@@ -86,7 +86,7 @@ struct NavigationSwipeModifier: ViewModifier {
     private func settle() { withAnimation(motion.animation(.snappy, policy: motionPolicy)) { swipe = nil } }
 
     private static func scrolls(under event: NSEvent, by distance: CGFloat) -> Bool {
-        event.hitView.map { hit in sequence(first: hit) { view in unsafe view.superview }.contains { view in (view as? NSScrollView)?.hasContent(toward: distance) == true } } ?? false
+        event.hitView?.ancestry.contains { view in (view as? NSScrollView)?.hasContent(toward: distance) == true } == true
     }
 }
 

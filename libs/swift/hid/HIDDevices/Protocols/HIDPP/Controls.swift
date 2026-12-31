@@ -23,12 +23,14 @@ extension HIDPP {
         public var mask: UInt8? { reading.feature.revision >= 1 ? reading[7] : nil }
         public var isVirtual: Bool { flags & 0x80 != 0 }
 
-        fileprivate var capabilities: UInt16 {
+        private var capabilities: UInt16 {
             let extended: UInt8 = additionalFlags ?? 0
             return UInt16(extended) << 8 | UInt16(flags)
         }
 
         fileprivate var supportsRemap: Bool { reading.feature.revision >= 1 && flags & 0x10 != 0 }
+
+        fileprivate func supports(_ setting: Reporting.Setting) -> Bool { capabilities & setting.layout.capability != 0 }
 
         static func pressed(in report: HIDReport) -> [UInt16] { [4, 6, 8, 10].map { offset in report.word(at: offset) }.filter { id in id != 0 } }
         static func analytics(in report: HIDReport) -> [Analytics] { stride(from: 4, to: 18, by: 3).map { offset in Analytics(id: report.word(at: offset), code: report[offset + 2]) } }
@@ -112,8 +114,8 @@ extension HIDPP {
         func value(_ field: Field) -> Bool? { if case .control(let id, let setting) = field, id == control.id { value(setting) } else { nil } }
 
         private func value(_ setting: Setting) -> Bool? {
-            let (offset, shift, capability) = setting.layout
-            return control.capabilities & capability == 0 ? nil : reading[ifPresent: offset].map { $0 >> shift & 1 != 0 }
+            let (offset, shift, _) = setting.layout
+            return control.supports(setting) ? reading[ifPresent: offset].map { $0 >> shift & 1 != 0 } : nil
         }
 
         func reread(on turn: HIDConnection.Turn) async throws(DeviceError) -> Self { try await turn.reporting(control) }
@@ -180,7 +182,10 @@ extension HIDPP.Device {
                 let isComplete = controls.count == known.count && Set(controls.map(\.id)) == Set(known.map(\.control.id))
                 try DeviceError.require(isComplete && zip(current, known).allSatisfy { live, prior in live.matches(prior) }, .conflict)
                 try DeviceError.require(try turn.with { !$0.claims.hasClaims(on: target) }, .busy)
-                let fields = controls.flatMap { control in HIDPP.Reporting.Setting.allCases.map { HIDPP.Field.control(control.id, $0) } + [.remap(control.id)] }
+                let fields = controls.flatMap { control in
+                    let settings = HIDPP.Reporting.Setting.allCases.filter(control.supports).map { HIDPP.Field.control(control.id, $0) }
+                    return control.supportsRemap ? settings + [.remap(control.id)] : settings
+                }
                 return [feature.write(5, [0, 0, 0], fields: fields)]
             })
     }

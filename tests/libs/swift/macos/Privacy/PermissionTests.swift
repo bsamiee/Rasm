@@ -79,7 +79,11 @@ private final class Person: Sendable {
                 .accessibility, .screenCapture, .postEvent, .listenEvent, .appleEvents, .camera, .microphone, .pasteboard, .developerTool, .fullDiskAccess, .desktopFolder, .documentsFolder,
                 .downloadsFolder, .networkVolumes, .removableVolumes
             ])
-        expectNoDifference(Permission.all.filter { !$0.isRequestable }, [.appleEvents, .fullDiskAccess, .networkVolumes, .removableVolumes])
+        let settings: [Permission] = [.appleEvents, .fullDiskAccess, .networkVolumes, .removableVolumes]
+        let named = Permission.accessibility(of: ["com.example.a"])
+        let unsupported: [Permission] = if #available(macOS 27.3, *) { [] } else { [named, .accessibility] }
+        expectNoDifference(([named] + Permission.all).filter { !$0.isRequestable }, unsupported + settings)
+        unsupported.forEach { permission in expectNoDifference(permission.status(), .unavailable) }
     }
 
     @Test(arguments: preflights) func aRestrictionReplacesOnlyARefusalOrAnOpenQuestion(access: tcc_access_preflight_result?, isRestricted: Bool, status: Permission.Status) {
@@ -117,7 +121,6 @@ private final class Person: Sendable {
         expectNoDifference(permissions[1], permissions[2])
         expectNoDifference(Set(permissions).count, 4)
         expectNoDifference(Permission.accessibility(of: []), .accessibility)
-        #expect(Permission.accessibility(of: ["com.example.a"]).isRequestable)
     }
 
     @Test(arguments: ["", "a,b", "a b", "a\0b"]) func aMalformedApplicationNameIsNeitherReadNorAsked(name: String) {

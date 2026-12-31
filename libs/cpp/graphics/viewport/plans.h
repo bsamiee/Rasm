@@ -25,14 +25,12 @@ extern "C" {
 [[gnu::nothrow]] MEANING("Draws that show the bodies of a model, cut open where a section has planes. They write the four pictures every operation on a surface reads") size_t viewport_model_plan(
     const viewport_model* model, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Passes that read one number from each pixel of a surface, with its coverage") size_t viewport_measure_plan(
-    const viewport_measuring* measuring, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that read one number from each pixel of a surface, with its coverage") size_t viewport_measure_plan(const viewport_measuring* measuring, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Passes that give every pixel of a surface a normal, kept where it has one and fitted to the positions around it where it has none") size_t viewport_normal_plan(
     const viewport_normal_fit* fit, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Passes that shade a surface by a table of tones, or by the color of its material alone") size_t viewport_tone_plan(
-    const viewport_toning* toning, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that shade a surface by a table of tones, or by the color of its material alone") size_t viewport_tone_plan(const viewport_toning* toning, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Passes that lay a lit picture over the surfaces it shows, from wherever its camera stood, so a view turns at once while light is still being drawn") size_t viewport_lit_plan(
     const viewport_lighting* lighting, SCHEDULING_OUTPUT);
@@ -40,11 +38,9 @@ extern "C" {
 [[gnu::nothrow]] MEANING("Passes that lay a repeating picture over surfaces from the planes they face, as a color for their tones or as a relief for their normals") size_t viewport_texture_plan(
     const viewport_texturing* texturing, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Passes that show a picture on a board that stands in the scene, behind what lies before it") size_t viewport_board_plan(
-    const viewport_board* board, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that show a picture on a board that stands in the scene, behind what lies before it") size_t viewport_board_plan(const viewport_board* board, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Passes that lighten ridges, darken creases and part near from far over a picture") size_t viewport_relief_plan(
-    const viewport_relief* relief, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Passes that lighten ridges, darken creases and part near from far over a picture") size_t viewport_relief_plan(const viewport_relief* relief, SCHEDULING_OUTPUT);
 
 [[gnu::nothrow]] MEANING("Passes that lay hatches, dots and strokes on a surface, on paper, or on a plane that stands among the surfaces") size_t viewport_mark_plan(
     const viewport_marking* marking, SCHEDULING_OUTPUT);

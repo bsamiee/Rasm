@@ -42,14 +42,18 @@ using scheduling::within_limits;
 
 auto drawable(const effect_water_scene& scene, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
     const auto& ripples = scene.ripples;
-    const auto narrowest = double{std::fmin(std::abs(ripples.size.x), std::abs(ripples.size.y))};
+    const auto least = scheduling::includes(request.held, effect_water_role_ripples) ? scheduling::least_normal : 0.0;
+    const auto foam = scheduling::includes(request.held, effect_water_role_foam);
     return every(accepted(scene.view),
         within("bands.count", scene.bands.count, 0.0, effect_water_most_bands),
-        within_limits(scene, scene.window.rings, scene.steps, scene.samples, scene.gathering.cells, scene.gathering.depths, scene.gathering.dispersion),
+        within_limits(scene, scene.window.center, scene.steps, scene.samples, scene.gathering.cells, scene.gathering.depths, scene.gathering.dispersion),
         within("gathering.depths", scene.gathering.depths, scene.gathering.cells > 0U ? 1U : 0U, +effect_water_most_depths),
         scheduling::direct_lamps("lamp_count", scene.lamps, scene.lamp_count, effect_water_most_lamps),
         within("ripples.highest", double{ripples.highest}, 0.0, greatest_finite),
-        within("ripples.size", narrowest, scheduling::includes(request.held, effect_water_role_ripples) ? scheduling::least_normal : 0.0, greatest_finite));
+        within("ripples.size.x", std::abs(ripples.size.x), least, greatest_finite),
+        within("ripples.size.y", std::abs(ripples.size.y), least, greatest_finite),
+        within("window.rings", scene.window.rings, foam ? 1U : 0U, effect_water_most_rings),
+        within("window.size", scene.window.size, foam ? scheduling::least_normal : 0.0, greatest_finite));
 }
 
 // --- [GATHERED_LIGHT]

@@ -222,4 +222,3 @@ final class OwnedConnection: Sendable {
 
     func close() { current.withLock { $0.take() }?.release() }
 }
-

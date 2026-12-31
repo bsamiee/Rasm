@@ -100,6 +100,8 @@ extension CGVector { public var finiteOrZero: CGVector { CGVector(dx: dx.isFinit
 extension CGSize {
     public var isFinite: Bool { width.isFinite && height.isFinite }
     public var isPositiveFinite: Bool { isFinite && width > 0 && height > 0 }
+
+    package func capped(to room: Self?) -> Self { Self(width: min(width, room?.width ?? .infinity), height: min(height, room?.height ?? .infinity)) }
 }
 
 extension CGRect {
@@ -156,19 +158,18 @@ extension CGRect {
         let requested = place(edge)
         let covered = { (frame: CGRect) in others.reduce(0.0) { area, other in area + (frame.overlapArea(with: other) ?? 0) } }
         let area = covered(requested)
-        return area == 0 ? requested : Direction.allCases.lazy.filter { $0 != edge }.reduce((frame: requested, area: area)) { best, side in
-            let candidate = place(side)
-            let overlap = covered(candidate)
-            return overlap < best.area ? (candidate, overlap) : best
-        }
-        .frame
+        return area == 0
+            ? requested
+            : Direction.allCases.lazy.filter { $0 != edge }.reduce((frame: requested, area: area)) { best, side in
+                let candidate = place(side)
+                let overlap = covered(candidate)
+                return overlap < best.area ? (candidate, overlap) : best
+            }.frame
     }
 
     package func facing(_ direction: Direction) -> CGRect { applying(direction.outward) }
 
-    func verticalOverlap(with other: CGRect) -> (shared: CGFloat, shorter: CGFloat) {
-        (min(maxY, other.maxY) - max(minY, other.minY), min(height, other.height))
-    }
+    func verticalOverlap(with other: CGRect) -> (shared: CGFloat, shorter: CGFloat) { (min(maxY, other.maxY) - max(minY, other.minY), min(height, other.height)) }
 
     func overlapArea(with other: CGRect) -> Double? {
         let shared = intersection(other)

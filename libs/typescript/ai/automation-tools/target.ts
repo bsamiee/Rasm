@@ -92,9 +92,10 @@ const watchAttached = Effect.gen(function* () {
                 Stream.mapAccum(
                     () => ({ requested: HashMap.empty<Id, typeof Instance.ObservationMode.Type>(), listing: Instances.empty }),
                     ({ requested, listing }, [{ active, bundles }, instances]) => {
-                        const attached = Array.flatMapNullishOr(instances.running, (row) => {
-                            const mode = HashSet.has(active, row.instance) ? 'active' : HashSet.has(bundles, row.url.href) ? 'passive' : undefined;
-                            return mode === undefined ? undefined : ({ row, mode } as const);
+                        const attached = instances.running.flatMap((row) => {
+                            const leased = HashSet.has(active, row.instance);
+                            const mode = leased ? 'active' : 'passive';
+                            return leased || HashSet.has(bundles, row.url.href) ? [{ row, mode } as const] : [];
                         });
                         const modes = HashMap.fromIterable(attached.map(({ row, mode }) => [row.instance, mode] as const));
                         const changed = attached.filter(({ row: { instance }, mode }) => !Option.contains(HashMap.get(requested, instance), mode) || (instances !== listing && Option.isNone(client.watchId(instance))));
@@ -205,7 +206,7 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
                 const selected = Option.flatMap(state, Struct.get('selected'));
                 return yield* Option.match(selected, { onNone: () => Effect.succeedNone, onSome: (value) => Effect.map(catalog.byBundle, (listed) => selection(value, listed)) });
             }),
-            set: Effect.fnUntraced(function* (application: Application, instance: Id, opening?: number, connection = client.connection) {
+            set: Effect.fnUntraced(function* (application: Application, instance: Id, opening?: number, connection: number = client.connection) {
                 const revision = opening ?? (yield* beginOpen);
                 const handle = yield* Handle;
                 const candidate = { bundle: application.url.href, instance };

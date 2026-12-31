@@ -111,11 +111,12 @@ extension ActionStep.Execution {
                 let planned = try await shown.plan(on: target, presented: opening.action != nil, menuBudget: opening.remaining)
                 let opened = keeping ? containers.last?.ref : nil
                 let ready = opened != nil && activation == nil ? ActionStep.PlannedStep(window: planned.window, plan: .proven(.unchanged, route: nil)) : planned
-                return try await deliver(ready.with { result in
-                    result.activation = activation
-                    result.openedContainer = opened
-                    result.aimed = target
-                }, shown.records)
+                return try await deliver(
+                    ready.with { result in
+                        result.activation = activation
+                        result.openedContainer = opened
+                        result.aimed = target
+                    }, shown.records)
             })
     }
 
@@ -183,13 +184,10 @@ extension ActionStep.Execution {
                 prepared.plan = .posting(window: window, inputs: inputs, readBack: .position(try await area.sampled()))
             default: ()
             }
-            let owner = try AutomationError.catching {
-                try prepared.window.flatMap { number in try records[id: number] ?? session.connection.window(id: number, reading: []) }?.ownerPID
-            }
+            let owner = try AutomationError.catching { try prepared.window.flatMap { number in try records[id: number] ?? session.connection.window(id: number, reading: []) }?.ownerPID }
             let foreign = owner.map { $0 != process } == true
             let targetContainer = await session.container(of: prepared.aimed) ?? initialContainer
-            let receiver = ApplicationSession.ActionTarget(
-                window: (foreign ? prepared.landing?.host : nil) ?? prepared.window, control: prepared.aimed, container: targetContainer, placed: placed)
+            let receiver = ApplicationSession.ActionTarget(window: (foreign ? prepared.landing?.host : nil) ?? prepared.window, control: prepared.aimed, container: targetContainer, placed: placed)
             return try await ActionStep.Delivery(execution: with { $0.records = records }, target: receiver, foreign: foreign, prepared: prepared).outcome(scroll: scroll?.area, amid: changes)
         }
         return switch (step.action, step.target, scroll?.plan) {

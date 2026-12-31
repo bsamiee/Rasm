@@ -308,9 +308,7 @@ extension DesktopState {
                     case .place(let placement): solution(for: placement, window: window, on: display)?.frame
                     default: nil
                     }
-                return frame.map { frame in
-                    ZonePreviewSnapshot(on: display, zoneRects: [frame], activeIndices: [0], window: window).with { $0.cursor = session.state.virtualPointer }
-                }
+                return frame.map { frame in ZonePreviewSnapshot(on: display, zoneRects: [frame], activeIndices: [0], window: window).with { $0.cursor = session.state.virtualPointer } }
             }
         }
         return menu.selection == nil && (session.state.cancelled || policy.hideOnNoSelection) ? (nil, nil) : (.radial(menu), preview)

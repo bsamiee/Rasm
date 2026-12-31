@@ -63,7 +63,7 @@ struct ZoneAndTilingTests {
     @Test func aStoreSharingAHotkeyOrMisnamingALayoutIsRefused() throws {
         let (first, peer) = (ZoneLayout(name: "First", kind: .columns(count: 2), quickHotkey: 3), ZoneLayout(name: "Peer", kind: .columns(count: 3), quickHotkey: 4))
         let stored = String(decoding: try JSONEncoder().encode(ZoneStore().registering(first).registering(peer)), as: UTF8.self)
-        let damaged = [stored.replacing("\"quickHotkey\":4", with: "\"quickHotkey\":3"), stored.replacing("\"\(first.id.uuidString)\":{", with: "\"\(UUID().uuidString)\":{")]
+        let damaged = [stored.replacing("\"quickHotkey\":4", with: "\"quickHotkey\":3"), stored.replacing("\"id\":\"\(first.id.uuidString)\"", with: "\"id\":\"\(UUID().uuidString)\"")]
         try damaged.forEach { text in
             try #require(text != stored)
             #expect(throws: DecodingError.self) { try JSONDecoder().decode(ZoneStore.self, from: Data(text.utf8)) }

@@ -106,7 +106,8 @@ static_assert(sizeof(chart_flow_drawing) == 232U && alignof(chart_flow_drawing) 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Texels from one arrow to the next along one axis, 0 where the step or the spacing gives none") MEMBER(chart_flow, pitch(spacing:step:)) static inline float chart_flow_pitch(const float spacing, const float step) {
+MEANING("Texels from one arrow to the next along one axis, 0 where the step or the spacing gives none") MEMBER(chart_flow, pitch(spacing:step:)) static inline float chart_flow_pitch(
+    const float spacing, const float step) {
 #ifdef __METAL_VERSION__
 #pragma METAL fp math_mode(safe)
 #endif
@@ -115,8 +116,9 @@ MEANING("Texels from one arrow to the next along one axis, 0 where the step or t
     return distance >= __FLT_MIN__ && pitch <= __FLT_MAX__ ? pitch : 0.0F;
 }
 
-MEANING("Arrows that cover a length of the page along one axis, 0 where there are none, or more than whole texels can number") MEMBER(chart_flow, count(corner:step:spacing:length:)) static inline float chart_flow_count(
-    const float corner, const float step, const float spacing, const float length) {
+MEANING("Arrows that cover a length of the page along one axis, 0 where there are none, or more than whole texels can number")
+MEMBER(chart_flow, count(corner:step:spacing:length:)) static inline float
+chart_flow_count(const float corner, const float step, const float spacing, const float length) {
 #ifdef __METAL_VERSION__
 #pragma METAL fp math_mode(safe)
 #endif
@@ -130,7 +132,7 @@ MEANING("Arrows that cover a length of the page along one axis, 0 where there ar
     const float radius = 0.5F * SCALAR(fmax)(pitch, 1.0F);
     const float room = step < 0.0F ? limit + first : limit - first;
     const bool planned = intervals > 0.0F && intervals < 16777216.0F && (intervals < room || (step < 0.0F && intervals <= room)) && low >= -limit && high < limit
-        && (low + 0.5F) * pitch - radius >= -limit && (high + 0.5F) * pitch + radius < limit;
+                         && (low + 0.5F) * pitch - radius >= -limit && (high + 0.5F) * pitch + radius < limit;
     return planned ? intervals + 1.0F : 0.0F;
 }
 

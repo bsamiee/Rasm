@@ -19,7 +19,7 @@ private struct ChoiceCard<Item: Identifiable & Sendable, Row: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.isOnGlass) private var isOnGlass
 
-    @State var selection: Item.ID?
+    @State private var selection: Item.ID?
 
     let title: LocalizedStringResource
     let items: [Item]
@@ -27,13 +27,19 @@ private struct ChoiceCard<Item: Identifiable & Sendable, Row: View>: View {
     let choose: Overlay.Reply<Item>
     let row: @MainActor (Item) -> Row
 
+    init(_ title: LocalizedStringResource, items: [Item], selection: Item.ID?, surface: SurfaceStyle.Tier?, choose: Overlay.Reply<Item>, row: @escaping @MainActor (Item) -> Row) {
+        (self.title, self.items, self.surface, self.choose, self.row) = (title, items, surface, choose, row)
+        _selection = State(initialValue: selection)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: theme.spacing.sm) {
             Text(title).textRole(.headline).accessibilityAddTraits(.isHeader).padding([.horizontal, .top], theme.spacing.sm)
             List(selection: $selection) {
                 ForEach(items) { item in
-                    row(item).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect).tag(item.id)
-                        .simultaneousGesture(TapGesture().onEnded { choose(item) }).accessibilityAction { choose(item) }
+                    row(item).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect).tag(item.id).simultaneousGesture(TapGesture().onEnded { choose(item) }).accessibilityAction {
+                        choose(item)
+                    }
                 }
             }.contextMenu(forSelectionType: Item.ID.self) { _ in
             } primaryAction: { ids in
@@ -98,10 +104,11 @@ extension OverlayController {
     }
 
     public func choose<Item: Identifiable & Sendable, Row: View>(
-        _ title: LocalizedStringResource, from items: [Item], selection: Item.ID? = nil, overlay: Overlay = .palette, surface: SurfaceStyle.Tier? = .panel, @ContentBuilder row: @escaping @MainActor (Item) -> Row
+        _ title: LocalizedStringResource, from items: [Item], selection: Item.ID? = nil, overlay: Overlay = .palette, surface: SurfaceStyle.Tier? = .panel,
+        @ContentBuilder row: @escaping @MainActor (Item) -> Row
     ) async -> Item? {
         let picked = selection.flatMap { id in items.first { $0.id == id } } ?? items.first
-        return await present(overlay) { reply in ChoiceCard(selection: picked?.id, title: title, items: items, surface: surface, choose: reply, row: row) }
+        return await present(overlay) { reply in ChoiceCard(title, items: items, selection: picked?.id, surface: surface, choose: reply, row: row) }
     }
 
     @discardableResult public func presentHUD(

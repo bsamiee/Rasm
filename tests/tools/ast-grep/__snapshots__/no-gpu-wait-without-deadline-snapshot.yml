@@ -1,5 +1,11 @@
 id: no-gpu-wait-without-deadline
 snapshots:
+  "func makeDraw() async throws -> @Sendable () throws -> Void { try await renders.run(on: .global()) { @Sendable func draw() throws { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() }; return draw } }":
+    labels:
+    - source: "try context.startTask(toRender: image, to: destination).waitUntilCompleted()"
+      style: primary
+      start: 136
+      end: 212
   "func read() async throws { let task = try context.startTask(toRender: image, to: output); try await renders.run(on: .global()) { _ = try task.waitUntilCompleted() } }":
     labels:
     - source: task.waitUntilCompleted()
@@ -42,6 +48,12 @@ snapshots:
       style: primary
       start: 25
       end: 101
+  "func read() throws { try renders.run(on: .global()) { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() } }":
+    labels:
+    - source: "try context.startTask(toRender: image, to: destination).waitUntilCompleted()"
+      style: primary
+      start: 58
+      end: 134
   "func read() { DispatchQueue.global().async { command.waitUntilCompleted() } }":
     labels:
     - source: command.waitUntilCompleted()
@@ -60,3 +72,15 @@ snapshots:
       style: primary
       start: 14
       end: 42
+  "func submit() async throws { try await renders.run(on: .global()) { Task.detached(priority: .utility) { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() } } }":
+    labels:
+    - source: "try context.startTask(toRender: image, to: destination).waitUntilCompleted()"
+      style: primary
+      start: 108
+      end: 184
+  "func submit() async throws { try await renders.run(on: .global()) { Task.init { _ = try context.startTask(toRender: image, to: destination).waitUntilCompleted() } } }":
+    labels:
+    - source: "try context.startTask(toRender: image, to: destination).waitUntilCompleted()"
+      style: primary
+      start: 84
+      end: 160

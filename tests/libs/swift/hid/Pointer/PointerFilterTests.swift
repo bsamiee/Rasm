@@ -64,8 +64,8 @@ struct PointerFilterTests {
         expectNoDifference(service.written, [curves, index])
         expectNoDifference(update.fields.map(\.attempt), [.registry(KERN_SUCCESS), .service(false), .skipped(.refused(index))])
         let row: PointerFilter.Value = .dictionary([
-            kHIDAccelIndexKey: .integer(0), kHIDAccelGainLinearKey: .integer(65_536), kHIDAccelGainParabolicKey: .integer(0), kHIDAccelGainCubicKey: .integer(0),
-            kHIDAccelGainQuarticKey: .integer(0), kHIDAccelTangentSpeedLinearKey: .integer(0), kHIDAccelTangentSpeedParabolicRootKey: .integer(0)
+            kHIDAccelIndexKey: .integer(0), kHIDAccelGainLinearKey: .integer(65_536), kHIDAccelGainParabolicKey: .integer(0), kHIDAccelGainCubicKey: .integer(0), kHIDAccelGainQuarticKey: .integer(0),
+            kHIDAccelTangentSpeedLinearKey: .integer(0), kHIDAccelTangentSpeedParabolicRootKey: .integer(0)
         ])
         expectNoDifference(update.fields.map(\.observed), [.value(.array([row])), .value(.integer(32_768)), .value(.string(kIOHIDMouseAccelerationTypeKey))])
     }

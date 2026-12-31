@@ -81,8 +81,9 @@ static_assert(sizeof(effect_lightning_drawing) == 240U && alignof(effect_lightni
 #ifndef __METAL_VERSION__
 
 typedef struct SUBJECT(form) effect_lightning {
-    const field_branch_station* _Nullable COUNTED_BY(way_count) way MEANING("Places the bolt runs through, first the start and last the target. Two throw it at a target, those of a stroke run it along that stroke. It "
-                                                      "strays between them, more the farther apart they lie");
+    const field_branch_station* _Nullable COUNTED_BY(way_count) way
+        MEANING("Places the bolt runs through, first the start and last the target. Two throw it at a target, those of a stroke run it along that stroke. It "
+                "strays between them, more the farther apart they lie");
     size_t way_count;
     effect_lightning_channel channel;
     effect_lightning_flash flash;

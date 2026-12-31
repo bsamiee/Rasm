@@ -103,9 +103,8 @@ auto planned(const effect_population& asked, const scheduling_request& request) 
         };
 
         const auto counted = [&] {
-            const auto counts = plan.result(effect_population_role_starts, content);
-            plan.update(over(count_sites), counts, driven, scheduling_access_written);
-            return scheduling::summed(plan, counts, threads);
+            const auto counts = plan.run(over(count_sites), content, driven);
+            return scheduling::summed(plan, counts, threads, Resource::none, scheduling::as_role(effect_population_role_starts, content));
         };
         const auto starts = plan.holds(effect_population_role_starts) ? plan.required(effect_population_role_starts, content) : counted();
         const auto count = plan.result(effect_population_role_count, buffer<std::uint32_t>());
@@ -150,11 +149,20 @@ auto drawable(const effect_population_layer& layer, float pixel, const Populatio
     });
 }
 
-auto outlined(const effect_population_layer_scene& scene) -> std::span<const std::byte> {
-    const auto* const first = static_cast<const std::byte*>(scene.outline);
-    const auto after = [&](std::size_t place, std::uint32_t) { return place + imaging::loaded<parameter_step>(data::outcomes::borrowed(first, place + sizeof(parameter_step)).subspan(place)).stride; };
-    const auto steps = first == nullptr ? 0U : scene.layer.sprite.program.count;
-    return data::outcomes::borrowed(first, std::ranges::fold_left(std::views::indices(steps), 0UZ, after));
+auto outlined(const effect_population_layer_scene& scene) -> std::expected<std::span<const std::byte>, scheduling_refusal> {
+    const auto bytes = data::outcomes::borrowed(static_cast<const std::byte*>(scene.outline), scene.outline_size);
+    const auto& program = scene.layer.sprite.program;
+    const imaging::Steps<field_limit_instructions> steps{bytes, program.count};
+    const auto complete = [](std::span<const std::byte> body, std::uint32_t row) static {
+        return within("outline.stride", body.size(), sizeof(field_instruction), std::numeric_limits<std::uint32_t>::max(), row).and_then([&] {
+            return within("outline.stride", body.size() % sizeof(parameter_step), 0U, 0U, row);
+        });
+    };
+    return every(within("layer.sprite.program.count", program.count, 0U, steps.starts().size() - 1UZ),
+        within("layer.sprite.program.depth", program.depth, 0U, field_limit_stack_depth),
+        within("outline_size", scene.outline_size, steps.starts().back(), steps.starts().back()))
+        .and_then([&] { return scheduling::each_row(steps.bodies(), complete); })
+        .transform([&] { return bytes; });
 }
 
 auto planned(const effect_population_layer_scene& scene, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
@@ -167,13 +175,14 @@ auto planned(const effect_population_layer_scene& scene, const scheduling_reques
             {.role = effect_population_layer_role_cluster_sites, .offset = offsetof(effect_population_layer, population.clusters.sites)},
             {.role = effect_population_layer_role_cluster_stream, .offset = offsetof(effect_population_layer, population.clusters.stream)}});
     asked.sprite.crowding = canvas.follows(offsetof(effect_population_layer, population.elements.density)) ? 0.0F : sprite.crowding;
-    return every(canvas.fits(sprite.colors + 1UZ), within("layer.sprite.program.count", sprite.program.count, 0.0, scene.outline == nullptr ? 0.0 : double{field_limit_instructions}))
-        .and_then([&] { return drawable(asked, pixel_share(canvas.extent()), controls); })
-        .transform([&] {
+    return canvas.fits(sprite.colors + 1UZ)
+        .and_then([&] { return drawable(asked, effect_pixel_share(canvas.extent(), {1.0F, 1.0F}), controls); })
+        .and_then([&] { return outlined(scene); })
+        .transform([&](std::span<const std::byte> outline) {
             return canvas.drawn(effect_backing_clear,
                 "effect_population_layer",
                 "effect_population_layer_varied",
-                behind(scene.layer, outlined(scene)),
+                behind(asked, outline),
                 static_cast<float>(shading::Strata{scene.layer.population.elements}.count()));
         });
 }
@@ -182,7 +191,7 @@ auto planned(const effect_population_layer_scene& scene, const scheduling_reques
 
 extern "C" auto effect_population_layer_fits(const effect_population_layer* layer, packed_float2 extent, packed_float2 texel, scheduling_refusal* refusal) noexcept -> bool {
     return scheduling::answered(extent, texel, refusal, [&] {
-        return drawable(*layer, pixel_share(extent, texel), {.elements = "population.elements.spacing", .clusters = "population.clusters.spacing", .members = "population.clusters.gain"});
+        return drawable(*layer, effect_pixel_share(extent, texel), {.elements = "population.elements.spacing", .clusters = "population.clusters.spacing", .members = "population.clusters.gain"});
     });
 }
 

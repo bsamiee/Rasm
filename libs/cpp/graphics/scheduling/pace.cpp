@@ -110,7 +110,10 @@ auto dearer(const scheduling_cost& kept, const scheduling_cost& candidate) -> sc
 
 // --- [TURNS]
 
-Turn::~Turn() { claim_ != 0 && exchanged(clock_->next, claim_, 0) ? wake(clock_->next) : void(); }
+Turn::~Turn() {
+    const auto released = claim_ != 0 && exchanged(clock_->next, claim_, 0) ? std::optional<std::int64_t&>{clock_->next} : std::nullopt;
+    std::ranges::for_each(released, wake);
+}
 
 auto Turn::commit() -> std::expected<void, Failure> {
     return acquire(true).transform([this](std::chrono::steady_clock::time_point acquired) {
@@ -216,10 +219,10 @@ extern "C" auto scheduling_clock_enter(scheduling_clock* clock, scheduling_pace 
 
 extern "C" auto scheduling_clock_commit(scheduling_clock* clock, scheduling_pace pace, std::int64_t now, std::int64_t* claim) noexcept -> std::uint32_t {
     const auto until = std::saturating_add(now, ticks(scheduling_pace_resolve(pace).timeout));
-    const bool holds = *claim == 0 || exchanged(clock->next, *claim, until);
-    *claim = *claim != 0 && holds ? until : 0;
-    holds ? advance(clock->committed, now) : void();
-    return holds ? 1U : 0U;
+    const auto committed = *claim == 0 || exchanged(clock->next, *claim, until) ? std::optional{now} : std::nullopt;
+    *claim = *claim != 0 && committed ? until : 0;
+    std::ranges::for_each(committed, [&](std::int64_t time) { advance(clock->committed, time); });
+    return committed ? 1U : 0U;
 }
 
 extern "C" auto scheduling_clock_occupied(scheduling_clock* clock, std::int64_t committed, std::int64_t ended, double* measured) noexcept -> double {

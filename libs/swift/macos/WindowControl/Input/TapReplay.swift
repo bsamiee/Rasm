@@ -82,10 +82,7 @@ struct TapReplay: Sendable {
 
     mutating func decide(_ id: UUID?, submits: Bool = true) {
         switch id {
-        case let id?:
-            sequences[id] = sequences[id].flatMap { decision, outstanding in
-                outstanding == 0 ? nil : (decision.submission == nil ? .resolved(submits: submits) : decision, outstanding)
-            }
+        case let id?: sequences[id] = sequences[id].flatMap { decision, outstanding in outstanding == 0 ? nil : (decision.submission == nil ? .resolved(submits: submits) : decision, outstanding) }
         case nil: ()
         }
     }
@@ -164,9 +161,7 @@ struct TapReplay: Sendable {
             return admit()
         }
         wheel = result.capture
-        let receives = result.owner.map { owner in
-            result.startsSequence ? open(owner, copying: copying) : owner.deadline != nil && sequences[owner.id] != nil && follow(owner.id, copying: copying)
-        }
+        let receives = result.owner.map { owner in result.startsSequence ? open(owner, copying: copying) : owner.deadline != nil && sequences[owner.id] != nil && follow(owner.id, copying: copying) }
         return receives == true ? .swallow : .passThrough
     }
 

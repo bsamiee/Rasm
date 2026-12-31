@@ -119,8 +119,8 @@ MEMBER(chart_buckets, init(over:page:most:from:)) static inline chart_buckets ch
     const float length = chart_frame_lengths(frame).x;
     const float farthest = __builtin_fmaxf(__builtin_fabsf(low), __builtin_fabsf(high));
     const float held = farthest > 0.0F ? __builtin_floorf(__builtin_log2f(farthest)) : 0.0F;
-    const bool stated = most > 4U && most <= chart_most_buckets && __builtin_isfinite(start) && __builtin_isfinite(end) && __builtin_isfinite(span)
-        && page > 0.0F && page <= __FLT_MAX__ && length > 0.0F && length <= __FLT_MAX__;
+    const bool stated = most > 4U && most <= chart_most_buckets && __builtin_isfinite(start) && __builtin_isfinite(end) && __builtin_isfinite(span) && page > 0.0F && page <= __FLT_MAX__
+                        && length > 0.0F && length <= __FLT_MAX__;
     const bool spread = stated && span > 0.0F;
     const float fine = spread ? __builtin_floorf(__builtin_log2f(span) + __builtin_log2f(page) - __builtin_log2f(length)) : held;
     const float coarse = spread ? __builtin_ceilf(__builtin_log2f(span / STATIC_CAST(float, most - 4U))) : held;
@@ -142,7 +142,7 @@ MEANING("Bytes of a result for so many series, 0 for one these buckets have no r
     const chart_buckets buckets, const uint32_t count, const chart_series_role role) {
     const bool kept = buckets.samples > 0U;
     const bool planned = count > 0U && count <= UINT16_MAX && buckets.count > 0U && buckets.count <= chart_most_buckets
-        && (!kept || (buckets.samples % 2U == 0U && buckets.samples / 2U >= count && role != chart_series_role_waveform));
+                         && (!kept || (buckets.samples % 2U == 0U && buckets.samples / 2U >= count && role != chart_series_role_waveform));
     const size_t lines = planned ? count : 0U;
     const size_t held = lines * buckets.count;
     const size_t joints = !kept ? held * chart_joints_per_bucket : planned ? buckets.samples : 0U;
@@ -191,8 +191,7 @@ MEANING("Eye that sees lines where the page lies, for vector_ribbon_slot_view") 
                          "their memory on the GPU") size_t
 chart_series_plan(const chart_series_drawing* _Nonnull drawing, SCHEDULING_OUTPUT);
 
-[[gnu::nothrow]] MEANING("Fills a band between a series and another, or a level") RECORD(chart_ink_role) size_t
-    chart_band_plan(const chart_band* _Nonnull band, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Fills a band between a series and another, or a level") RECORD(chart_ink_role) size_t chart_band_plan(const chart_band* _Nonnull band, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

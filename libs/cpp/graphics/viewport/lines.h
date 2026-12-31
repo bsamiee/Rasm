@@ -143,7 +143,8 @@ typedef struct SUBJECT(form) viewport_drawing {
 typedef struct viewport_mesh {
     const packed_float3* _Nullable COUNTED_BY(vertex_count) positions MEANING("One place per vertex, null for an empty mesh");
     const uint32_t* _Nullable COUNTED_BY(3ULL * triangle_count) triangles MEANING("Three vertices for each triangle");
-    const uint32_t* _Nullable COUNTED_BY(2ULL * line_count) lines MEANING("Two vertices for each line an author drew. One that runs along an edge of the surface marks it, and any other is an edge without a triangle");
+    const uint32_t* _Nullable COUNTED_BY(2ULL * line_count) lines
+        MEANING("Two vertices for each line an author drew. One that runs along an edge of the surface marks it, and any other is an edge without a triangle");
     const packed_float3* _Nullable normals MEANING("Outward normal at each triangle corner, or at each vertex. Null for flat faces");
     const uint32_t* _Nullable slots MEANING("Material slot of each triangle, null for one");
     const uint32_t* _Nullable parts MEANING("Part each triangle belongs to, null for one");

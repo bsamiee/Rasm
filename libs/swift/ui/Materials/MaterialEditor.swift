@@ -19,11 +19,6 @@ public struct MaterialEditor: View {
     }
 
     private struct Framing {
-        static let angles: [(name: LocalizedStringResource, view: material_view)] = [
-            (LocalizedStringResource("Face", bundle: .module), .face), (LocalizedStringResource("Grazing", bundle: .module), .grazing), (LocalizedStringResource("Close-up", bundle: .module), .close),
-            (LocalizedStringResource("Corner", bundle: .module), .corner)
-        ]
-
         var form: MaterialPreview.Form? = .tile
         var angle: Int? = 0
         var meters: Float?
@@ -35,8 +30,6 @@ public struct MaterialEditor: View {
                 meters = next.map { width in width > 0 && width.isFinite } == false ? meters : next
             }
         }
-
-        var views: [material_view] { angle.map { index in [Self.angles[index].view] } ?? Self.angles.map(\.view) }
     }
 
     private struct Spacing {
@@ -46,6 +39,7 @@ public struct MaterialEditor: View {
     }
 
     @Environment(\.theme) private var theme
+    @Environment(\.materialPreviewAngles) private var angles
 
     @Binding private var history: History<MaterialDesign>
 
@@ -143,6 +137,8 @@ public struct MaterialEditor: View {
         let subject = session.subject(design)
         let known = spacing.flatMap { spacing in spacing.subject == subject ? spacing : nil }
         let widths = closingWidths(of: design, with: known)
+        let angle = Binding(get: { framing.angle.flatMap { index in angles.indices.contains(index) ? index : angles.indices.first } }, set: { framing.angle = $0 })
+        let views = angle.wrappedValue.map { index in [angles[index].view] } ?? angles.map(\.view)
         return VStack {
             HStack {
                 Picker(LocalizedStringResource("Form", bundle: .module), selection: $framing.form) {
@@ -151,10 +147,10 @@ public struct MaterialEditor: View {
                     Text("Cube", bundle: .module).tag(MaterialPreview.Form?.some(.cube))
                     Text("Layer", bundle: .module).tag(MaterialPreview.Form?.none)
                 }
-                Picker(LocalizedStringResource("View", bundle: .module), selection: $framing.angle) {
-                    ForEach(Framing.angles.enumerated(), id: \.offset) { index, angle in Text(angle.name).tag(Int?.some(index)) }
+                Picker(LocalizedStringResource("View", bundle: .module), selection: angle) {
+                    ForEach(angles.enumerated(), id: \.element.name.key) { index, angle in Text(angle.name).tag(Int?.some(index)) }
                     Text("Contact sheet", bundle: .module).tag(Int?.none)
-                }.disabled(framing.form == nil)
+                }.disabled(framing.form == nil || angles.isEmpty)
             }
             HStack {
                 let title = LocalizedStringResource("Width (m)", bundle: .module)
@@ -173,7 +169,7 @@ public struct MaterialEditor: View {
             }
             known?.patterns.failure.map { error in MaterialFailure(error: error, isBrief: true) }
             switch framing.form {
-            case let form?: MaterialPreview(subject, as: form, spanning: framing.meters, seen: framing.views, by: studio)
+            case let form?: MaterialPreview(subject, as: form, spanning: framing.meters, seen: views.isEmpty ? [.face] : views, by: studio)
             case nil: MaterialLayer(subject: subject, meters: framing.meters)
             }
         }.environment(session).padding(theme.spacing.sm).frame(maxWidth: .infinity, maxHeight: .infinity).task(id: subject) { await measure(design, as: subject) }
@@ -630,8 +626,9 @@ private struct MaterialLayer: View {
             switch tile.flatMap({ tile in tile.request == request ? tile.result : nil }) {
             case _ where subject.library.device == nil: MaterialFailure(error: RenderingError.unavailable(.commandQueue))
             case .success(let tile)?:
-                RoundedRectangle(cornerRadius: radius).surfaceEffect { LayerBody(surface: LayerSurface(material: LayerMaterial(surface: tile.surface, tile: tile.bytes))) }
-                    .accessibilityLabel(Text("Rendered material", bundle: .module)).accessibilityIgnoresInvertColors()
+                RoundedRectangle(cornerRadius: radius).surfaceEffect { LayerBody(surface: LayerSurface(material: LayerMaterial(surface: tile.surface, tile: tile.bytes))) }.accessibilityLabel(
+                    Text("Rendered material", bundle: .module)
+                ).accessibilityIgnoresInvertColors()
             case .failure(let error)?: MaterialFailure(error: error)
             case nil where side > 0: ProgressView { Text("Rendering material", bundle: .module) }
             case nil: EmptyView()

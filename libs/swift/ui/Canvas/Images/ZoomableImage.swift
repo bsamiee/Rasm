@@ -57,9 +57,7 @@ public struct ZoomableImage: View {
         _viewport = State(initialValue: CanvasViewport(scale: initial, followsFit: initial == 1) ?? CanvasViewport())
     }
 
-    private var input: ImageLayoutInput {
-        ImageLayoutInput(pixelSize: source.pixelSize, scaleRange: canvasStyle.image.scaleRange, requestedScale: scale.isFinite ? scale : nil)
-    }
+    private var input: ImageLayoutInput { ImageLayoutInput(pixelSize: source.pixelSize, scaleRange: canvasStyle.image.scaleRange, requestedScale: scale.isFinite ? scale : nil) }
 
     // --- [PRESENTATION]
 
@@ -71,12 +69,14 @@ public struct ZoomableImage: View {
         let tap = SpatialTapGesture(count: max(1, style.zoomTapCount), coordinateSpace: .canvasViewport, inputKinds: style.zoomInputKinds)
         InfiniteCanvas(
             viewport: Binding(get: { viewport }, set: { reconcile($0.viewportSize, $0.backingScale, replacing: $0) }), within: extent, shortcuts: shortcuts,
-            onResize: { reconcile($0, $1) }, content: imageContent,
+            onResize: { size, scale in reconcile(size, scale) }, content: imageContent,
             background: { _ in
-                Color.clear.contentShape(Rectangle()).gesture(tap.onEnded { value in
-                    let target = viewport.settled.magnifying(at: value.location, onto: nil, within: extent, style: canvasStyle)
-                    $viewport.commit(value.location.isFinite ? viewport.flying(to: target) : viewport)
-                }, isEnabled: zooms).pointerStyle(zooms && style.zoomInputKinds.contains(.pointer) && style.showsZoomPointer && !suppressesPointerHover ? (isClose ? .zoomOut : .zoomIn) : nil)
+                Color.clear.contentShape(Rectangle()).gesture(
+                    tap.onEnded { value in
+                        let target = viewport.settled.magnifying(at: value.location, onto: nil, within: extent, style: canvasStyle)
+                        $viewport.commit(value.location.isFinite ? viewport.flying(to: target) : viewport)
+                    }, isEnabled: zooms
+                ).pointerStyle(zooms && style.zoomInputKinds.contains(.pointer) && style.showsZoomPointer && !suppressesPointerHover ? (isClose ? .zoomOut : .zoomIn) : nil)
             }
         ).environment(\.canvasStyle.zoomStepFactor, style.stepFactor).onChange(of: input, initial: true) { reconcile(viewport.viewportSize, viewport.backingScale) }
     }
@@ -89,18 +89,20 @@ public struct ZoomableImage: View {
         let grid = style.pixelGrid.flatMap { grid in grid.showsUnits(at: pixelScale) && pixelScale > 0 && visible.isFiniteNonEmpty ? grid : nil }
         switch source {
         case .display(let image, _):
-            image.interpolation(interpolation).resizable().scaledToFit().accessibilityIgnoresInvertColors()
-                .accessibilityLabel(label ?? Text(verbatim: ""), isEnabled: label != nil).allowsHitTesting(false).canvasPlacement(.bounds(imageBounds))
+            image.interpolation(interpolation).resizable().scaledToFit().accessibilityIgnoresInvertColors().accessibilityLabel(label ?? Text(verbatim: ""), isEnabled: label != nil).allowsHitTesting(
+                false
+            ).canvasPlacement(.bounds(imageBounds))
         case .raster(let revision, let interactions):
             let limit = max(1, style.maximumPreviewPixelDimension)
             let preview = ImagePixelBucket.resolve(endpointSize: imageBounds.size, displayScale: region.backingScale, naturalPixelSize: revision.bounds.size, maximumAllowedDimension: limit)
             let extent = max(imageBounds.width, imageBounds.height) * region.effectiveBackingScale
             let needsDetail = min(extent, max(revision.bounds.width, revision.bounds.height)) > CGFloat(preview.maximumPixelDimension)
             let tiles = needsDetail ? RasterTile.covering(region.world, of: revision, shownIn: imageBounds, pixelsPerPoint: region.effectiveBackingScale) : []
-            TiledRaster(revision: revision, previewDimension: preview.maximumPixelDimension, tiles: tiles, bounds: imageBounds, scale: region.scale, interpolation: interpolation)
-                .allowsHitTesting(false).accessibilityIgnoresInvertColors().accessibilityElement(children: .ignore).accessibilityAddTraits(.isImage)
-                .accessibilityLabel(label ?? Text(verbatim: "")).accessibilityHidden(label == nil)
-                .imageInteractions(interactions, in: ThumbnailRequest(raster: revision, maximumPixelDimension: limit)).canvasPlacement(.bounds(imageBounds))
+            TiledRaster(revision: revision, previewDimension: preview.maximumPixelDimension, tiles: tiles, bounds: imageBounds, scale: region.scale, interpolation: interpolation).allowsHitTesting(
+                false
+            ).accessibilityIgnoresInvertColors().accessibilityElement(children: .ignore).accessibilityAddTraits(.isImage).accessibilityLabel(label ?? Text(verbatim: "")).accessibilityHidden(
+                label == nil
+            ).imageInteractions(interactions, in: ThumbnailRequest(raster: revision, maximumPixelDimension: limit)).canvasPlacement(.bounds(imageBounds))
         }
         grid.flatMap { grid in
             let offset = CGPoint(x: (imageBounds.minX - visible.minX) * region.scale, y: (imageBounds.minY - visible.minY) * region.scale)
@@ -185,13 +187,15 @@ struct RasterTile: Identifiable {
         }
         let rows = steps(shown.minY - bounds.minY, shown.maxY - bounds.minY, density.height)
         let columns = steps(shown.minX - bounds.minX, shown.maxX - bounds.minX, density.width)
-        return shown.isEmpty || !side.isFinite ? [] : product(rows, columns).compactMap { row, column in
-            let cell = CGRect(x: CGFloat(column) * side, y: CGFloat(row) * side, width: side, height: side)
-            let owned = cell.intersection(picture)
-            let sampled = CGRect(origin: cell.origin, size: CGSize(width: side + reduction, height: side + reduction)).intersection(picture)
-            let longestSide = Int(exactly: (max(sampled.width, sampled.height) / reduction).rounded(.up))
-            return owned.isEmpty ? nil : longestSide.map { Self(id: ThumbnailRequest(raster: revision, maximumPixelDimension: $0, region: sampled), cell: placed(owned), sample: placed(sampled)) }
-        }
+        return shown.isEmpty || !side.isFinite
+            ? []
+            : product(rows, columns).compactMap { row, column in
+                let cell = CGRect(x: CGFloat(column) * side, y: CGFloat(row) * side, width: side, height: side)
+                let owned = cell.intersection(picture)
+                let sampled = CGRect(origin: cell.origin, size: CGSize(width: side + reduction, height: side + reduction)).intersection(picture)
+                let longestSide = Int(exactly: (max(sampled.width, sampled.height) / reduction).rounded(.up))
+                return owned.isEmpty ? nil : longestSide.map { Self(id: ThumbnailRequest(raster: revision, maximumPixelDimension: $0, region: sampled), cell: placed(owned), sample: placed(sampled)) }
+            }
     }
 }
 

@@ -27,9 +27,7 @@ extension ChartData {
     fileprivate var stack: [ClosedRange<Double>] { bars(inBands: false, stacking: .standard, filling: 1).map(\.along) }
 }
 
-extension SeriesReadings {
-    fileprivate func entries(at position: Position.PrimitivePlottable) -> [ChartReading.Entry]? { reading(of: position, in: .testPOSIX)?.entries }
-}
+extension SeriesReadings { fileprivate func entries(at position: Position.PrimitivePlottable) -> [ChartReading.Entry]? { reading(of: position, in: .testPOSIX)?.entries } }
 
 extension ChartData.LineMarks { fileprivate var count: Int { lines.count + bridges.count + points.count } }
 

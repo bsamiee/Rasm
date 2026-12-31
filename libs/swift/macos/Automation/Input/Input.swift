@@ -310,11 +310,12 @@ struct InputTimeline: ~Copyable {
         }
 
         init(_ control: Control, _ edge: ActionStep.Edge?) {
-            self = switch edge {
-            case .down?: .press(control)
-            case .up?: .release(control)
-            case nil: .update(control)
-            }
+            self =
+                switch edge {
+                case .down?: .press(control)
+                case .up?: .release(control)
+                case nil: .update(control)
+                }
         }
     }
 
@@ -373,9 +374,7 @@ struct PendingReleases: ~Copyable {
             case .update(let control)? where terminals[control] != nil: control
             case .update?, .release?, nil: nil
             }
-        return try control.map { control throws(AutomationError) in
-            (stamp, try AutomationError.require(control.release(from: event, source: source), or: .refused))
-        }
+        return try control.map { control throws(AutomationError) in (stamp, try AutomationError.require(control.release(from: event, source: source), or: .refused)) }
     }
 
     mutating func commit(_ transition: InputTimeline.Transition?, _ event: CGEvent, owing terminal: (stamp: Int64, event: CGEvent)?) {

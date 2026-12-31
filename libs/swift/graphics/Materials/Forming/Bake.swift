@@ -220,26 +220,15 @@ extension MaterialLanes: Equatable {
             let arena = RecordArena()
             defer { extendLifetime((self, other, instance, arena, difference)) }
             let (given, least, texture) = try unsafe (arena.lowered(instance, in: library), arena.stored(threshold), library.resident(difference))
-            func compare(sharing share: AtomicCell<Double>?) async throws(RenderingError) -> material_difference {
+            let updates: (@Sendable (Double) async -> Void)? = report.map { report in { @Sendable share in report(share) } }
+            return try await AtomicCell.reporting(updates, every: interval) { share async throws(RenderingError) in
                 try await AtomicCell.stopping { cancelled throws(RenderingError) in
                     var found = material_difference()
-                    @unsafe func run(_ progress: UnsafeMutablePointer<Double>?) throws(RenderingError) {
+                    try AtomicCell.withProgress(share) { progress throws(RenderingError) in
                         try unsafe library.runtime.settled { error in unsafe library.runtime.bake_compare(handle, other.handle, given, least, texture, cancelled, progress, &found, error) }
-                    }
-                    switch share {
-                    case let share?: try share.withValue { cell throws(RenderingError) in try unsafe run(cell) }
-                    case nil: try unsafe run(nil)
                     }
                     return found
                 }
-            }
-            switch report {
-            case nil: return try await compare(sharing: nil)
-            case let report?:
-                try RenderingError.require(interval > .zero, .parameters)
-                let share = AtomicCell<Double>()
-                async let _: Void = AsyncTimerSequence(interval: interval, clock: .continuous).forEach { _ in report(share.progress) }
-                return try await compare(sharing: share)
             }
         }
     }

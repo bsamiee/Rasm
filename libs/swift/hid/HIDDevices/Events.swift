@@ -204,9 +204,7 @@ extension HIDConnection {
         let origin = Origin(self, descriptor)
         let candidate = receipt.replies.candidate(for: report, on: .interrupt, from: origin)
         let frame = Route.frame(.interrupt, report.id, report.wireBytes.count)
-        let sample: Reservation? = receipt.replies[frame]?.values.first { record in
-            record.expectation.isSample && record.origin.connection == id && record.expectation.accepts(report)
-        }
+        let sample: Reservation? = receipt.replies[frame]?.values.first { record in record.expectation.isSample && record.origin.connection == id && record.expectation.accepts(report) }
         let (event, expired, answered): (Event, Set<Target>, Reservation?) = watch.registry.state.withLock { registry in
             state.withLock { state -> (Event, Set<Target>, Reservation?) in
                 let found = state.session?.receive(report, at: state.endpoint) ?? Classification(target: state.endpoint)

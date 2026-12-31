@@ -151,8 +151,7 @@ internal import Synchronization
     init(_ trigger: Trigger, options: Options = Options(), dispatcher: HotKeyDispatcher, handler: @escaping @MainActor @Sendable (Phase) -> Void) throws(KeyboardError) {
         (self.trigger, self.options, self.dispatcher, self.handler) = (trigger, options, dispatcher, handler)
         followers = trigger.followsLayout ? dispatcher.follow(self) : nil
-        do throws(KeyboardError) { listener = try listen(to: trigger.shortcut(on: followers?.layouts ?? []), immediately: true) }
-        catch .unmapped where followers != nil {}
+        do throws(KeyboardError) { listener = try listen(to: trigger.shortcut(on: followers?.layouts ?? []), immediately: true) } catch .unmapped where followers != nil {}
     }
 
     isolated deinit { cancel() }

@@ -219,9 +219,14 @@ public struct EffectContext: Editable, Equatable, Sendable {
     public func paced(_ perSecond: Double) -> Double { repeated.map { seconds in (perSecond * seconds).rounded() / seconds } ?? perSecond }
 
     public func period(_ rate: Double) -> UInt32 {
-        let whole = round(of: rate).map(Double.init) ?? Double(UInt64(UInt32.max) + 1)
         let count = (moment * max(0, rate) + 1e-6).rounded(.down)
-        return UInt32(exactly: count - whole * (count / whole).rounded(.down)) ?? 0
+        return Self.wrapped(count, every: round(of: rate)) ?? 0
+    }
+
+    static func wrapped(_ count: Double, every interval: UInt32? = nil) -> UInt32? {
+        let whole = interval.map(Double.init) ?? (Double(UInt32.max) + 1)
+        let position = count.truncatingRemainder(dividingBy: whole)
+        return UInt32(exactly: position < 0 ? position + whole : position)
     }
 
     func looped(_ step: SimulationStep) -> SimulationStep { SimulationStep(index: step.index, time: looped(step.time - step.seconds) + step.seconds, seconds: step.seconds) }

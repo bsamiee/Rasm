@@ -368,8 +368,7 @@ final class MultitouchRecognizer: Sendable {
             let changed = previous.recognition != next.recognition || (previous.activationRegion, previous.maximumPinchRing) != (next.activationRegion, next.maximumPinchRing)
             registry.policy = next
             registry.policyRevision &+= changed ? 1 : 0
-            let cancelled =
-                changed ? registry.streams.values.map { stream in stream.session.change { contact in contact.cancel(.policyChanged, at: now, applying: next.recognition) } } : []
+            let cancelled = changed ? registry.streams.values.map { stream in stream.session.change { contact in contact.cancel(.policyChanged, at: now, applying: next.recognition) } } : []
             return (next, cancelled)
         }
         settle(cancelled)
@@ -463,10 +462,11 @@ final class MultitouchRecognizer: Sendable {
             default:
                 registry.inventory &+= 1
                 let inventory = registry.inventory
-                registry.senders = Dictionary(uniqueKeysWithValues: owners.lazy.map { id, session in
-                    let identity = GestureSender(id: id, registrationID: session.registrationID, inventory: inventory)
-                    return (id, (owner: session, identity: identity))
-                })
+                registry.senders = Dictionary(
+                    uniqueKeysWithValues: owners.lazy.map { id, session in
+                        let identity = GestureSender(id: id, registrationID: session.registrationID, inventory: inventory)
+                        return (id, (owner: session, identity: identity))
+                    })
                 registry.publications.append(registry.senders.mapValues(\.identity))
             }
         }
@@ -515,7 +515,8 @@ final class MultitouchRecognizer: Sendable {
             let sender = session.device.senderID.flatMap { id in registry.senders[id] }
             let observed = sender?.owner === session && watch?.isCurrent != false
             return Reading(
-                receivedAt: now, policy: registry.policy, projection: projection, sender: observed ? sender?.identity : nil, inputRevision: registry.inputRevision, policyRevision: registry.policyRevision)
+                receivedAt: now, policy: registry.policy, projection: projection, sender: observed ? sender?.identity : nil, inputRevision: registry.inputRevision,
+                policyRevision: registry.policyRevision)
         }
         reading.pointer = client.pointer()
         return { [weak self, reading] frame in session.drain(.sample(frame, reading), on: self) }

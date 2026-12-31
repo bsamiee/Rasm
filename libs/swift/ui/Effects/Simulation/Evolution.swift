@@ -14,9 +14,7 @@ public protocol Simulated {
     var drivers: EffectDriver { get }
 }
 
-extension SurfaceEffect where Self: ComputeEffect & Simulated {
-    public func passes(in _: EffectFrame) -> [EffectPass] { [.drawn(by: self)] }
-}
+extension SurfaceEffect where Self: ComputeEffect & Simulated { public func passes(in _: EffectFrame) -> [EffectPass] { [.drawn(by: self)] } }
 
 public struct Evolved<State: Sendable>: Sendable {
     public let state: State

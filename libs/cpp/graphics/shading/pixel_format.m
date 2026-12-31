@@ -5,28 +5,39 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-#define LAYOUT(Format, ...) case MTLPixelFormat##Format: return (imaging_pixel_layout){__VA_ARGS__};
 #define TEXEL(Format, Component, Scalar, Count, Sampled, ...) \
-    LAYOUT(Format, \
-        .block = {sizeof(Scalar) * (Count), 1, 1}, \
-        .component = MTLDataType##Component, \
-        .sampled = MTLDataType##Sampled, \
-        .channels = (Count)__VA_OPT__(, __VA_ARGS__), \
-        .has_alpha = (Count) == 4 || MTLPixelFormat##Format == MTLPixelFormatA8Unorm, \
-        .supports_atomics = MTLPixelFormat##Format == MTLPixelFormatR32Uint || MTLPixelFormat##Format == MTLPixelFormatR32Sint || MTLPixelFormat##Format == MTLPixelFormatRG32Uint \
-    )
-#define BLOCK(Format, Bytes, Width, Height, Sampled, ...) LAYOUT(Format, .block = {Bytes, Width, Height}, .sampled = MTLDataType##Sampled __VA_OPT__(, __VA_ARGS__))
+    case MTLPixelFormat##Format: \
+        return (imaging_pixel_layout) { \
+            .block = {sizeof(Scalar) * (Count), 1, 1}, .component = MTLDataType##Component, .sampled = MTLDataType##Sampled, .channels = (Count), \
+            .has_alpha = (Count) == 4 || MTLPixelFormat##Format == MTLPixelFormatA8Unorm, \
+            .supports_atomics = \
+                MTLPixelFormat##Format == MTLPixelFormatR32Uint || MTLPixelFormat##Format == MTLPixelFormatR32Sint || MTLPixelFormat##Format == MTLPixelFormatRG32Uint __VA_OPT__(, __VA_ARGS__) \
+        }
 #define NORMAL(Format, Bits, Unsigned, Signed, Count) \
-    TEXEL(Format##Bits##Unorm, Unsigned, uint##Bits##_t, Count, Float) TEXEL(Format##Bits##Uint, Unsigned, uint##Bits##_t, Count, UInt) \
-        TEXEL(Format##Bits##Snorm, Signed, int##Bits##_t, Count, Float) TEXEL(Format##Bits##Sint, Signed, int##Bits##_t, Count, Int)
+    TEXEL(Format##Bits##Unorm, Unsigned, uint##Bits##_t, Count, Float); \
+    TEXEL(Format##Bits##Uint, Unsigned, uint##Bits##_t, Count, UInt); \
+    TEXEL(Format##Bits##Snorm, Signed, int##Bits##_t, Count, Float); \
+    TEXEL(Format##Bits##Sint, Signed, int##Bits##_t, Count, Int)
 #define CHANNELS(Format, Count) \
-    NORMAL(Format, 8, UChar, Char, Count) NORMAL(Format, 16, UShort, Short, Count) TEXEL(Format##16##Float, Half, _Float16, Count, Float) TEXEL(Format##32##Uint, UInt, uint32_t, Count, UInt) \
-        TEXEL(Format##32##Sint, Int, int32_t, Count, Int) TEXEL(Format##32##Float, Float, float, Count, Float)
-#define SIGNED(Format, Bytes) BLOCK(Format##Unorm, Bytes, 4, 4, Float) BLOCK(Format##Snorm, Bytes, 4, 4, Float)
-#define BLOCKS(Format, Bytes, Side, Alpha) BLOCK(Format, Bytes, Side, Side, Float, .has_alpha = (Alpha)) BLOCK(Format##_sRGB, Bytes, Side, Side, Float, .srgb = true, .has_alpha = (Alpha))
+    NORMAL(Format, 8, UChar, Char, Count); \
+    NORMAL(Format, 16, UShort, Short, Count); \
+    TEXEL(Format##16##Float, Half, _Float16, Count, Float); \
+    TEXEL(Format##32##Uint, UInt, uint32_t, Count, UInt); \
+    TEXEL(Format##32##Sint, Int, int32_t, Count, Int); \
+    TEXEL(Format##32##Float, Float, float, Count, Float)
+#define BLOCK(Bytes, Width, Height, Sampled, ...) \
+    (imaging_pixel_layout) { .block = {(Bytes), (Width), (Height)}, .sampled = MTLDataType##Sampled __VA_OPT__(, __VA_ARGS__) }
+#define BLOCKS(Format, Bytes, Side, Alpha) \
+    case MTLPixelFormat##Format: \
+        return BLOCK(Bytes, Side, Side, Float, .has_alpha = (Alpha)); \
+    case MTLPixelFormat##Format##_sRGB: \
+        return BLOCK(Bytes, Side, Side, Float, .srgb = true, .has_alpha = (Alpha))
 #define ASTC(Width, Height) \
-    BLOCK(ASTC_##Width##x##Height##_sRGB, 16, Width, Height, Float, .srgb = true, .has_alpha = true) BLOCK(ASTC_##Width##x##Height##_LDR, 16, Width, Height, Float, .has_alpha = true) \
-        BLOCK(ASTC_##Width##x##Height##_HDR, 16, Width, Height, Float, .has_alpha = true)
+    case MTLPixelFormatASTC_##Width##x##Height##_sRGB: \
+        return BLOCK(16, Width, Height, Float, .srgb = true, .has_alpha = true); \
+    case MTLPixelFormatASTC_##Width##x##Height##_LDR: \
+    case MTLPixelFormatASTC_##Width##x##Height##_HDR: \
+        return BLOCK(16, Width, Height, Float, .has_alpha = true)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -39,73 +50,86 @@ imaging_pixel_layout imaging_pixel_format_layout(MTLPixelFormat format, MTLBlitO
                              : parted && options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8
                                                                                          : MTLPixelFormatInvalid;
     switch (plane) {
-        CHANNELS(R, 1)
-        CHANNELS(RG, 2)
-        CHANNELS(RGB, 3)
-        CHANNELS(RGBA, 4)
-        TEXEL(A8Unorm, UChar, uint8_t, 1, Float)
-        TEXEL(Stencil8, UChar, uint8_t, 1, None, .has_stencil = true)
-        TEXEL(R8Unorm_sRGB, UChar, uint8_t, 1, Float, .srgb = true)
-        TEXEL(RG8Unorm_sRGB, UChar, uint8_t, 2, Float, .srgb = true)
-        TEXEL(RGBA8Unorm_sRGB, UChar, uint8_t, 4, Float, .srgb = true)
-        TEXEL(BGRA8Unorm_sRGB, UChar, uint8_t, 4, Float, .srgb = true)
-        TEXEL(BGRA8Unorm, UChar, uint8_t, 4, Float)
-        TEXEL(Depth16Unorm, UShort, uint16_t, 1, None, .has_depth = true)
-        TEXEL(Depth32Float, Float, float, 1, None, .has_depth = true)
-        LAYOUT(Depth32Float_Stencil8, .has_depth = true, .has_stencil = true)
-        LAYOUT(X32_Stencil8, .has_stencil = true)
-        BLOCK(B5G6R5Unorm, 2, 1, 1, Float)
-        BLOCK(A1BGR5Unorm, 2, 1, 1, Float, .has_alpha = true)
-        BLOCK(ABGR4Unorm, 2, 1, 1, Float, .has_alpha = true)
-        BLOCK(BGR5A1Unorm, 2, 1, 1, Float, .has_alpha = true)
-        BLOCK(RGB10A2Uint, 4, 1, 1, UInt, .has_alpha = true)
-        BLOCK(RGB10A2Unorm, 4, 1, 1, Float, .has_alpha = true)
-        BLOCK(RG11B10Float, 4, 1, 1, Float)
-        BLOCK(RGB9E5Float, 4, 1, 1, Float)
-        BLOCK(BGR10A2Unorm, 4, 1, 1, Float, .has_alpha = true)
-        BLOCK(GBGR422, 4, 2, 1, Float)
-        BLOCK(BGRG422, 4, 2, 1, Float)
-        SIGNED(BC4_R, 8)
-        SIGNED(EAC_R11, 8)
-        SIGNED(BC5_RG, 16)
-        SIGNED(EAC_RG11, 16)
-        BLOCK(BC6H_RGBFloat, 16, 4, 4, Float)
-        BLOCK(BC6H_RGBUfloat, 16, 4, 4, Float)
-        BLOCKS(BGR10_XR, 4, 1, false)
-        BLOCKS(BGRA10_XR, 8, 1, true)
-        BLOCKS(BC1_RGBA, 8, 4, true)
-        BLOCKS(ETC2_RGB8, 8, 4, false)
-        BLOCKS(ETC2_RGB8A1, 8, 4, true)
-        BLOCKS(BC2_RGBA, 16, 4, true)
-        BLOCKS(BC3_RGBA, 16, 4, true)
-        BLOCKS(BC7_RGBAUnorm, 16, 4, true)
-        BLOCKS(EAC_RGBA8, 16, 4, true)
-        ASTC(4, 4)
-        ASTC(5, 4)
-        ASTC(5, 5)
-        ASTC(6, 5)
-        ASTC(6, 6)
-        ASTC(8, 5)
-        ASTC(8, 6)
-        ASTC(8, 8)
-        ASTC(10, 5)
-        ASTC(10, 6)
-        ASTC(10, 8)
-        ASTC(10, 10)
-        ASTC(12, 10)
-        ASTC(12, 12)
-        default: return (imaging_pixel_layout){};
+        CHANNELS(R, 1);
+        CHANNELS(RG, 2);
+        CHANNELS(RGB, 3);
+        CHANNELS(RGBA, 4);
+        TEXEL(A8Unorm, UChar, uint8_t, 1, Float);
+        TEXEL(Stencil8, UChar, uint8_t, 1, None, .has_stencil = true);
+        TEXEL(R8Unorm_sRGB, UChar, uint8_t, 1, Float, .srgb = true);
+        TEXEL(RG8Unorm_sRGB, UChar, uint8_t, 2, Float, .srgb = true);
+        TEXEL(RGBA8Unorm_sRGB, UChar, uint8_t, 4, Float, .srgb = true);
+        TEXEL(BGRA8Unorm_sRGB, UChar, uint8_t, 4, Float, .srgb = true);
+        TEXEL(BGRA8Unorm, UChar, uint8_t, 4, Float);
+        TEXEL(Depth16Unorm, UShort, uint16_t, 1, None, .has_depth = true);
+        TEXEL(Depth32Float, Float, float, 1, None, .has_depth = true);
+        BLOCKS(BGR10_XR, 4, 1, false);
+        BLOCKS(BGRA10_XR, 8, 1, true);
+        BLOCKS(BC1_RGBA, 8, 4, true);
+        BLOCKS(ETC2_RGB8, 8, 4, false);
+        BLOCKS(ETC2_RGB8A1, 8, 4, true);
+        BLOCKS(BC2_RGBA, 16, 4, true);
+        BLOCKS(BC3_RGBA, 16, 4, true);
+        BLOCKS(BC7_RGBAUnorm, 16, 4, true);
+        BLOCKS(EAC_RGBA8, 16, 4, true);
+        ASTC(4, 4);
+        ASTC(5, 4);
+        ASTC(5, 5);
+        ASTC(6, 5);
+        ASTC(6, 6);
+        ASTC(8, 5);
+        ASTC(8, 6);
+        ASTC(8, 8);
+        ASTC(10, 5);
+        ASTC(10, 6);
+        ASTC(10, 8);
+        ASTC(10, 10);
+        ASTC(12, 10);
+        ASTC(12, 12);
+    case MTLPixelFormatDepth32Float_Stencil8:
+        return (imaging_pixel_layout){.has_depth = true, .has_stencil = true};
+    case MTLPixelFormatX32_Stencil8:
+        return (imaging_pixel_layout){.has_stencil = true};
+    case MTLPixelFormatB5G6R5Unorm:
+        return BLOCK(2, 1, 1, Float);
+    case MTLPixelFormatA1BGR5Unorm:
+    case MTLPixelFormatABGR4Unorm:
+    case MTLPixelFormatBGR5A1Unorm:
+        return BLOCK(2, 1, 1, Float, .has_alpha = true);
+    case MTLPixelFormatRGB10A2Uint:
+        return BLOCK(4, 1, 1, UInt, .has_alpha = true);
+    case MTLPixelFormatRGB10A2Unorm:
+    case MTLPixelFormatBGR10A2Unorm:
+        return BLOCK(4, 1, 1, Float, .has_alpha = true);
+    case MTLPixelFormatRG11B10Float:
+    case MTLPixelFormatRGB9E5Float:
+        return BLOCK(4, 1, 1, Float);
+    case MTLPixelFormatGBGR422:
+    case MTLPixelFormatBGRG422:
+        return BLOCK(4, 2, 1, Float);
+    case MTLPixelFormatBC4_RUnorm:
+    case MTLPixelFormatBC4_RSnorm:
+    case MTLPixelFormatEAC_R11Unorm:
+    case MTLPixelFormatEAC_R11Snorm:
+        return BLOCK(8, 4, 4, Float);
+    case MTLPixelFormatBC5_RGUnorm:
+    case MTLPixelFormatBC5_RGSnorm:
+    case MTLPixelFormatEAC_RG11Unorm:
+    case MTLPixelFormatEAC_RG11Snorm:
+    case MTLPixelFormatBC6H_RGBFloat:
+    case MTLPixelFormatBC6H_RGBUfloat:
+        return BLOCK(16, 4, 4, Float);
+    default:
+        return (imaging_pixel_layout){};
     }
 }
 
 #undef ASTC
 #undef BLOCKS
-#undef SIGNED
 #undef CHANNELS
 #undef NORMAL
 #undef BLOCK
 #undef TEXEL
-#undef LAYOUT
 
 // --- [FOOTPRINT]
 

@@ -150,7 +150,8 @@ const open: (options?: {
 
     const { Event } = AutomationRpcs;
     yield* Queue.offerAll(pushes, [...Array.fromNullishOr(session).map((value) => Event.cases.session.make({ read: Result.succeed(value) })), Event.cases.installations.make({ installations: installed, unreadable: [] }), Event.cases.instances.make({ read: Result.succeed(running) })]);
-    const application = yield* Layer.build(Layer.mergeAll(ApplicationCatalog.layer(), InterfaceMaps.layer({ folder }), Layer.mock(DarwinHost, { pressure })).pipe(Layer.provideMerge(AutomationClient.layerHandlers), Layer.provide(requests)));
+    const context = yield* Layer.build(Layer.mergeAll(ApplicationCatalog.layer(), InterfaceMaps.layer({ folder }), Layer.mock(DarwinHost, { pressure })).pipe(Layer.provideMerge(AutomationClient.layerHandlers), Layer.provide(requests)));
+    const application = updateClient === undefined ? context : Context.add(context, AutomationClient, updateClient(Context.get(context, AutomationClient)));
     const { instances, events } = Context.get(application, AutomationClient);
     const { use } = Context.get(application, InterfaceMaps);
     yield* map === undefined ? Effect.void : use(instance, ({ update }) => update(() => Effect.succeed(map)));
@@ -172,14 +173,10 @@ const open: (options?: {
     );
 
     const tools = AutomationToolkit.layerNoDeps(toolkit).pipe(Layer.provide(Layer.succeed(AutomationTools.Limits, { ...AutomationTools.Limits.defaultValue(), ...limits })));
-    const registrations = probe.pipe(
-        Layer.provideMerge(tools),
-        Layer.updateService(AutomationClient, (client) => updateClient?.(client) ?? client),
-        Layer.provideMerge(Layer.succeedContext(application)),
-    );
+    const registrations = probe.pipe(Layer.provideMerge(tools), Layer.provideMerge(Layer.succeedContext(application)));
     const client = yield* McpTest.makeClient(Server.layer({ name: 'automation', version: '1.0.0', registrations, store }).pipe(Layer.provide([layerAead, layerSecureRandom]), Layer.orDie), { protocols: [McpProtocol.v2025_11_25] });
 
-    const call = Effect.fnUntraced(function* (name: string, parameters: Readonly<Record<string, Schema.Json>> = {}, sessionHandle = handle) {
+    const call = Effect.fnUntraced(function* (name: string, parameters: Readonly<Record<string, Schema.Json>> = {}, sessionHandle: typeof handle = handle) {
         const { content, isError, structuredContent } = yield* client.callTool({ name, arguments: { ...parameters, ...Option.getOrUndefined(Option.bindTo(yield* Ref.get(sessionHandle), 'handle')) } });
         const text = content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
         const refusal = decodeRefusal(text);
@@ -188,7 +185,7 @@ const open: (options?: {
         return isError === true ? yield* new Cause.UnknownError(content, Option.match(refusal, { onNone: () => text, onSome: ({ failure }) => failure })) : { value, notices, content, handle: yield* Effect.flatMap(Ref.get(sessionHandle), Effect.fromOption) };
     });
 
-    const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Handle | ToolServices>, sessionHandle = handle) {
+    const run = Effect.fnUntraced(function* <A, E>(task: Effect.Effect<A, E, Handle | ToolServices>, sessionHandle: typeof handle = handle) {
         const done = yield* Deferred.make<Exit.Exit<A, E>>();
         yield* Queue.offer(
             pending,

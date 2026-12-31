@@ -46,6 +46,12 @@ constexpr auto counts(std::uint32_t capacity, bool zeroed = false) -> scheduling
     return buffer<std::uint32_t>((capacity / lanes + 1U) * lanes, zeroed);
 }
 
+inline auto bounded_count(Plan& plan, std::uint32_t role, std::uint32_t capacity) -> Resource {
+    const auto count = plan.supplied(role, buffer<std::uint32_t>());
+    return count == Resource::none ? Resource::none
+                                   : plan.run({.function = "scheduling_bounded_count", .grid = {1U, 1U, 1U}}, buffer<std::uint32_t>(), {.resources = {count}, .records = {Record{capacity}}});
+}
+
 inline auto counting(Reads reads, std::uint32_t capacity, Resource count) -> Reads {
     count == Resource::none ? void(reads.records.emplace(reads.records.begin(), capacity)) : reads.resources.push_back(count);
     return reads;

@@ -145,15 +145,15 @@ private struct OverlayHost<Content: View>: View {
                 }
                 OverlayCanvas(controller: controller, bars: bars, focusStack: focusStack, takesKeys: takesKeys)
             }
-        }.windowCommandScope(commands, admission: isEnabled && commandScopeDepth != nil ? input.admission : .inactive, parent: isSameWindow ? inheritedCommands : nil, context: isSameWindow ? enclosing : nil).commandPalette(
-            using: controller, commands: commands
-        ).environment(controller).modifier(WindowPage(page: page ?? ownPage)).environment(\.hoverSession, hoverSession).environment(\.overlayFocusStack, focusStack).environment(
-            \.windowFocusModality, tracker?.modality ?? .pointer
-        ).environment(\.windowInputTracker, tracker).environment(\.renderActivity, activity).captureWindowScope(controller.scope).observingSystemColors().onExitCommand(
-            perform: takesKeys && controller.consumesEscape ? { _ = controller.routeEscape() } : nil
-        ).onChange(of: takesKeys) { controller.disarmEscape() }.onAppear(perform: mount).onChange(
-            of: OverlayMount(attachment: attachment?.id, exposure: exposure, controller: ObjectIdentifier(controller), isAvailable: controller.canMount(from: installation.token))
-        ) { mount() }.onDisappear { installation.withdraw() }
+        }.windowCommandScope(
+            commands, admission: isEnabled && commandScopeDepth != nil ? input.admission : .inactive, parent: isSameWindow ? inheritedCommands : nil, context: isSameWindow ? enclosing : nil
+        ).commandPalette(using: controller, commands: commands).environment(controller).modifier(WindowPage(page: page ?? ownPage)).environment(\.hoverSession, hoverSession).environment(
+            \.overlayFocusStack, focusStack
+        ).environment(\.windowFocusModality, tracker?.modality ?? .pointer).environment(\.windowInputTracker, tracker).environment(\.renderActivity, activity).captureWindowScope(controller.scope)
+            .observingSystemColors().onExitCommand(perform: takesKeys && controller.consumesEscape ? { _ = controller.routeEscape() } : nil).onChange(of: takesKeys) { controller.disarmEscape() }
+            .onAppear(perform: mount).onChange(
+                of: OverlayMount(attachment: attachment?.id, exposure: exposure, controller: ObjectIdentifier(controller), isAvailable: controller.canMount(from: installation.token))
+            ) { mount() }.onDisappear { installation.withdraw() }
     }
 
     private var exposure: OverlaySchedule.Exposure {
@@ -294,16 +294,15 @@ struct OverlayStack: View {
     private func stack(_ slot: Slot, foldedIn deck: Overlay.Deck?) -> some View {
         SlotLayout {
             ForEach(slot.cards) { card in
-                controller.presentation(card.id).map { presentation in
-                    OverlayCard(controller: controller, card: card, presentation: presentation, focusStack: focusStack, takesKeys: takesKeys)
-                }.transaction { transaction in
-                    switch transaction.overlayAnimations[card.id] {
-                    case let animation?:
-                        transaction.animation = animation
-                        transaction.disablesAnimations = transaction.disablesAnimations || animation == nil
-                    case nil: ()
-                    }
-                }.zIndex(card.isLeaving && card.handoff == .fadeOut ? 1 : 0).layoutValue(key: LeavingCard.self, value: card.isLeaving)
+                controller.presentation(card.id).map { presentation in OverlayCard(controller: controller, card: card, presentation: presentation, focusStack: focusStack, takesKeys: takesKeys) }
+                    .transaction { transaction in
+                        switch transaction.overlayAnimations[card.id] {
+                        case let animation?:
+                            transaction.animation = animation
+                            transaction.disablesAnimations = transaction.disablesAnimations || animation == nil
+                        case nil: ()
+                        }
+                    }.zIndex(card.isLeaving && card.handoff == .fadeOut ? 1 : 0).layoutValue(key: LeavingCard.self, value: card.isLeaving)
             }
         }.scaleEffect(deck?.scale(at: slot.depth) ?? 1, anchor: placement.y < 0.5 ? .bottom : .top).opacity(deck?.shows(slot.depth) == false ? 0 : 1).zIndex(-Double(slot.depth)).layoutValue(
             key: OverlayDepth.self, value: slot.depth)
@@ -412,9 +411,9 @@ private struct OverlayCard: View {
         let body = OverlayBody(presentation: presentation, isInteractive: isInteractive)
         Group {
             if isModal {
-                body.background { Color.clear.contentShape(.rect).onTapGesture {}.accessibilityHidden(true) }.focusTrap(
-                    isActive: isFront && takesKeys, restoreStack: focusStack
-                ) { [commands] in commands?.mayRestoreWindowFocus ?? true }
+                body.background { Color.clear.contentShape(.rect).onTapGesture {}.accessibilityHidden(true) }.focusTrap(isActive: isFront && takesKeys, restoreStack: focusStack) { [commands] in
+                    commands?.mayRestoreWindowFocus ?? true
+                }
             } else {
                 body
             }

@@ -46,7 +46,7 @@ final class FramePoolTests {
 
     @Test func anElementGoesOnceItStoodUnusedForLongerThanItsPoolKeepsIt() throws {
         let held = try pool.lend(0, Buffer.init)
-        weak var idle = try pool.lend(0, Buffer.init)
+        weak let idle = try pool.lend(0, Buffer.init)
         pool.beginFrame(after: 2)
         #expect(idle != nil)
         #expect(try pool.lend(0, Buffer.init) === held)

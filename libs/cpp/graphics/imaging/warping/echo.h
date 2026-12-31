@@ -76,7 +76,8 @@ static_assert(sizeof(imaging_echo) == 104U && alignof(imaging_echo) == 4U && __b
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] MEANING("Lays distinct moments over the present, or feeds back a keyed result from a stream. A delay refusal gives the longest delay that fits in memory") size_t imaging_echo_plan(const imaging_echo* _Nonnull echo, SCHEDULING_OUTPUT);
+[[gnu::nothrow]] MEANING("Lays distinct moments over the present, or feeds back a keyed result from a stream. A delay refusal gives the longest delay that fits in memory") size_t imaging_echo_plan(
+    const imaging_echo* _Nonnull echo, SCHEDULING_OUTPUT);
 
 #ifdef __cplusplus
 }

@@ -2,6 +2,7 @@ internal import SwiftDiagnostics
 internal import SwiftIfConfig
 internal import SwiftSyntax
 internal import SwiftSyntaxMacroExpansion
+internal import SwiftSyntaxMacrosGenericTestSupport
 internal import SwiftSyntaxMacrosTestSupport
 internal import Testing
 

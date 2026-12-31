@@ -30,13 +30,12 @@
 #include <array>
 #include <unordered_set>
 
-#include "data/outcomes/traversal.hxx"
-
 #import <Foundation/Foundation.h>
 #include <MacTypes.h>
 #import <Metal/Metal.h>
 
 #include "data/outcomes/overloaded.hxx"
+#include "data/outcomes/traversal.hxx"
 #endif
 
 #pragma clang assume_nonnull begin
@@ -204,6 +203,7 @@ inline auto fault_of(NSError* root) -> std::optional<Fault> {
         NSArray<NSError*>* causes;
         NSUInteger next{};
     };
+
     std::optional<Fault> worst;
     std::unordered_set<const void*> active;
     const auto enter = [&](NSError* held) {
