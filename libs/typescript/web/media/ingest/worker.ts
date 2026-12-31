@@ -4,6 +4,7 @@ import { MediaAsset } from '#/asset';
 import { WebMediaError } from '#/errors';
 import type { MediaConversion } from '#/ingest/media-conversion';
 import { IngestRpcs } from '#/ingest/rpcs';
+import { typedFile } from '#/ingest/typed-file';
 import { workerPlatform } from '#/ingest/worker-platform';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,7 +29,7 @@ class IngestWorker extends Context.Service<IngestWorker>()('@rasm/web-media/inge
         const call = <A>(file: File, send: (client: Effect.Success<typeof connection>) => Effect.Effect<A, WebMediaError | RpcClientError.RpcClientError>) => Effect.flatMap(connection, send).pipe(Effect.catchTag('RpcClientError', workerLost(file)));
         return {
             ingest: Effect.fnUntraced(function* (source: File, { renderModel, poster, ...options }: Omit<Parameters<Effect.Success<typeof connection>['ingest']>[0], 'file'> & { readonly renderModel?: ((file: File) => Effect.Effect<Blob, WebMediaError>) | undefined }) {
-                const file = renderModel === undefined ? source : yield* MediaAsset.resolveFile(source);
+                const file = renderModel === undefined ? source : typedFile(source);
                 const still = renderModel !== undefined && isModel(file.type) && (poster === undefined || Predicate.isNumber(poster)) ? yield* renderModel(file) : poster;
                 return yield* call(file, ({ ingest }) => ingest({ ...options, file, poster: still }));
             }),

@@ -4,6 +4,7 @@ import { MediaAsset } from '#/asset';
 import { WebMediaError } from '#/errors';
 import { DecodedImage } from '#/ingest/decoded-image';
 import type { IngestRpcs } from '#/ingest/rpcs';
+import { typedFile } from '#/ingest/typed-file';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,7 +32,7 @@ const decodeColorSpace = Effect.fnUntraced(function* (file: File, type: string) 
 }, Effect.scoped);
 
 const ingestFile = Effect.fn('ingestFile')(function* (source: File, { ladder, concurrency, peakCount = 1000, poster = 0.5 }: Omit<Rpc.Payload<Rpc.ExtractTag<RpcGroup.Rpcs<typeof IngestRpcs>, 'ingest'>>, 'file' | 'metadata'>) {
-    const file = yield* MediaAsset.resolveFile(source);
+    const file = typedFile(source);
     const media = yield* Effect.mapError(classify({ mime: file.type }), WebMediaError.from({ _tag: 'Unsupported' }, file.name));
     const selectPoster = (extract: (fraction: number) => Effect.Effect<Option.Option<DecodedImage>, WebMediaError, Scope.Scope>) => (Predicate.isNumber(poster) ? extract(poster) : Effect.asSome(DecodedImage.decode(poster, file.name)));
     const { fields, still } = yield* Input.match(media, {

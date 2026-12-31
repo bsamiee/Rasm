@@ -1,5 +1,4 @@
-import { Array, Duration, Effect, Equivalence, Option, Schema, Struct, UndefinedOr } from 'effect';
-import { WebMediaError } from '#/errors';
+import { Array, Duration, Equivalence, Schema, Struct, UndefinedOr } from 'effect';
 import { WebMediaMetadata } from '#/metadata';
 import { Placeholder } from '#/placeholder';
 import { Rendition } from '#/rendition';
@@ -20,12 +19,6 @@ const MediaAsset = Schema.Union([
     Schema.Struct({ ...kindFields('model'), poster: renditions }),
 ]).pipe(Schema.toTaggedUnion('kind'), (schema) =>
     Object.assign(schema, {
-        resolveFile: (source: File) =>
-            source.type === ''
-                ? Effect.tryPromise({ try: () => import('effect/http'), catch: WebMediaError.from({ _tag: 'Unavailable' }, 'effect/http') }).pipe(
-                      Effect.map(({ Mime }) => Option.match(Mime.getType(source.name), { onNone: () => source, onSome: (type) => new File([source], source.name, { type, lastModified: source.lastModified }) })),
-                  )
-                : Effect.succeed(source),
         maximumPeak: 2 ** (8 * Uint8Array.BYTES_PER_ELEMENT) - 1,
         placeholderStyle: (asset?: Schema.Struct.Type<typeof preview>) => ({ '--media-color': asset?.color, '--media-placeholder': UndefinedOr.map(asset?.placeholder, (placeholder) => `url("${placeholder.dataUrl()}")`) }),
     }),

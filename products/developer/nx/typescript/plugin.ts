@@ -459,7 +459,7 @@ const plugin = Plugin({
                     const files = theme === undefined ? [themeConfig] : [...theme.files, ...theme.manifests].map(relativize);
                     const themeRoots = Array.dedupe(themes.flatMap(({ workspace }) => workspace.map(Struct.get('root'))));
                     const folders = Array.dedupe([...roots, ...themeRoots]);
-                    const command = Array.make('stylelint', '--config', posix.relative(root, config), ...(descendants.get(root) ?? []).flatMap(({ child }) => ['--ignore-pattern', posix.join(posix.relative(root, child), '**')]));
+                    const command = Array.make('stylelint', '--config', posix.relative(root, config), ...[context.options.outDir, ...(descendants.get(root) ?? []).map(({ child }) => posix.relative(root, child))].flatMap((folder) => ['--ignore-pattern', posix.join(folder, '**')]));
                     const row = (verb: string, flags: readonly string[], rest: Pick<TargetConfiguration, 'cache'>, description: string): Plugin['TargetRow'] => ({
                         verb,
                         merge: true,

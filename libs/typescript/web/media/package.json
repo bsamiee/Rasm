@@ -29,6 +29,7 @@
         "./ingest/render-model.browser": "./ingest/render-model.browser.ts",
         "./ingest/rpcs": "./ingest/rpcs.ts",
         "./ingest/serve": "./ingest/serve.ts",
+        "./ingest/typed-file": "./ingest/typed-file.ts",
         "./ingest/vite.node": "./ingest/vite.node.ts",
         "./ingest/wasm-encoders": "./ingest/wasm-encoders.ts",
         "./ingest/worker": "./ingest/worker.ts",

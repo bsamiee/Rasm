@@ -161,7 +161,7 @@ it('checks and fixes each project with the checkers its files call for, leaving 
         })
         .install({ root: 'libs/stylelint-plugin' })
         .graph(plugin, { stylelintConfig: '.config/stylelint.config.ts' });
-    const nested: unknown = expect.stringContaining("--ignore-pattern 'child/**'");
+    const nested: unknown = expect.stringContaining("--ignore-pattern 'dist/**' --ignore-pattern 'child/**'");
 
     expect(
         Record.map({ ui: '@test/ui', stylesOnly: '@test/styles-only', plain: '@test/plain' }, (project) =>
