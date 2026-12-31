@@ -43,7 +43,7 @@ public import Foundation
 
     var isUnresolved: Bool {
         switch self {
-        case .coreHID(.timeout), .coreHID(.aborted), .coreHID(.notResponding), .cancelled, .deadline, .unanswered: true
+        case .coreHID(.timeout), .coreHID(.aborted), .coreHID(.notResponding), .cancelled, .deadline, .unanswered, .staleTarget, .excluded, .accessChanged, .inputLost: true
         default: false
         }
     }

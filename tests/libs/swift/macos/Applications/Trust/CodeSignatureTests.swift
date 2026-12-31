@@ -94,7 +94,7 @@ private let requiredFields: [String: any Sendable] = [
     }
 
     @Test func refusesEntitlementsThatNestPastTheirLimit() throws {
-        let nested = { (levels: Int) in (0..<levels).reduce([String: Any]()) { inner, _ in ["inner": inner] } }
+        let nested = { (levels: Int) in (1..<levels).reduce([String: Any]()) { inner, _ in ["inner": inner] } }
         expectNoDifference(Array(try CodeSignature.Entitlements(nested(128)).values.keys), ["inner"])
         #expect(throws: ApplicationError.invalidData) { try CodeSignature.Entitlements(nested(129)) }
     }

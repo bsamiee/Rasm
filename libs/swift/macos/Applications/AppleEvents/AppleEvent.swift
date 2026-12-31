@@ -160,7 +160,7 @@ extension NSAppleEventDescriptor {
 
     func answer<Value>(formatOffending: ((NSAppleEventDescriptor) -> String?)? = nil, reading: (NSAppleEventDescriptor) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
         let reported = paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))
-        let status = reported?.coerce(toDescriptorType: DescType(typeSInt32)).flatMap { code in code.data.count == MemoryLayout<OSStatus>.size ? code.int32Value : nil }
+        let status = reported?.coerce(toDescriptorType: DescType(typeIEEE64BitFloatingPoint)).flatMap { code in OSStatus(exactly: code.doubleValue) }
         return switch (reported, status) {
         case (nil, _), (_, noErr?): try reading(paramDescriptor(forKeyword: AEKeyword(keyDirectObject)) ?? .null())
         case (_?, nil): throw .invalidReply

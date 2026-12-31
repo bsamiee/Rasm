@@ -171,7 +171,7 @@ TEST_CASE("A picture has the exact area of its outline in every pixel by every r
 
 TEST_CASE("A pixel that two edges cross shows all its parts under more shapes than one round composites", "[gpu][vector]") {
     constexpr std::uint32_t tile = 16;
-    constexpr double middle = tile / 2 + 0.5;
+    constexpr double middle = tile / 2.0 + 0.5;
     const auto [name, draw] = GENERATE(table<std::string_view, decltype(&waited)>({{"waited", waited}, {"blended by Metal 4", blended_4}}));
     CAPTURE(name);
     const auto drawn = [draw](int veils) {
@@ -244,14 +244,16 @@ TEST_CASE("A drawing is refused by the row that cannot be drawn", "[vector]") {
 }
 
 TEST_CASE("A view cut to a change shows the pixels around it, and none where the change holds nothing", "[vector]") {
-    const auto [bounds, corner, extent] = GENERATE(table<packed_float4, std::array<std::uint32_t, 2>, std::array<std::uint32_t, 2>>(
-        {{{39, 39, 39, 39}, {38, 38}, {2, 2}}, {{39, 39, 38, 38}, {0, 0}, {0, 0}}, {{39, 10, 38, 20}, {0, 0}, {0, 0}}, {{10, 39, 20, 38}, {0, 0}, {0, 0}}}));
+    const auto [bounds, corner, extent] = GENERATE(table<simd_float4, std::array<std::uint32_t, 2>, std::array<std::uint32_t, 2>>(
+        {{simd_float4{39, 39, 39, 39}, {38, 38}, {2, 2}},
+            {simd_float4{39, 39, 38, 38}, {0, 0}, {0, 0}},
+            {simd_float4{39, 10, 38, 20}, {0, 0}, {0, 0}},
+            {simd_float4{10, 39, 20, 38}, {0, 0}, {0, 0}}}));
     const auto cut = vector_view_changed(square().view, {.bounds = bounds});
     CHECK(std::ranges::equal(cut.extent, extent));
     CHECK(std::ranges::equal(cut.origin, corner));
     CHECK(std::ranges::equal(cut.place, corner));
-    CHECK(cut.viewport.x == side);
-    CHECK(cut.viewport.y == side);
+    CHECK(simd_equal(simd_float2(cut.viewport), simd_float2{side, side}));
 }
 
 TEST_CASE("A picture refuses a drawing, a view or a result it cannot draw, and draws after it", "[native][gpu][vector]") {

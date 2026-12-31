@@ -10,7 +10,7 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
-#include <numeric>
+#include <ranges>
 #include <vector>
 
 #include "graphics/imaging/analysis/lighting.h"
@@ -64,7 +64,9 @@ TEST_CASE("A rig turned to the light of a photograph writes the lamps it has roo
     constexpr std::array cards{shading_light_rig_card{.azimuth = 0.25F}, shading_light_rig_card{.azimuth = -0.5F}};
     const shading_light_rig rig{.lamps = {.first = lamps.data(), .count = lamps.size()}, .cards = {.first = cards.data(), .count = cards.size()}};
     const shading_light_daylight dark{};
-    const imaging_light light{.direction = {std::sin(turn), 0.0F, std::cos(turn)}, .key = {1.0F, 1.0F, 1.0F}, .fill = {1.0F, 1.0F, 1.0F}, .steepest = 1.0F};
+    const imaging_light light{
+        .direction = {.x = std::sin(turn), .y = 0.0F, .z = std::cos(turn)}, .key = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .fill = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .steepest = 1.0F
+    };
     std::array<shading_light_rig_lamp, 4> written{};
     std::array<shading_light_rig_card, cards.size()> turned{};
     const auto followed = imaging_rig_follow(&rig, &dark, &light, nullptr, 0U, room, room == 0U ? nullptr : written.data(), turned.data());
@@ -77,9 +79,9 @@ TEST_CASE("A rig turned to the light of a photograph writes the lamps it has roo
 TEST_CASE("The sun counts among the lamps a picture of a rig can hold, and a lamp turned off does not", "[native][analysis]") {
     std::vector<shading_light_rig_lamp> lamps(imaging_rig_most_glows);
     shading_light_daylight day{};
-    std::iota(std::begin(day.elevations), std::end(day.elevations), 0.0F);
-    std::iota(std::begin(day.depths), std::end(day.depths), 0.0F);
-    std::ranges::fill(day.sun, packed_float3{1.0F, 1.0F, 1.0F});
+    std::ranges::copy(std::views::indices(std::size(day.elevations)), std::begin(day.elevations));
+    std::ranges::copy(std::views::indices(std::size(day.depths)), std::begin(day.depths));
+    std::ranges::fill(day.sun, packed_float3{.x = 1.0F, .y = 1.0F, .z = 1.0F});
     const shading_light_rig rig{.illuminance = 1.0F, .distance = 3.0F, .sky = {.kind = shading_light_sky_kind_clear, .sun = 1.0F}, .lamps = {.first = lamps.data(), .count = imaging_rig_most_glows}};
     const imaging_rig_picture picture{.rig = &rig, .daylight = &day};
     test::metal::refuses(imaging_rig_picture_plan, picture, "rig.lamps");

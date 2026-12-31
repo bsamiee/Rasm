@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <future>
 #include <initializer_list>
 #include <map>
@@ -493,14 +494,15 @@ auto cached(std::map<Program, Pipeline>& held, Program program, id<MTLLibrary> _
 
 template <typename Encoder>
 auto encode_pass(Encoder encoder, std::string_view detail, std::invocable<Encoder> auto encode) -> std::expected<void, Compute_error> {
-    return present(encoder, Compute_failure::command, detail).and_then([&](Encoder opened) {
+    const auto ended = [](auto work, Encoder opened) static {
         const id<MTL4CommandEncoder> owner = opened;
         @try {
-            return std::invoke(std::move(encode), opened);
+            return std::invoke(std::move(work), opened);
         } @finally {
             [owner endEncoding];
         }
-    });
+    };
+    return present(encoder, Compute_failure::command, detail).and_then(std::bind_front(ended, std::move(encode)));
 }
 
 auto encode(id<MTL4CommandBuffer> _Nonnull commands, const Kernel& kernel) -> std::expected<void, Compute_error> {

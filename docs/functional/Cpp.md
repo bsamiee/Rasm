@@ -191,7 +191,8 @@ inline constexpr Overloaded each_leaf{
 - `each_leaf(row, visit)` reaches a field added later, which a list misses, and a union fails to compile until decoded to a variant
 - `self` is the `Overloaded`, `Choice` tests `valueless_by_exception()`, `Sequence` is a non-`Scalar` range, `Record` a non-`Sequence` aggregate
 - Structured binding packs compile in a templated entity alone, so a function of one known type takes `const std::same_as<Rows> auto& rows`
-- Clang's analyzer can report binding packs passed to a function or lambda as uninitialized, and a decoding table's member pointers derive validation
+- Clang's analyzer can report binding packs passed to a function or lambda as uninitialized, so walk a record with `template for (const auto& field : record)`
+- Derive validation from the member pointers of a decoding table
 - `Ts...[I]` and `args...[I]` index a pack in place of `std::tuple_element_t` and `std::get` over a `std::tuple` of it
 - `traits(Kind) -> Traits` reads the enumerator table, and `ranges::find(magic_enum::enum_values<Kind>(), host, host_of)` reverses it
 - `magic_enum::enum_cast<Kind>(raw)` decodes C input, dropping values outside -128 to 127 without `customize::enum_range`, and `enum_flags_cast` masks

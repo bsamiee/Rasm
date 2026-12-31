@@ -173,7 +173,7 @@ private final class Desktop: Sendable {
         expectNoDifference(recovered, [77])
         expectNoDifference(desktop.state.withLock(\.spaces), [77: [5], 88: [5]])
         expectNoDifference(desktop.state.withLock(\.destroyed), [900])
-        withExtendedLifetime(earlier) {}
+        try await earlier.shutdown()
     }
 
     @Test func aJournalNobodyCanReadIsReportedOnceAndStopsNoLaterParking() async throws {
@@ -183,6 +183,7 @@ private final class Desktop: Sendable {
         expectNoDifference(refusal?.is(\.recoveryPending), true)
         let parked = try await registry.park(windowID: 77, displayBounds: display).id
         expectNoDifference(parked, 77)
+        try await registry.shutdown()
     }
 
     // --- [LOGIN_SESSIONS]
@@ -195,7 +196,7 @@ private final class Desktop: Sendable {
             held.created = survives ? held.created : []
         }
         try await body(desktop.registry(session: 2))
-        withExtendedLifetime(earlier) {}
+        try await earlier.shutdown()
     }
 
     @Test(arguments: [(false, []), (true, [900])] as [(Bool, [SpaceRecord.ID])]) func aWindowParkedBeforeALogoutIsForgottenOnceItsProcessHasEnded(

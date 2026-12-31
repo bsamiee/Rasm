@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import Dispatch
 internal import Encoding
 public import Foundation
 public import LocalAuthentication
@@ -75,8 +76,11 @@ public enum Keychain: Equatable, Sendable {
 
     public actor Authentication {
         private let context: LAContext
+        private let queue = DispatchSerialQueue(label: String(reflecting: Authentication.self), target: blockingCalls)
 
         public init(_ context: sending LAContext) { self.context = context }
+
+        public nonisolated var unownedExecutor: UnownedSerialExecutor { unsafe queue.asUnownedSerialExecutor() }
 
         private func perform<Value: Sendable>(_ call: @Sendable (LAContext?) throws(ApplicationError) -> Value) throws(ApplicationError) -> Value {
             try ApplicationError.checkCancellation()
@@ -85,7 +89,7 @@ public enum Keychain: Equatable, Sendable {
 
         static func asking<Value: Sendable>(_ owner: Authentication?, _ call: @Sendable (LAContext?) throws(ApplicationError) -> Value) async throws(ApplicationError) -> Value {
             switch owner {
-            case let owner?: try await withTaskExecutorPreference(blockingCalls) { () async throws(ApplicationError) in try await owner.perform(call) }
+            case let owner?: try await owner.perform(call)
             case nil: try await blocking { () throws(ApplicationError) in try call(nil) }
             }
         }

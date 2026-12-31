@@ -38,7 +38,7 @@ struct RecognizedDocumentTests {
 
     @Test func eachSymbologyTakesVisionsCaseName() {
         let names: Set = [
-            "aztec", "codabar", "code128", "code39", "code39Checksum", "code39FullASCII", "code39FullASCIIChecksum", "code93", "code93i", "dataMatrix", "ean13", "ean8", "gs1DataBar",
+            "appClipCode", "aztec", "codabar", "code128", "code39", "code39Checksum", "code39FullASCII", "code39FullASCIIChecksum", "code93", "code93i", "dataMatrix", "ean13", "ean8", "gs1DataBar",
             "gs1DataBarExpanded", "gs1DataBarLimited", "i2of5", "i2of5Checksum", "itf14", "microPDF417", "microQR", "msiPlessey", "pdf417", "qr", "upce"
         ]
         expectNoDifference(Set(BarcodeSymbology.allCases.map(\.wireName)), names)

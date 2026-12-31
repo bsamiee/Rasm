@@ -240,8 +240,8 @@ TEST_CASE_METHOD(Library, "a fluid keeps the stroke it was given after its calle
     constexpr auto cells = 16U;
     auto setting = Setting::cube(cells, 0.02F, simulation_side_closed);
     std::array places{
-        field_waypoint{.position = {0.06F, 0.06F, 0.16F}, .width = 0.04F, .facing = {0, 0, 1}, .pressure = 1.0F, .from = field_none},
-        field_waypoint{.position = {0.06F, 0.26F, 0.16F}, .width = 0.04F, .facing = {0, 0, 1}, .pressure = 1.0F, .from = 0U}
+        field_waypoint{.position = {.x = 0.06F, .y = 0.06F, .z = 0.16F}, .width = 0.04F, .facing = {.x = 0, .y = 0, .z = 1}, .pressure = 1.0F, .from = field_none},
+        field_waypoint{.position = {.x = 0.06F, .y = 0.26F, .z = 0.16F}, .width = 0.04F, .facing = {.x = 0, .y = 0, .z = 1}, .pressure = 1.0F, .from = 0U}
     };
     const field_stroke stroke{.waypoints = {.first = places.data(), .count = places.size()}, .width = 1.0F, .reach = 0.04F, .reading = field_stroke_reading_place};
     const field_node node{.type = field_kind_stroke, .record = &stroke};
@@ -264,5 +264,4 @@ TEST_CASE_METHOD(Library, "a fluid keeps the stroke it was given after its calle
 
 }
 
-}
 }

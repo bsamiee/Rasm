@@ -11,7 +11,7 @@ internal import WindowServer
 
 struct DragSession: Editable, Equatable, Sendable {
     @CasePathable @dynamicMemberLookup enum Target: Equatable, Sendable {
-        case stash(WindowSnapshot)
+        case stash(WindowSnapshot.ID)
         case tile(TileDropPlan, guide: DragDropTarget)
         case zone(ZonePreview.Selection, frame: CGRect)
         case place(WindowPlacement, across: [ZonePreview.Selection], on: Display)
@@ -44,7 +44,7 @@ struct DragSession: Editable, Equatable, Sendable {
 
     fileprivate func involves(_ id: WindowSnapshot.ID) -> Bool {
         let plan = target?.tile?.0
-        return windowID == id || origins[id] != nil || split?.participants[id] != nil || target?.stash?.id == id || plan?.source.id == id || plan?.guide.id == id
+        return windowID == id || origins[id] != nil || split?.participants[id] != nil || target?.stash == id || plan?.source.id == id || plan?.guide.id == id
     }
 
     // --- [TARGETS]
@@ -58,7 +58,7 @@ struct DragSession: Editable, Equatable, Sendable {
     }
 
     private func resolve(_ event: DragHoverEvent, in state: DesktopState) -> Target? {
-        let stashed = state.stashedWindow(at: event.cursor).flatMap { id in id == windowID ? nil : state.windows[id] }
+        let stashed = state.stashedWindow(at: event.cursor).flatMap { id in id == windowID ? nil : id }
         let tile: () -> Target? = {
             event.dropTarget.flatMap { guide -> Target? in
                 let held = target?.tile.flatMap { plan, current in current == guide && event.phase == .changed && state.accepts(plan) ? plan : nil }
@@ -233,19 +233,19 @@ extension DesktopState {
         ).retargeted(to: event, in: self)
         interactionMode = .dragging(session)
         let initial = followNativeResize(of: window, after: anchor)
-        return teardown + restoring + fade.effects + initial + revealStash(from: nil, to: session.target?.stash?.id)
+        return teardown + restoring + fade.effects + initial + revealStash(from: nil, to: session.target?.stash)
     }
 
     private mutating func updateDrag(_ current: DragSession, to event: DragHoverEvent) -> [DesktopEffect] {
         let moving = current.followsNativeResize ? [] : current.split.map { resizeSplit($0, to: .pointer(event.cursor)) } ?? follow(current, to: event.cursor, history: .skip)
         let session = current.retargeted(to: event, in: self)
         interactionMode = .dragging(session)
-        return moving + revealStash(from: current.target?.stash?.id, to: session.target?.stash?.id)
+        return moving + revealStash(from: current.target?.stash, to: session.target?.stash)
     }
 
     private mutating func releaseDrag(_ session: DragSession, revealing next: WindowSnapshot.ID? = nil) -> [DesktopEffect] {
         interactionMode = .idle
-        let reveal = revealStash(from: session.target?.stash?.id, to: next)
+        let reveal = revealStash(from: session.target?.stash, to: next)
         let restored = session.originalOpacity.flatMap { alpha in
             windows[session.windowID].flatMap { window in window.isSameOccupant(as: session.window) ? window.with { window in window.opacity = alpha } : nil }
         }
@@ -255,10 +255,10 @@ extension DesktopState {
 
     private mutating func commitDrag(_ current: DragSession, at event: DragHoverEvent, for window: WindowSnapshot) -> [DesktopEffect] {
         let session = current.retargeted(to: event, in: self)
-        let released = releaseDrag(current, revealing: session.target?.stash?.id)
+        let released = releaseDrag(current, revealing: session.target?.stash)
         let history = FrameHistoryPolicy.recordFrom(session.departures, on: session.sourceDisplay)
         switch session.target {
-        case .stash(let stashed): return released + (self.current(stashed).map { stashed in dropOnStash(stashed.id) } ?? [])
+        case .stash(let stashed): return released + dropOnStash(stashed)
         case .tile(let plan, _): return released + drop(plan)
         case .zone(let selection, let frame): return released + snap(window, into: (selection, frame), on: selection.display, history: history)
         case .place(let placement, _, let display): return released + place(window.id, at: placement, on: display, history: history)

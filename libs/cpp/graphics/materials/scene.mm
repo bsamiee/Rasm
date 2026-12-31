@@ -196,8 +196,7 @@ private:
     template <typename Record>
         requires(std::is_class_v<Record> && std::is_aggregate_v<Record> && !Plain<Record> && !std::ranges::range<Record>)
     auto put(const Record& record) -> void {
-        const auto& [... fields] = record;
-        (..., put(fields));
+        template for (const auto& field : record) { put(field); }
     }
 
     std::vector<std::byte> values_{};

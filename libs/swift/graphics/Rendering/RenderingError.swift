@@ -190,7 +190,7 @@ extension RenderingError {
     }
 
     package static func unreadable(_ url: URL?, as kind: String = "a picture") -> Self {
-        let reason: Refusal.Reason = url.map { url in (try? url.checkResourceIsReachable()) == true } == false ? .missing : .malformed
+        let reason: Refusal.Reason = url.map { url in FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) } == false ? .missing : .malformed
         return .refused(Refusal(reason, stating: "\(url?.lastPathComponent ?? "The data") cannot be read as \(kind)"))
     }
 

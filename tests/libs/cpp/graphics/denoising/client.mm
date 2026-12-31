@@ -14,6 +14,7 @@
 #include <memory>
 #include <print>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "graphics/denoising/denoising.h"
@@ -23,7 +24,8 @@
 namespace {
 
 auto contain(std::invocable auto run) -> int try { return std::invoke(run); } catch (const std::exception& error) {
-    os_log_error(OS_LOG_DEFAULT, "%{public}s", error.what());
+    const auto message = std::string_view{error.what()};
+    os_log_error(OS_LOG_DEFAULT, "%{public}.*s", static_cast<int>(message.size()), message.data());
     return EXIT_FAILURE;
 }
 

@@ -124,12 +124,12 @@ private func torque(_ value: String, flags: String = "01") -> [Exchange] { ["11 
     @Test func theDirectoryExcludesRootAndKeepsUnnamedAndFailedRowsInPlace() async throws {
         let rows: [Exchange] = [
             "11 FF 01 0t > 11 FF 01 0t 04", "11 FF 01 1t 01 > 11 FF 01 1t 00 01 00 02", "11 FF 01 1t 02 > 11 FF FF 01 1t 07", "11 FF 01 1t 03 > 11 FF 01 1t 18 91 68 07",
-            "11 FF 01 1t 04 > 11 FF 01 1t 22 01 00 02"
+            "11 FF 01 1t 04 > 11 FF 01 1t 1D 4B"
         ]
         try await Conversation(with: bluetoothMouse, directMouse, [feature("00 01", at: "01", version: "02")], rows).mouse { mouse in
             let directory = try await mouse.features(until: deadline)
             expectNoDifference(
-                directory.map { row in row.mapError(\.stage).map(\.id) }, [.success(1), .failure(.refused(report("11 FF FF 01 11 07 @20"))), .success(0x1891), .success(0x2201)])
+                directory.map { row in row.mapError(\.stage).map(\.id) }, [.success(1), .failure(.refused(report("11 FF FF 01 11 07 @20"))), .success(0x1891), .success(0x1D4B)])
             let unnamed = HIDPP.Feature(target: mouse.target, id: 0x1891, index: 3, flags: 0x68, version: 7)
             #expect(try await mouse.feature(0x1891, until: deadline) == unnamed)
             #expect(try await mouse.feature(0, until: deadline)?.index == 0)
@@ -465,7 +465,7 @@ private func torque(_ value: String, flags: String = "01") -> [Exchange] { ["11 
     }
 
     @Test func aShortCapabilityReplySuppliesNoTorqueLimits() async throws {
-        let read: [Exchange] = ["10 FF 00 0t 21 11 > 10 FF 00 0t 1B 00 01", "10 FF 1B 0t > 10 FF 1B 0t 01 0C 32", "10 FF 1B 1t > 10 FF 1B 1t 02 0A 19"]
+        let read: [Exchange] = ["10 FF 00 0t 21 11 > 10 FF 00 0t 1B 00 01", "10 FF 1B 0t > 10 FF 1B 0t 01 0C 32"]
         try await Conversation(with: usbMouse(), shortMouse, read).mouse { mouse in
             let error = await #expect(throws: DeviceError.self) { try await mouse.smartShift(until: deadline) }
             #expect(error?[case: \.malformed]?.0 == wire("10 FF 1B 01 01 0C 32"))

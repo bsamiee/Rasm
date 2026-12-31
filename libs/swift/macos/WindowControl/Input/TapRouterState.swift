@@ -75,7 +75,7 @@ private struct SystemGestureHandoff: Sendable {
     }
 
     mutating func expire(at now: Duration, replay: inout TapReplay) {
-        let (live, due) = streams.partitioned { _, held in held.deadline.map { $0 <= now } != true }
+        let (live, due) = streams.partitioned { _, held in held.deadline.map { $0 <= now } == true }
         due.forEach { _, held in replay.decide(held.stream.receipt) }
         let spent = due.compactMap { sender, held -> (UInt64, (Stream, Duration?))? in
             switch (held.stream, held.deadline) {

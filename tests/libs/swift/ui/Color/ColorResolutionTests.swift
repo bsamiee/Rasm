@@ -78,7 +78,7 @@ struct ColorResolutionTests {
             default: NSColor(srgbRed: 0.9, green: 0.1, blue: 0.2, alpha: 1)
             }
         }
-        let pattern = NSColor(patternImage: NSImage(size: NSSize(width: 2, height: 2)))
+        let pattern = NSColor(patternImage: NSImage(size: NSSize(width: 2, height: 2), flipped: false) { _ in true })
         let (vibrant, dark) = try (#require(NSAppearance(named: .vibrantDark)), #require(NSAppearance(named: .darkAqua)))
         var (read, unread, drawn): ([SwiftUI.Color.ResolvedHDR], PerceptualColor?, NSAppearance.Name?) = ([], .white, nil)
         vibrant.performAsCurrentDrawingAppearance {

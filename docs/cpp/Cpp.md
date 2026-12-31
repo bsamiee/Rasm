@@ -11,7 +11,7 @@ Clang 23 builds every unit outside the `unreal` family with `-std=c++2d` and `-f
 |  [01]   | `Ts...[I]`, `args...[I]`                                 | Compiles                                                 |
 |  [02]   | `const auto& [head, ...tail] = record`                   | Compiles inside a template                               |
 |  [03]   | `if (auto [a, b] = record)`, `constexpr auto& [a, b]`    | Compiles. The condition tests the record                 |
-|  [04]   | `template for`                                           | Compiles over tuples and braced lists. An array fails    |
+|  [04]   | `template for`                                           | Compiles over tuples, records and lists. An array fails  |
 |  [05]   | Constraints subsuming through `(Concept<Ts> && ...)`     | Compiles                                                 |
 |  [06]   | `#embed`, `= delete("reason")`, `_`, `[[indeterminate]]` | Compiles                                                 |
 |  [07]   | Concepts as template arguments                           | Compiles                                                 |

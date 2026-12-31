@@ -10,6 +10,7 @@
 #include "graphics/materials/design.h"
 #include "graphics/materials/limits/answers.hxx"
 #include "graphics/scheduling/queue.h"
+#include "materials/answers.hxx"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

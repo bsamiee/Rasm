@@ -35,7 +35,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "counters.hxx"
@@ -210,14 +209,18 @@ auto contain(std::invocable auto operation, const std::function<void(std::string
 // --- [MEASUREMENT]
 
 struct Measurement::Meter {
-    std::optional<std::variant<Thread_meter, Heap_meter>> held;
+    std::optional<Thread_meter> threads;
+    std::optional<Heap_meter> heap;
 
     explicit Meter(const benchmark::State& state)
-        : held{
-              !Running::host->recorder    ? decltype(held){std::in_place}
-              : state.thread_index() == 0 ? decltype(held){std::in_place, std::in_place_type<Heap_meter>, *Running::host->recorder}
-                                          : decltype(held){}
-          } {}
+        : threads(Running::host->recorder ? std::nullopt : std::optional<Thread_meter>{std::in_place}), heap(Running::host->recorder.and_then([&state](const Heap_recorder& recorder) {
+              return state.thread_index() == 0 ? std::optional<Heap_meter>{std::in_place, recorder} : std::optional<Heap_meter>{};
+          })) {}
+
+    auto each(const auto& operation) -> void {
+        std::ranges::for_each(threads, operation);
+        std::ranges::for_each(heap, operation);
+    }
 };
 
 Measurement::Measurement(benchmark::State& state)
@@ -228,11 +231,11 @@ Measurement::~Measurement() = default;
 auto Measurement::capture_directory() noexcept -> const std::optional<std::filesystem::path>& { return Running::host->capture_directory; }
 
 auto Measurement::resume() -> void {
-    std::ranges::for_each(meter_->held, [](auto& held) static { held.visit([](auto& meter) static { meter.resume(); }); });
+    meter_->each([](auto& meter) static { meter.resume(); });
 }
 
 auto Measurement::pause() -> void {
-    std::ranges::for_each(meter_->held, [](auto& held) static { held.visit([](auto& meter) static { meter.pause(); }); });
+    meter_->each([](auto& meter) static { meter.pause(); });
 }
 
 auto Measurement::publish() -> void {
@@ -252,7 +255,7 @@ auto Measurement::publish() -> void {
         const auto note = meter.note(state_);
         note ? publish(*note) : state_.SkipWithError(note.error());
     };
-    std::ranges::for_each(meter_->held, [&counted](const auto& held) { held.visit(counted); });
+    meter_->each(counted);
 }
 
 // --- [CACHES]

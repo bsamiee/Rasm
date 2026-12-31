@@ -231,7 +231,9 @@ struct Gesture : std::variant<std::monostate, Waiting, Running, Pressing, std::s
 
     template <typename Case>
     auto take(Gesture next = {}) -> std::optional<Case> {
-        return held<Case>().transform([&](const Case&) { return std::get<Case>(std::exchange(*this, std::move(next))); });
+        auto taken = held<Case>().transform([](Case& active) static { return std::move(active); });
+        taken ? static_cast<void>(*this = std::move(next)) : void();
+        return taken;
     }
 
     auto captures_pointer() & -> bool { return held<Pressing>() || held<std::shared_ptr<Pointer_drag>>(); }

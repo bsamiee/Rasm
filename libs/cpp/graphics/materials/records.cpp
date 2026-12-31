@@ -420,7 +420,7 @@ struct Scope {
     std::optional<std::reference_wrapper<const Scope>> parent;
 
     auto rows(std::string_view path) const -> std::optional<const std::vector<Record>&> {
-        return list_at(record, path).or_else([&] { return parent ? parent->get().rows(path) : std::nullopt; });
+        return list_at(record, path).or_else([&] { return parent.and_then([&](const Scope& outer) { return outer.rows(path); }); });
     }
 };
 

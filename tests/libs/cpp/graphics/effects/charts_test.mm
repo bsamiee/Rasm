@@ -18,6 +18,7 @@
 #include "graphics/charts/cells.h"
 #include "graphics/charts/frame.h"
 #include "graphics/charts/series.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/control.h"
 #include "graphics/shading/value_scale.h"
 #include "metal/operation.hxx"
@@ -146,7 +147,7 @@ TEST_CASE("A line that steps upright covers 11/32 of its pixel over zero, whethe
         const chart_channel color{.column = {.number = 0.5F, .scalar = chart_scalar_constant}, .scale = shading_value_scale_between(0, 1), .first = 0U, .knots = 2U, .blend = field_blend_linear};
         const chart_band band{
             .frame = frame,
-            .page = chart_page_flat(1.0F, 1.0F, shading_color_encoding_linear),
+            .page = chart_page_flat(1.0F, 1.0F, {.primaries = shading_color_primaries_rec709, .transfer = shading_color_transfer_linear}),
             .buckets = plan,
             .monotone = monotone,
             .color = color,

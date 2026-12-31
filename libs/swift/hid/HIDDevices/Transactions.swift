@@ -202,6 +202,7 @@ extension HIDConnection {
             to subject: Target? = nil, admitting admit: @escaping @Sendable () throws(DeviceError) -> Void = {},
             _ body: @escaping @Sendable (Transport, @Sendable () throws(DeviceError) -> Duration) async throws(DeviceError) -> Value
         ) async throws(DeviceError) -> Value {
+            log.withLock { $0.handoff = .pending }
             let transport = try with(on: subject) { state throws(DeviceError) in try DeviceError.require(state.transport, or: .closed) }
             let result = Deferred<Value, DeviceError>()
             let arrivals = connection.state.withLock { Array($0.capture.arrivals.values) }
@@ -209,7 +210,6 @@ extension HIDConnection {
                 try await connection.queue.bounded(arrival, for: subject ?? target, restoring: restoring, until: deadline)
             }
             log.withLock { log in
-                log.handoff = .pending
                 log.activeCall = Task {
                     let outcome = await Result { () async throws(DeviceError) in
                         let value = try await body(transport) { () throws(DeviceError) in

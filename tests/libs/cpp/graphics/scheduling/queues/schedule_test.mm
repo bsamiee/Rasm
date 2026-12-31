@@ -144,7 +144,7 @@ TEST_CASE("boxes of texels are covered by disjoint rows of whole tiles, numbered
         scheduling_region{.origin = {0U, 0U, 0U}, .extent = {0U, 1U, 1U}}
     };
     constexpr auto keep = [](void* context, std::size_t x, std::size_t y, std::size_t z, std::size_t width, std::size_t offset) static {
-        static_cast<std::vector<Tile_row>*>(context)->push_back({x, y, z, width, offset});
+        static_cast<std::vector<Tile_row>*>(context)->push_back({.x = x, .y = y, .z = z, .width = width, .offset = offset});
     };
     std::vector<Tile_row> rows{};
     CHECK(scheduling_tiles(boxes.data(), boxes.size(), 4UZ, 1UZ, 1UZ, keep, &rows) == 4UZ);
@@ -156,7 +156,7 @@ TEST_CASE("boxes of texels are covered by disjoint rows of whole tiles, numbered
 
     constexpr auto exhausted = [](void* context, std::size_t x, std::size_t y, std::size_t z, std::size_t width, std::size_t offset) static {
         auto& written = *static_cast<std::vector<Tile_row>*>(context);
-        written.empty() ? written.push_back({x, y, z, width, offset}) : throw std::bad_alloc{};
+        written.empty() ? written.push_back({.x = x, .y = y, .z = z, .width = width, .offset = offset}) : throw std::bad_alloc{};
     };
     CHECK(scheduling_tiles(boxes.data(), boxes.size(), 4UZ, 1UZ, 1UZ, exhausted, &rows) == 0UZ);
     CHECK(rows.size() == 1UZ);

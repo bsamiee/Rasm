@@ -160,10 +160,11 @@ private func stages(_ stage: String, third: String = "40 06", status: String = "
 
     @Test func anUnansweredSetterBlocksItsRepeatAcrossReopeningUntilItsOwnControlReply() async throws {
         let fixture = DeviceFixture()
-        try await Conversation(with: deathAdder(), earlierAxes, freshAxes, [setter], on: fixture).open { connection in
+        try await Conversation(with: deathAdder(), earlierAxes, freshAxes, [setter.then { _ in fixture.clock.advance(by: .microseconds(100)) }], on: fixture).open { connection in
             let mouse = try connection.razer()
             let prior = try await mouse.dpi(until: deadline)
-            let attempt = try #require(try await mouse.setDPI(.init(x: 800), expecting: prior, until: fixture.clock.now + .milliseconds(1)).attempt)
+            let edit = try await fixture.elapsing(.microseconds(300)) { try await mouse.setDPI(.init(x: 800), expecting: prior, until: fixture.clock.now + .milliseconds(1)) }
+            let attempt = try #require(edit.attempt)
             #expect(attempt.stopped == .deadline)
             #expect(attempt.writes.map(\.acknowledgment) == [.failure(.deadline)])
             #expect(try attempt.writes.first?.submission.get().operation == .edit)

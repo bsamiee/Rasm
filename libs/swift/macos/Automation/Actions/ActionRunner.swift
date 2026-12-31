@@ -87,7 +87,7 @@ extension ApplicationSession {
                     let entry = await attempt(index, steps[index])
                     let isClosed = await closed()
                     entries.append(entry)
-                    isBlocked = entry.stops(batch) || isClosed || Task.isCancelled
+                    isBlocked = entry.stops(batch) || isClosed
                 }
             }
         }

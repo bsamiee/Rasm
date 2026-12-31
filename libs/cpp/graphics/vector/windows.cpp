@@ -845,7 +845,7 @@ vector_view vector_view_changed(vector_view view, const vector_change change) no
     const std::span place{view.place};
     const Box whole{.low = {0, 0}, .high = {static_cast<double>(extent[0]), static_cast<double>(extent[1])}};
     const auto bounds = Box::of(change.bounds);
-    const bool everywhere = simd_equal(bounds.low, Box::endless().low) && simd_equal(bounds.high, Box::endless().high);
+    const bool everywhere = bounds.holds(Box::endless());
     const auto margin = double{change.margin} + double{change.viewport_margin} * double{std::max(view.viewport.x, view.viewport.y)} + double{view.spread};
     const auto shown =
         everywhere ? whole

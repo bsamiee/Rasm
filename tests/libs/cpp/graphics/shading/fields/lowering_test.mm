@@ -24,7 +24,7 @@ namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr field_noise rough{.cell = {0.2F, 0.2F, 0.2F}, .octaves = 1U};
+constexpr field_noise rough{.wavelength = {.x = 0.2F, .y = 0.2F, .z = 0.2F}};
 constexpr field_value even{.value = {7.5F, 0.0F, 0.0F, 1.0F}};
 constexpr float unwritten = -123.5F;
 constexpr std::byte filler{0xA5};
@@ -36,9 +36,7 @@ struct Lowered {
     std::vector<float> record;
     std::vector<std::byte> room;
 
-    auto wrote() const -> bool {
-        return std::ranges::any_of(record, [](float value) static { return value != unwritten; }) || std::ranges::any_of(room, [](std::byte byte) static { return byte != filler; });
-    }
+    auto wrote() const -> bool { return record != std::vector(record.size(), unwritten) || room != std::vector(room.size(), filler); }
 };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -105,7 +103,7 @@ TEST_CASE("A varying field leads as many scalars of a caller as a step counts an
     const field_graph graph{.fields = nodes.data(), .field_count = nodes.size(), .controls = controls.data(), .control_count = controls.size()};
     const auto fitted = lowered(graph, controls.size(), needed(graph));
     CHECK(fitted.answer.refusal == field_refusal_none);
-    CHECK(fitted.record.back() == even.value.x);
+    CHECK(std::vector{fitted.record.back()} == std::vector{even.value.x});
     controls.back().field = 1U;
     refuse_field(graph, 1U, controls.size());
 }
@@ -129,7 +127,7 @@ TEST_CASE("A field takes as many followers as a step counts and is named past th
 }
 
 TEST_CASE("Rows that cannot be made once their length is known refuse for their own reason and leave no part of a chain", "[native][fields]") {
-    constexpr field_member rows{.kind = field_member_kind_made, .offset = 0U, .size = sizeof(field_knot)};
+    static constexpr field_member rows{.kind = field_member_kind_made, .offset = 0U, .size = sizeof(field_knot)};
     constexpr field_type type{.name = "etched", .size = sizeof(field_knot_rows), .members = &rows, .member_count = 1U, .made = [](const void*, void* _Nullable bytes) static {
                                   return field_made{.bytes = 3U * sizeof(field_knot), .reason = bytes == nullptr ? 0U : 7U, .entry = 2U, .part = 3U, .count = 3U};
                               }};

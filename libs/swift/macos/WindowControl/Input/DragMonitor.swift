@@ -130,6 +130,7 @@ struct DragMonitor: Sendable {
         var latest: (cursor: CGPoint, timestamp: Duration, flags: CGEventFlags, spans: Bool)
         var isStarted = false
         var estimator: VelocityEstimator
+        var measuredAt: Duration
         var display: Display?
         var snap: EdgeSnap.Candidate?
         var anchor: ZonePreview.Selection?
@@ -150,7 +151,8 @@ struct DragMonitor: Sendable {
         private mutating func hover(
             _ sample: (cursor: CGPoint, timestamp: Duration, flags: CGEventFlags, spans: Bool), phase: GesturePhase, policy: DragMonitorPolicy, over desktop: DragEnvironmentSnapshot
         ) -> DragHoverEvent {
-            estimator = estimator.recording(sample.cursor, at: sample.timestamp)
+            let isMeasurable = (sample.timestamp - measuredAt) * 5 >= policy.speedWindow * 2
+            (estimator, measuredAt) = isMeasurable ? (estimator.recording(sample.cursor, at: sample.timestamp), sample.timestamp) : (estimator, measuredAt)
             latest = sample
             let spanning = policy.enableMultiZoneSpanning || sample.spans || !sample.flags.isDisjoint(with: policy.spanModifiers)
             let event = DragHoverEvent(grip: grip, cursor: sample.cursor, phase: phase, velocity: estimator.velocity, multiZoneSpanningRequested: spanning)
@@ -214,7 +216,9 @@ struct DragMonitor: Sendable {
         case .tap(let tap) where tap.buttonChange == .button(.left, .down):
             let cancelled = finish(at: tap, over: desktop)
             drag = policy.grip(for: tap, over: desktop, copying: copying).map { grip, press in
-                Drag(grip: grip, press: press, latest: (tap.location, tap.timestamp, tap.flags, false), estimator: VelocityEstimator(.window(policy.speedWindow)))
+                Drag(
+                    grip: grip, press: press, latest: (tap.location, tap.timestamp, tap.flags, false),
+                    estimator: VelocityEstimator(.window(policy.speedWindow)).recording(tap.location, at: tap.timestamp), measuredAt: tap.timestamp)
             }
             return (cancelled.events, pendingClick, cancelled.returned)
         case .tap(let tap) where tap.buttonChange == .cancelled: return finish(at: tap, over: desktop)

@@ -141,6 +141,8 @@ struct Box {
 
     auto empty() const -> bool { return low.x > high.x || low.y > high.y; }
 
+    auto holds(const Box& other) const -> bool { return low.x <= other.low.x && low.y <= other.low.y && high.x >= other.high.x && high.y >= other.high.y; }
+
     auto with(simd_double2 at) const -> Box { return {.low = simd_min(low, at), .high = simd_max(high, at)}; }
 
     auto joined(const Box& other) const -> Box { return {.low = simd_min(low, other.low), .high = simd_max(high, other.high)}; }

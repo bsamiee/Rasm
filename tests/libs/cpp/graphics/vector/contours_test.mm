@@ -102,7 +102,7 @@ TEST_CASE("Contours of a cone link into one ring per level whose pieces meet exa
 
 TEST_CASE("Levels reach up to one period past the first and find their mirrors, however large they are", "[vector]") {
     constexpr auto solved = graphics::scheduling::role_mask(vector_contours_role_slopes);
-    const auto [levels, period, held, refused, row] = GENERATE(table<std::vector<float>, float, std::uint64_t, std::string_view, std::uint32_t>(
+    const auto [levels, period, held, refused, row] = GENERATE_COPY(table<std::vector<float>, float, std::uint64_t, std::string_view, std::uint32_t>(
         {{{0x1p24F, 0x1p24F + 4.0F}, 5.0F, 0U, "", 0U},
             {{0x1p24F, 0x1p24F + 4.0F}, 4.0F, 0U, "levels", 2U},
             {{1.0F, 0x1p60F}, 0x1p60F, 0U, "", 0U},

@@ -155,7 +155,7 @@ extension ClipSound {
             }
         }
         written.take()?.close()
-        let source = try AVAudioFile(forReading: decoded, commonFormat: .pcmFormatFloat32, interleaved: true)
+        let source = try AVAudioFile(forReading: decoded)
         let block = try RenderingError.require(AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: framesPerBlock), or: .unreadable(asset.url, as: "a sound"))
         let target = try AVAudioFile(forWriting: url, holding: source.processingFormat)
         try stride(from: source.length, to: 0, by: -Int(framesPerBlock)).forEach { end throws(any Error) in
@@ -273,10 +273,9 @@ extension AVAudioFile {
 
 extension AVAudioPCMBuffer {
     fileprivate func reverse() {
-        let (frames, channels, stride) = (Int(frameLength), Int(format.channelCount), stride)
-        let samples = unsafe UnsafeMutableBufferPointer(start: floatChannelData?[0], count: frames * stride)
-        (0..<frames / 2).forEach { frame in
-            (0..<channels).forEach { channel in unsafe samples.swapAt(frame * stride + channel, (frames - 1 - frame) * stride + channel) }
+        (0..<Int(format.channelCount)).forEach { channel in
+            var samples = unsafe UnsafeMutableBufferPointer(start: floatChannelData?[channel], count: Int(frameLength))
+            unsafe samples.reverse()
         }
     }
 }

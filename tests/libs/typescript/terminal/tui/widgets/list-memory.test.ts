@@ -40,7 +40,7 @@ it.live(
             collect();
             return getHeapStatistics().used_heap_size;
         });
-        const initialSize = yield* heapSizeAfter((digit) => `${digit}`);
-        assert.isBelow((yield* heapSizeAfter((digit) => `sheet ${digit}`)) - initialSize, items.length * 100);
+        const initialSize = yield* heapSizeAfter((digit) => `sheet ${digit}`);
+        assert.isBelow((yield* heapSizeAfter((digit) => `Sheet ${digit}`)) - initialSize, items.length * 100);
     }, Effect.provide(host)),
 );

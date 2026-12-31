@@ -164,10 +164,10 @@ internal import Testing
     @Test func keysAreHeldWhileTheModifierIsDownUntilSecureInput() async throws {
         let (double, router) = try TapDouble.started()
         let stream = double.events.stream()
-        let (anchor, fn) = (CGPoint(x: 100, y: 100), CGEventFlags.maskSecondaryFn)
+        let (anchor, fn) = (CGPoint(x: 100, y: 100), Modifier.function.key)
         let held = try [
-            double.deliver(.keyboard(.flagsChanged, flags: fn, at: anchor)), double.deliver(.keyboard(.keyDown, code: 123, flags: fn)), double.deliver(.keyboard(.flagsChanged, at: anchor)),
-            double.deliver(.keyboard(.flagsChanged, flags: fn, at: anchor))
+            double.deliver(.keyboard(.flagsChanged, code: fn.code, flags: fn.flag, at: anchor)), double.deliver(.keyboard(.keyDown, code: 123, flags: fn.flag)),
+            double.deliver(.keyboard(.flagsChanged, code: fn.code, at: anchor)), double.deliver(.keyboard(.flagsChanged, code: fn.code, flags: fn.flag, at: anchor))
         ]
         router.update { context in context.secureInputActive = true }
         let secured = try double.deliver(.keyboard(.keyDown, code: 0))

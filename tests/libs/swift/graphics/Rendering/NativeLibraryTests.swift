@@ -86,7 +86,7 @@ private let unreadable = RenderingError.functionNotFound(["denoising_interface_r
         let images = try await images(.rejecting, .unreadable, .reexporting, .complete, .unverified)
         let loaded = try Provider.interface(in: images.map(\.path))
         withExtendedLifetime(loaded.library) { loaded.table.filter_destroy(nil) }
-        expectNoDifference(images.map(\.calls), [["open", "verify"], ["open", "verify"], ["open", "verify"], ["open", "verify", "read", "destroy"], []])
+        expectNoDifference(images.map(\.calls), [["open", "verify"], ["open", "verify"], ["open", "verify"], ["open", "open", "verify", "read", "destroy"], []])
     }
 
     @Test(

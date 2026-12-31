@@ -60,6 +60,7 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.AsyncMessage {
 
 @MainActor private final class ApplicationQuery {
     let changes: AsyncStream<Void>
+    let gathered = Deferred<Void, Never>()
     private let name: String?
     private let includesRunning: Bool
     private let query = NSMetadataQuery()
@@ -78,18 +79,20 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.AsyncMessage {
         let (changes, changed) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         self.changes = changes
         observations = [
-            NotificationCenter.default.addObserver(of: query, for: .didFinishGathering) { _ in changed.yield() },
+            NotificationCenter.default.addObserver(of: query, for: .didFinishGathering) { [gathered] _ in
+                gathered.resolve()
+                changed.yield()
+            },
             NotificationCenter.default.addObserver(of: query, for: DidUpdateMessage<NSMetadataQuery>.self) { _ in changed.yield() }
         ]
         failures = scope == .directories([]) || query.start() ? [] : [.init(url: nil, failure: .refused)]
+        (query.isStarted ? nil : gathered)?.resolve()
     }
 
     isolated deinit {
         observations.forEach(NotificationCenter.default.removeObserver)
         query.stop()
     }
-
-    var isGathering: Bool { query.isGathering }
 
     var running: [URL] {
         (includesRunning ? RunningApplication.listed : []).filter { application in
@@ -104,8 +107,6 @@ private struct DidUpdateMessage<Subject>: NotificationCenter.AsyncMessage {
             (query.value(ofAttribute: NSMetadataItemPathKey, forResultAt: index) as? String).map { path in URL(filePath: path, directoryHint: .isDirectory) }
         }
     }
-
-    func gather() async { _ = await chain([()].async, changes).first { @MainActor _ in !self.isGathering } }
 
     func listing(with disk: [Result<URL, Installation.Listing.Unreadable>], reporting failure: Installation.Listing.Unreadable? = nil) async throws(ApplicationError) -> Installation.Listing {
         failures += [failure].compactMap(\.self)
@@ -124,7 +125,7 @@ extension Installation {
     @MainActor public static func listing(named name: String? = nil, in scope: SearchScope = .computer, includingRunningApplications: Bool = true) async throws(ApplicationError) -> Listing {
         let query = ApplicationQuery(named: name, in: scope, includingRunningApplications: includingRunningApplications)
         async let disk = applicationsOnDisk(in: scope.roots)
-        await query.gather()
+        _ = await query.gathered.outcome()
         return try await query.listing(with: disk)
     }
 
@@ -152,7 +153,7 @@ extension Installation {
                 isObserved = isObserved && change.failure == nil
                 disk = await change.rescans || !isObserved ? applicationsOnDisk(in: roots) : disk
                 switch disk {
-                case let disk? where !query.isGathering: continuation.yield(try await query.listing(with: disk, reporting: change.failure))
+                case let disk? where query.gathered.isResolved: continuation.yield(try await query.listing(with: disk, reporting: change.failure))
                 default: ()
                 }
             }

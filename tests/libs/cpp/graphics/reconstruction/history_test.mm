@@ -39,7 +39,7 @@ constexpr auto level(float light) -> std::array<float, 4> { return {light, light
 
 struct View {
     Operation_stage stage;
-    id<MTLTexture> picture = stage.target();
+    id<MTLTexture> picture;
     Supplied depth{.role = reconstruction_history_role_depth, .object = stage.solid(level(2.0F))};
     reconstruction_frame_history history{
         .accumulation = {.interval = 1.0F, .half_life = endless, .clip = endless, .certainty = endless, .separation = 0.1F, .turn = 0.5F, .exposure = 1.0F},
@@ -67,7 +67,8 @@ template <std::uint32_t Width = 8U>
 auto with_view(std::invocable<View> auto run) -> void {
     test::metal::with_stage(Width, Width, [&](Operation_stage stage) {
         stage.start_stream();
-        run(View{.stage = std::move(stage)});
+        const auto picture = stage.target();
+        run(View{.stage = std::move(stage), .picture = picture});
     });
 }
 

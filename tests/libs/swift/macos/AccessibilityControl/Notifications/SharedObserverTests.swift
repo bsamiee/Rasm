@@ -48,12 +48,13 @@ private func withApplication(_ native: RecordedObserver, exit: Deferred<Void, Er
             second.invalidate()
             await second.retirement()
             _ = await native.detached.outcome()
-            _ = try await session("third")
+            let third = try await session("third")
             native.deliver(.titleChanged, through: 0)
             native.deliver(.created, through: 1)
             let renewed = await received.next(isolation: #isolation)
             expectNoDifference(renewed, ["third", NSAccessibility.Notification.created.rawValue])
             expectNoDifference(native.calls, [.attach, .add(.created), .remove(.created), .detach, .attach, .add(.created)])
+            withExtendedLifetime(third) {}
         }
     }
 
@@ -166,20 +167,21 @@ private func withApplication(_ native: RecordedObserver, exit: Deferred<Void, Er
 
     @Test func aSlowReaderLearnsHowManyNoticesItMissed() async throws {
         let native = RecordedObserver()
+        let names = (0..<4).map { index in NSAccessibility.Notification(rawValue: String(index)) }
         try await withApplication(native) { application, _ in
-            try await application.withNotifications([.created], bufferingPolicy: .bufferingNewest(1), mapping: { error -> any Error in error }) { observation in
+            try await application.withNotifications(names, bufferingPolicy: .bufferingNewest(1), mapping: { error -> any Error in error }) { observation in
                 var prompt = observation.makeAsyncIterator()
                 var slow = observation.makeAsyncIterator()
-                func publish(_ number: Int) async throws -> Int? {
-                    native.deliver(.init(rawValue: String(number)), through: 0)
+                func publish(_ index: Int) async throws -> Int? {
+                    native.deliver(names[index], through: index)
                     return try await prompt.next(isolation: #isolation)?.missed
                 }
-                let missed = try await [publish(1), publish(2), publish(3), publish(4)]
+                let missed = try await [publish(0), publish(1), publish(2), publish(3)]
                 expectNoDifference(missed, [0, 0, 0, 0])
                 let late = try #require(await slow.next())
-                let number = try #require(Int(late.name.rawValue))
-                #expect(number >= 3)
-                #expect(late.missed == number - 1)
+                let index = try #require(names.firstIndex(of: late.name))
+                #expect(index >= 2)
+                #expect(late.missed == index)
             }
         }
     }

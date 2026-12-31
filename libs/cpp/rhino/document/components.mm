@@ -86,7 +86,8 @@ struct Digest {
                                .value_or(std::span<const ON_UserString>{});
         const auto archived = [](const ON_UserData& entry) static { return ON_UserStringList::Cast(&entry) == nullptr && entry.Archive(); };
         return self.unordered(texts, [](const ON_UserString& entry) static { return Digest{} << entry.m_key << entry.m_string_value; })
-            .unordered(values::linked(borrowed(object.FirstUserData()), &ON_UserData::Next) | std::views::filter(archived), [](const ON_UserData& entry) static { return Digest{} << entry; });
+            .unordered(
+                values::linked(borrowed(object.FirstUserData()), std::mem_fn(&ON_UserData::Next)) | std::views::filter(archived), [](const ON_UserData& entry) static { return Digest{} << entry; });
     }
 
     // --- [SCALARS]
