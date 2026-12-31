@@ -41,7 +41,7 @@ const HotkeySchema = Schema.declare((value): value is NonNullable<AppHotkeyBindi
 const OfferedCommand = Schema.Struct({
     ...Struct.Record(['id', 'label', 'parentId'], Schema.String),
     ...Struct.Record(['description', 'disabledReason', 'group', 'tone', 'parentLabel', 'rowId', 'defaultActionId'], Schema.optional(Schema.String)),
-    ...Struct.Record(['disabled', 'busy', 'hasFailed', 'repeats', 'isMenu', 'handlesQuery', 'isQueryResult'], Schema.Boolean),
+    ...Struct.Record(['disabled', 'busy', 'hasFailed', 'repeats', 'isMenu', 'isChoice', 'handlesQuery', 'isQueryResult'], Schema.Boolean),
     checked: Schema.optional(Schema.Boolean),
     keywords: Schema.optional(Schema.Array(Schema.String)),
     shortcut: Schema.optional(HotkeySchema),
@@ -79,6 +79,7 @@ const collect = <Msg, R>(actions: readonly (Command<Msg, R> | null)[], parent?: 
             id,
             ...Struct.pick(action, ['label', 'description', 'tone', 'keywords', 'shortcut']),
             group: Predicate.isObject(group) ? group.label : group,
+            isChoice: Predicate.isObject(group),
             disabled: disabled !== false || parent?.disabled === true,
             disabledReason: Predicate.isString(disabled) ? disabled : parent?.disabledReason,
             busy: result?.waiting === true,
@@ -192,7 +193,7 @@ const Registry = Html.component({
         },
         ChangedQuery: ($, { offerIds, commandId, query }) => {
             const { runs, nextRunId } = $.model;
-            const queryRuns = $.collected.filter(({ id }) => offerIds.includes(id)).flatMap((offer) => offer.commands.filter(({ id, rowId, handlesQuery }) => handlesQuery && (rowId === undefined || id === commandId)).map((command) => ({ offerId: offer.id, commandId: command.id, values: {}, query })));
+            const queryRuns = $.collected.filter(({ id }) => offerIds.includes(id)).flatMap((offer) => offer.commands.filter(({ id, rowId, handlesQuery }) => handlesQuery && (commandId === '' ? rowId === undefined : id === commandId)).map((command) => ({ offerId: offer.id, commandId: command.id, values: {}, query })));
             return $.evolve({ runs: [...runs, ...queryRuns.map((run, index) => ({ ...run, runId: nextRunId + index }))], nextRunId: nextRunId + queryRuns.length, incompleteCommandId: null });
         },
         CompletedRun: ($, { runId }) => $.evolve({ runs: $.model.runs.filter((run) => run.runId !== runId) }),

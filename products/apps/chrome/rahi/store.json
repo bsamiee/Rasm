@@ -1,0 +1,17 @@
+{
+    "category": "Tools",
+    "description": "Rahi opens a command bar over the page you are on. Type an address, a search, or a few letters of a tab, a bookmark or a page you visited, and press Enter.\n\n• One shortcut opens the bar for a new tab and another opens it over the current tab's address. Chrome keeps Ctrl+T and Ctrl+L (Command+T and Command+L on a Mac) for itself until you assign them, and Rahi's options page takes you there.\n• Enter opens in a new tab, in the window you are in. Hold Ctrl or Command for a background tab, Shift for a new window, Alt or Option for the current tab.\n• A tab that is already open is one Enter away, and can be closed from the bar.\n• Searches go to the search engine you chose in Chrome.\n• What you type before the bar has drawn is not lost.\n• The bar follows your light or dark theme, page zoom, right-to-left languages, reduced motion, reduced transparency and high contrast.\n\nRahi reads your tabs, bookmarks and history on your device to list them. It sends nothing anywhere.",
+    "purpose": "Open a command bar over the current page that turns typed text into the next tab: an address, a search, an open tab, a bookmark or a visited page.",
+    "justifications": {
+        "activeTab": "Draws the command bar over the tab you press the shortcut or the toolbar button on, for that one press.",
+        "bookmarks": "Lists bookmarks matching what you type in the bar, so you can open one.",
+        "favicon": "Shows each row's site icon from Chrome's icon cache, with no request to the site.",
+        "history": "Lists pages you visited matching what you type in the bar, so you can open one.",
+        "scripting": "Adds the command bar to the page you are on when you press the shortcut, through chrome.scripting.executeScript.",
+        "search": "Sends what you type to the search engine you set in Chrome, in the tab the bar opens.",
+        "storage": "Keeps your choice of where new tabs open.",
+        "tabs": "Lists the title and address of your open tabs so you can switch to one, and opens new tabs beside the tab you are on.",
+        "topSites": "Lists the sites you visit most while the bar is empty."
+    },
+    "dataUsage": ["Web history"]
+}

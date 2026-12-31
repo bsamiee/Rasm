@@ -1,5 +1,5 @@
 import { SearchMatcher } from '@rasm/search/matcher';
-import { ExtensionError } from '@rasm/web-extension/errors';
+import { ExtensionFrame } from '@rasm/web-extension/frame';
 import { listen } from '@rasm/web-extension/listen';
 import { ExtensionPort } from '@rasm/web-extension/port';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
@@ -9,14 +9,15 @@ import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
 import { CollectionHero } from '@rasm/web-ui/collections/hero';
 import { formatForAria, formatForDisplay } from '@tanstack/hotkeys';
-import { Array, Context, Deferred, Effect, Function, Layer, Number, Option, Predicate, Queue, Record, Ref, Schema, Sink, Stream, Struct } from 'effect';
-import { Command, Component, Mount, Subscription, UiSchema } from 'effect/ui';
-import { BrowserHost, Html, HtmlCommand, HtmlHead, HtmlKeyboard, HtmlMount, HtmlSubscription } from 'effect/ui/html';
+import { Array, Effect, Function, Number, Option, Predicate, Queue, Record, Ref, Schema, Sink, Stream, Struct } from 'effect';
+import { Command, Component, Head, Mount, Subscription, UiSchema } from 'effect/ui';
+import { Html, HtmlCommand, HtmlHead, HtmlKeyboard, HtmlSubscription } from 'effect/ui/html';
 import { makeCombobox } from 'effect/ui/kit';
 import type messages from '#/_locales/en/messages.json';
 import { Message } from '#/message';
 import { RecentTabs } from '#/recent-tabs';
 import { SwitcherEntry } from '#/switcher/entry';
+import '#/switcher/page.css';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -36,7 +37,7 @@ const Card = Html.ref('Card', 'div');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Opening = Schema.Struct({ ...Struct.omit(Message.ToSwitcher.cases.Init.fields, ['_tag']), ...Struct.Record(['isOverlay', 'isIncognito', 'isRtl'], Schema.Boolean), width: Schema.Finite, hostTabId: Schema.Int, list: SwitcherEntry.List });
+const Opening = Schema.Struct({ ...Struct.omit(Message.ToSwitcher.cases.Init.fields, ['_tag']), ...Struct.Record(['isOverlay', 'isRtl'], Schema.Boolean), width: Schema.Finite, hostTabId: Schema.Int, list: SwitcherEntry.List });
 const Search = Schema.Struct({ list: SwitcherEntry.List, query: Schema.String });
 
 const Model = Schema.Struct({
@@ -55,7 +56,8 @@ const Msg = UiSchema.TaggedEnum({
     Listed: { list: SwitcherEntry.List },
     Replaced: Struct.omit(RecentTabs.Change.cases.Replaced.fields, ['_tag']),
     CopyRefused: {},
-    Painted: {},
+    Revealed: { typed: Schema.String },
+    PreviewsMissed: { urls: Schema.Array(Schema.String) },
     Measured: { width: Schema.Finite },
     Stepped: { delta: Schema.Int, isInvocation: Schema.Boolean },
     Paged: { direction: Schema.Literals([-1, 1]) },
@@ -74,9 +76,6 @@ const Msg = UiSchema.TaggedEnum({
     SplitToggled: {},
 });
 
-class SwitcherPort extends Context.Service<SwitcherPort, { readonly messages: Stream.Stream<typeof Message.ToSwitcher.Type>; readonly send: (message: typeof Message.FromSwitcher.Type) => Effect.Effect<void> }>()('@rasm/varaq/switcher/view/SwitcherPort') {}
-class Send extends Command.Service<Send>()('Switcher.send', { args: { message: Message.FromSwitcher } }) {}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const getMessage = (key: keyof typeof messages, ...substitutions: readonly string[]): string => browser.i18n.getMessage(key, [...substitutions]);
@@ -90,27 +89,10 @@ const Perform = Command.make('Switcher.perform', { args: { entry: SwitcherEntry,
         Effect.orElseSucceed(() => (action === 'copy' ? Msg.CopyRefused() : Component.noop)),
     ),
 );
-const closeWindow = Command.make('Switcher.closeWindow', {}, () => Effect.sync(() => globalThis.close()).pipe(Effect.as(Component.noop))).make({});
-const leaveCommands = [Send.make({ message: Message.FromSwitcher.cases.Closed.make({}) }), closeWindow];
 const focusQuery = HtmlCommand.focus(Query, () => Component.noop);
 const focusActions = HtmlCommand.focus(Actions, () => Component.noop);
-const reportPaint = HtmlCommand.waitForPaint(() => Msg.Painted());
 
 // --- [SUBSCRIPTIONS]
-
-const PanelSize = Mount.makeStream('PanelSize', {}, (node: HTMLDivElement) =>
-    Stream.unwrap(
-        SwitcherPort.useSync(({ send }) =>
-            HtmlMount.size(node).pipe(
-                Stream.filter(({ width, height }) => width > 0 && height > 0),
-                Stream.tap(({ height }) => send(Message.FromSwitcher.cases.Resize.make({ blockSize: Math.ceil(height) }))),
-                Stream.map(({ width }) => Msg.Measured({ width: Math.round(width) })),
-            ),
-        ),
-    ),
-);
-
-const portMessages = Subscription.make('portMessages', Stream.unwrap(SwitcherPort.useSync(({ messages }) => Stream.map(messages, (message) => Msg.Received({ message })))));
 
 const subscribeToTabs = (hostTabId: number, recent: RecentTabs) =>
     Subscription.make('tabs', hostTabId, () =>
@@ -142,8 +124,6 @@ const answerCopy = (url: string) =>
         ['beforecopy', 'copy'].forEach((name) => document.addEventListener(name, copy, { signal: controller.signal }));
         return () => controller.abort();
     });
-
-const requestPreviews = (urls: readonly string[]) => Subscription.make('previews', urls, () => Stream.fromEffectDrain(SwitcherPort.use(({ send }) => send(Message.FromSwitcher.cases.Previews.make({ urls })))));
 
 // --- [STRIP]
 
@@ -230,20 +210,20 @@ const ActionCombobox = makeCombobox({ value: SwitcherEntry.Action });
 
 const isStepping = SwitcherSession.State.isAnyOf(['Arming', 'Holding']);
 const { Holding, Latched } = SwitcherSession.State.cases;
+const { Closed, Painted, Previews } = Message.FromSwitcher.cases;
 
-const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model, message: Msg }).make({
+const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model, message: Msg, events: Message.FromSwitcher }).make({
     init: ($) => {
         const { isOverlay, width, isHeld, hostTabId, delta, list } = $.props;
         const search = { list, query: '' };
         const activeKey = RecentTabs.cycle(list.open, delta, ({ tab }) => tab?.id === hostTabId)?.key;
         const { activeIndex, capacity } = computeLayout({ search, activeKey, startIndex: 0, stripWidth: width });
         return $.set({ isReady: false, isFocused: false, isCopyRefused: false, search, session: isHeld ? Holding.make({}) : Latched.make({ query: '', isModifierHeld: false }), actions: Option.none(), previews: {}, activeKey, startIndex: activeIndex - Math.floor(capacity / 2), stripWidth: width }).run(
-            reportPaint,
             ...(isHeld ? [] : [focusQuery]),
             ...reveal(isOverlay, activeKey),
         );
     },
-    head: ({ props }) => [HtmlHead.style(props.css, { key: 'theme' }), ...(props.isIncognito ? [HtmlHead.htmlData('data-incognito', '')] : [])],
+    head: ({ props }) => [Head.title(getMessage('switcher')), HtmlHead.style(props.css, { key: 'theme' })],
     subscriptions: ({ model, props }) => {
         const {
             search: { query },
@@ -261,10 +241,10 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
         const visibleResults = props.isOverlay ? items.flatMap(({ index }) => Array.fromNullishOr(results[index])) : results;
         const missingUrls = Array.dedupe(visibleResults.map(({ item }) => item.url)).filter((url) => url !== '' && !(url in previews));
         return [
-            portMessages,
             subscribeToTabs(props.hostTabId, props.recent),
-            missingUrls.length > 0 && requestPreviews(missingUrls),
+            missingUrls.length > 0 && Subscription.make('previews', missingUrls, (urls) => Stream.succeed(Msg.PreviewsMissed({ urls }))),
             activeUrl !== '' && answerCopy(activeUrl),
+            HtmlSubscription.onWindow('resize', ({ width }) => Msg.Measured({ width })),
             HtmlSubscription.onWindow('focus', Msg.Focused()),
             props.isOverlay && model.isFocused && HtmlSubscription.onWindow('blur', Msg.Blurred()),
             HtmlSubscription.onDocument('keydown', isSheetOpen ? sheetKeys : keys, { capture: true, preventDefault: true }),
@@ -279,9 +259,9 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
         const { isOverlay, hostTabId } = $.props;
         const { list, query } = model.search;
         const { results, activeIndex, capacity, selectedEntry } = computeLayout(model);
-        const leave = () => $.evolve({ session: SwitcherSession.initial, actions: Option.none() }).run(...leaveCommands);
+        const leave = () => $.evolve({ session: SwitcherSession.initial, actions: Option.none() }).emit(Closed.make({}));
         const perform = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type) => Perform.make({ entry, action, ...Record.getSomes({ host: Array.findFirst(list.open, ({ tab }) => tab?.id === hostTabId) }) });
-        const commit = (entry: SwitcherEntry | undefined) => (entry === undefined ? leave() : $.evolve({ session: SwitcherSession.initial }).run(perform(entry, 'open'), ...leaveCommands));
+        const commit = (entry: SwitcherEntry | undefined) => (entry === undefined ? leave() : leave().run(perform(entry, 'open')));
         const updateList = (patch: Partial<typeof Model.Type>, preferredKey = model.activeKey, ...followUps: readonly (typeof focusQuery)[]) => {
             const next = { ...model, ...patch };
             const nextResults = resultsOf(next.search);
@@ -312,7 +292,8 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
                 return updateList({ search: { list: { ...list, open }, query } }, selectedEntry?.key === removedKey ? addedKey : undefined);
             },
             CopyRefused: () => $.evolve({ isCopyRefused: true }),
-            Painted: () => $.evolve({ isReady: true }).run(Send.make({ message: Message.FromSwitcher.cases.Painted.make({}) })),
+            Revealed: ({ typed }) => (typed === '' ? $.set(model) : search(query + typed, focusQuery)).evolve({ isReady: true }).emit(Painted.make({})),
+            PreviewsMissed: ({ urls }) => $.emit(Previews.make({ urls })),
             Measured: ({ width }) => updateList({ stripWidth: width }),
             Stepped: ({ delta, isInvocation }) => step(delta, isInvocation),
             Paged: ({ direction }) => updateList({}, results[Number.clamp(activeIndex + direction * capacity, { minimum: 0, maximum: results.length - 1 })]?.item.key),
@@ -448,7 +429,6 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
         return h.div
             .class('panel')
             .attrs({ 'data-overlay': `${isOverlay}`, 'data-latched': `${SwitcherSession.State.guards.Latched(model.session)}`, 'data-ready': `${model.isReady}` })
-            .onMount(PanelSize())
             .children(
                 h.div.class('strip').children(isOverlay ? drawPager('prev', layout.previousCount) : undefined, listbox, ...bridges, isOverlay ? drawPager('next', layout.nextCount) : undefined),
                 h.search.class('search-bar').children(
@@ -467,27 +447,21 @@ const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model
     },
 });
 
-const switcherView = Effect.gen(function* () {
-    const isOverlay = globalThis.top !== globalThis.window;
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const switcherPage = Effect.gen(function* () {
+    const { tab, isEmbedded, close } = yield* ExtensionFrame;
     const port = yield* ExtensionPort.open(browser.runtime.connect({ name: location.hash.slice(1) }), { incoming: Message.ToSwitcher, outgoing: Message.FromSwitcher });
-    const [[init, messages], tab, snapshot] = yield* Effect.all(
-        [port.messages.pipe(Stream.peel(Sink.head())), ExtensionError.call<chrome.tabs.Tab | undefined>('host tab', () => (isOverlay ? browser.tabs.getCurrent() : browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([active]) => active))), SwitcherEntry.query],
-        { concurrency: 'unbounded' },
-    );
+    const [[init, messages], snapshot] = yield* Effect.all([port.messages.pipe(Stream.peel(Sink.head())), SwitcherEntry.query], { concurrency: 'unbounded' });
     const { css, recent, isHeld, delta } = yield* Effect.fromOption(Option.filter(init, Message.ToSwitcher.guards.Init));
-    const failed = yield* Deferred.make<void>();
-    const hostTabId = tab?.id ?? browser.tabs.TAB_ID_NONE;
-    const send = (message: typeof Message.FromSwitcher.Type) => Effect.ignoreCause(port.send(message));
-    const services = Layer.merge(Layer.succeed(SwitcherPort, { messages, send }), Send.toLayer(Effect.succeed(({ message }) => send(message))));
-    yield* BrowserHost.mountEffect(Switcher, { isOverlay, css, width: innerWidth, recent, isHeld, delta, hostTabId, isIncognito: browser.extension.inIncognitoContext, isRtl: document.documentElement.matches(':dir(rtl)'), list: SwitcherEntry.list(snapshot, hostTabId, recent) }, document.body, {
-        fallback: (_failure, h) => {
-            Deferred.doneUnsafe(failed, Effect.void);
-            return h.p();
-        },
-    }).pipe(Effect.provide(services));
-    yield* Deferred.await(failed);
-}).pipe(Effect.catchNoSuchElement, Effect.scoped);
+    const hostTabId = Option.getOrUndefined(tab)?.id ?? browser.tabs.TAB_ID_NONE;
+    yield* ExtensionFrame.run(
+        Switcher,
+        { isOverlay: isEmbedded, css, width: innerWidth, recent, isHeld, delta, hostTabId, isRtl: document.documentElement.matches(':dir(rtl)'), list: SwitcherEntry.list(snapshot, hostTabId, recent) },
+        { onReveal: (typed) => Msg.Revealed({ typed }), onEmit: (event) => Effect.andThen(Effect.ignoreCause(port.send(event)), Message.FromSwitcher.guards.Closed(event) ? close : Effect.void), messages: Stream.map(messages, (message) => Msg.Received({ message })) },
+    );
+}).pipe(Effect.catchNoSuchElement, Effect.scoped, Effect.provide(ExtensionFrame.layer));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { switcherView };
+export { switcherPage };

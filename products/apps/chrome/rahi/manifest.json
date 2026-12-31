@@ -1,0 +1,16 @@
+{
+    "manifest_version": 3,
+    "name": "__MSG_name__",
+    "version": "0.1.0",
+    "description": "__MSG_description__",
+    "default_locale": "en",
+    "minimum_chrome_version": "158",
+    "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+    "action": { "default_title": "__MSG_action__" },
+    "options_ui": { "page": "options/page.html", "open_in_tab": true },
+    "background": { "service_worker": "service-worker.js", "type": "module" },
+    "web_accessible_resources": [{ "resources": ["bar/page.html"], "matches": ["<all_urls>"] }],
+    "commands": { "open-new-tab": { "suggested_key": { "default": "Ctrl+T" }, "description": "__MSG_open_new_tab__" }, "open-current-tab": { "suggested_key": { "default": "Ctrl+L" }, "description": "__MSG_open_current_tab__" } },
+    "permissions": ["activeTab", "bookmarks", "favicon", "history", "scripting", "search", "storage", "tabs", "topSites"],
+    "incognito": "split"
+}

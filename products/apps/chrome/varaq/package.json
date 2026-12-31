@@ -12,8 +12,7 @@
     "exports": {
         "./recent-tabs": "./recent-tabs.ts",
         "./switcher/entry": "./switcher/entry.ts",
-        "./switcher/page.css": "./switcher/page.css",
-        "./switcher/view": "./switcher/view.ts",
+        "./switcher/page": "./switcher/page.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

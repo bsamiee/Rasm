@@ -9,7 +9,7 @@ const listShortcutPages = (page: Page) =>
     Effect.promise(() =>
         page.evaluate(async () => {
             const { modules } = globalThis.window;
-            await modules.Effect.runPromise(modules.openMissingShortcuts);
+            await modules.Effect.runPromise(modules.ExtensionShortcut.openMissing());
             const tabs = await browser.tabs.query({});
             return tabs.map(({ pendingUrl, url }) => pendingUrl ?? url).filter((url) => url?.startsWith('chrome://extensions'));
         }),

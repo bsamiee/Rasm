@@ -1,0 +1,47 @@
+/* --- [TOKENS] ----------------------------------------------------------------------- */
+
+@layer tokens { :host > [popover] { --frame-block-size: 56px; --shadow-key: light-dark(oklch(0% 0 0deg / 0.2), oklch(0% 0 0deg / 0.56)); --shadow-ambient: oklch(from var(--shadow-key) l c h / calc(alpha / 2)); --ease-enter: cubic-bezier(0.2, 0.8, 0.2, 1); } }
+
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
+
+@layer components {
+    :host > [popover] {
+        --shown: 0;
+        --fade: 120ms if(media(prefers-reduced-motion: reduce): step-start; else: ease-in);
+        --top: clamp(12px, 18%, 168px);
+
+        background: if(media(forced-colors: active): none; else: color-mix(in oklab, var(--shadow-ambient) calc(var(--shown) * 100%), transparent));
+        transition: display var(--fade) allow-discrete, overlay var(--fade) allow-discrete, background-color var(--fade);
+
+        &:popover-open:not([inert]) { --shown: 1; --fade: 180ms if(media(prefers-reduced-motion: reduce): step-end; else: var(--ease-enter)); }
+
+        &::before, > iframe {
+            position: absolute;
+            inset-block-start: var(--top);
+            inset-inline: 0;
+            inline-size: min(680px, 100% - 32px);
+            margin-inline: auto;
+            opacity: var(--shown);
+            translate: 0 if(media(prefers-reduced-motion: reduce): 0px; else: calc((var(--shown) - 1) * 6px));
+            transition: opacity var(--fade), translate var(--fade);
+        }
+
+        &::before {
+            box-sizing: border-box;
+            block-size: var(--frame-block-size);
+            content: '';
+            background: color-mix(in oklab, Canvas 82%, transparent);
+            border: 1px solid color-mix(in oklab, CanvasText 14%, transparent);
+            border-radius: 18px;
+            corner-shape: squircle;
+            box-shadow: inset 0 1px 0 light-dark(Canvas, color-mix(in oklab, CanvasText 20%, transparent)), 0 24px 64px -12px var(--shadow-key), 0 0 48px var(--shadow-ambient);
+            backdrop-filter: blur(32px) saturate(1.8);
+
+            @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) { background: Canvas; backdrop-filter: none; }
+
+            @media (prefers-contrast: more) { border-color: CanvasText; }
+        }
+
+        > iframe { block-size: calc(100% - var(--top) - 12px); clip-path: inset(0 0 calc(100% - var(--frame-block-size))); }
+    }
+}

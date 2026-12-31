@@ -1,4 +1,4 @@
-import { Channel, Effect, Queue, Scope, Stream } from 'effect';
+import { type Cause, Channel, Effect, Fiber, Queue, Scope, Stream } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,12 +16,22 @@ const SynchronousStream = {
     unwrap,
     merge: <Value, E = never, R = never>(streams: readonly Stream.Stream<Value, E, R>[]): Stream.Stream<Value, E, R> =>
         unwrap(
-            Effect.map(Effect.forEach(streams, Stream.toPull), (pulls) =>
-                Stream.mergeAll(
-                    pulls.map((pull) => Stream.fromPull(Effect.succeed(pull))),
-                    { concurrency: 'unbounded' },
-                ),
-            ),
+            Effect.gen(function* () {
+                const queue = yield* Queue.unbounded<Value, E | Cause.Done>();
+                const sources = yield* Effect.forEach(streams, (stream) =>
+                    Effect.forkScoped(
+                        Stream.runForEachArray(stream, (values) =>
+                            Effect.sync(() => {
+                                Queue.offerAllUnsafe(queue, values);
+                                Queue.flushUnsafe(queue);
+                            }),
+                        ),
+                        { startImmediately: true },
+                    ),
+                );
+                yield* Effect.forkScoped(Fiber.joinAll(sources).pipe(Queue.into(queue)));
+                return Stream.fromQueue(queue);
+            }),
         ),
 };
 

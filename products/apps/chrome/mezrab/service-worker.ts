@@ -3,8 +3,8 @@ import share from '@material-symbols/svg-400/outlined/share.svg';
 import shareWindows from '@material-symbols/svg-400/outlined/share_windows.svg';
 import { ExtensionAction } from '@rasm/web-extension/action';
 import { listen } from '@rasm/web-extension/listen';
-import { openMissingShortcuts } from '@rasm/web-extension/open-missing-shortcuts';
 import { ExtensionOverlay } from '@rasm/web-extension/overlay';
+import { ExtensionShortcut } from '@rasm/web-extension/shortcut';
 import { Effect } from 'effect';
 import type messages from '#/_locales/en/messages.json';
 import { showToast } from '#/show-toast?function';
@@ -23,7 +23,7 @@ const failWith = (reason: keyof typeof BADGES) => (cause: unknown) => ({ cause, 
 
 Effect.gen(function* () {
     ExtensionOverlay.forwardPageZoom();
-    yield* listen(browser.runtime.onInstalled, ({ reason }) => (reason === 'install' ? openMissingShortcuts : Effect.void));
+    yield* listen(browser.runtime.onInstalled, ({ reason }) => (reason === 'install' ? ExtensionShortcut.openMissing() : Effect.void));
     yield* listen(browser.action.onClicked, ({ id = browser.tabs.TAB_ID_NONE, url }) =>
         Effect.gen(function* () {
             const link = yield* Effect.fromNullishOr(url).pipe(Effect.mapError(failWith('unreadable')));

@@ -1,7 +1,6 @@
-import '@rasm/varaq/switcher/page.css';
 import { Workload } from '@rasm/bench/workload';
-import { switcherView } from '@rasm/varaq/switcher/view';
-import { Array, Effect, Fiber, Function, MutableRef, Option, Record } from 'effect';
+import { switcherPage } from '@rasm/varaq/switcher/page';
+import { Array, Effect, Fiber, Function, MutableRef, Option, Predicate, Record } from 'effect';
 import { assert, describe, it, vi } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -34,7 +33,7 @@ const tabsOf = (count: number) =>
         index,
         windowId: 1,
         title: index % 10 === 0 ? `Design Tokens ${index}` : `Catalog Entry ${index}`,
-        url: index % 10 === 0 ? `https://system.rasm.dev/tokens/${index}` : `https://catalog-${index % 19}.example.org/item/${index}`,
+        url: index % 10 === 0 ? `https://system.example.com/tokens/${index}` : `https://catalog-${index % 19}.example.org/item/${index}`,
         pinned: false,
         audible: index % 50 === 0,
         discarded: index % 3 === 0,
@@ -52,7 +51,23 @@ const installChrome = () => {
     vi.stubGlobal('browser', {
         extension: { inIncognitoContext: false },
         i18n: { getMessage: (key: string) => key },
-        tabs: { TAB_ID_NONE: -1, SPLIT_VIEW_ID_NONE: -1, query: () => Promise.resolve(MutableRef.get(open)), getCurrent: () => Promise.resolve({ id: 1 }), ...events },
+        tabs: {
+            TAB_ID_NONE: -1,
+            SPLIT_VIEW_ID_NONE: -1,
+            query: () => Promise.resolve(MutableRef.get(open)),
+            getCurrent: () => Promise.resolve({ id: 1 }),
+            connect: (_tabId: number, { name }: { readonly name: string }) => {
+                const listeners = new Set<(message: unknown) => void>();
+                return {
+                    name,
+                    onMessage: { addListener: (listener: (message: unknown) => void) => listeners.add(listener), removeListener: (listener: (message: unknown) => void) => listeners.delete(listener) },
+                    onDisconnect: event,
+                    postMessage: (message: unknown) => (Predicate.isTagged('Painted')(message) ? listeners.forEach((listener) => listener({ typed: '' })) : undefined),
+                    disconnect: Function.constVoid,
+                };
+            },
+            ...events,
+        },
         tabGroups: { query: () => Promise.resolve([]), onUpdated: event },
         runtime: {
             getURL: () => 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=',
@@ -87,7 +102,7 @@ describe('@rasm/varaq', () => {
         onTestFinished(close);
         const show = (tabs: readonly ReturnType<typeof tabsOf>[number][]) => {
             MutableRef.set(open, tabs);
-            MutableRef.set(switcherFiber, Effect.runFork(Effect.ignoreCause(switcherView, { log: 'Error' })));
+            MutableRef.set(switcherFiber, Effect.runFork(Effect.ignoreCause(switcherPage, { log: 'Error' })));
             return waitForCards(tabs.length, signal);
         };
         await Workload.measure(

@@ -4,9 +4,9 @@ import { ColorScheme } from '@rasm/color/theme/scheme';
 import { ExtensionAction } from '@rasm/web-extension/action';
 import { ExtensionError } from '@rasm/web-extension/errors';
 import { listen } from '@rasm/web-extension/listen';
-import { openMissingShortcuts } from '@rasm/web-extension/open-missing-shortcuts';
 import { ExtensionOverlay } from '@rasm/web-extension/overlay';
 import { ExtensionPort } from '@rasm/web-extension/port';
+import { ExtensionShortcut } from '@rasm/web-extension/shortcut';
 import { ExtensionStorage } from '@rasm/web-extension/storage';
 import { Deferred, Duration, Effect, Function, Option, Record, Ref, Result, Schema, Stream, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -31,16 +31,7 @@ const decodeFromFrames = Schema.decodeUnknownOption(Message.FromFrames);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type OpenSwitcher = {
-    readonly key: string;
-    readonly hostTabId: number;
-    readonly delta: number;
-    readonly isHeld: boolean;
-    readonly isRevealed: boolean;
-    readonly closing: Deferred.Deferred<void>;
-    readonly toContentScript: (message: typeof Message.ToContentScript.Type) => Effect.Effect<void>;
-    readonly toPanel: (message: typeof Message.ToSwitcher.Type) => Effect.Effect<void>;
-};
+type OpenSwitcher = { readonly key: string; readonly hostTabId: number; readonly delta: number; readonly isHeld: boolean; readonly isRevealed: boolean; readonly closing: Deferred.Deferred<void>; readonly toPanel: (message: typeof Message.ToSwitcher.Type) => Effect.Effect<void> };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,15 +42,7 @@ const deriveThemeCss = ({ seed, accent }: Effect.Success<typeof optionColors.get
         const {
             fills: [veil],
         } = yield* material(scheme, { backdrops: BACKDROPS, mixRatios: [0], legible: ['neutral-text', 'muted'] });
-        const { canvas, muted } = scheme.colors;
-        const colors = {
-            ...Struct.pick(scheme.colors, ['accent-tint-pressed', 'muted', 'neutral-text', 'neutral-tint', 'shadow-key', 'surface']),
-            ...Record.map({ 'scrim-background': veil, 'scrim-muted': muted, 'scrim-opaque': canvas, 'scrim-text': scheme.colors['neutral-text'] }, Struct.get('dark')),
-            'glass-opaque': canvas,
-            hairline,
-            ring: scheme.colors['accent-text'],
-            specular,
-        };
+        const colors = { ...Struct.pick(scheme.colors, ['accent-tint-pressed', 'muted', 'neutral-text', 'neutral-tint', 'shadow-key', 'surface']), 'glass-opaque': scheme.colors.canvas, hairline, ring: scheme.colors['accent-text'], 'scrim-background': veil, specular };
         const glass = `linear-gradient(in oklab, ${fills.map((fill) => fill.toCss()).join(', ')})`;
         return `@layer tokens { :root, :host > [popover] { --accent: ${accent}; --glass-fill: ${glass}; ${Record.collect(colors, (name, color) => `--${name}: ${color.toCss()};`).join(' ')} } }`;
     }).pipe(Result.getOrElse(Function.constant('')));
@@ -89,7 +72,7 @@ Effect.gen(function* () {
             const before = matching(key)(state);
             return [before, Option.map(before, update)] as const;
         });
-    const attach = (key: string, patch: Partial<Pick<OpenSwitcher, 'toPanel' | 'toContentScript' | 'isRevealed'>>) => modify(key, (switcher) => Option.some({ ...switcher, ...patch }));
+    const attach = (key: string, patch: Partial<Pick<OpenSwitcher, 'toPanel' | 'isRevealed'>>) => modify(key, (switcher) => Option.some({ ...switcher, ...patch }));
     const previews = yield* openPreviews((tabId) =>
         Effect.map(
             current,
@@ -136,7 +119,7 @@ Effect.gen(function* () {
     const press = Effect.fnUntraced(function* (tab: chrome.tabs.Tab, delta: number, isHeld: boolean) {
         const { id = browser.tabs.TAB_ID_NONE, windowId } = tab;
         yield* previews.capture(tab);
-        const newSwitcher: OpenSwitcher = { key: SecureRandom.uuidV7Unsafe(), hostTabId: id, delta, isHeld, isRevealed: !isHeld, closing: Deferred.makeUnsafe<void>(), toContentScript: Function.constant(Effect.void), toPanel: Function.constant(Effect.void) };
+        const newSwitcher: OpenSwitcher = { key: SecureRandom.uuidV7Unsafe(), hostTabId: id, delta, isHeld, isRevealed: !isHeld, closing: Deferred.makeUnsafe<void>(), toPanel: Function.constant(Effect.void) };
         const start = open(newSwitcher, windowId);
         yield* Ref.modify(
             currentSwitcher,
@@ -149,24 +132,19 @@ Effect.gen(function* () {
 
     // --- [PORTS]
 
-    const serveContentScript = Effect.fnUntraced(function* (port: chrome.runtime.Port) {
-        const { messages, send } = yield* ExtensionPort.open(port, { incoming: Schema.Never, outgoing: Message.ToContentScript });
-        yield* attach(port.name, { toContentScript: (message) => Effect.ignoreCause(send(message)) });
-        yield* Stream.runDrain(messages);
-    });
+    const serveContentScript = (port: chrome.runtime.Port) => Effect.flatMap(ExtensionPort.open(port, { incoming: Schema.Never, outgoing: Schema.Never }), ({ messages }) => Stream.runDrain(messages));
 
     const servePanel = Effect.fnUntraced(function* (port: chrome.runtime.Port) {
         const { name } = port;
         const { messages, send } = yield* ExtensionPort.open(port, { incoming: Message.FromSwitcher, outgoing: Message.ToSwitcher });
         const toPanel = (message: typeof Message.ToSwitcher.Type) => Effect.ignoreCause(send(message), { log: 'Warn' });
         const [css, order] = yield* Effect.all([theme, recent], { concurrency: 'unbounded' });
-        const { delta, isHeld, toContentScript } = Option.getOrElse(yield* attach(name, { toPanel }), () => ({ delta: 0, isHeld: false, toContentScript: Function.constant(Effect.void) }));
+        const { delta, isHeld } = Option.getOrElse(yield* attach(name, { toPanel }), () => ({ delta: 0, isHeld: false }));
         yield* toPanel(Message.ToSwitcher.cases.Init.make({ css, recent: order, delta, isHeld }));
         yield* messages.pipe(
             Stream.runForEach(
                 Message.FromSwitcher.match({
-                    Painted: () => Effect.andThen(attach(name, { isRevealed: true }), toContentScript(Message.ToContentScript.cases.Reveal.make({}))),
-                    Resize: toContentScript,
+                    Painted: () => attach(name, { isRevealed: true }),
                     Closed: () => close(name),
                     Previews: ({ urls }) =>
                         previews.read(urls).pipe(
@@ -193,6 +171,6 @@ Effect.gen(function* () {
     yield* listen(browser.runtime.onMessage, (message: unknown) => Option.match(decodeFromFrames(message), { onNone: () => Effect.void, onSome: ({ released }) => release(released) }));
     yield* listen(browser.storage.sync.onChanged, () => deriveTheme);
     yield* listen(browser.runtime.onStartup, () => theme);
-    yield* listen(browser.runtime.onExtensionLoaded, ({ reason }) => Effect.andThen(deriveTheme, reason === 'install' ? openMissingShortcuts : Effect.void));
+    yield* listen(browser.runtime.onExtensionLoaded, ({ reason }) => Effect.andThen(deriveTheme, reason === 'install' ? ExtensionShortcut.openMissing() : Effect.void));
     return yield* Effect.never;
 }).pipe(Effect.scoped, Effect.ignoreCause({ log: 'Warn' }), Effect.runFork);

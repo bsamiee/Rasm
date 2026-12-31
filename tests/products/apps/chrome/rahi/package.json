@@ -1,0 +1,13 @@
+{
+    "name": "@rasm/test-rahi",
+    "private": true,
+    "description": "@rasm/rahi Web Store screenshots in Chromium with its built extension loaded",
+    "type": "module",
+    "devDependencies": {
+        "@fontsource-variable/inter": "catalog:",
+        "@playwright/test": "catalog:",
+        "@rasm/rahi": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:"
+    }
+}

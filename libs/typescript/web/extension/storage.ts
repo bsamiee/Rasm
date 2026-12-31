@@ -7,11 +7,13 @@ import { listen } from '#/listen';
 class ExtensionStorage<S extends Schema.Struct<Record.ReadonlyRecord<string, Schema.Top & Record<'DecodingServices' | 'EncodingServices', never>>>> {
     readonly #area: chrome.storage.AreaName;
     readonly #names;
+    readonly schema: S;
     readonly get;
     readonly set;
 
     constructor({ area, schema }: { readonly area: chrome.storage.AreaName; readonly schema: S }) {
         this.#area = area;
+        this.schema = schema;
         this.#names = Record.keys(schema.fields);
         const encode = Schema.encodeUnknownEffect(Schema.toCodecJson(schema.mapFields(Struct.map(Schema.optionalKey))));
         this.set = (items: Partial<S['Type']>) => Effect.flatMap(encode(items), (encoded) => ExtensionError.call(`storage.${area} set`, () => browser.storage[area].set<typeof encoded>(encoded)));
