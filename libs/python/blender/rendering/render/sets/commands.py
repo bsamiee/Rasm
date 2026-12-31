@@ -95,12 +95,6 @@ def dropped(source: bpy.types.Scene, scenes: tuple[bpy.types.Scene, ...]) -> tup
 # --- [CAMERAS]
 
 
-def waiting_cameras(scenes: tuple[bpy.types.Scene, ...], /) -> tuple[bpy.types.Object, ...]:
-    """Returns the cameras of the first scene, the source of the others, that none of them renders through."""
-    rendered = frozenset(scene.camera for scene in scenes)
-    return tuple(item for item in scenes[0].objects if item.type == "CAMERA" and not item.hide_render and item not in rendered)
-
-
 def camera_sets(members: Members, context: bpy.types.Context, /) -> Outcome[tuple[bpy.types.Scene, ...]]:
     """Gives each camera of the source scene that no member renders a member of its own, a copy of the source named after the camera.
 
@@ -128,6 +122,12 @@ def camera_sets(members: Members, context: bpy.types.Context, /) -> Outcome[tupl
             )
 
     return combined(members.copies(context), context_member(context, bpy.types.WindowManager)).bind(divided)
+
+
+def waiting_cameras(scenes: tuple[bpy.types.Scene, ...], /) -> tuple[bpy.types.Object, ...]:
+    """Returns the cameras of the first scene, the source of the others, that none of them renders through."""
+    rendered = frozenset(scene.camera for scene in scenes)
+    return tuple(item for item in scenes[0].objects if item.type == "CAMERA" and not item.hide_render and item not in rendered)
 
 
 def render_set_cameras(members: Members, call: Call) -> Outcome[OperatorResult]:
@@ -271,7 +271,7 @@ def render_set_lock(members: Members, call: Call) -> Outcome[OperatorResult]:
             return accumulated(
                 members.captured(category, context).bind(lambda source: members.applied(source, targets))
                 for category in members.categories
-                for targets in (tuple(owner.view_layers) if isinstance(owner, bpy.types.Scene) and category.root is bpy.types.ViewLayer else (owner,) if isinstance(owner, category.root) else (),)
+                for targets in ((owner,) if isinstance(owner, category.root) else tuple(owner.view_layers) if isinstance(owner, bpy.types.Scene) else (),)
                 if targets
             ).map(lambda _: None)
 

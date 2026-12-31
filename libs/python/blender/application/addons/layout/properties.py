@@ -303,13 +303,12 @@ def _image_settings(layout: bpy.types.UILayout, data: RnaOwner, name: str, _addo
         layout.template_image_views(settings)
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
 CURVES: Final[Mapping[type[BpyStruct], Control]] = MappingProxyType({
     bpy.types.CurveMapping: lambda layout, data, name, _addon: layout.template_curve_mapping(data, name),
     bpy.types.CurveProfile: lambda layout, data, name, _addon: layout.template_curveprofile(data, name),
     bpy.types.ColorRamp: lambda layout, data, name, _addon: layout.template_color_ramp(data, name),
 })
+
 TEMPLATES: Final[Mapping[type[BpyStruct], Control]] = MappingProxyType({**CURVES, bpy.types.ImageFormatSettings: _image_settings})
 
 # --- [EXPORTS] --------------------------------------------------------------------------

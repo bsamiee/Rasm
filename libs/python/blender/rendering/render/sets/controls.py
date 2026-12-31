@@ -41,19 +41,7 @@ from rasm.render.sets.setups import Capture, setup_presets
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _command(step: Callable[[Members, Call], Outcome[OperatorResult]], icon: "rna_enums.IconItems", invoke: Popup | None = None) -> "cached_property[Operator]":
-    """States a command of a render set that runs a step over its members."""
-
-    def made[C: msgspec.Struct](held: "RenderSet[C]") -> Operator:
-        return Operator.of(icon=icon, invoke=invoke)(with_service(held.bound, step))
-
-    return cached_property(made)
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -87,6 +75,15 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         )
 
     # --- [COMMANDS]
+
+    @staticmethod
+    def _command(step: Callable[[Members, Call], Outcome[OperatorResult]], icon: "rna_enums.IconItems", invoke: Popup | None = None) -> "cached_property[Operator]":
+        """States a command of a render set that runs a step over its members."""
+
+        def made[T: msgspec.Struct](held: "RenderSet[T]") -> Operator:
+            return Operator.of(icon=icon, invoke=invoke)(with_service(held.bound, step))
+
+        return cached_property(made)
 
     add = _command(commands.render_set_add, "ADD")
     add_cameras = _command(commands.render_set_cameras, "CAMERA_DATA")
@@ -197,6 +194,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         with ExitStack() as stack:
 
             def acquired(members: Members, menu: Menu, panel: Panel) -> Declarations:
+                roots = tuple(dict.fromkeys(category.root for category in members.categories))
                 deferred = stack.enter_context(addon.scheduler.deferred(partial(commands.propagated, members)))
 
                 def edited(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
@@ -204,9 +202,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
                     return context_member(context, bpy.types.WindowManager).map(
                         lambda manager: seq.iter(deferred)(
-                            owner
-                            for owner in ((scene, context.view_layer) if members.sets.struct(manager).across and scene == context.scene else ())
-                            if owner is not None and any(isinstance(owner, category.root) for category in members.categories)
+                            owner for owner in ((scene, context.view_layer) if members.sets.struct(manager).across and scene == context.scene else ()) if owner is not None and isinstance(owner, roots)
                         )
                     )
 

@@ -141,7 +141,10 @@ class CryptomatteKind(PassFlag):
                 hierarchy = reachable(shown, lambda item: option.of_optional(item.parent).to_list())
                 blocks = {root.name: root for root in hierarchy if root.parent is None}
             case _:
-                blocks = {held.name: held for held in ((layer.material_override,) if layer.material_override else (slot.material for item in shown for slot in item.material_slots if slot.material))}
+                blocks = {
+                    held.name: held
+                    for held in ((layer.material_override,) if layer.material_override is not None else (slot.material for item in shown for slot in item.material_slots if slot.material is not None))
+                }
         return tuple(
             (name, block, (color[0], color[1], color[2])) for name, block in sorted(blocks.items()) for color in (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color,)
         )
@@ -165,7 +168,7 @@ class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         root = bpy.types.ViewLayer.bl_rna
         structs = (
             ("", bpy.types.ViewLayer, root.properties),
-            *((prop.identifier, type(fixed), fixed.properties) for prop in root.properties if isinstance(prop, bpy.types.PointerProperty) for fixed in option.of_optional(prop.fixed_type).to_list()),
+            *((prop.identifier, type(fixed), fixed.properties) for prop in root.properties if isinstance(prop, bpy.types.PointerProperty) and (fixed := prop.fixed_type) is not None),
         )
         return cls(
             every=tuple(

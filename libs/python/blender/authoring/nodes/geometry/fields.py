@@ -29,6 +29,8 @@ STORED_ATTRIBUTES: Final[Mapping[type[bpy.types.NodeSocket], tuple["rna_enums.At
     bpy.types.NodeSocketMatrix: ("FLOAT4X4", "value", (4, 4), numpy.float32),
 })
 
+INDEX: Final = Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=bpy.types.NodeSocketInt, structure_type="FIELD")
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -75,7 +77,6 @@ def shader_attribute(name: str, socket_type: type[bpy.types.NodeSocket] = bpy.ty
     return Expr(kind=bpy.types.ShaderNodeAttribute, members={"attribute_type": source, "attribute_name": name}, socket=output, socket_type=bpy.types.NodeSocketFloat if output == "Fac" else shape)
 
 
-INDEX: Final = Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=bpy.types.NodeSocketInt, structure_type="FIELD")
 POSITION: Final = named_attribute("position", bpy.types.NodeSocketVector)
 
 

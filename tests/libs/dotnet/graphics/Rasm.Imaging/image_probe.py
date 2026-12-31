@@ -28,6 +28,8 @@ lazy import OpenImageIO
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [RECORDS]
+
 
 class _Sample(msgspec.Struct, frozen=True):
     name: str
@@ -43,6 +45,9 @@ class _WriteChannel(msgspec.Struct, frozen=True):
     height: int
     width: int
     values: tuple[float, ...]
+
+
+# --- [REQUESTS]
 
 
 class _ReadExr(msgspec.Struct, frozen=True, tag="read-exr", tag_field="op"):
@@ -205,9 +210,11 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
         }
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _REQUESTS = msgspec.json.Decoder(_ReadExr | _WriteExr | _ReadImage | _ReadIcc | _ReadJpegHeader | _WriteSamples)
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def _required[T](value: T | None, error: Callable[[], str], /) -> T:

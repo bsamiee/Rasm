@@ -18,7 +18,7 @@ from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _BEAUTY = Pass(layer="Beauty", channels=("R", "G", "B"), role=PassRole.COLOR)
 _DEPTH = Pass(layer="Depth", channels=("Z",), role=PassRole.DATA)

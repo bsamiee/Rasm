@@ -17,6 +17,7 @@ from refurb_taraz.searches import ErrorCollectedSearch
 # --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorChainFlattening, ErrorCollectedSearch, ErrorMaterializedTest, ErrorUnorderedEntry)
+
 CASES = frozendict(
     matches=dedent("""\
         from re import compile, findall, finditer
@@ -130,6 +131,7 @@ CASES = frozendict(
             return {key: value for row in rows for key, value in row.items()}
     """),
 )
+
 REPAIRS = frozendict(
     tested=(
         dedent("""\

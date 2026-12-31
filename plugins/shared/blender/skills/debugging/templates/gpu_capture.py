@@ -7,6 +7,8 @@ from pathlib import Path
 from pkgutil import resolve_name
 import sys
 
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
+
 if sys.platform == "darwin":
     import bpy
 

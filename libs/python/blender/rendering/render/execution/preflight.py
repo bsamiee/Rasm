@@ -2,13 +2,12 @@
 
 from functools import cache, partial, reduce
 from math import prod
-from typing import Annotated, ClassVar, Final
+from typing import Annotated, Final
 
 import bpy
 from expression import Error, Ok, option
 from expression.extra.result import catch
 import gpu
-import msgspec
 
 from rasm.addons.drawing.textures import ensure_gpu
 from rasm.addons.layout.buttons import Button
@@ -39,9 +38,6 @@ from rasm.render_jobs.workers.processes import spawn
 # --- [VALUES] ---------------------------------------------------------------------------
 
 INTERACTIVE_GPU_LIMIT: Final = 8192
-
-HDR_CODECS: Final = frozenset({"H265", "AV1"})
-HDR_DEPTHS: Final = frozenset({"10", "12"})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -124,22 +120,16 @@ def active_id(context: bpy.types.Context) -> Outcome[bpy.types.ID]:
 
 def file_audit() -> Outcome[None]:
     """Accumulates what the file refers to and lacks, empty material slots, group nodes with no group tree, and image texture nodes with no image."""
-
-    def absent(owner: object, key: str) -> Outcome[None]:
-        """Returns absent fault naming owner and key."""
-        return Error(Fault.of(Reason.ABSENT, owner, member=key))
-
     nodes = tuple(node for tree in node_trees(bpy.data) for node in tree.nodes)
     return accumulated((
         *(Error((fault,)) for fault in missing_data(optional=awaited_files().__contains__)),
-        *(absent(item, str(index)) for item in bpy.data.objects for index, slot in enumerate(item.material_slots) if slot.material is None),
+        *(present(item, str(index), slot.material) for item in bpy.data.objects for index, slot in enumerate(item.material_slots)),
         *(
-            absent(node, "node_tree")
+            present(node, "node_tree", node.node_tree)
             for node in nodes
             if isinstance(node, bpy.types.ShaderNodeGroup | bpy.types.CompositorNodeGroup | bpy.types.GeometryNodeGroup | bpy.types.TextureNodeGroup | bpy.types.NodeCustomGroup)
-            and node.node_tree is None
         ),
-        *(absent(node, "image") for node in nodes if isinstance(node, bpy.types.ShaderNodeTexImage | bpy.types.ShaderNodeTexEnvironment) and node.image is None),
+        *(present(node, "image", node.image) for node in nodes if isinstance(node, bpy.types.ShaderNodeTexImage | bpy.types.ShaderNodeTexEnvironment)),
     )).map(lambda _: None)
 
 
@@ -190,8 +180,8 @@ def _movie(scene: bpy.types.Scene, /) -> Outcome[None]:
     if settings.media_type != "VIDEO" and not render.is_movie_format:
         return Ok(None)
     view = settings.view_settings if settings.color_management == "OVERRIDE" else scene.view_settings
-    choices = ((encoder.codec, "codec", HDR_CODECS), (settings.color_depth, "color depth", HDR_DEPTHS)) if view.is_hdr else ()
-    faults = (Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, value, member=f"HDR video requires {name} in {', '.join(sorted(allowed))}")) for value, name, allowed in choices if value not in allowed)
+    choices = ((encoder.codec, "codec", ("AV1", "H265")), (settings.color_depth, "color depth", ("10", "12"))) if view.is_hdr else ()
+    faults = (Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, value, member=f"HDR video requires {name} in {', '.join(allowed)}")) for value, name, allowed in choices if value not in allowed)
     hardware = encoder.encoder == "HARDWARE" and not encoder.hardware_encoder_available
     available = Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, encoder, member="hardware FFmpeg encoder unavailable on this host")) if hardware else Ok(None)
     return accumulated((available, *faults)).map(lambda _: None)
@@ -210,7 +200,7 @@ def _canvas(scene: bpy.types.Scene, size: tuple[int, int], /, *, interactive: bo
 
 def templated(path: OutputPath, scene: bpy.types.Scene, frames: Frames, *, layer: str | None) -> Outcome[None]:
     """Accumulates output path faults and missing layer, pass, or frame template fields."""
-    layers = option.of_optional(layer).map(lambda layer: (layer,)).default_with(lambda: tuple(layer.name for layer in rendered_layers(scene)))
+    layers = (layer,) if layer is not None else tuple(held.name for held in rendered_layers(scene))
     keys = path.name.keys
     required = (
         (TextKey.LAYER, len(layers) > 1 and TextKey.LAYER not in keys),
@@ -225,23 +215,18 @@ def templated(path: OutputPath, scene: bpy.types.Scene, frames: Frames, *, layer
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-
-class Preflight(msgspec.Struct, frozen=True, kw_only=True):
-    """Panel of the audit operators, and what a scene needs before a queue of it can be sent."""
-
-    condition: ClassVar[conditions.Condition] = (
-        SAVED_FILE
-        & conditions.Contains(
-            collection=Descriptor(root=bpy.types.Scene, prop=bpy.types.Scene.bl_rna.properties["view_layers"]),
-            where=conditions.Equals(descriptor=Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use"])),
-        )
-        & ~conditions.JobRunning(kind="RENDER")
+PREFLIGHT_CONDITION: Final[conditions.Condition] = (
+    SAVED_FILE
+    & conditions.Contains(
+        collection=Descriptor.of(bpy.types.Scene, "view_layers", bpy.types.CollectionProperty), where=conditions.Equals(descriptor=Descriptor.of(bpy.types.ViewLayer, "use", bpy.types.BoolProperty))
     )
-    panel: ClassVar[Panel] = Panel(
-        key="preflight", items=(*map(Button, (audit_file, list_users, list_shader_users, measure_view_layer, open_library)), Button(OperatorCall(bpy.ops.file.find_missing_files))), default_closed=True
-    )
+    & ~conditions.JobRunning(kind="RENDER")
+)
 
+PREFLIGHT_PANEL: Final[Panel] = Panel(
+    key="preflight", items=(*map(Button, (audit_file, list_users, list_shader_users, measure_view_layer, open_library)), Button(OperatorCall(bpy.ops.file.find_missing_files))), default_closed=True
+)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Preflight", "file_audit", "preflight"]
+__all__ = ["PREFLIGHT_CONDITION", "PREFLIGHT_PANEL", "file_audit", "preflight"]

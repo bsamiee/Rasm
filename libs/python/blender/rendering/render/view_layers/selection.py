@@ -166,12 +166,16 @@ def restrict_collection(layer: bpy.types.ViewLayer, collection: bpy.types.LayerC
         How many collections changed.
     """
     root = layer.layer_collection
-    if extent is Extent.ISOLATE:
-        branches = tuple(layer_collections(root))
-        lineage = frozenset((collection, *next((ancestors for node, ancestors in branches if node == collection), ())))
-        writes = tuple((node, value == (node in lineage or collection in parents)) for node, parents in branches)
-    else:
-        writes = tuple((node, value) for node in ((collection,) if extent is Extent.ONE else (node for node, _ in layer_collections(collection))))
+    writes: tuple[tuple[bpy.types.LayerCollection, bool], ...]
+    match extent:
+        case Extent.ISOLATE:
+            branches = tuple(layer_collections(root))
+            lineage = frozenset((collection, *next((ancestors for node, ancestors in branches if node == collection), ())))
+            writes = tuple((node, value == (node in lineage or collection in parents)) for node, parents in branches)
+        case Extent.CHILDREN:
+            writes = tuple((node, value) for node, _ in layer_collections(collection))
+        case Extent.ONE:
+            writes = ((collection, value),)
     return (
         present(bpy.types.LayerCollection, restriction, RESTRICTIONS.get(restriction))
         .bind(lambda flag: accumulated(flag.write(node, state) for node, state in writes if node != root))

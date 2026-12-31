@@ -23,10 +23,6 @@ from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Bearing, Finite, NonNegative, Positive, Unit
 from rasm.records.structs import ArrayRecord, Case
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-CLEAR_HAZE: Final = msgspec.convert(laid("shading_light_sky", "clear")["haze"], float)
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Haze = Annotated[float, msgspec.Meta(ge=0.0, le=1.5)]
@@ -43,10 +39,6 @@ class _Daylight(msgspec.Struct, frozen=True, kw_only=True):
     sun: tuple[float, ...]
     sky: tuple[float, ...]
 
-
-_DAYLIGHT: Final = msgspec.convert(laid("shading_light_daylight", "measured"), _Daylight)
-_KNOTS: Final = (numpy.array(_DAYLIGHT.elevations), numpy.array(_DAYLIGHT.depths))
-_LIGHT: Final = numpy.log(numpy.array((_DAYLIGHT.sun, _DAYLIGHT.sky))).reshape(2, len(_DAYLIGHT.elevations), len(_DAYLIGHT.depths), 3)
 
 # --- [MODELS]
 
@@ -90,7 +82,7 @@ class ClearSky(Case, frozen=True, kw_only=True, dict=True):
     file: ClassVar[None] = None
 
     sun: Angle = Angle(elevation=math.pi / 4.0)
-    haze: Haze = CLEAR_HAZE
+    haze: Haze = msgspec.convert(laid("shading_light_sky", "clear")["haze"], float)
     altitude: Finite = 0.0
     ground: Unit | None = None
     sunlit: NonNegative = 1.0
@@ -253,6 +245,14 @@ class SkyPicture(ArrayRecord, frozen=True, kw_only=True, eq=False):
         pull = numpy.einsum("ij,ijk->k", luminance * self.solid, self.rays)
         return numpy.asarray(pull / (float(numpy.linalg.norm(pull)) or 1.0), dtype=numpy.float64)
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+CLEAR_HAZE: Final = ClearSky().haze
+
+_DAYLIGHT: Final = msgspec.convert(laid("shading_light_daylight", "measured"), _Daylight)
+_KNOTS: Final = (numpy.array(_DAYLIGHT.elevations), numpy.array(_DAYLIGHT.depths))
+_LIGHT: Final = numpy.log(numpy.array((_DAYLIGHT.sun, _DAYLIGHT.sky))).reshape(2, len(_DAYLIGHT.elevations), len(_DAYLIGHT.depths), 3)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

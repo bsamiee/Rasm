@@ -28,6 +28,7 @@ SCALE: Final[Mapping[float, str]] = {
     2.0: "Placeholder with one trace of the attribute",
     1.0: "Attribute is absent, or its map is constant where the real one varies",
 }
+
 GRADE_STEPS: Final = tuple(sorted(SCALE.keys() | {half / 2.0 for half in range(2, int(2.0 * HALF_STEP_LIMIT))}))
 
 # --- [TYPES] ----------------------------------------------------------------------------

@@ -5,7 +5,8 @@ from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import ClassVar, Self
+from types import MappingProxyType
+from typing import ClassVar, Final, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -47,6 +48,10 @@ from rasm.render.formats import OutputFormat
 from rasm.render.previews.compositor import compose_preview, INPUT_GROUP, INPUT_IMAGE, RoutedEntry, Staging
 from rasm.render.previews.studio import CAMERA_OBJECT, CameraPose, CAMERAS, PreviewLighting, SUN_OBJECT, SURFACE_OBJECTS
 from rasm.render.resolution.framing import RESOLUTION
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+CAMERA_CLIPS: Final = MappingProxyType({name: Descriptor.of(bpy.types.Camera, name, bpy.types.FloatProperty).prop.default for name in ("clip_start", "clip_end")})
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -103,8 +108,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                 subject = staging.viewpoint
                 if isinstance(subject, CameraPose):
                     lens, transform = CAMERAS.get((subject, source.render.engine), CAMERAS[subject, None])
-                    clips = {name: Descriptor.of(bpy.types.Camera, name, bpy.types.FloatProperty).prop.default for name in ("clip_start", "clip_end")}
-                    aimed = combined(write(data, {**clips, **lens}), write(camera, transform)).map(lambda *_: camera)
+                    aimed = combined(write(data, {**CAMERA_CLIPS, **lens}), write(camera, transform)).map(lambda *_: camera)
                     if subject is CameraPose.TOP and staging.pixels is None:
                         return aimed.bind(lambda _: SURFACE_OBJECTS[staging.lighting.surface].placed(addon, scene).bind(shown)).map(lambda _: camera)
                     return aimed

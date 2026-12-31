@@ -6,7 +6,7 @@ from functools import partial
 from itertools import groupby
 
 import bpy
-from expression import Ok
+from expression import Ok, snd
 from expression.extra.result import catch
 from mathutils import Matrix, Vector
 import numpy
@@ -33,7 +33,6 @@ def render_views(render: bpy.types.RenderSettings) -> tuple[bpy.types.SceneRende
 def render_cameras(scene: bpy.types.Scene) -> Outcome[tuple[bpy.types.Camera, ...]]:
     """Returns scene and frame-ordered marker camera data, including active view cameras once each."""
     bases = tuple(dict.fromkeys(item for item in (scene.camera, *(marker.camera for marker in sorted(scene.timeline_markers, key=lambda marker: marker.frame))) if item is not None))
-
     cameras = (item.data for item in bases if isinstance(item.data, bpy.types.Camera))
     views = view_cameras(scene, bases)
     return accumulated(typed(bpy.types.Camera, (view.name, item.name), item.data) for (base, view), item in views.items() if item != base).map(
@@ -56,7 +55,7 @@ def camera_cuts(scene: bpy.types.Scene, /) -> tuple[tuple[int, bpy.types.Object]
     def evaluated(frame: int) -> int:
         return int(numpy.float32(frame) * scale)
 
-    starts = (next(run) for _, run in groupby(sorted(markers.items()), key=lambda marker: marker[1]))
+    starts = (next(run) for _, run in groupby(sorted(markers.items()), key=snd))
     cuts = {frames[offset]: camera for index, (time, camera) in enumerate(starts) for offset in (bisect_left(frames, time, key=evaluated) if index else 0,) if offset < len(frames)}
     return tuple(cuts.items())
 
@@ -93,7 +92,7 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
     item = original if isinstance(original := item.original, bpy.types.Object) else item
 
     def fitted(camera: bpy.types.Camera, points: NDArray[numpy.float32]) -> Outcome[None]:
-        return bpy_call(item, item.camera_fit_coords, depsgraph, points.ravel().tolist()).bind(lambda fit: place_camera(item, camera, depsgraph, points, *fit))
+        return bpy_call(item, item.camera_fit_coords, depsgraph, points.ravel().tolist()).bind(lambda fit: _place_camera(item, camera, depsgraph, points, *fit))
 
     points = (
         catch(coordinates.reshape, exception=ValueError)(-1, 3)
@@ -103,7 +102,7 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
     return combined(typed(bpy.types.Camera, f"{item!r}.data", item.data), points).bind(fitted)
 
 
-def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bpy.types.Depsgraph, points: NDArray[numpy.float32], location: Vector, scale: float, /) -> Outcome[None]:
+def _place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bpy.types.Depsgraph, points: NDArray[numpy.float32], location: Vector, scale: float, /) -> Outcome[None]:
     near, far, ortho = (Descriptor.of(bpy.types.Camera, name, bpy.types.FloatProperty).prop for name in ("clip_start", "clip_end", "ortho_scale"))
     original, basis = item.matrix_world.copy(), item.matrix_basis.copy()
     scaled = camera.type == "ORTHO"
@@ -114,12 +113,12 @@ def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bp
 
     def moved() -> Matrix:
         rollback.callback(restored)
-        item.matrix_world = fit_pose(original, points, location, near.hard_min)
+        item.matrix_world = _fit_pose(original, points, location, near.hard_min)
         depsgraph.update()
         return item.evaluated_get(depsgraph).matrix_world.normalized().inverted()
 
     def clipped(view: Matrix) -> Outcome[None]:
-        depths = axial_depths(view, points)
+        depths = _axial_depths(view, points)
         low, high = float(depths.min()), float(depths.max())
         values: dict[str, Value] = {
             near.identifier: float(numpy.nextafter(numpy.float32(low), numpy.float32(near.hard_min))),
@@ -139,7 +138,7 @@ def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bp
         return commit(bpy_call(item, moved).bind(clipped), rollback)
 
 
-def fit_pose(matrix: Matrix, points: NDArray[numpy.float32], location: Vector, nearest: float, /) -> Matrix:
+def _fit_pose(matrix: Matrix, points: NDArray[numpy.float32], location: Vector, nearest: float, /) -> Matrix:
     pose = matrix.copy()
     pose.translation = location
     frame = pose.normalized()
@@ -147,7 +146,7 @@ def fit_pose(matrix: Matrix, points: NDArray[numpy.float32], location: Vector, n
     axis = numpy.asarray(view[2].xyz, dtype=numpy.float64)
     backward = numpy.asarray(frame.transposed()[2].xyz, dtype=numpy.float64)
     clearance = float(numpy.nextafter(numpy.float32(nearest), numpy.float32(numpy.inf)))
-    distance = max(0.0, clearance - float(axial_depths(view, points).min()))
+    distance = max(0.0, clearance - float(_axial_depths(view, points).min()))
     if distance:
         translated = numpy.asarray(location, numpy.float64) + backward * (distance / float(axis @ backward))
         outward = numpy.nextafter(translated.astype(numpy.float32), numpy.copysign(numpy.float32(numpy.inf), axis).astype(numpy.float32))
@@ -155,7 +154,7 @@ def fit_pose(matrix: Matrix, points: NDArray[numpy.float32], location: Vector, n
     return pose
 
 
-def axial_depths(view: Matrix, points: NDArray[numpy.float32], /) -> NDArray[numpy.float64]:
+def _axial_depths(view: Matrix, points: NDArray[numpy.float32], /) -> NDArray[numpy.float64]:
     axis = numpy.asarray(view[2], dtype=numpy.float64)
     return numpy.asarray(-axis[3] - points @ axis[:3], dtype=numpy.float64)
 

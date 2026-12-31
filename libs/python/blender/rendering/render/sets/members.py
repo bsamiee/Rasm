@@ -25,11 +25,6 @@ from rasm.records.names import label
 from rasm.render.resolution.framing import Framing
 from rasm.render.view_layers.selection import layer_of, rendered_layers
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-KEY: Final[Identifier] = "render_sets"
-OWNERSHIP: Final = Ownership(kind=bpy.types.Scene, key="render_set", persistence=Persistence.FAKE_USER, single=False)
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Owner = bpy.types.Scene | bpy.types.ViewLayer
@@ -180,19 +175,23 @@ class MemberScope(msgspec.Struct, frozen=True):
         """Returns owners of the member scenes, unlocked ones alone when `unlocked` is set."""
 
         def reached(form: Form, scenes: tuple[bpy.types.Scene, ...]) -> tuple[Owner, ...]:
-            layered = self.owner_type is bpy.types.ViewLayer
-            held = self.members.unlocked(scenes) if self.unlocked and (form is Form.COPIES or not layered) else scenes
-            if not layered:
-                return held
-            layers = tuple(layer for scene in held for layer in scene.view_layers)
-            return self.members.unlocked(layers) if self.unlocked else layers
+            owners = (
+                tuple(layer for scene in (self.members.unlocked(scenes) if self.unlocked and form is Form.COPIES else scenes) for layer in scene.view_layers)
+                if self.owner_type is bpy.types.ViewLayer
+                else scenes
+            )
+            return self.members.unlocked(owners) if self.unlocked else owners
 
         return self.members.scenes_for(context).map(lambda held: reached(*held))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
+
+KEY: Final[Identifier] = "render_sets"
+OWNERSHIP: Final = Ownership(kind=bpy.types.Scene, key="render_set", persistence=Persistence.FAKE_USER, single=False)
 
 _MEMBERS: Final = tuple(prop.identifier for prop in bpy.types.RenderSettings.bl_rna.properties)
+
 CATEGORIES: Final[tuple[Category, ...]] = tuple(
     Category(key=key, settings=settings)
     for key, settings in {

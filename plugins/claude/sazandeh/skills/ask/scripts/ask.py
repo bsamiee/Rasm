@@ -41,27 +41,6 @@ lazy import wcwidth
 lazy import yaml
 lazy from yaml.cyaml import CBaseLoader
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_HEADER_CHARACTERS = 12
-_LABEL_CELLS = 30 - len("\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT} 1. ")
-_PREVIEW_UNITS = 2000
-_OPTIONS = 4
-_NEXT = "More options"
-_PICK = "Let me pick"
-_DIFF = ("diff", "--no-color", "--no-ext-diff")
-_EMOJI_PATTERN = r"\p{Emoji_Presentation}|\ufe0f"
-_MARKDOWN_OPTIONS = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_STRIKETHROUGH
-_MARKDOWN = pyromark.Markdown(options=_MARKDOWN_OPTIONS)
-_DOCUMENT = pyromark.Markdown(options=_MARKDOWN_OPTIONS | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS | pyromark.Options.ENABLE_WIKILINKS)
-
-_REVIEW: frozendict[str, tuple[tuple[str, str], tuple[str, str]]] = frozendict({
-    "diff": (("Apply edit", "Writes the change"), ("Leave as is", "Changes nothing")),
-    "git": (("Keep", "Leaves the commits as they are"), ("Revert", "Stages the reverse of the range for a commit")),
-    "file": (("Save", "Writes the file"), ("Skip", "Writes nothing")),
-    "text": (("Accept", "Uses the content as shown"), ("Reject", "Drops the content")),
-})
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 # --- [ALIASES]
@@ -186,7 +165,6 @@ class _Changes(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=
 
 
 type _Ask = _Decide | _Select | _Consent | _Review | _Changes
-_FORMS: frozendict[str, type[_Ask]] = frozendict({name: form for form in get_args(_Ask.__value__) for name, *_ in (form.__struct_fields__,)})
 
 
 class _RefusedError(Exception):
@@ -333,6 +311,28 @@ class _Box(msgspec.Struct, frozen=True, gc=False):
         room = max(2, self.lines - 14 - sum(_height(line, cols) for line in question.split("\n")) - _height(hint, self.columns) - _height("press n to add notes", max(8, self.columns - 41)))
         return (tallest - room + 1, f"hidden {tallest - room + 1} of {tallest} lines, rows {room}") if tallest > room else (0, "")
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_HEADER_CHARACTERS = 12
+_LABEL_CELLS = 30 - len("\N{HEAVY RIGHT-POINTING ANGLE QUOTATION MARK ORNAMENT} 1. ")
+_PREVIEW_UNITS = 2000
+_OPTIONS = 4
+_NEXT = "More options"
+_PICK = "Let me pick"
+_DIFF = ("diff", "--no-color", "--no-ext-diff")
+_EMOJI_PATTERN = r"\p{Emoji_Presentation}|\ufe0f"
+_MARKDOWN_OPTIONS = pyromark.Options.ENABLE_TABLES | pyromark.Options.ENABLE_STRIKETHROUGH
+_MARKDOWN = pyromark.Markdown(options=_MARKDOWN_OPTIONS)
+_DOCUMENT = pyromark.Markdown(options=_MARKDOWN_OPTIONS | pyromark.Options.ENABLE_YAML_STYLE_METADATA_BLOCKS | pyromark.Options.ENABLE_WIKILINKS)
+_FORMS: frozendict[str, type[_Ask]] = frozendict({name: form for form in get_args(_Ask.__value__) for name, *_ in (form.__struct_fields__,)})
+
+_REVIEW: frozendict[str, tuple[tuple[str, str], tuple[str, str]]] = frozendict({
+    "diff": (("Apply edit", "Writes the change"), ("Leave as is", "Changes nothing")),
+    "git": (("Keep", "Leaves the commits as they are"), ("Revert", "Stages the reverse of the range for a commit")),
+    "file": (("Save", "Writes the file"), ("Skip", "Writes nothing")),
+    "text": (("Accept", "Uses the content as shown"), ("Reject", "Drops the content")),
+})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

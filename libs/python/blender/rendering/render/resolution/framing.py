@@ -32,6 +32,7 @@ from rasm.render.cameras import render_cameras
 
 RESOLUTION: Final = Descriptor.of(bpy.types.RenderSettings, "resolution_x", bpy.types.IntProperty).prop
 EDGES: Final = (("left", "border_min_x"), ("bottom", "border_min_y"), ("right", "border_max_x"), ("top", "border_max_y"))
+_RASTERS_DECODER: Final = msgspec.msgpack.Decoder(tuple[Raster, Raster])
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -308,7 +309,7 @@ def render_rasters(scene: bpy.types.Scene, namespace: str, /) -> Outcome[tuple[R
 
 
 def _stated(namespace: str, /) -> RecordProperty[tuple[Raster, Raster]]:
-    return RecordProperty.of(namespace, "stated_rasters", msgspec.msgpack.Decoder(tuple[Raster, Raster]))
+    return RecordProperty.of(namespace, "stated_rasters", _RASTERS_DECODER)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

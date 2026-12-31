@@ -136,6 +136,7 @@ def reload_lut(call: Call[EffectForm]) -> Outcome[OperatorResult]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 convert_colorspace: Final = CompositorEffect(ConvertColorspace, pointwise=True, synonyms=("colorspace", "color space", "convert", "ocio", "interop", "gamut", "transform"))
+
 gamut_compression: Final = CompositorEffect(
     GamutCompression,
     mix=Mix.STRAIGHT,
@@ -143,6 +144,7 @@ gamut_compression: Final = CompositorEffect(
     synonyms=("gamut compression", "aces", "aces 2.0", "rgc", "clipping", "neon", "laser", "out of gamut", "boundary"),
     main=(GamutCompression.power,),
 )
+
 lut: Final = CompositorEffect(
     LUT,
     mix=Mix.STRAIGHT,

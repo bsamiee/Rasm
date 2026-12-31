@@ -20,7 +20,7 @@ from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import Panel
-from rasm.addons.registration.declarations import Declaration, Declarations
+from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment, RetentionSettings
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
@@ -43,10 +43,6 @@ from rasm.render.execution.render import NATIVE_RENDERER, NativeRender, render_j
 from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.view_layers.selection import layer_of
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-RENDER_HISTORY: Final = Attachment(key="render_history", form=RetentionSettings, owner=bpy.types.AddonPreferences)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -87,23 +83,6 @@ class RenderOverride(bpy.types.PropertyGroup):
     catcher: Annotated[bool, bpy.props.BoolProperty(name="Shadow Catcher")]
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def viewport_effects(context: bpy.types.Context, scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
-    """Returns the compositor effects a render of the context's 3D View goes through, in order, none where its shading runs no compositor."""
-    match context.space_data, context.region_data:
-        case bpy.types.SpaceView3D(shading=bpy.types.View3DShading(type="MATERIAL" | "RENDERED", use_compositor=mode)), bpy.types.RegionView3D(view_perspective=seen) if mode == "ALWAYS" or (
-            mode == "CAMERA" and seen == "CAMERA"
-        ):
-            return tuple(entry for entry in scene.compositor_effects if entry.enable_for_preview)
-        case _:
-            return ()
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
 class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Render operators with temporary scene overrides, each render running through `render`. From a button Blender draws its windows meanwhile and Escape stops the render, from a script it is over with the call."""
 
@@ -111,7 +90,6 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     override: ClassVar[Attachment[RenderOverride]] = Attachment(key="render_override", form=RenderOverride, owner=bpy.types.Scene)
     presets: ClassVar[Preset[Snapshot]] = Preset(key="render_override", decoder=msgspec.json.Decoder(Snapshot))
     bake_presets: ClassVar[Menu] = PresetList.settings(Preset(key="bake", decoder=msgspec.json.Decoder(Snapshot)), Scenes(), ("render.bake",)).menu()
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (override, RENDER_HISTORY, RENDERS, *FileOutputs.prerequisites)
 
     # --- [COMMANDS]
 
@@ -123,7 +101,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def viewporting(self) -> Operator[Launch]:
         """Command that renders the 3D View with the overrides of the scene."""
-        in_viewport = conditions.Equals(descriptor=Descriptor(root=bpy.types.SpaceView3D, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("VIEW_3D",))
+        in_viewport = conditions.Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, "type", bpy.types.EnumProperty), accepted=("VIEW_3D",))
         return Operator.of(Launch, invoke=Popup[Launch].dialog(), options=frozenset(), condition=in_viewport)(self.render_viewport)
 
     def render_slot(self, call: Call[Launch]) -> Generator[float, None, Outcome[OperatorResult]]:
@@ -199,10 +177,33 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [REGISTRATION]
 
+    @property
+    def prerequisites(self) -> Declarations:
+        """Registers the override settings, retention preferences, render capture, and file outputs."""
+        return (self.override, RENDER_HISTORY, RENDERS, *FileOutputs.prerequisites)
+
     def declarations(self, _addon: Addon) -> Declarations:
         """Returns the commands and the presets of the overrides and of bakes."""
         return PresetList.settings(self.presets, Scenes(), ("render", "cycles", "eevee")).menu(), self.bake_presets, self.rendering, self.viewporting
 
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def viewport_effects(context: bpy.types.Context, scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositorEffect, ...]:
+    """Returns the compositor effects a render of the context's 3D View goes through, in order, none where its shading runs no compositor."""
+    match context.space_data, context.region_data:
+        case bpy.types.SpaceView3D(shading=bpy.types.View3DShading(type="MATERIAL" | "RENDERED", use_compositor=mode)), bpy.types.RegionView3D(view_perspective=seen) if mode == "ALWAYS" or (
+            mode == "CAMERA" and seen == "CAMERA"
+        ):
+            return tuple(entry for entry in scene.compositor_effects if entry.enable_for_preview)
+        case _:
+            return ()
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+RENDER_HISTORY: Final = Attachment(key="render_history", form=RetentionSettings, owner=bpy.types.AddonPreferences)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

@@ -19,6 +19,9 @@ WHOLE_SIZE: Final = STILL_SIZE // 2
 CROP_SIZE: Final = WHOLE_SIZE // 2
 SCALE_SPAN: Final = math.sqrt(10.0)
 
+_SURFACE: Final = Attribute.COLOR, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.VARIETY, Attribute.HISTORY, Attribute.BEAUTY
+_TEXTURE: Final = Attribute.RELIEF, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.DETAIL
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -70,8 +73,6 @@ class Shot(msgspec.Struct, frozen=True, kw_only=True, rename={"end_width_ratio":
 _DETAIL: Final = partial(Shot, pixels=(CROP_SIZE, CROP_SIZE))
 _SCENE: Final = partial(Shot, elevation=None, form=None, settings=("",))
 _VIDEO: Final = partial(_SCENE, pixels=(STILL_SIZE, STILL_SIZE * 9 // 16))
-_SURFACE: Final = Attribute.COLOR, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.VARIETY, Attribute.HISTORY, Attribute.BEAUTY
-_TEXTURE: Final = Attribute.RELIEF, Attribute.LIGHT_WITHIN, Attribute.FORMATION, Attribute.DETAIL
 
 
 class View(FieldEnum):

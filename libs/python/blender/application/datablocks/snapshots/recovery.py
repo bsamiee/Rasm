@@ -29,11 +29,6 @@ from rasm.records.fields import Identifier
 from rasm.records.iterables import grouped
 from rasm.records.transactions import unwrap
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-NAMESPACE: Final = "datablocks"
-STORE: Final = Ownership(kind=bpy.types.Collection, key="revertible_edits", persistence=Persistence.FAKE_USER)
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Holder = bpy.types.ID | bpy.types.ViewLayer
@@ -226,6 +221,10 @@ class Stored(msgspec.Struct, frozen=True, array_like=True):
     passing: tuple[Edit, ...] = ()
 
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+NAMESPACE: Final = "datablocks"
+STORE: Final = Ownership(kind=bpy.types.Collection, key="revertible_edits", persistence=Persistence.FAKE_USER)
 RECORD: Final = RecordProperty(name="ledger", decoder=msgspec.msgpack.Decoder(Stored))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

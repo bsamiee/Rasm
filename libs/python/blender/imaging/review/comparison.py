@@ -46,10 +46,13 @@ if TYPE_CHECKING:
 # --- [VALUES] ---------------------------------------------------------------------------
 
 IMAGE_SPACE: Final = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("IMAGE_EDITOR",))
+
 NEUTRAL_VIEW: Final[Mapping[str, Value]] = MappingProxyType({
     f"view_settings.{key}": value for key, value in (("look", NO_LOOK), ("exposure", 0.0), ("gamma", 1.0), ("use_white_balance", False), ("use_curve_mapping", False))
 })
+
 _RULE: Final = Geometry.of("LINES", ((0.0, 0.0), (1.0, 1.0)))
+
 _CHANNEL: Final = Shader(
     fragment="""
 void main() {

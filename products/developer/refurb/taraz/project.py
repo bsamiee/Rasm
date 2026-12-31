@@ -61,58 +61,6 @@ class _Manifest(msgspec.Struct, frozen=True, rename="kebab"):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _loads(node: ast.AST, /) -> Iterator[ast.Name]:
-    """Loads in field annotations that read the enclosing class namespace, lambda defaults and the first iterable of a comprehension evaluating there too."""
-    match node:
-        case ast.ClassDef() | ast.FunctionDef() | ast.AsyncFunctionDef():
-            return iter(())
-        case ast.Name(ctx=ast.Load()):
-            return iter((node,))
-        case ast.AnnAssign(annotation=part, simple=1) | ast.Lambda(args=part):
-            return _loads(part)
-        case ast.ListComp(generators=[first, *_]) | ast.SetComp(generators=[first, *_]) | ast.DictComp(generators=[first, *_]) | ast.GeneratorExp(generators=[first, *_]):
-            return _loads(first.iter)
-        case ast.stmt() | ast.ExceptHandler() | ast.match_case():
-            return chain.from_iterable(_loads(child) for child in ast.iter_child_nodes(node) if isinstance(child, ast.stmt | ast.ExceptHandler | ast.match_case))
-        case _:
-            return chain.from_iterable(map(_loads, ast.iter_child_nodes(node)))
-
-
-@catch(exception=SyntaxError)
-def _expression(text: str, /) -> ast.expr:
-    return ast.parse(text, mode="eval").body
-
-
-def _quoted(node: ast.AST, /) -> Iterator[ast.expr]:
-    """Expressions the quoted parts of a node's annotation state, less the values of `Literal` and what `Annotated` holds beside its type."""
-
-    def stated(part: ast.AST) -> Iterator[ast.expr]:
-        match part:
-            case ast.Constant(value=str(text)):
-                return chain.from_iterable((held, *stated(held)) for held in _expression(text).to_option().to_list())
-            case ast.Subscript(value=ast.Name(id="Literal") | ast.Attribute(attr="Literal")):
-                return iter(())
-            case ast.Subscript(value=ast.Name(id="Annotated") | ast.Attribute(attr="Annotated"), slice=ast.Tuple(elts=[held, *_])):
-                return stated(held)
-            case _:
-                return chain.from_iterable(map(stated, ast.iter_child_nodes(part)))
-
-    match node:
-        case ast.AnnAssign(annotation=part) | ast.arg(annotation=ast.expr() as part) | ast.FunctionDef(returns=ast.expr() as part) | ast.AsyncFunctionDef(returns=ast.expr() as part):
-            return stated(part)
-        case _:
-            return iter(())
-
-
-def _entries(roots: tuple[Path, ...], /) -> Iterator[str]:
-    """Object references from each distinct nearest project manifest."""
-    folders = dict.fromkeys(root.parent if root.is_file() else root for root in roots)
-    manifests = dict.fromkeys(next((path for above in (folder, *folder.parents) if (path := above / "pyproject.toml").is_file()), None) for folder in folders)
-    return (
-        entry for manifest in filter(None, manifests) for raw in catch(Path.read_bytes, exception=OSError)(manifest).to_option().to_list() for entry in msgspec.toml.decode(raw, type=_Manifest).entries
-    )
-
-
 @lru_cache(maxsize=1)
 def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str, ...], /) -> Project:
     """Reads the files under the roots of a project, once per build."""
@@ -224,6 +172,58 @@ def project(_build: MypyFile | None, roots: tuple[Path, ...], options: tuple[str
         )),
         members=MappingProxyType(map_reduce(((name, module) for module, parts in nodes.items() for name in members(parts)), fst, snd, frozenset)),
         spelled=frozenset(literal.rpartition(".")[2] for literal in literals),
+    )
+
+
+def _loads(node: ast.AST, /) -> Iterator[ast.Name]:
+    """Loads in field annotations that read the enclosing class namespace, lambda defaults and the first iterable of a comprehension evaluating there too."""
+    match node:
+        case ast.ClassDef() | ast.FunctionDef() | ast.AsyncFunctionDef():
+            return iter(())
+        case ast.Name(ctx=ast.Load()):
+            return iter((node,))
+        case ast.AnnAssign(annotation=part, simple=1) | ast.Lambda(args=part):
+            return _loads(part)
+        case ast.ListComp(generators=[first, *_]) | ast.SetComp(generators=[first, *_]) | ast.DictComp(generators=[first, *_]) | ast.GeneratorExp(generators=[first, *_]):
+            return _loads(first.iter)
+        case ast.stmt() | ast.ExceptHandler() | ast.match_case():
+            return chain.from_iterable(_loads(child) for child in ast.iter_child_nodes(node) if isinstance(child, ast.stmt | ast.ExceptHandler | ast.match_case))
+        case _:
+            return chain.from_iterable(map(_loads, ast.iter_child_nodes(node)))
+
+
+def _quoted(node: ast.AST, /) -> Iterator[ast.expr]:
+    """Expressions the quoted parts of a node's annotation state, less the values of `Literal` and what `Annotated` holds beside its type."""
+
+    def stated(part: ast.AST) -> Iterator[ast.expr]:
+        match part:
+            case ast.Constant(value=str(text)):
+                return chain.from_iterable((held, *stated(held)) for held in _expression(text).to_option().to_list())
+            case ast.Subscript(value=ast.Name(id="Literal") | ast.Attribute(attr="Literal")):
+                return iter(())
+            case ast.Subscript(value=ast.Name(id="Annotated") | ast.Attribute(attr="Annotated"), slice=ast.Tuple(elts=[held, *_])):
+                return stated(held)
+            case _:
+                return chain.from_iterable(map(stated, ast.iter_child_nodes(part)))
+
+    match node:
+        case ast.AnnAssign(annotation=part) | ast.arg(annotation=ast.expr() as part) | ast.FunctionDef(returns=ast.expr() as part) | ast.AsyncFunctionDef(returns=ast.expr() as part):
+            return stated(part)
+        case _:
+            return iter(())
+
+
+@catch(exception=SyntaxError)
+def _expression(text: str, /) -> ast.expr:
+    return ast.parse(text, mode="eval").body
+
+
+def _entries(roots: tuple[Path, ...], /) -> Iterator[str]:
+    """Object references from each distinct nearest project manifest."""
+    folders = dict.fromkeys(root.parent if root.is_file() else root for root in roots)
+    manifests = dict.fromkeys(next((path for above in (folder, *folder.parents) if (path := above / "pyproject.toml").is_file()), None) for folder in folders)
+    return (
+        entry for manifest in filter(None, manifests) for raw in catch(Path.read_bytes, exception=OSError)(manifest).to_option().to_list() for entry in msgspec.toml.decode(raw, type=_Manifest).entries
     )
 
 

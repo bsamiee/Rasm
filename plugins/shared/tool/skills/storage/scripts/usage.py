@@ -47,18 +47,6 @@ lazy import xxhash
 if sys.platform != "darwin":
     raise SystemExit("APFS storage inspection requires macOS")
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_TREE_REQUEST = struct.pack("<HHIIIII", 5, 0, 0xA2060401, 0, 0x4, 0x7, 0x1308)
-_NAME, _OBJECT, _FILE = map(struct.Struct, ("<I16xIIiI", "<q8xIIQ", "<IqqqQQI"))
-_CLONE_ID, _PRIVATE_SIZE = 0x100, 0x8
-_READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW_ANY | os.O_NONBLOCK
-_COPYFILE_METADATA, _RENAME_SWAP, _ACL_TYPE_EXTENDED = 0x7, 0x12, 0x100
-_BIRTH_REQUEST = struct.pack("<HHIIIII", 5, 0, 0x200, 0, 0, 0, 0)
-_TIMES_REQUEST = struct.pack("<HHIIIII", 5, 0, 0x1600, 0, 0, 0, 0)
-_RESOURCE_FORK = b"com.apple.ResourceFork"
-_HELD_FLAGS = stat.UF_IMMUTABLE | stat.SF_IMMUTABLE | stat.UF_APPEND | stat.SF_APPEND | stat.UF_COMPRESSED | stat.SF_DATALESS
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -96,9 +84,6 @@ class _Bytes(int):
     def __str__(self) -> str:
         power = min(max(self.bit_length() - 1, 0) // 10, len(self._prefixes))
         return f"{self / (1 << (power * 10)):.1f}{self._prefixes[power - 1]}iB" if power else f"{self:d}B"
-
-
-_HEAD = _Bytes(1 << 20)
 
 
 class _Usage(msgspec.Struct, frozen=True, gc=False):
@@ -188,6 +173,19 @@ class _Folder(msgspec.Struct, frozen=True, gc=False):
     clones: tuple[tuple[int, int, int, int], ...]
     refused: tuple[tuple[str, int], ...]
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_TREE_REQUEST = struct.pack("<HHIIIII", 5, 0, 0xA2060401, 0, 0x4, 0x7, 0x1308)
+_NAME, _OBJECT, _FILE = map(struct.Struct, ("<I16xIIiI", "<q8xIIQ", "<IqqqQQI"))
+_CLONE_ID, _PRIVATE_SIZE = 0x100, 0x8
+_READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW_ANY | os.O_NONBLOCK
+_COPYFILE_METADATA, _RENAME_SWAP, _ACL_TYPE_EXTENDED = 0x7, 0x12, 0x100
+_BIRTH_REQUEST = struct.pack("<HHIIIII", 5, 0, 0x200, 0, 0, 0, 0)
+_TIMES_REQUEST = struct.pack("<HHIIIII", 5, 0, 0x1600, 0, 0, 0, 0)
+_RESOURCE_FORK = b"com.apple.ResourceFork"
+_HELD_FLAGS = stat.UF_IMMUTABLE | stat.SF_IMMUTABLE | stat.UF_APPEND | stat.SF_APPEND | stat.UF_COMPRESSED | stat.SF_DATALESS
+_HEAD = _Bytes(1 << 20)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

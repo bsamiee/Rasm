@@ -12,6 +12,7 @@ from refurb_taraz.bpy_registration import ErrorRegistration
 # --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorCollectionTypeTest, ErrorEnumItemWithoutValue, ErrorRegistration, ErrorUnreleasedListener)
+
 CASES = frozendict(
     tested=dedent("""\
         import bpy

@@ -381,6 +381,7 @@ tone_curve: Final = measuring(
     ),
     measure_scene_white,
 )
+
 neutral: Final = CompositorEffect(KhronosPBRNeutral, mix=Mix.STRAIGHT, pointwise=True, synonyms=("neutral", "khronos", "pbr neutral", "tonemap", "gltf", "commerce"))
 photoreceptor: Final = CompositorEffect(Photoreceptor, mix=Mix.STRAIGHT, synonyms=("photoreceptor", "reinhard", "devlin", "tonemap", "adaptation", "hdr"), usual=(-2.0, 2.0))
 tony: Final = CompositorEffect(Tony, mix=Mix.STRAIGHT, pointwise=True, synonyms=("tony", "mcmapface", "tonemap", "sdr", "lut", "filmic"), registers=(TILES,))

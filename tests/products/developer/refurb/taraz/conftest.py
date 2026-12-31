@@ -53,6 +53,9 @@ def version() -> str:
     return ".".join(map(str, sys.version_info[:2]))
 
 
+# --- [BUILDS]
+
+
 @pytest.fixture(scope="module")
 def check_sources(request: pytest.FixtureRequest, version: str) -> Callable[[tuple[Path, ...]], tuple[Error, ...]]:
     """Run the selected installed Refurb checks and surface compiler failures before assertions."""
@@ -85,6 +88,9 @@ def findings(sources: frozendict[str, Path], check_sources: Callable[[tuple[Path
     return frozendict({case: grouped.get(str(path), ()) for case, path in sources.items()})
 
 
+# --- [EDITS]
+
+
 @pytest.fixture(scope="module")
 def rewritten(request: pytest.FixtureRequest, findings: frozendict[str, tuple[Error, ...]], tmp_path_factory: pytest.TempPathFactory) -> frozendict[str, Path]:
     """Apply each case's proposed edits to a fresh module for execution."""
@@ -104,6 +110,9 @@ def repaired(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFa
         left = main()
     assert left == 0, printed.getvalue()
     return frozendict({repair: path.read_text(encoding="utf-8") for repair, path in files.items()})
+
+
+# --- [EXPECTATIONS]
 
 
 @pytest.fixture

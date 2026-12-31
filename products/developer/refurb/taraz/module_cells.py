@@ -14,6 +14,7 @@ from refurb_taraz.symbols import fullname, resolved
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _EMPTIED = frozenset(map(fullname, (dict, list, set, bytearray)))
+
 _FACTORIES = frozenset(
     map(
         fullname,

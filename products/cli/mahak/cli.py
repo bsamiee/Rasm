@@ -3,9 +3,12 @@
 from rasm.cli.application import application
 from rasm.mahak.studies import compare
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _PACKAGE = __name__.rpartition(".")[0]
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
 app = application(__name__)
 app.default(compare)
 app.command(f"{_PACKAGE}.rendering.pictures:draw", help="Draw subjects at any width and light, or as a study shows them.")

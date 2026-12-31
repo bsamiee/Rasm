@@ -17,22 +17,9 @@ from rasm.records.fields import Identifier
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-BLENDS: Final[Mapping[str, str]] = MappingProxyType({name: name for name in ("ADD", "DIVIDE", "MULTIPLY", "SUBTRACT")} | {"MAXIMUM": "LIGHTEN", "MINIMUM": "DARKEN"})
-SCALAR_OPERANDS: Final[Mapping[object, int]] = MappingProxyType({"REFRACT": 2, "SCALE": 1})
-SCALAR_SOCKETS: Final = (bpy.types.NodeSocketBool, bpy.types.NodeSocketInt, bpy.types.NodeSocketFloat)
-_VECTOR_OPERATIONS: Final = frozenset(item.identifier for item in Descriptor.of(bpy.types.ShaderNodeVectorMath, "operation", bpy.types.EnumProperty).prop.enum_items)
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Component = Literal["X", "Y", "Z", "Red", "Green", "Blue", "Alpha"]
-
-XYZ: Final[tuple[Component, ...]] = ("X", "Y", "Z")
-RGB: Final[tuple[Component, ...]] = ("Red", "Green", "Blue")
-RGBA: Final[tuple[Component, ...]] = (*RGB, "Alpha")
-ROTATION_AXES: Final = MappingProxyType({f"{axis}_AXIS": tuple(float(axis == lane) for lane in XYZ) for axis in XYZ})
-_ROTATIONS: Final[Mapping[object, str]] = MappingProxyType({None: "EULER_XYZ", **{axis: mode for mode, axis in ROTATION_AXES.items()}})
 
 if TYPE_CHECKING:
     type Input[T = Value] = T | Expr
@@ -191,6 +178,19 @@ class Expr(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def _vector_components(self) -> "Expr":
         return Expr.of(bpy.types.ShaderNodeSeparateXYZ, self, socket_type=bpy.types.NodeSocketFloat)
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+BLENDS: Final[Mapping[str, str]] = MappingProxyType({name: name for name in ("ADD", "DIVIDE", "MULTIPLY", "SUBTRACT")} | {"MAXIMUM": "LIGHTEN", "MINIMUM": "DARKEN"})
+SCALAR_OPERANDS: Final[Mapping[object, int]] = MappingProxyType({"REFRACT": 2, "SCALE": 1})
+SCALAR_SOCKETS: Final = (bpy.types.NodeSocketBool, bpy.types.NodeSocketInt, bpy.types.NodeSocketFloat)
+_VECTOR_OPERATIONS: Final = frozenset(item.identifier for item in Descriptor.of(bpy.types.ShaderNodeVectorMath, "operation", bpy.types.EnumProperty).prop.enum_items)
+
+XYZ: Final[tuple[Component, ...]] = ("X", "Y", "Z")
+RGB: Final[tuple[Component, ...]] = ("Red", "Green", "Blue")
+RGBA: Final[tuple[Component, ...]] = (*RGB, "Alpha")
+ROTATION_AXES: Final = MappingProxyType({f"{axis}_AXIS": tuple(float(axis == lane) for lane in XYZ) for axis in XYZ})
+_ROTATIONS: Final[Mapping[object, str]] = MappingProxyType({None: "EULER_XYZ", **{axis: mode for mode, axis in ROTATION_AXES.items()}})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

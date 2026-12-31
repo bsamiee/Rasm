@@ -41,7 +41,6 @@ from rasm.render_jobs.queues.jobs import tile_regions
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-GUIDES: Final = ("Denoising Normal", "Denoising Albedo")
 NOISY_PASS: Final = EnginePass(name="Noisy Image", chanid="RGBA")
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -297,7 +296,7 @@ def _denoised(scene: bpy.types.Scene, frame: int, tiles: tuple[StoredTile, ...],
 
 def _denoise(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, held: LayerPasses, view: str, size: tuple[int, int], folder: Path, /) -> Outcome[Path]:
     """Writes one layer's noisy picture with its guides whole and has Cycles denoise the file."""
-    channels = {COLOR_PASS.name: COLOR_PASS.chanid, GUIDES[0]: "XYZ", GUIDES[1]: "RGB", MOTION_PASS.name: MOTION_PASS.chanid}
+    channels = {COLOR_PASS.name: COLOR_PASS.chanid, "Denoising Normal": "XYZ", "Denoising Albedo": "RGB", MOTION_PASS.name: MOTION_PASS.chanid}
     noisy, done = folder / "noisy.exr", folder / "denoised.exr"
 
     def plane(item: Pass) -> Outcome[NDArray[numpy.float32]]:

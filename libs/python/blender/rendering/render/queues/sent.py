@@ -1,6 +1,6 @@
 """Queues sent from a file and the others of its folder: their preparation, where they went or what refused them, and their runs as a Blender session last read them."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack, nullcontext
 import datetime
 from enum import auto, StrEnum
@@ -123,12 +123,14 @@ class SentQueue(msgspec.Struct, frozen=True, kw_only=True):
     def failures(self, timeout: datetime.timedelta, /) -> tuple[str, ...]:
         """Why its files could not be saved, which machines did not start or fell silent, and of each job that failed the frames that are there and what every machine said of the others."""
 
-        def said(run: Watched) -> Iterable[str]:
-            for name in () if run.progress.ending is not None else sorted(run.progress.machines.keys() - run.machines(timeout).keys()):
-                yield f"{name}: silent for more than {timeout}"
-            for key, job in run.queue.keyed.items():
-                if (state := run.progress.job(run.queue, key)).status is Status.FAILED:
-                    yield f"{job.title}, {state.frames} of {len(job.frames.numbers)} frames rendered: {'. '.join(state.reasons)}"
+        def said(run: Watched) -> tuple[str, ...]:
+            silent = () if run.progress.ending is not None else sorted(run.progress.machines.keys() - run.machines(timeout).keys())
+            failed = (
+                f"{job.title}, {state.frames} of {len(job.frames.numbers)} frames rendered: {'. '.join(state.reasons)}"
+                for key, job in run.queue.keyed.items()
+                if (state := run.progress.job(run.queue, key)).status is Status.FAILED
+            )
+            return (*(f"{name}: silent for more than {timeout}" for name in silent), *failed)
 
         return (*self.refused, *(() if self.sent is None else self.sent.away), *(() if self.run is None else said(self.run)))
 
@@ -323,7 +325,7 @@ class SentQueues:
 
     def renewed(self) -> Self:
         """Forgets the queues of the file that was open."""
-        self.queues, self._reading = {}, None
+        self.queues, self._reading = MappingProxyType({}), None
         return self
 
 

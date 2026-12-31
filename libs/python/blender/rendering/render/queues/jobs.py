@@ -92,7 +92,6 @@ def render_queue(scopes: tuple[JobScope, ...], folder: Path, /, *, namespace: st
 def captured_queue(addon: Addon, renderer: Renderer, plan: Plan, folder: Path, /) -> Outcome[RenderQueue]:
     """Saves the file of each job of a plan into a folder, from the file captured as the plan was sent, which is open. Every output gets its version first."""
     capture, source = Path(bpy.data.filepath), Path(plan.source or bpy.data.filepath)
-
     save = partial(captured_job, addon, renderer, capture, source, plan.moment.astimezone().date())
     return combined(reserved(plan, addon, source=source), made_from(plan.scopes)).bind(partial(_queue, folder, save, extension=addon.manifest.version))
 

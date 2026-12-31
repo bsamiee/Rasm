@@ -20,8 +20,6 @@ type Color = tuple[float, float, float, float]
 type Shade = mathutils.Color | Iterable[float]
 type WidgetRole = Callable[[bpy.types.ThemeUserInterface], bpy.types.ThemeWidgetColors]
 
-CLEAR: Final[Color] = (0.0, 0.0, 0.0, 0.0)
-
 
 class Spacing(IntEnum):
     """Unscaled interface style spacings no RNA member exposes, truncated to device pixels after interface scaling."""
@@ -181,6 +179,10 @@ class Theme(msgspec.Struct, frozen=True, kw_only=True):
         red, green, blue, alpha = display_color(stored)
         return (red, green, blue, alpha if overlaps(self.preferences, self.space, self.region) else 1.0)
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+CLEAR: Final[Color] = (0.0, 0.0, 0.0, 0.0)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

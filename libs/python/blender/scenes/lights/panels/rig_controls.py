@@ -55,10 +55,6 @@ from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
 from rasm.records.transactions import commit
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-REFERENCE_IMAGE: Final[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="rig_reference", persistence=Persistence.USED)
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -94,9 +90,6 @@ class RigState(msgspec.Struct, frozen=True, kw_only=True):
     def resolved(self, reference: bpy.types.Image | None, /) -> Outcome[Rig]:
         """Returns the stated lamps or those a matched rig takes from its reference image."""
         return Ok(self.rig) if isinstance(self.rig, Rig) else present("Matched rig", "reference image", reference).bind(partial(match_rig, self.rig))
-
-
-_DECODER: Final = msgspec.msgpack.Decoder(RigState)
 
 
 class RigPick(bpy.types.PropertyGroup):
@@ -176,6 +169,12 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
 
             yield (RIG_SETTINGS, *RIG_OWNERSHIPS, REFERENCE_IMAGE, Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.Image,), referenced)), self.panel, self.references)
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+REFERENCE_IMAGE: Final[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="rig_reference", persistence=Persistence.USED)
+
+_DECODER: Final = msgspec.msgpack.Decoder(RigState)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -11,6 +11,7 @@ from refurb_taraz.structs import ErrorMutableStruct
 # --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorForwardingProperty, ErrorMutableStruct, ErrorPartialAttribute)
+
 CASES = frozendict(
     record=dedent("""\
         from collections.abc import Mapping
@@ -110,6 +111,7 @@ CASES = frozendict(
             local("local", 2)
     """),
 )
+
 REPAIRS = frozendict(
     bound=(
         dedent("""\

@@ -82,8 +82,6 @@ async def _reported(
                                 yield Ok(done.reported(state))  # ruff: ignore[yield-in-context-manager-in-async-generator]
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
 build = partial(_reported, Project.build, None)
 check = partial(_reported, Project.check, "checked")
 approve = partial(_reported, Project.approve, "approved")

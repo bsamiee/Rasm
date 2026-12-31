@@ -17,10 +17,6 @@ from rasm.nodes.trees.links import endpoints
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.iterables import grouped, reachable
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-LOCATION: Final = Descriptor(root=bpy.types.Node, prop=bpy.types.Node.bl_rna.properties["location_absolute"])
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -34,6 +30,9 @@ class Spacing(msgspec.Struct, frozen=True, kw_only=True):
     row: float = 22.0
 
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+LOCATION: Final = Descriptor(root=bpy.types.Node, prop=bpy.types.Node.bl_rna.properties["location_absolute"])
 SPACING: Final = Spacing()
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

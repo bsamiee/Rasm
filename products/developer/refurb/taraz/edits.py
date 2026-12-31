@@ -112,6 +112,17 @@ class Source(msgspec.Struct, frozen=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def dotted(node: ast.AST, /, *, context: type[ast.expr_context] = ast.expr_context) -> str:
+    """Names a bare reference or attribute path in the requested syntax context."""
+    match node:
+        case ast.Name(id=name, ctx=held) if isinstance(held, context):
+            return name
+        case ast.Attribute(value=owner, attr=name, ctx=held) if isinstance(held, context) and (head := dotted(owner, context=context)):
+            return f"{head}.{name}"
+        case _:
+            return ""
+
+
 def _spliced(source: str, parts: Iterable[Edit[int]], /) -> str:
     ordered = sorted(parts)
     ends = (0, *(part.end for part in ordered))
@@ -128,17 +139,6 @@ def _fitted(source: str, start: int, end: int, text: str, /) -> Edit[int]:
 
 def _shape(source: str, /) -> str | None:
     return catch(ast.parse, exception=SyntaxError)(source).map(ast.dump).default_value(None)
-
-
-def dotted(node: ast.AST, /, *, context: type[ast.expr_context] = ast.expr_context) -> str:
-    """Names a bare reference or attribute path in the requested syntax context."""
-    match node:
-        case ast.Name(id=name, ctx=held) if isinstance(held, context):
-            return name
-        case ast.Attribute(value=owner, attr=name, ctx=held) if isinstance(held, context) and (head := dotted(owner, context=context)):
-            return f"{head}.{name}"
-        case _:
-            return ""
 
 
 def _removed(source: Source, start: int, end: int, /) -> Edit[int]:

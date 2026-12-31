@@ -76,6 +76,7 @@ class _ListedShot(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True)
 CAPTURE_MANIFEST: Final = "captures.json"
 STILL_SUFFIXES: Final = frozenset(suffix for row in Format.readable() for suffix in row.suffixes) - Clip.suffixes - RAW_HEIF_SUFFIXES
 _LENGTH_UNITS: Final[Mapping[str, float]] = {"": 1.0, "m": 1.0, "cm": 0.01, "mm": 0.001, "in": 0.0254}
+
 _SPECIFIER_WORDS: Final[Mapping[str, Capture]] = {
     **{str(route): Capture(provenance=Provenance(route=route)) for route in (Route.PHOTOGRAPH, Route.SCAN, Route.RENDER, Route.APPROXIMATED, Route.PROCEDURAL)},
     **{str(light): Capture(light=light) for light in Light},

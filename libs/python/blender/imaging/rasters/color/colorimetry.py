@@ -13,14 +13,6 @@ from scipy import constants
 from rasm.rasters.color.colour_science import colour
 from rasm.records.fields import Finite
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-BT709_RGB_TO_XYZ: Final[NDArray[numpy.float64]] = numpy.array(colour.models.RGB_COLOURSPACE_BT709.matrix_RGB_to_XYZ, dtype=numpy.float64)
-BT709_RGB_TO_XYZ.setflags(write=False)
-
-BT709_XYZ_TO_RGB: Final[NDArray[numpy.float64]] = numpy.array(colour.models.RGB_COLOURSPACE_BT709.matrix_XYZ_to_RGB, dtype=numpy.float64)
-BT709_XYZ_TO_RGB.setflags(write=False)
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Rgb = tuple[Finite, Finite, Finite]
@@ -36,9 +28,6 @@ class St2084Constants(msgspec.Struct, frozen=True, kw_only=True):
     c2: float = float(colour.models.rgb.transfer_functions.st_2084.CONSTANTS_ST2084.c_2)
     c3: float = float(colour.models.rgb.transfer_functions.st_2084.CONSTANTS_ST2084.c_3)
     peak: float = 10000.0
-
-
-ST2084_CONSTANTS: Final = St2084Constants()
 
 
 class WhitePoint(msgspec.Struct, frozen=True, kw_only=True):
@@ -75,6 +64,16 @@ class WhitePoint(msgspec.Struct, frozen=True, kw_only=True):
         """Float64 XYZ at Y = 1."""
         return numpy.asarray(colour.models.xy_to_XYZ(colour.models.UCS_uv_to_xy(colour.temperature.CCT_to_uv_Robertson1968((self.temperature, self.duv)))), dtype=numpy.float64)
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+BT709_RGB_TO_XYZ: Final[NDArray[numpy.float64]] = numpy.array(colour.models.RGB_COLOURSPACE_BT709.matrix_RGB_to_XYZ, dtype=numpy.float64)
+BT709_RGB_TO_XYZ.setflags(write=False)
+
+BT709_XYZ_TO_RGB: Final[NDArray[numpy.float64]] = numpy.array(colour.models.RGB_COLOURSPACE_BT709.matrix_XYZ_to_RGB, dtype=numpy.float64)
+BT709_XYZ_TO_RGB.setflags(write=False)
+
+ST2084_CONSTANTS: Final = St2084Constants()
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

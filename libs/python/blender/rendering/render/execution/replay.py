@@ -24,13 +24,9 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
 from rasm.rasters.files.buffers import rgba
 from rasm.rasters.files.multilayer import Layer, Multilayer
-from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, completed, Fault, Outcome, present, Reason
 from rasm.records.iterables import grouped
 from rasm.render.capture.frames import COMBINED, combined_channels, view_of
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_OWN: Final = ContextVar[Mapping[int, Mapping[str, Value]]](f"{__name__}_own", default=MappingProxyType({}))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -52,10 +48,6 @@ class EnginePass(msgspec.Struct, frozen=True, kw_only=True):
         """Registered pass type: one channel a value, RGB or RGBA a color, others a vector."""
         return self.socket_type or ("VALUE" if len(self.chanid) == 1 else "COLOR" if self.chanid.upper() in {"RGB", "RGBA"} else "VECTOR")
 
-
-COLOR_PASS: Final = EnginePass(name=COMBINED, chanid="RGBA")
-MOTION_PASS: Final = EnginePass(name="Vector", chanid="XYZW")
-UV_PASS: Final = EnginePass(name="UV", chanid="UVA")
 
 # --- [TILES]
 
@@ -178,6 +170,14 @@ class _StoredPass(msgspec.Struct, frozen=True, kw_only=True):
     engine_pass: EnginePass
 
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+COLOR_PASS: Final = EnginePass(name=COMBINED, chanid="RGBA")
+MOTION_PASS: Final = EnginePass(name="Vector", chanid="XYZW")
+UV_PASS: Final = EnginePass(name="UV", chanid="UVA")
+
+_OWN: Final = ContextVar[Mapping[int, Mapping[str, Value]]](f"{__name__}_own", default=MappingProxyType({}))
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [SETUP]
@@ -253,21 +253,21 @@ def report_faults(engine: bpy.types.RenderEngine, result: Outcome[object], /) ->
 
 def write_tiles(engine: bpy.types.RenderEngine, layer: str, tiles: Iterable[Outcome[Tile]], /, *, metadata: Iterable[tuple[str, str]] = ()) -> Outcome[None]:
     """Writes tiles into the engine's result until they end, one is refused or the render is canceled."""
-    canvas = engine.get_result()
-    if canvas is None:
-        return Error(Fault.of(Reason.ABSENT, engine, member=bpy.types.RenderResult))
-    area = max(1, canvas.resolution_x * canvas.resolution_y * len(canvas.views))
 
-    written: Outcome[int] = Ok(0)
-    total = 0
-    for _, tile in zip(iter(engine.test_break, True), tiles, strict=False):
-        written = tile.bind(partial(write_tile, engine, canvas, layer))
-        if isinstance(written, Error):
-            break
-        total += written.ok
-        engine.update_progress(min(total / area, 1.0))
-    seq.iter(lambda field: canvas.stamp_data_add_field(*field))(metadata)
-    return written.map(lambda _: None)
+    def written(canvas: bpy.types.RenderResult) -> Outcome[None]:
+        area = max(1, canvas.resolution_x * canvas.resolution_y * len(canvas.views))
+        total = 0
+
+        def shown(count: int) -> None:
+            nonlocal total
+            total += count
+            engine.update_progress(min(total / area, 1.0))
+
+        done = completed(tile.bind(partial(write_tile, engine, canvas, layer)).map(shown) for _, tile in zip(iter(engine.test_break, True), tiles, strict=False))
+        seq.iter(lambda field: canvas.stamp_data_add_field(*field))(metadata)
+        return done.map(lambda _: None)
+
+    return present(engine, bpy.types.RenderResult, engine.get_result()).bind(written)
 
 
 def write_tile(engine: bpy.types.RenderEngine, canvas: bpy.types.RenderResult, layer: str, tile: Tile, /) -> Outcome[int]:
@@ -277,32 +277,30 @@ def write_tile(engine: bpy.types.RenderEngine, canvas: bpy.types.RenderResult, l
     width, height = min(tile.x + columns, canvas.resolution_x) - x, min(tile.y + rows, canvas.resolution_y) - y
     if min(width, height) <= 0:
         return Ok(0)
-    result = engine.begin_result(x, y, width, height, layer=layer, view=tile.view)
-    if result is None:
-        return Error(Fault.of(Reason.ABSENT, engine, member=bpy.types.RenderResult))
-    with ExitStack() as release:
-        release.callback(engine.end_result, result, cancel=True)
-        width, height = result.resolution_x, result.resolution_y
-        left, top = x - tile.x, rows - (y - tile.y)
-        passes = result.layers[0].passes
 
-        def filled(held: EnginePass, plane: NDArray[numpy.float32]) -> Outcome[None]:
-            found = passes.find_by_name(held.name, tile.view)
-            return (
-                Error(Fault.of(Reason.ABSENT, result, member=held.name))
-                if found is None
-                else catch(found.rect.foreach_set, exception=TypeError)(memoryview(plane[top - height : top, left : left + width][::-1].ravel())).map_error(
-                    partial(Fault.of, Reason.INVALID, held.name)
+    def placed(result: bpy.types.RenderResult) -> Outcome[int]:
+        with ExitStack() as release:
+            release.callback(engine.end_result, result, cancel=True)
+            resolved_width, resolved_height = result.resolution_x, result.resolution_y
+            left, top = x - tile.x, rows - (y - tile.y)
+            passes = result.layers[0].passes
+
+            def filled(held: EnginePass, plane: NDArray[numpy.float32]) -> Outcome[None]:
+                return present(result, held.name, passes.find_by_name(held.name, tile.view)).bind(
+                    lambda found: catch(found.rect.foreach_set, exception=TypeError)(memoryview(plane[top - resolved_height : top, left : left + resolved_width][::-1].ravel())).map_error(
+                        partial(Fault.of, Reason.INVALID, held.name)
+                    )
                 )
-            )
 
-        def publish(_: tuple[None, ...]) -> int:
-            cancelled = engine.test_break()
-            release.pop_all()
-            engine.end_result(result, cancel=cancelled)
-            return 0 if cancelled else width * height
+            def publish(_: tuple[None, ...]) -> int:
+                cancelled = engine.test_break()
+                release.pop_all()
+                engine.end_result(result, cancel=cancelled)
+                return 0 if cancelled else resolved_width * resolved_height
 
-        return accumulated(starmap(filled, tile.planes)).map(publish)
+            return accumulated(starmap(filled, tile.planes)).map(publish)
+
+    return present(engine, bpy.types.RenderResult, engine.begin_result(x, y, width, height, layer=layer, view=tile.view)).bind(placed)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

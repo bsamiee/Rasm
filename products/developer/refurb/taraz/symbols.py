@@ -30,6 +30,8 @@ class Declared(Protocol):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [DECLARATIONS]
+
 
 def fullname(declared: Declared, /) -> str:
     """Fullname mypy gives a runtime class or function."""
@@ -43,6 +45,20 @@ EMPTY = tuple(map(fullname, (expression.Nothing, expression.Error)))
 def special(*names: str) -> frozenset[str]:
     """Fullnames of special forms under `typing` and its backport, which declare each one apart."""
     return frozenset(f"{module}.{name}" for module in TYPING for name in names)
+
+
+def named(node: SymbolNode | None, /) -> TypeInfo | None:
+    """Class a symbol names: the class itself, or the instance an alias expands to."""
+    match node:
+        case TypeInfo():
+            return node
+        case TypeAlias(target=target) if isinstance(proper := get_proper_type(target), Instance):
+            return proper.type
+        case _:
+            return None
+
+
+# --- [EXPRESSIONS]
 
 
 def typed(expression: Expression, /) -> Type | SymbolNode | None:
@@ -100,17 +116,6 @@ def classed(expression: Expression, /) -> TypeInfo | None:
 def based(expression: Expression, /, *bases: str) -> bool:
     """Whether the class of an expression's value derives from one of the named classes."""
     return (info := classed(expression)) is not None and any(map(info.has_base, bases))
-
-
-def named(node: SymbolNode | None, /) -> TypeInfo | None:
-    """Class a symbol names: the class itself, or the instance an alias expands to."""
-    match node:
-        case TypeInfo():
-            return node
-        case TypeAlias(target=target) if isinstance(proper := get_proper_type(target), Instance):
-            return proper.type
-        case _:
-            return None
 
 
 def formals(call: CallExpr, /, *, actuals: tuple[Type, ...] = ()) -> Mapping[int, tuple[ProperType, ...]]:

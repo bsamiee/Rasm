@@ -84,6 +84,8 @@ class Namespace[V: Elementwise, B](Protocol):
         """`x1` where `condition` holds, else `x2`."""
 
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 ARRAYS: Final[Namespace[NDArray[numpy.float64], NDArray[numpy.bool]]] = numpy
 """numpy over float64 arrays."""
 

@@ -38,18 +38,7 @@ from rasm.records.faults import Reason
 from rasm.render.compositor_effects import Enabled
 from rasm.testing.outcomes import refused, settled
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-STUDIO = "studio"
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _order(effects: SceneEffects) -> list[str]:
-    return [held.effect.kind for held in effects.entries()]
-
-
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _Glare(PassThrough, frozen=True, kw_only=True):
@@ -73,10 +62,24 @@ class _Tail(PassThrough, frozen=True, kw_only=True):
     """Effect on the formed picture."""
 
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+STUDIO = "studio"
+
 RIVALS: tuple[CompositorEffect, CompositorEffect] = CompositorEffect(_RivalA, pointwise=True), CompositorEffect(_RivalB, pointwise=True)
+
 CATALOG = EffectCatalog(
     phases=(Phase(key="first", members=(CompositorEffect(_Glare, pointwise=True),)), Phase(key="rivals", members=(RIVALS,)), Phase(key="last", members=(CompositorEffect(_Tail),))), closing=RIVALS[0]
 )
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _order(effects: SceneEffects) -> list[str]:
+    return [held.effect.kind for held in effects.entries()]
+
+
+# --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture

@@ -8,6 +8,7 @@ from refurb_taraz.iterated_absence import ErrorIteratedAbsence
 # --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorUntypedFault, ErrorIteratedAbsence)
+
 CASES = frozendict(
     error_types=dedent("""\
         from collections.abc import AsyncGenerator

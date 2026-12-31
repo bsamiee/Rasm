@@ -53,6 +53,7 @@ from rasm.textures.materials.listing import ControlValue, Role, SlotKind, stated
 
 NAMESPACE: Final = "material_design"
 _OUTPUT: Final = "output"
+
 _CHAIN: Final = Chain(
     carries=lambda socket: isinstance(socket, SurfaceSocket) and not isinstance(socket, FieldSocket),
     end=lambda tree: max((node.inputs["surface"] for node in tree.nodes if isinstance(node, OutputNode)), key=lambda socket: socket.is_linked, default=None),

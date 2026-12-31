@@ -165,7 +165,6 @@ class Renders:
     def read(self, number: int, /) -> Generator[Outcome[CompletedRender]]:
         """Opens a captured render again from its slot, with the facts it was captured with. Its file goes with the scope, and no reader is called."""
         address = next((place for place, known in self._live().items() if known == number), None)
-
         match self._captures.get(number), address:
             case FrameCapture() as capture, int(place):
                 with ExitStack() as scope:
@@ -310,7 +309,7 @@ class Renders:
         return Ok(None)
 
     def _heard(self, scene: bpy.types.Scene, /) -> bool:
-        return not is_private_render(scene) and not rendering(scene) and any(isinstance(taker, ResultRead) for taker in self.takers)
+        return not is_private_render(scene) and not rendering(scene) and bool(self.registered(ResultRead))
 
     def _observed(self, scene: bpy.types.Scene, slot: int, effects: tuple[bpy.types.SceneCompositorEffect, ...] | None, /) -> Outcome[None]:
         """Reads the picture in a slot, leaving out one removed since it was rendered."""
@@ -335,13 +334,15 @@ def _copied(file: Written, path: Path, /) -> Outcome[Path]:
 def _codes_file(scene: bpy.types.Scene, folder: Path, files: tuple[Written, ...], finish: Callable[[tuple[Written, ...]], Outcome[None]], /) -> Outcome[Path | None]:
     """Returns the integer file a frame was written to, or writes one in the scene's format, `None` for a movie."""
     render = scene.render
-    if len(files) == 1:
-        return _copied(files[0], folder / f"codes{Path(files[0].path).suffix}")
-    if not files and render.is_movie_format:
-        return Ok(None)
-    if files or (render.use_multiview and render.image_settings.views_format == "INDIVIDUAL"):
-        return Error(Fault.of(Reason.UNMET, scene, tuple(file.view for file in files), member="one written file for all camera views"))
-    return save_render(scene, folder / f"preview{render.file_extension}").bind(lambda path: finish(Written.scene(scene, ((path, None),))).map(lambda _: path))
+    match files:
+        case (only,):
+            return _copied(only, folder / f"codes{Path(only.path).suffix}")
+        case () if render.is_movie_format:
+            return Ok(None)
+        case () if not (render.use_multiview and render.image_settings.views_format == "INDIVIDUAL"):
+            return save_render(scene, folder / f"preview{render.file_extension}").bind(lambda path: finish(Written.scene(scene, ((path, None),))).map(lambda _: path))
+        case _:
+            return Error(Fault.of(Reason.UNMET, scene, tuple(file.view for file in files), member="one written file for all camera views"))
 
 
 def _lossless_file(scene: bpy.types.Scene, path: Path, files: tuple[Written, ...], /) -> Outcome[Path]:

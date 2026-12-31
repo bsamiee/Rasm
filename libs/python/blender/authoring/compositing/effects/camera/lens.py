@@ -255,6 +255,7 @@ defocus: Final = CompositorEffect(
     holds=Holds(cameras=Snapshot.of(bpy.types.Camera, {"dof.use_dof": False})),
     registers=(Operator(form=EffectForm, run=match_camera_iris, icon="CAMERA_DATA"),),
 )
+
 lens_distortion: Final = CompositorEffect(
     LensDistortion,
     category="Camera & Lens",
@@ -269,6 +270,7 @@ lens_distortion: Final = CompositorEffect(
     ),
     registers=(Operator(form=EffectForm, run=export_st_map, label="Export ST Map", invoke=SaveFile[EffectForm](extensions=(".exr",)), options=frozenset()),),
 )
+
 vignette: Final = CompositorEffect(Vignette, category="Camera & Lens", synonyms=("dark corners", "edge falloff", "vignetting", "light falloff"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------

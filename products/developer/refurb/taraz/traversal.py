@@ -61,6 +61,8 @@ class _Children(TraverserVisitor):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [NAVIGATION]
+
 
 def descended[T](roots: Iterable[T], children: Callable[[T], Iterable[T]], /) -> Iterator[T]:
     """Yields each root, then its children, in preorder at any depth without recursion."""
@@ -94,6 +96,9 @@ def in_frame(node: Node, /) -> Iterable[Node]:
             return (first,)
         case _:
             return _held(node)
+
+
+# --- [EXTRACTION]
 
 
 def iteration(comprehension: GeneratorExpr | DictionaryComprehension, /) -> tuple[Expression, ...]:
@@ -137,6 +142,9 @@ def steps(function: FuncItem, /) -> tuple[Statement, ...]:
     match function.body.body:
         case [ExpressionStmt(expr=StrExpr()), *rest] | rest:
             return tuple(rest)
+
+
+# --- [INSPECTION]
 
 
 def fields(node: Node, /) -> tuple[object, ...]:

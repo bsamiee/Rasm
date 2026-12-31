@@ -228,6 +228,7 @@ view_transform: Final = CompositorEffect(
     holds=Holds(scene=unformed),
     registers=(Operator(form=EffectForm, run=use_display_encoding_only), follow_display),
 )
+
 peak_mapping: Final = measuring(
     CompositorEffect(
         HDRPeakMapping, mix=Mix.STRAIGHT, pointwise=True, synonyms=("peak mapping", "hdr", "pq", "nits", "bt2390", "eetf", "rolloff", "highlights", "clip"), main=(HDRPeakMapping.target_peak,)

@@ -64,6 +64,11 @@ def render_effects(scene: bpy.types.Scene, /) -> tuple[bpy.types.SceneCompositor
     return tuple(effect for effect in scene.compositor_effects if effect.enable_for_render and effect.node_group is not None) if scene.render.use_compositing else ()
 
 
+def render_trees(scene: bpy.types.Scene, /) -> tuple[bpy.types.NodeTree, ...]:
+    """Returns the node trees those effects evaluate, the groups inside them included."""
+    return nested((tree for effect in render_effects(scene) if (tree := effect.node_group) is not None), muted=False)
+
+
 def without_outputs(scope: ExitStack, /) -> Callable[[bpy.types.NodeTree], Outcome[bpy.types.NodeTree]]:
     """Returns what gives a tree with no node that writes a file or publishes a viewer: the tree itself where neither it nor a group inside has one, else a copy the scope removes."""
 
@@ -123,11 +128,6 @@ def remove_effect(scene: bpy.types.Scene, effect: bpy.types.SceneCompositorEffec
     """
     effects = scene.compositor_effects
     return clear_animation(effect, shared=False).bind(lambda _: bpy_call(effects, effects.remove, effect))
-
-
-def render_trees(scene: bpy.types.Scene, /) -> tuple[bpy.types.NodeTree, ...]:
-    """Returns the node trees those effects evaluate, the groups inside them included."""
-    return nested((tree for effect in render_effects(scene) if (tree := effect.node_group) is not None), muted=False)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

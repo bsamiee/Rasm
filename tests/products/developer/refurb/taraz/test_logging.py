@@ -6,13 +6,15 @@ from refurb_taraz.events import ErrorLostLogField
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+RULES = (ErrorLostLogField,)
+
 LOGGER = dedent("""\
     import structlog
     from structlog.typing import FilteringBoundLogger
 
     logger: FilteringBoundLogger = structlog.get_logger()
 """)
-RULES = (ErrorLostLogField,)
+
 CASES = frozendict(
     direct=LOGGER
     + dedent("""\

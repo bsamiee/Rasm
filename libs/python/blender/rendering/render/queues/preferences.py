@@ -30,6 +30,7 @@ TARGET_CHOICES: Final = enum_items(Target)
 DEFAULT_TARGET: Final = TARGET_CHOICES[0][4]
 
 DEFAULTS: Final = RunSettings()
+ONLINE_ACCESS: Final = Equals(descriptor=Descriptor(root=bpy.types.Preferences, owner="system", prop=bpy.types.PreferencesSystem.bl_rna.properties["use_online_access"]))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -123,8 +124,7 @@ class QueuePreferences(bpy.types.PropertyGroup):
     def post(self, notice: Notice, /) -> Outcome[None]:
         """Posts a notice to the topic, nothing without one. A topic needs online access, which the system preferences and `--offline-mode` decide."""
         if self.topic and not bpy.app.online_access:
-            online = Equals(descriptor=Descriptor(root=bpy.types.Preferences, owner="system", prop=bpy.types.PreferencesSystem.bl_rna.properties["use_online_access"]))
-            return Error(Fault.of(BlenderReason.REQUIRED, online.message))
+            return Error(Fault.of(BlenderReason.REQUIRED, ONLINE_ACCESS.message))
         listener = catch(Listener, exception=ValueError)(url=self.server, topic=self.topic or None).map_error(partial(Fault.of, Reason.INVALID, f"Notice Server {self.server!r}"))
         return listener.bind(lambda held: held.publish(notice))
 

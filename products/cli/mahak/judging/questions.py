@@ -147,24 +147,24 @@ class Session(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     marks: tuple[Difference, ...] = ()
     captions: tuple[str, ...] = ()
 
-    def identity(self, *asked: object) -> str:
-        """Content hash over prompt, schema, frame identities, flags, and `asked` judge identity."""
-        return content_hash(Session, *asked, self.question, answer_schema(self.form), {name: frame.identity for name, frame in self.pictures.items()}, self.spoiled, self.again).hex()
-
     @cached_property
     def _filenames(self) -> Mapping[str, str]:
         """A degraded control and its original need distinct files."""
         return {name: f"{content_hash(Frame, frame.identity, name == self.spoiled).hex()}.webp" for name, frame in self.pictures.items()}
 
-    def files(self, study: Path, /) -> Mapping[str, Path]:
-        """Paths of this session's pictures in a study."""
-        folder = study / "pictures"
-        return {name: folder / file for name, file in self._filenames.items()}
-
     @cached_property
     def sides(self) -> Mapping[Position | None, Side]:
         """Only the assessment knows which side the judge saw at each position."""
         return {position: Side.CANDIDATE if position is self.candidate else Side.REFERENCE for position in Position}
+
+    def identity(self, *asked: object) -> str:
+        """Content hash over prompt, schema, frame identities, flags, and `asked` judge identity."""
+        return content_hash(Session, *asked, self.question, answer_schema(self.form), {name: frame.identity for name, frame in self.pictures.items()}, self.spoiled, self.again).hex()
+
+    def files(self, study: Path, /) -> Mapping[str, Path]:
+        """Paths of this session's pictures in a study."""
+        folder = study / "pictures"
+        return {name: folder / file for name, file in self._filenames.items()}
 
     def map_defect(self, defect: Defect, comparison: Comparison, /) -> Defect:
         """Translates a session-local `defect` back into the corresponding comparison frame."""
@@ -204,6 +204,15 @@ class Session(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 def active_messages(rows: Iterable[tuple[object, str]], /) -> tuple[str, ...]:
     """Messages keep their order and may repeat for distinct pictures."""
     return tuple(message for applies, message in rows if applies)
+
+
+def _frame_captions(comparison: Comparison, frames: Iterable[Frame], /) -> tuple[str, ...]:
+    def format_line(nth: int, frame: Frame, /) -> str:
+        whole = comparison.pictures.get(copy.replace(frame, crop=0).file) or comparison.pictures[frame.file]
+        times = frame.reduction / whole.reduction
+        return f"{nth}  {frame.description}{f', reduced {times:.2g} times' if times > 1.001 else ''}"
+
+    return tuple(starmap(format_line, enumerate(frames, 1)))
 
 
 # --- [BLIND]
@@ -381,12 +390,3 @@ def write_session_images(comparison: Comparison, sessions: Iterable[Session], /)
         return write_codes(path, codes)
 
     return comparison.visit_frames((frame for _, (frame, _) in rows), save_image)
-
-
-def _frame_captions(comparison: Comparison, frames: Iterable[Frame], /) -> tuple[str, ...]:
-    def format_line(nth: int, frame: Frame, /) -> str:
-        whole = comparison.pictures.get(copy.replace(frame, crop=0).file) or comparison.pictures[frame.file]
-        times = frame.reduction / whole.reduction
-        return f"{nth}  {frame.description}{f', reduced {times:.2g} times' if times > 1.001 else ''}"
-
-    return tuple(starmap(format_line, enumerate(frames, 1)))

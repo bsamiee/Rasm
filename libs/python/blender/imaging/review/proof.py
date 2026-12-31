@@ -59,9 +59,6 @@ class Destination(bpy.types.PropertyGroup):
     ]
 
 
-DESTINATION: Final = Attachment(key="destination", form=Destination, owner=bpy.types.Scene)
-
-
 class Proof(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Picture as the screen shows its delivered file, with the pixels the delivery changes and their share in percent."""
 
@@ -180,6 +177,10 @@ def draw_proof(state: tuple[gpu.types.GPUTexture, tuple[tuple[gpu.types.GPUTextu
         case _:
             return
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+DESTINATION: Final = Attachment(key="destination", form=Destination, owner=bpy.types.Scene)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 """Color origin across compositor nodes, groups and effect instances."""
 
 from collections.abc import Callable, Iterable
-from functools import cache, reduce
+from functools import cache, partial, reduce
 from itertools import takewhile
 
 import bpy
@@ -29,7 +29,7 @@ def entering_space(config: PyOpenColorIO.Config, entry: bpy.types.SceneComposito
         .default_value(NOTHING)
         if identifier == first
         else source
-    ).bind(lambda origin: origin_space(config, origin))
+    ).bind(partial(origin_space, config))
 
 
 def output_origin(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneCompositorEffect]) -> Option[str | DisplayView]:
@@ -85,7 +85,7 @@ def trace_origin(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket:
         match sources(state):
             case (first, *rest):
                 initial = completed.get(first, NOTHING)
-                completed[state] = initial if all(completed.get(child) == initial for child in rest) else NOTHING
+                completed[state] = initial if initial.is_some() and all(completed.get(child) == initial for child in rest) else NOTHING
             case Some() | Nothing() as origin:
                 completed[state] = origin
             case _:

@@ -175,7 +175,6 @@ def _align_recordings(comparison: Comparison, recorded: Mapping[Side, Evidence],
 
     def apply_alignment(planes: tuple[NDArray[numpy.float64], ...], /) -> Mapping[Side, Evidence]:
         laid = grouped(((own.source_key, other.source_key), Registration.of(*pair)) for (own, other), pair in zip(chosen, batched(planes, 2, strict=True), strict=True))
-
         kept = dict(chain.from_iterable(overlap_crops(tracks[key], registrations) for key, registrations in laid.items()))
 
         def crop_frame(side: Side, frame: Frame, /) -> Frame:

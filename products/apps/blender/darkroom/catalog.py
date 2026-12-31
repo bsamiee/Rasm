@@ -46,6 +46,7 @@ from .looks.stock import looks
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 tones: Final = (tone_curve, tony, neutral, photoreceptor, film_stock)
+
 effect_chain: Final = EffectChain(
     phases=(
         Phase(

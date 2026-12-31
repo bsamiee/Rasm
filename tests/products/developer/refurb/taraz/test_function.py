@@ -14,6 +14,7 @@ from refurb_taraz.silenced_parameters import ErrorSilencedParameter
 # --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorBlockingCall, ErrorDiscardedRemovalFailure, ErrorRestatedDefault, ErrorSilencedParameter)
+
 CASES = frozendict(
     declared=dedent("""\
         import textwrap
@@ -190,6 +191,7 @@ CASES = frozendict(
             return value
     """),
 )
+
 REPAIRS = frozendict(
     restated=(
         dedent("""\

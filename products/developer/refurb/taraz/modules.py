@@ -71,6 +71,8 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
     roots: tuple[str, ...]
     options: tuple[str, ...]
 
+    # --- [PROPERTIES]
+
     @cached_property
     def source(self) -> Source:
         """Text the module was checked from."""
@@ -211,6 +213,14 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
             for found, held in self.matches(f"count {op} {limit}", f"{limit} {reverse} count")
         )
 
+    @cached_property
+    def raised(self) -> frozenset[Node]:
+        """Everything a `with pytest.raises(...)` block holds, which runs to raise."""
+        raising = frozenset(call for _, call in self.calls(("_pytest.raises.raises",)))
+        return frozenset(held for block in self.nodes(WithStmt) if not raising.isdisjoint(block.expr) for statement in block.body.body for held in walked(statement, Node))
+
+    # --- [METHODS]
+
     def nodes[N: Node](self, *kinds: type[N]) -> tuple[N, ...]:
         """Nodes of exactly the given kinds."""
         return tuple(found for kind in kinds for found in self._kinds.get(kind, ()) if isinstance(found, kind))
@@ -235,12 +245,6 @@ class Module(msgspec.Struct, frozen=True, eq=False, dict=True):
     def calls(self, owners: Collection[str], /) -> tuple[tuple[str, CallExpr], ...]:
         """Calls reaching one of the given declarations, including calls through imported names."""
         return tuple((owner, call) for owner in dict.fromkeys(owners) for call in self._calls.get(owner, ()))
-
-    @cached_property
-    def raised(self) -> frozenset[Node]:
-        """Everything a `with pytest.raises(...)` block holds, which runs to raise."""
-        raising = frozenset(call for _, call in self.calls(("_pytest.raises.raises",)))
-        return frozenset(held for block in self.nodes(WithStmt) if not raising.isdisjoint(block.expr) for statement in block.body.body for held in walked(statement, Node))
 
     def matches(self, *forms: str) -> Iterator[tuple[Expression, Mapping[str, Expression]]]:
         """Expressions each form matches with their captures, read from the index of the form's root."""

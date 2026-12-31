@@ -7,7 +7,7 @@ from typing import Annotated, ClassVar, Final
 
 from bl_ui.space_node import NODE_MT_context_menu
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import Error, NOTHING, Ok, Option
 import msgspec
 import PyOpenColorIO
 
@@ -94,8 +94,7 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def refresh_node_previews(call: Call) -> Outcome[None]:
             """Render every thumbnail again."""
-            paths = (picture_path(call.addon, picture) for picture in self.pictures.requests(call.addon).values())
-            return removed(call.addon, tuple(path for path in paths if path is not None))
+            return removed(call.addon, tuple(path for picture in self.pictures.requests(call.addon).values() if (path := picture_path(call.addon, picture)) is not None))
 
         def clear_node_previews(call: Call) -> Outcome[OperatorResult]:
             """Remove every stored thumbnail, then render the shown ones again."""
@@ -159,10 +158,12 @@ class NodePreview(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             case bpy.types.SpaceNodeEditor() as space, bpy.types.Scene() as scene:
 
                 def held(settings: NodePreviews, editor: Option[Editor]) -> Option[Thumbnails]:
-                    if not settings.enabled or (active := editor.to_optional()) is None:
-                        return NOTHING
-                    cells = (cell for cell in self.pictures.requests(addon) if active == cell.target.editor)
-                    return Some((settings, tuple((cell, self.pictures.shown(addon, cell).bind(lambda made: made.to_option())) for cell in cells)))
+                    return editor.filter(lambda _: settings.enabled).map(
+                        lambda active: (
+                            settings,
+                            tuple((cell, self.pictures.shown(addon, cell).bind(lambda made: made.to_option())) for cell in self.pictures.requests(addon) if active == cell.target.editor),
+                        )
+                    )
 
                 return combined(NODE_PREVIEWS.read(addon), Editor.of(space, scene)).map(held)
             case _:

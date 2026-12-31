@@ -38,11 +38,13 @@ from refurb_taraz.traversal import descended, in_frame, inert, same, walked
 _PATHS = (f"pathlib.{Path.__name__}", "anyio._core._fileio.Path")
 _OS_PATHS = ("os.path", "genericpath", "posixpath", "ntpath")
 _EXISTENCE = frozenset(("os.access", *(f"{owner}.{name}" for owner in _OS_PATHS for name in (os.path.exists.__name__, os.path.lexists.__name__))))
+
 _METHODS = frozenset(
     f"{owner}.{name}"
     for owner in _PATHS
     for name in ("read_bytes", "read_text", "open", "readlink", "iterdir", "stat", "lstat", "owner", "group", "unlink", "rmdir", "rename", "replace", "chmod", "copy", "copy_into", "move", "move_into")
 )
+
 _FUNCTIONS = frozenset((
     "builtins.open",
     "io.open",

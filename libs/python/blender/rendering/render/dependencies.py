@@ -7,7 +7,7 @@ import math
 from typing import Final, overload
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 from idprop.types import IDPropertyArray
 import msgspec
@@ -29,6 +29,24 @@ from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import grouped, reachable
 from rasm.render.compositor_effects import Enabled
 from rasm.render.view_layers.selection import layer_of, rendered_layers, rendered_objects
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+type Numbers = NDArray[numpy.bool | numpy.uint8 | numpy.int32 | numpy.float32 | numpy.float64]
+type Geometry = bpy.types.Mesh | bpy.types.Curve | bpy.types.Curves | bpy.types.PointCloud | bpy.types.GreasePencil | bpy.types.Key | bpy.types.Action
+type Selected = tuple[BpyStruct, tuple[Descriptor, ...] | None]
+type Subject = bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect | bpy.types.ViewLayer
+type Reached = Subject | tuple[bpy.types.ID]
+"""Subject, or a data-block in a tuple for its shape without the materials it wears, as a view layer that overrides them shows it."""
+
+
+class _Content(msgspec.Struct, frozen=True):
+    """Hash of what a subject holds itself, what it refers to, and whether the hash tells all of it."""
+
+    digest: ContentHash = b""
+    refers: tuple[Reached, ...] = ()
+    complete: bool = True
+
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -69,24 +87,6 @@ UNSEEN_LEAVES: Final = frozenset({
     *("stamp_note_text", "use_lock_interface", "use_overwrite", "use_placeholder", "use_single_layer", "use_stamp_note"),
 })
 """Last steps of the paths an editor alone reads, that Blender computes from others or that a render sets for itself."""
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type Numbers = NDArray[numpy.bool | numpy.uint8 | numpy.int32 | numpy.float32 | numpy.float64]
-type Geometry = bpy.types.Mesh | bpy.types.Curve | bpy.types.Curves | bpy.types.PointCloud | bpy.types.GreasePencil | bpy.types.Key | bpy.types.Action
-type Selected = tuple[BpyStruct, tuple[Descriptor, ...] | None]
-type Subject = bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect | bpy.types.ViewLayer
-type Reached = Subject | tuple[bpy.types.ID]
-"""Subject, or a data-block in a tuple for its shape without the materials it wears, as a view layer that overrides them shows it."""
-
-
-class _Content(msgspec.Struct, frozen=True):
-    """Hash of what a subject holds itself, what it refers to, and whether the hash tells all of it."""
-
-    digest: ContentHash = b""
-    refers: tuple[Reached, ...] = ()
-    complete: bool = True
-
 
 UNKNOWN: Final = _Content(complete=False)
 
@@ -164,10 +164,7 @@ def _by_name(found: Mapping[Reached, ContentHash | None], /) -> Mapping[str, str
     trees = {tree: owner for owner in owners.values() if isinstance(tree := getattr(owner, "node_tree", None), bpy.types.NodeTree) and tree.is_embedded_data}
 
     def name(owner: bpy.types.ID | bpy.types.ViewLayer) -> str:
-        if isinstance(owner, bpy.types.ID):
-            held = owner.name_full
-        else:
-            held = owner.name if owner.id_data is None else f"{owner.name} of {owner.id_data.name_full}"
+        held = owner.name_full if isinstance(owner, bpy.types.ID) else owner.name if owner.id_data is None else f"{owner.name} of {owner.id_data.name_full}"
         return f"{rna_definition(owner).name} {held}"
 
     joined = grouped((name(trees.get(owner, owner)), digests[subject]) for subject, owner in owners.items())
@@ -180,7 +177,7 @@ def _by_name(found: Mapping[Reached, ContentHash | None], /) -> Mapping[str, str
 def _cameras(scene: bpy.types.Scene, /) -> tuple[bpy.types.Object, ...]:
     """Returns the cameras a scene renders through when none is named: those its markers switch to, else the one it holds, which Blender sets from the markers at each frame."""
     switched = tuple(dict.fromkeys(camera for marker in scene.timeline_markers if (camera := marker.camera) is not None and not camera.hide_render))
-    return switched or tuple(option.of_optional(scene.camera).to_list())
+    return switched or (() if (camera := scene.camera) is None else (camera,))
 
 
 def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None = None, /) -> Callable[[Reached], Outcome[_Content]]:
@@ -216,7 +213,7 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
             case bpy.types.SceneCompositorEffect() as effect:
                 flags = tuple(flag.descriptor for flag in Enabled if roots or flag is Enabled.RENDER)
                 inputs = ((held, None) for held in runtime_properties(effect, "inputs").to_option().to_list())
-                groups = option.of_optional(effect.node_group).to_list()
+                groups = () if (group := effect.node_group) is None else (group,)
                 return _sealed(effect, ((effect, flags), *inputs), tuple(group.name for group in groups), refers=groups)
             case bpy.types.Scene() if roots:
                 return Ok(UNKNOWN)
@@ -230,7 +227,7 @@ def _reader(roots: frozenset[Subject] = frozenset(), before_modifier: str | None
                 return _sealed(scene, ((scene, _seen(scene)),), cuts, bpy.data.colorspace.working_space_interop_id, refers=(*effects, *_cameras(scene), *rendered_layers(scene)))
             case bpy.types.ViewLayer(id_data=bpy.types.Scene() as scene) as layer:
                 items = tuple(item for item in rendered_objects(layer) if scene.render.use_multiview or not isinstance(item.data, bpy.types.Camera))
-                world = option.of_optional(layer.world_override or scene.world).to_list()
+                world = () if (override := layer.world_override or scene.world) is None else (override,)
                 return _sealed(
                     layer, ((layer, _seen(layer)),), tuple(sorted(item.name_full for item in items)), refers=(*(items if layer.material_override is None else ((item,) for item in items)), *world)
                 )
@@ -304,8 +301,11 @@ def _captured(struct: BpyStruct, selection: tuple[Descriptor, ...] | None, /) ->
 
     def unseen(path: str, value: Value) -> bool:
         leaf = last(path)
-        found = Descriptor.resolve(struct, path, bpy.types.StringProperty) if isinstance(value, str) and not {"/", "\\"}.isdisjoint(value) else None
-        names_file = found is not None and found.map(lambda held: held.prop.subtype.endswith("_PATH")).default_value(value=False)
+        names_file = (
+            isinstance(value, str)
+            and not {"/", "\\"}.isdisjoint(value)
+            and Descriptor.resolve(struct, path, bpy.types.StringProperty).map(lambda held: held.prop.subtype.endswith("_PATH")).default_value(value=False)
+        )
         tidied = leaf == "hide" and isinstance(struct, bpy.types.Node | bpy.types.Object | bpy.types.Armature)
         return names_file or tidied or leaf in UNSEEN_LEAVES or leaf.startswith(("open_", "preview_", "use_preview_")) or moves(path)
 
@@ -391,8 +391,9 @@ def _numbers[T: BpyStruct](items: RnaCollection[T], *names: str) -> Iterator[Num
 def _attributes(attributes: Iterable[bpy.types.Attribute], /) -> tuple[tuple[object, ...], tuple[Numbers, ...]]:
     """Names attributes with the text they hold, and reads their numbers."""
     held = tuple(attribute for attribute in attributes if not attribute.name.startswith((".hide", ".select", ".uv_select")))
-    texts = ((item.value for item in attribute.data) if isinstance(attribute, bpy.types.StringAttribute) else () for attribute in held)
-    named = tuple((attribute.name, attribute.domain, attribute.data_type, tuple(text)) for attribute, text in zip(held, texts, strict=True))
+    named = tuple(
+        (attribute.name, attribute.domain, attribute.data_type, tuple(item.value for item in attribute.data) if isinstance(attribute, bpy.types.StringAttribute) else ()) for attribute in held
+    )
     return named, tuple(chain.from_iterable(_numbers(data) for attribute in held if (data := getattr(attribute, "data", None)) is not None))
 
 

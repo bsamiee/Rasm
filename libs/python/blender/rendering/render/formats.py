@@ -26,12 +26,14 @@ from rasm.render_jobs.outputs import Output
 # --- [VALUES] ---------------------------------------------------------------------------
 
 EXR: Final = frozenset({"OPEN_EXR", "OPEN_EXR_MULTILAYER"})
+
 EXTENSIONS: Final = MappingProxyType({
     item.identifier: suffix
     for item in Descriptor.of(bpy.types.ImageFormatSettings, "file_format", bpy.types.EnumProperty).prop.enum_items
     for _, _, suffix in (item.name.removesuffix(")").partition("("),)
     if suffix
 })
+
 SETTINGS: Final = tuple(leaf for setting in Descriptor.saved(bpy.types.ImageFormatSettings) for leaf in setting.leaves() if leaf.valued())
 
 IMAGE, MOVIE = (Descriptor.of(bpy.types.Scene, path, bpy.types.Property) for path in ("render.image_settings", "render.ffmpeg"))

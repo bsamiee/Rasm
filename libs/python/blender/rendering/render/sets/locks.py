@@ -80,10 +80,12 @@ class Locking(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def draw_toggle(self, key: str, layout: bpy.types.UILayout, context: bpy.types.Context, data: BpyStruct, addon: Addon) -> None:
         """Draws the button that locks or unlocks a key of the scene, view layer or compositor entry drawn over."""
-        for scene, holder in held_owner(data).to_list():
-            for locks in addon.log.to_option(self.read(addon, scene)).to_list():
+        match held_owner(data).bind(lambda owner: addon.log.to_option(self.read(addon, owner[0])).map(lambda locks: (owner[1], locks))):
+            case Some((holder, locks)):
                 layout.context_pointer_set(addon.identifier(self.owner), data)
                 Button(OperatorCall(self.operator, {"key": key}), text="", emboss=False, icon="LOCKED" if key in locks.of(holder) else "UNLOCKED").draw(layout, context, addon)
+            case _:
+                return
 
     def row(self, key: str) -> Content:
         """Lock toggle of a key on the drawn holder with its command."""

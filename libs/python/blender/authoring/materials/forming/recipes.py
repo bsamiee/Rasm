@@ -21,6 +21,48 @@ from rasm.materials.weathering.deposits import Dust, Erosion, Growth, Leaks, Pre
 from rasm.materials.weathering.storms import Water
 from rasm.nodes.interfaces.controls import item_key
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_CLOUDS: Final = Coverage(share=0.33, size=0.7, stretch=1.8, border=2.0)
+_SAWN: Final = Machined(angle=pi / 2.0, feed=0.004, ridge=0.00015, fullness=1.0, unevenness=0.7, runout=0.0, shake=0.12, faded=0.3)
+
+_GRANITE: Final = Crystals(
+    size=0.005,
+    spread=1.0,
+    raggedness=0.3,
+    shade=0.0,
+    glint=0.0,
+    border=0.0,
+    step=0.0,
+    figure=0.08,
+    minerals=(
+        Mineral(weight=0.09, color=(0.014, 0.013, 0.013, 1.0), shade=0.3, roughness=0.2, hardness=0.28, scattering=0.0),
+        Mineral(weight=0.33, color=(0.55, 0.535, 0.54, 1.0), hardness=0.62),
+        Mineral(weight=0.23, color=(0.56, 0.49, 0.42, 1.0)),
+        Mineral(weight=0.35, color=(0.24, 0.23, 0.225, 1.0), shade=0.22, roughness=0.06, hardness=0.7, scattering=0.3),
+    ),
+)
+
+_HANDMADE: Final[tuple[Process, ...]] = (
+    Units(bond=Bond.FLEMISH, bed_joint=0.011, head_joint=0.011, tolerance=Tolerance(shift=0.001, drift=0.001, end_rise=0.00085, lippage=0.001, thickness=0.0014, bow=0.0007)),
+    Matrix(),
+    Spots(bodies=Population(size=0.0036, share=0.07, halvings=3), relief=0.18),
+    Forming(),
+    Firing(),
+)
+
+_FORM: Final = Units(
+    length=2.4,
+    height=1.2,
+    bed_joint=0.0012,
+    head_joint=0.0012,
+    depth=0.0,
+    cut=(0.0, 0.0, 0.0),
+    bond=Bond.STACK,
+    tolerance=Tolerance(shift=0.0, drift=0.0, end_rise=0.0, lippage=0.0002, thickness=0.0003, bow=0.0),
+    edge=EdgeSection(width=0.0, depth=0.0, corner=0.0),
+)
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -49,24 +91,6 @@ def _named(*kinds: type[Process]) -> Mapping[str, tuple[Process, ...]]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-_CLOUDS: Final = Coverage(share=0.33, size=0.7, stretch=1.8, border=2.0)
-_SAWN: Final = Machined(angle=pi / 2.0, feed=0.004, ridge=0.00015, fullness=1.0, unevenness=0.7, runout=0.0, shake=0.12, faded=0.3)
-_GRANITE: Final = Crystals(
-    size=0.005,
-    spread=1.0,
-    raggedness=0.3,
-    shade=0.0,
-    glint=0.0,
-    border=0.0,
-    step=0.0,
-    figure=0.08,
-    minerals=(
-        Mineral(weight=0.09, color=(0.014, 0.013, 0.013, 1.0), shade=0.3, roughness=0.2, hardness=0.28, scattering=0.0),
-        Mineral(weight=0.33, color=(0.55, 0.535, 0.54, 1.0), hardness=0.62),
-        Mineral(weight=0.23, color=(0.56, 0.49, 0.42, 1.0)),
-        Mineral(weight=0.35, color=(0.24, 0.23, 0.225, 1.0), shade=0.22, roughness=0.06, hardness=0.7, scattering=0.3),
-    ),
-)
 PROCESSES: Final[Mapping[str, Mapping[str, tuple[Step, ...]]]] = MappingProxyType({
     "bodies": _named(Stock, Matrix, Aggregate, Spots, Patches, Fractures),
     "layouts": _named(Units, Breaks, Pointing),
@@ -80,24 +104,6 @@ PROCESSES: Final[Mapping[str, Mapping[str, tuple[Step, ...]]]] = MappingProxyTyp
 })
 """Starting points of single processes, and the nodes that read or join surfaces, by the trade they belong to."""
 
-_HANDMADE: Final[tuple[Process, ...]] = (
-    Units(bond=Bond.FLEMISH, bed_joint=0.011, head_joint=0.011, tolerance=Tolerance(shift=0.001, drift=0.001, end_rise=0.00085, lippage=0.001, thickness=0.0014, bow=0.0007)),
-    Matrix(),
-    Spots(bodies=Population(size=0.0036, share=0.07, halvings=3), relief=0.18),
-    Forming(),
-    Firing(),
-)
-_FORM: Final = Units(
-    length=2.4,
-    height=1.2,
-    bed_joint=0.0012,
-    head_joint=0.0012,
-    depth=0.0,
-    cut=(0.0, 0.0, 0.0),
-    bond=Bond.STACK,
-    tolerance=Tolerance(shift=0.0, drift=0.0, end_rise=0.0, lippage=0.0002, thickness=0.0003, bow=0.0),
-    edge=EdgeSection(width=0.0, depth=0.0, corner=0.0),
-)
 RECIPES: Final[Mapping[str, tuple[Process, ...]]] = MappingProxyType({
     "handmade_brick": (*_HANDMADE, Breaks(), Pointing()),
     "weathered_brick": (

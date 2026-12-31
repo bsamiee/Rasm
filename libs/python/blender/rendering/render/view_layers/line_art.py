@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 # --- [VALUES] ---------------------------------------------------------------------------
 
 KINDS: Final = ("use_contour", "use_crease", "use_intersection", "use_material", "use_edge_mark", "use_loose", "use_light_contour", "use_shadow")
+
 MEMBERS: Final = Descriptor.saved(
     bpy.types.GreasePencilLineartModifier,
     lambda prop: (
@@ -43,9 +44,11 @@ MEMBERS: Final = Descriptor.saved(
         and prop.identifier not in {*KINDS, "radius", "level_start", "level_end", "use_multiple_levels", "target_layer", "target_material", "use_cache", "is_baked"}
     ),
 )
+
 SCENE: Final[Mapping[str, Value]] = MappingProxyType({"source_type": "SCENE"})
 DRAWINGS: Final = Ownership(kind=bpy.types.Object, key="line_art", persistence=Persistence.USED)
 INKS: Final = Ownership(kind=bpy.types.Material, key="line_art_ink", persistence=Persistence.USED)
+
 PAGE: Final = Driver(
     values={"type": "SCRIPTED", "expression": "pixels * unit / density"},
     variables=tuple(
@@ -137,7 +140,8 @@ class Pen(msgspec.Struct, frozen=True, kw_only=True):
         if self.dash is None:
             return drawn
         length, gap = self.dash
-        broken = {"tree_node_filter": self.name, "segments[0].dash": round(length / self.step) + 1, "segments[0].gap": round(gap / self.step) - 1}
+        step = self.step
+        broken = {"tree_node_filter": self.name, "segments[0].dash": round(length / step) + 1, "segments[0].gap": round(gap / step) - 1}
         return {**drawn, self.dashes: StackEntry(kind="GREASE_PENCIL_DASH", values=broken)}
 
 

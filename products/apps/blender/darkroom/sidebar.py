@@ -65,7 +65,6 @@ VIEW_SPACE: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, "type
 COMPOSITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, "tree_type", bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
 WAS_VIEW: Final = IMAGE_SPACE & Contains(collection=Descriptor.of(bpy.types.Area, "spaces", bpy.types.CollectionProperty), where=VIEW_SPACE)
 TAB: Final = EditorState(root=bpy.types.Region, values={"active_panel_category": CATEGORY}, region="UI")
-node_previews: Final = NodePreview()
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -141,8 +140,12 @@ EDITORS: Final = (
     EditorRegion(space=IMAGE_HT_header.bl_space_type, category=CATEGORY),
     EditorRegion(space=NODE_HT_header.bl_space_type, category=CATEGORY, condition=COMPOSITOR),
 )
+
+node_previews: Final = NodePreview()
 sky, rig, mesh_lights = SceneSun(), LightRig(), MeshLights()
+
 _sidebar: Final = ((Chord(type="D", alt=1, shift=1), show_darkroom),)
+
 declarations: Final[tuple[Declaration, ...]] = (
     queue.views.placed(*EDITORS),
     Panel(

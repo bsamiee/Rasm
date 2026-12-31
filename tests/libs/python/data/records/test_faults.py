@@ -14,7 +14,7 @@ from rasm.records.faults import accumulated, combined, completed, converted_valu
 from rasm.records.fields import Positive
 from rasm.testing.outcomes import refused, settled
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _CustomReason(StrEnum):

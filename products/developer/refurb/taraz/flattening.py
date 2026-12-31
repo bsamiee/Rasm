@@ -53,6 +53,7 @@ class ErrorChainFlattening(Rule):
 
     code = 107
     categories = ("iterable",)
+
     forms = (
         Form(
             "itertools.chain(*rows)",

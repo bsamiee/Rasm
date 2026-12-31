@@ -31,10 +31,6 @@ from rasm.records.fields import Count, Identifier, NonNegative
 if TYPE_CHECKING:
     from rasm.compositing.effects.entries import PlacedEffect
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-OPENINGS: Final = MappingProxyType({"START": 0.0, "CENTER": -0.5, "END": -1.0})
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -104,9 +100,6 @@ class Shutter(msgspec.Struct, frozen=True, kw_only=True):
     def of(cls, scene: bpy.types.Scene) -> Self:
         """Reads the frame rate, the shutter length and the opening offset `motion_blur_position` places in shutter lengths."""
         return cls(length=scene.render.motion_blur_shutter, opening=OPENINGS[scene.render.motion_blur_position], rate=rate(scene))
-
-
-SHUTTER: Final = tuple(msgspec.structs.replace(socket, key=key) for key, part in controls(Shutter(), Shutter) for socket in (part.socket,) if socket is not None)
 
 
 class ShutterPoses(msgspec.Struct, frozen=True, kw_only=True):
@@ -179,6 +172,11 @@ class Oscillation(msgspec.Struct, frozen=True, kw_only=True):
         smooth = menu_switches(self.form, cases)
         return tuple(switch(self.steps, level, math("MINIMUM", math("FLOOR", level * math("ADD", self.steps, 1.0)) / self.steps, 1.0)) for level in smooth)
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+OPENINGS: Final = MappingProxyType({"START": 0.0, "CENTER": -0.5, "END": -1.0})
+SHUTTER: Final = tuple(msgspec.structs.replace(socket, key=key) for key, part in controls(Shutter(), Shutter) for socket in (part.socket,) if socket is not None)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

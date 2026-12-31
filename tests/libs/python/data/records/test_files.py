@@ -23,8 +23,18 @@ from rasm.records.fields import Count, Name
 from rasm.records.files import atomic_write, copy_files, make_folder, mirror_path, move, nearest_folder, read_with, RecordFile, remove_file, remove_folder, Update
 from rasm.testing.outcomes import refused, settled
 
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class _Entry(msgspec.Struct, frozen=True, kw_only=True):
+    zeta: Name
+    alpha: Count
+    tags: Mapping[str, int] = frozendict()
+
+
 # --- [VALUES] ---------------------------------------------------------------------------
 
+_DECODER = msgspec.json.Decoder(_Entry)
 _NUMBERS = msgspec.json.Decoder(tuple[int, ...])
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -35,15 +45,6 @@ def _contents(folder: Path, /) -> dict[str, bytes | None]:
 
 
 # --- [FIXTURES] -------------------------------------------------------------------------
-
-
-class _Entry(msgspec.Struct, frozen=True, kw_only=True):
-    zeta: Name
-    alpha: Count
-    tags: Mapping[str, int] = frozendict()
-
-
-_DECODER = msgspec.json.Decoder(_Entry)
 
 
 def _answers[T, **P](patch: pytest.MonkeyPatch, method: Callable[P, T], /, *codes: int | None, late: bool = False) -> list[int | None]:

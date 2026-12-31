@@ -152,6 +152,7 @@ curves: Final = measuring(
     add_curve_points,
     spot=True,
 )
+
 hue_curves: Final = measuring(
     CompositorEffect(
         HueCurves, mix=Mix.STRAIGHT, pointwise=True, synonyms=("hue curves", "hue vs hue", "hue vs sat", "hue vs lum", "lum vs sat", "hsy", "hsl", "selective color", "secondary", "hue correct")

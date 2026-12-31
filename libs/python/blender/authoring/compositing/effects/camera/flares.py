@@ -268,6 +268,7 @@ light_rays: Final = CompositorEffect(
     synonyms=("god rays", "sun beams", "sunbeams", "light shafts", "crepuscular rays", "volumetric light"),
     check=lambda placed: placed.read().bind(lambda held: held.record.source.checked(placed.scene)),
 )
+
 lens_flare: Final = CompositorEffect(
     LensFlare,
     category="Camera & Lens",

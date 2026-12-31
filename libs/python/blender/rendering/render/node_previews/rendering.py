@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import gpu
@@ -236,10 +236,11 @@ def rendered(addon: Addon, preview: PreviewScene, target: PreviewTarget, size: i
     def sourced(scene: bpy.types.Scene) -> Outcome[Readback]:
         with private_render(scene), ExitStack() as copies:
             stage = partial(Staging, source=scene, input=(size, size), lighting=lighting)
-            if target.kind is bpy.types.NodeSocketGeometry:
-                staging = _clayed(addon, copies, target).map(lambda subject: stage(viewpoint=subject))
-            else:
-                staging = _swatched(addon, target).map(lambda material: stage(material=material, value=target.valued))
+            staging = (
+                _clayed(addon, copies, target).map(lambda subject: stage(viewpoint=subject))
+                if target.kind is bpy.types.NodeSocketGeometry
+                else _swatched(addon, target).map(lambda material: stage(material=material, value=target.valued))
+            )
             return staging.bind(partial(preview.rendered, addon))
 
     return target.editor.scene.resolve().bind(sourced).bind(lambda read: read.formed(view, PyOpenColorIO.GetCurrentConfig()))
@@ -317,16 +318,17 @@ def _exposed(addon: Addon, copies: ExitStack, target: PreviewTarget, root: bpy.t
             .bind(lambda link: socket_at(parent.outputs, endpoints(link)[3].identifier))
         )
 
-    parents: list[tuple[bpy.types.Node, bpy.types.NodeTree]] = []
-    tree = root
-    for name in target.editor.groups:
-        match _node(tree, name).bind(entered):
-            case Error(faults):
-                return Error(faults)
-            case Ok((parent, tree)):
-                parents.append((parent, tree))
-    source = _node(tree, target.node).bind(lambda node: socket_at(node.outputs, target.socket))
-    return reduce(lambda held, pair: held.bind(lambda socket: lifted(socket, *pair)), reversed(parents), source)
+    def stepped(
+        state: Outcome[tuple[bpy.types.NodeTree, tuple[tuple[bpy.types.Node, bpy.types.NodeTree], ...]]], name: str
+    ) -> Outcome[tuple[bpy.types.NodeTree, tuple[tuple[bpy.types.Node, bpy.types.NodeTree], ...]]]:
+        return state.bind(lambda held: _node(held[0], name).bind(entered).map(lambda pair: (pair[1], (pair, *held[1]))))
+
+    def routed(held: tuple[bpy.types.NodeTree, tuple[tuple[bpy.types.Node, bpy.types.NodeTree], ...]]) -> Outcome[bpy.types.NodeSocket]:
+        source = _node(held[0], target.node).bind(lambda node: socket_at(node.outputs, target.socket))
+        return reduce(lambda socket_state, pair: socket_state.bind(lambda socket: lifted(socket, *pair)), held[1], source)
+
+    start: Outcome[tuple[bpy.types.NodeTree, tuple[tuple[bpy.types.Node, bpy.types.NodeTree], ...]]] = Ok((root, ()))
+    return reduce(stepped, target.editor.groups, start).bind(routed)
 
 
 def _node(tree: bpy.types.NodeTree, name: str) -> Outcome[bpy.types.Node]:

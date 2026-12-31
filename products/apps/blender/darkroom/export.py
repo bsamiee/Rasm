@@ -86,10 +86,13 @@ def _tiff_layers(_addon: Addon, context: bpy.types.Context) -> Iterable["str | t
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+paths: Final = ScenePaths()
 passes: Final = FileOutputs()
 layers: Final = LayerControls()
+
 exports: Final = Export(selected=lambda addon, context: HISTORY[addon].selected(context).bind(HISTORY[addon].completed), layering=(effect_chain.stack_editor.layering, matte_layering))
 slots: Final = RenderSlots(render=effect_chain.render)
+
 delivery: Final = Delivery(
     shown=lambda addon, context: HISTORY[addon].delivered(context),
     latest=rendered,
@@ -98,7 +101,9 @@ delivery: Final = Delivery(
         "Web": {"format": "jpeg", "depth": Depth.UINT8.name, "display": "sRGB", "longest_side": 2560, "use_compression": True, "compression": Quality.__name__},
     }),
 )
+
 layered: Final = (*(Button(command, text=text) for command, text in zip(exports.layered, ("Export Layers as TIFF...", "Export Cryptomattes as TIFF..."), strict=True)), Button(exports.linear))
+
 single: Final = Panel(
     key="export",
     items=(
@@ -110,9 +115,10 @@ single: Final = Panel(
     use_property_split=False,
     default_closed=True,
 )
+
 declarations: Final = (
     FrameSize(),
-    ScenePaths(),
+    paths,
     passes,
     rewrite,
     diffuse,
@@ -125,7 +131,7 @@ declarations: Final = (
     Append(target=NODE_MT_node, items=(Button(output_replace), Button(output_version))),
     Append(target=VIEW3D_MT_object_context_menu, items=(Button(camera_border), Button(selection_border))),
     Append(target=CYCLES_RENDER_PT_bake, items=(Button(RenderSlots.bake_presets),)),
-    ScenePaths.panel.placed(EditorRegion.under(RENDER_PT_output)),
+    paths.panel.placed(EditorRegion.under(RENDER_PT_output)),
     passes.panel().placed(EditorRegion.under(VIEWLAYER_PT_layer_passes), EditorRegion.under(CYCLES_RENDER_PT_passes)),
     layers.panel.placed(EditorRegion.under(VIEWLAYER_PT_layer), subpanels=(layers.overrides, layers.collections, layers.line_art)),
     layers.freestyle.placed(EditorRegion.under(VIEWLAYER_PT_freestyle)),

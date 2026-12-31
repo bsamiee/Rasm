@@ -303,10 +303,13 @@ bloom: Final = CompositorEffect(
         ),
     ),
 )
+
 glare: Final = CompositorEffect(Glare, category="Camera & Lens", mix=Mix.RESULT, synonyms=("glare", "veiling", "veil", "fog glow", "scatter", "wash", "haze"))
+
 aperture_diffraction: Final = CompositorEffect(
     ApertureDiffraction, category="Camera & Lens", mix=Mix.RESULT, synonyms=("starburst", "sunstar", "star glare", "diffraction spikes", "iris", "glare"), registers=(KERNELS,)
 )
+
 streaks: Final = CompositorEffect(Streaks, category="Camera & Lens", synonyms=("anamorphic", "star filter", "cross screen", "starlight", "flare", "glint", "sparkle"))
 ghosts: Final = CompositorEffect(Ghosts, category="Camera & Lens", synonyms=("lens ghosts", "reflections", "flare", "internal reflection"))
 

@@ -241,6 +241,7 @@ twirl: Final = Twirl.effect("swirl", "whirl", "spin", "vortex", "twist", "warp")
 wave_warp: Final = WaveWarp.effect("ripple", "wave", "water", "pond", "zigzag", "flag", "warp", "distort", "wiggle")
 turbulent_displace: Final = TurbulentDisplace.effect("turbulence", "heat haze", "heat distortion", "underwater", "noise warp", "wobble", "distort")
 bulge: Final = Bulge.effect("pinch", "spherize", "sphere", "magnify", "fisheye", "punch", "warp")
+
 displacement_map: Final = DisplacementMap.effect(
     "displace", "displacement", "st map", "uv map", "distortion map", "refraction", "bubbles", "luma displacement", "emboss warp", derives=(UNDER_EXPOSURE,)
 )

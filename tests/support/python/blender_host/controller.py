@@ -37,9 +37,6 @@ class _Share(msgspec.Struct, frozen=True, kw_only=True):
     crash: str | None = None
 
 
-_event = msgspec.json.Decoder(Started | Finished).decode
-
-
 @dataclass(slots=True, kw_only=True)
 class _Worker:
     """Blender running a share, and how far it came."""
@@ -210,6 +207,8 @@ class _Run:
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+_event = msgspec.json.Decoder(Started | Finished).decode
 
 
 def _divided(items: Sequence[pytest.Item], blenders: int, /) -> Iterator[_Share]:

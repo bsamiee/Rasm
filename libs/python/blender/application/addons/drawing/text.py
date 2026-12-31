@@ -23,17 +23,6 @@ from rasm.addons.theme import Color, display_color, Metrics
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.iterables import grouped
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_SHADOW_LEVELS: Final = MappingProxyType({item.identifier: item.value for item in Descriptor.of(bpy.types.ThemeUserInterface, "text_shadow_type", bpy.types.EnumProperty).prop.enum_items_static})
-
-_MARKS: Final = "".join(letter for letter in map(chr, range(0x0590, 0x0900)) if unicodedata.category(letter) == "Mn")
-_LETTER: Final = re.compile(f"\u0644[{_MARKS}]*[\u0622\u0623\u0625\u0627]|.", re.DOTALL)
-_MARKED: Final = re.compile(f"([{_MARKS}]+)(?![{_MARKS}])([\u05d0-\u08ff\ufb1d-\ufefc])")
-_JOINER: Final = "\N{COMBINING GRAPHEME JOINER}"
-_PAIRED: Final = f"[{re.escape(''.join(MIRRORED))}]"
-_FACING: Final = re.compile(f"({_PAIRED}){_JOINER}|{_JOINER}({_PAIRED})")
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -72,7 +61,18 @@ class TextStyle(msgspec.Struct, frozen=True, kw_only=True):
     fallback: bool = True
 
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 WIDGET_TEXT: Final = TextStyle()
+
+_SHADOW_LEVELS: Final = MappingProxyType({item.identifier: item.value for item in Descriptor.of(bpy.types.ThemeUserInterface, "text_shadow_type", bpy.types.EnumProperty).prop.enum_items_static})
+
+_MARKS: Final = "".join(letter for letter in map(chr, range(0x0590, 0x0900)) if unicodedata.category(letter) == "Mn")
+_LETTER: Final = re.compile(f"\u0644[{_MARKS}]*[\u0622\u0623\u0625\u0627]|.", re.DOTALL)
+_MARKED: Final = re.compile(f"([{_MARKS}]+)(?![{_MARKS}])([\u05d0-\u08ff\ufb1d-\ufefc])")
+_JOINER: Final = "\N{COMBINING GRAPHEME JOINER}"
+_PAIRED: Final = f"[{re.escape(''.join(MIRRORED))}]"
+_FACING: Final = re.compile(f"({_PAIRED}){_JOINER}|{_JOINER}({_PAIRED})")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

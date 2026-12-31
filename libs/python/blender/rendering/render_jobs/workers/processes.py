@@ -36,6 +36,7 @@ _GRACE: Final = 0.25
 _UNNAMED: Final = re.compile(r"[^A-Z0-9_]|^(?=[0-9]|$)")
 
 _DONE: Final = ".done"
+
 _SCRIPT: Final = f"""set -e; job=$(mktemp -d); trap 'rm -rf "$job"' EXIT; trap 'exit 1' HUP INT TERM; cd "$job"; tar -xzf -; : >{_DONE}; tar -czf - {_DONE}
 {{{{ set +e; {{program}} </dev/null; echo $? >.status; }}}} | while IFS= read -r line; do
 if [ -e "$line" ]; then tar -czf - -- "$line" {_DONE}; else printf '%s\\n' "$line" >&2; fi

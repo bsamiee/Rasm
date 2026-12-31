@@ -70,10 +70,6 @@ class MaterialDesign(msgspec.Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _design_stages(design: Design, /) -> tuple[Mapping[str, object], ...]:
-    return tuple(chain.from_iterable(msgspec.convert(design.document.get(part, ()), tuple[dict[str, object], ...]) for part in DESIGN_STAGES))
-
-
 def open_materials(home: Path, source: Path | None, revision: str, materials: str, remember: Callable[[str], Outcome[object]], /) -> Outcome[MaterialLibrary]:
     """Resumes a study with its cached library, or records the digest of a new build."""
     build = "`nx run-many -t build -p rasm-materials rasm-meshes -c release` makes one, and --source takes its path"
@@ -109,3 +105,7 @@ def _library_files(library: MaterialLibrary, /) -> Outcome[tuple[str, Mapping[st
         **{file.name: file for file in (library_file(measuring / meshes), measuring / f"{meshes}.json")},
     }
     return keyed((name, file_hash(file)) for name, file in files.items()).map(lambda held: (content_hash(MaterialLibrary, held).hex(), files))
+
+
+def _design_stages(design: Design, /) -> tuple[Mapping[str, object], ...]:
+    return tuple(chain.from_iterable(msgspec.convert(design.document.get(part, ()), tuple[dict[str, object], ...]) for part in DESIGN_STAGES))

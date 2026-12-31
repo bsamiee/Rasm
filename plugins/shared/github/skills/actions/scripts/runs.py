@@ -63,6 +63,7 @@ _WHOLE_LOG = re.compile(r"(-?)\d+_(.*)\.txt")
 _STEP_LOG = re.compile(r"(\d+)_.*\.txt")
 _RUN_URL = re.compile(r"(?:https://(?P<host>[\w.-]+)/(?P<repo>[\w.-]+/[\w.-]+)/actions/runs/)?(?P<run>\d+)(?:/attempts/(?P<attempt>\d+))?(?:/job/\d+)?/?")
 _REPO = re.compile(r"(?:(?P<host>[\w.-]+)/)?(?P<repo>[\w.-]+/[\w.-]+)/?")
+
 _TABLES = frozendict({
     "runs": """FROM records SELECT unnest(run), unread: archives IS NULL AND len(jobs) > 0, line: concat(run.head_repository.full_name, ':', run.head_branch),
         workflow: regexp_extract(run.path, '([^/@]+)(@.*)?$', 1)""",
@@ -97,6 +98,7 @@ _TABLES = frozendict({
           wall: epoch(max(j.completed_at) - min(j.created_at)), clean: bool_and(j.conclusion = 'success'), red: bool_or(j.failed), ended: max(j.completed_at), last: arg_max(j.name, j.completed_at)
         GROUP BY ALL""",
 })
+
 _SECTIONS = frozendict({
     "window": """WITH spend AS (FROM jobs SELECT cost: sum(cost) FILTER (ran), minutes: (sum(minutes) FILTER (ran))::BIGINT, billed: (sum(minutes) FILTER (ran AND cost > 0))::BIGINT,
           unpriced: count() FILTER (ran AND cost IS NULL)),

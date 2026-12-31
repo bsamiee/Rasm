@@ -57,6 +57,7 @@ if TYPE_CHECKING:
 DIGIT_KEYS: Final[Mapping[str, int]] = MappingProxyType({
     key: index for index, name in enumerate(("ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE")) for key in (name, f"NUMPAD_{index + 1}")
 })
+
 MOST_STRIPS: Final = max(DIGIT_KEYS.values()) + 1
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -456,9 +457,6 @@ class TestStrip(bpy.types.PropertyGroup):
     ]
 
 
-STRIP: Final = Attachment(key="test_strip", form=TestStrip, owner=bpy.types.Scene)
-
-
 class SteppedControl(msgspec.Struct, frozen=True, kw_only=True):
     """Main control of the active effect, which a test strip steps, with the value it holds."""
 
@@ -668,6 +666,10 @@ def _outdated(group: tuple[AreaRef, Identifier], size: int, candidate: Hashable,
         case _:
             return False
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+STRIP: Final = Attachment(key="test_strip", form=TestStrip, owner=bpy.types.Scene)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

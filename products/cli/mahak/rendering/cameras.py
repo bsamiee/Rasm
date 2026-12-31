@@ -58,14 +58,6 @@ class SceneCamera(msgspec.Struct, frozen=True, kw_only=True):
         held.location, held.rotation_euler = Vector((*self.target, 0.0)) + self.away * Vector(self._direction), (0.5 * math.pi - self.elevation, 0.0, 0.0)
         scene.camera, (scene.render.resolution_x, scene.render.resolution_y) = held, self.size
 
-    # --- [TILING]
-
-    def _project(self, points: NDArray[numpy.float64], /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
-        across, along, up = points[..., 0] - self.target[0], points[..., 1] - self.target[1], points[..., 2]
-        sine, cosine = math.sin(self.elevation), math.cos(self.elevation)
-        scale = self.size[0] / self.width / (1.0 - self.nearness * (up * sine - along * cosine))
-        return 0.5 * self.size[0] + across * scale, 0.5 * self.size[1] - (along * sine + up * cosine) * scale
-
     def visible_cells(self, points: NDArray[numpy.float64], /) -> NDArray[numpy.bool]:
         """Boolean mask of grid quads facing toward the camera."""
         normal = numpy.cross(points[1:, 1:] - points[:-1, :-1], points[:-1, 1:] - points[1:, :-1])
@@ -108,3 +100,9 @@ class SceneCamera(msgspec.Struct, frozen=True, kw_only=True):
             yield part, expand_margin(box)
 
         yield from subdivide(((0, self.size[0]), (0, self.size[1])))
+
+    def _project(self, points: NDArray[numpy.float64], /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
+        across, along, up = points[..., 0] - self.target[0], points[..., 1] - self.target[1], points[..., 2]
+        sine, cosine = math.sin(self.elevation), math.cos(self.elevation)
+        scale = self.size[0] / self.width / (1.0 - self.nearness * (up * sine - along * cosine))
+        return 0.5 * self.size[0] + across * scale, 0.5 * self.size[1] - (along * sine + up * cosine) * scale

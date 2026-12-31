@@ -217,8 +217,11 @@ class Export(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return (
                     color_space(config, PyOpenColorIO.ROLE_SCENE_LINEAR if viewer.use_view_as_render else PyOpenColorIO.ROLE_DATA)
                     .map(PyOpenColorIO.ColorSpace.getName)
-                    .bind(lambda space: combined(read_image(viewer, config, source=space, working=space), captured_scene_source(config, space)).outcome)
-                    .bind(lambda held: encoded(*held, config, display_of(scene), formation=formation, longest_side=properties.longest_side))
+                    .bind(
+                        lambda space: combined(read_image(viewer, config, source=space, working=space), captured_scene_source(config, space)).bind(
+                            lambda file, program: encoded(file, program, config, display_of(scene), formation=formation, longest_side=properties.longest_side)
+                        )
+                    )
                 )
 
             return present(scene, "viewer_image", scene.viewer_image).bind(opened)

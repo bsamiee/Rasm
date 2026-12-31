@@ -255,6 +255,7 @@ film_damage: Final = CompositorEffect(
     main=(FilmDamage.dust, Dust.specks, Population.density),
     synonyms=("damage", "dust", "speckles", "scratches", "hairs", "gate weave", "jitter", "projector", "aged", "grunge", "vintage", "old film"),
 )
+
 light_leak: Final = CompositorEffect(LightLeak, category="Creative", synonyms=("light leaks", "leak", "film leak", "flare", "vintage", "lomo", "holga", "burn"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -9,7 +9,7 @@ import pytest
 from rasm.records.fields import Positive
 from rasm.records.structs import ArrayRecord, Case
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _ArrayHolder(ArrayRecord, frozen=True, kw_only=True):

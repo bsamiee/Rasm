@@ -67,6 +67,106 @@ class Operation(Struct, frozen=True, dict=True):
         )
 
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+SETTLED: Final = frozenset(("Blend", "Detail", "Distortion"))
+"""Inputs that decide the shape of a node written out, so a linked one can leave it without an equivalent."""
+
+_BLENDS: Final[Mapping[str, Callable[[Input[float], Input[float]], Input]]] = MappingProxyType({
+    "MIX": lambda _, b: b,
+    **{blend: partial(vector_math, mode) for mode, blend in BLENDS.items() if is_vector_operation(mode)},
+    "DIFFERENCE": lambda a, b: abs(a - b),
+    "SCREEN": lambda a, b: 1.0 - (1.0 - a) * (1.0 - b),
+    "EXCLUSION": lambda a, b: a + b - a * b * 2.0,
+    "SOFT_LIGHT": lambda a, b: (1.0 - a) * b * a + a * (1.0 - (1.0 - b) * (1.0 - a)),
+    "LINEAR_LIGHT": lambda a, b: a + b * 2.0 - 1.0,
+})
+"""What each blend mode that treats every channel alike reaches at full strength."""
+
+_SWIRLS: Final[tuple[tuple[int, Callable[[Expr, Expr, Expr], Expr]], ...]] = (
+    (1, lambda a, b, c: -math("COSINE", a - b + c)),
+    (0, lambda a, b, c: math("COSINE", a - b - c)),
+    (2, lambda a, b, c: math("SINE", -a - b - c)),
+    (0, lambda a, b, c: -math("COSINE", b - a - c)),
+    (1, lambda a, b, c: -math("SINE", b - a + c)),
+    (1, lambda a, b, c: -math("COSINE", b - a + c)),
+    (0, lambda a, b, c: math("COSINE", a + b + c)),
+    (2, lambda a, b, c: math("SINE", a + b - c)),
+    (0, lambda a, b, c: -math("COSINE", c - a - b)),
+    (1, lambda a, b, c: -math("SINE", a - b + c)),
+)
+"""Lane that each step of Magic Texture replaces, and by what."""
+
+SCALAR_MODES: Final[Mapping[str, "rna_enums.NodeMathItems"]] = MappingProxyType({
+    **{mode.lower(): mode for mode in ("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "POWER", "FLOOR", "CEIL", "SQRT", "SIGN", "ROUND", "FRACT")},
+    "atan2": "ARCTAN2",
+    "absval": "ABSOLUTE",
+    "min": "MINIMUM",
+    "max": "MAXIMUM",
+    "sin": "SINE",
+    "cos": "COSINE",
+    "tan": "TANGENT",
+    "asin": "ARCSINE",
+    "acos": "ARCCOSINE",
+    "exp": "EXPONENT",
+    "modulo": "FLOORED_MODULO",
+})
+
+_OPERATIONS: Final = (
+    *(Operation(name, math(mode)) for name, mode in SCALAR_MODES.items()),
+    *(
+        Operation(name, vector_math(mode), ("vector3",))
+        for name, mode in (
+            *((name, mode) for name, mode in SCALAR_MODES.items() if is_vector_operation(mode)),
+            ("fract", "FRACTION"),
+            ("normalize", "NORMALIZE"),
+            ("distance", "DISTANCE"),
+            ("dotproduct", "DOT_PRODUCT"),
+            ("crossproduct", "CROSS_PRODUCT"),
+            ("magnitude", "LENGTH"),
+        )
+    ),
+    Operation("multiply", vector_math("SCALE"), ("vector3", "float")),
+    Operation("ifgreater", math("GREATER_THAN"), fixed={"in1": 1.0, "in2": 0.0}),
+    Operation("ln", math("LOGARITHM"), constants=(e,)),
+    Operation("clamp", Expr.of(bpy.types.ShaderNodeClamp, socket_type=bpy.types.NodeSocketFloat, clamp_type="MINMAX")),
+    Operation("remap", Expr.of(bpy.types.ShaderNodeMapRange, socket_type=bpy.types.NodeSocketFloat, data_type="FLOAT", interpolation_type="LINEAR", clamp=False)),
+    Operation("smoothstep", Expr.of(bpy.types.ShaderNodeMapRange, socket_type=bpy.types.NodeSocketFloat, data_type="FLOAT", interpolation_type="SMOOTHSTEP"), constants=(0.0, 1.0)),
+    *(
+        Operation(
+            "mix",
+            mix(None, None, None, socket_type=SOCKET_TYPES[reads[-1]], factor_mode="NON_UNIFORM" if reads[0] == "vector3" else None, clamp_factor=False, clamp_result=False),
+            reads,
+            order=("mix", "bg", "fg"),
+        )
+        for reads in (("float",), ("vector3",), ("float", "vector3"), ("float", "color3"))
+    ),
+    *(Operation("extract", Expr(kind=bpy.types.ShaderNodeSeparateXYZ, socket=lane), ("vector3",), fixed={"index": index}) for index, lane in enumerate(XYZ)),
+    *(Operation("extract", Expr(kind=bpy.types.ShaderNodeSeparateColor, socket=lane, members={"mode": "RGB"}), ("color3",), fixed={"index": index}) for index, lane in enumerate(RGB)),
+    Operation("combine3", Expr.of(bpy.types.ShaderNodeCombineXYZ, socket_type=bpy.types.NodeSocketVector)),
+    Operation("combine3", Expr.of(bpy.types.ShaderNodeCombineColor, socket_type=bpy.types.NodeSocketColor, mode="RGB")),
+    Operation("power", Expr.of(bpy.types.ShaderNodeGamma, socket_type=bpy.types.NodeSocketColor), ("color3", "float")),
+    Operation("blackbody", Expr.of(bpy.types.ShaderNodeBlackbody, socket_type=bpy.types.NodeSocketColor)),
+    *(
+        Operation(category, Expr(kind=kind, socket=socket, socket_type=bpy.types.NodeSocketVector), fixed={"space": space})
+        for kind, space, position in ((bpy.types.ShaderNodeNewGeometry, "world", "Position"), (bpy.types.ShaderNodeTexCoord, "object", "Object"))
+        for category, socket in (("position", position), ("normal", "Normal"))
+    ),
+    *(
+        Operation(
+            f"transform{kind.lower()}",
+            Expr.of(bpy.types.ShaderNodeVectorTransform, socket_type=bpy.types.NodeSocketVector, vector_type=kind, convert_from=origin.upper(), convert_to=target.upper()),
+            ("vector3",),
+            fixed={"fromspace": origin, "tospace": target},
+        )
+        for kind in ("VECTOR", "POINT", "NORMAL")
+        for origin, target in (("world", "object"), ("object", "world"))
+    ),
+)
+
+BY_NODE: Final = MappingProxyType(grouped((row.template.kind, row) for row in _OPERATIONS))
+BY_CATEGORY: Final = MappingProxyType(grouped((row.category, row) for row in _OPERATIONS))
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [ARITHMETIC]
@@ -155,18 +255,6 @@ def _ranged(given: Given, expr: Expr, /) -> Input:
     result = arithmetic("ADD", start, product(shaped, arithmetic("SUBTRACT", end, start)))
     clamps = expr.members["clamp"] is True and expr.members["interpolation_type"] in {"LINEAR", "STEPPED"}
     return _bounded(result, arithmetic("MINIMUM", start, end), arithmetic("MAXIMUM", start, end)) if clamps else result
-
-
-_BLENDS: Final[Mapping[str, Callable[[Input[float], Input[float]], Input]]] = MappingProxyType({
-    "MIX": lambda _, b: b,
-    **{blend: partial(vector_math, mode) for mode, blend in BLENDS.items() if is_vector_operation(mode)},
-    "DIFFERENCE": lambda a, b: abs(a - b),
-    "SCREEN": lambda a, b: 1.0 - (1.0 - a) * (1.0 - b),
-    "EXCLUSION": lambda a, b: a + b - a * b * 2.0,
-    "SOFT_LIGHT": lambda a, b: (1.0 - a) * b * a + a * (1.0 - (1.0 - b) * (1.0 - a)),
-    "LINEAR_LIGHT": lambda a, b: a + b * 2.0 - 1.0,
-})
-"""What each blend mode that treats every channel alike reaches at full strength."""
 
 
 def _blended(given: Given, expr: Expr, /) -> Input:
@@ -362,21 +450,6 @@ def _waved(given: Given, expr: Expr, /) -> Input:
     return {"SIN": math("SINE", phase - pi / 2.0) * 0.5 + 0.5, "SAW": math("FRACT", turns), "TRI": abs(turns - math("FLOOR", turns + 0.5)) * 2.0}[str(expr.members["wave_profile"])]
 
 
-_SWIRLS: Final[tuple[tuple[int, Callable[[Expr, Expr, Expr], Expr]], ...]] = (
-    (1, lambda a, b, c: -math("COSINE", a - b + c)),
-    (0, lambda a, b, c: math("COSINE", a - b - c)),
-    (2, lambda a, b, c: math("SINE", -a - b - c)),
-    (0, lambda a, b, c: -math("COSINE", b - a - c)),
-    (1, lambda a, b, c: -math("SINE", b - a + c)),
-    (1, lambda a, b, c: -math("COSINE", b - a + c)),
-    (0, lambda a, b, c: math("COSINE", a + b + c)),
-    (2, lambda a, b, c: math("SINE", a + b - c)),
-    (0, lambda a, b, c: -math("COSINE", c - a - b)),
-    (1, lambda a, b, c: -math("SINE", a - b + c)),
-)
-"""Lane that each step of Magic Texture replaces, and by what."""
-
-
 def _swirled(given: Given, expr: Expr, /) -> Input:
     """Writes out Magic Texture, one trigonometric step for each level of its depth."""
     point, gain, depth = vector_math("SCALE", given["Vector"], given["Scale"]), given["Distortion"], expr.members["turbulence_depth"]
@@ -450,76 +523,6 @@ def _circled(axis: str, /) -> Input:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-SCALAR_MODES: Final[Mapping[str, "rna_enums.NodeMathItems"]] = MappingProxyType({
-    **{mode.lower(): mode for mode in ("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE", "POWER", "FLOOR", "CEIL", "SQRT", "SIGN", "ROUND", "FRACT")},
-    "atan2": "ARCTAN2",
-    "absval": "ABSOLUTE",
-    "min": "MINIMUM",
-    "max": "MAXIMUM",
-    "sin": "SINE",
-    "cos": "COSINE",
-    "tan": "TANGENT",
-    "asin": "ARCSINE",
-    "acos": "ARCCOSINE",
-    "exp": "EXPONENT",
-    "modulo": "FLOORED_MODULO",
-})
-
-_OPERATIONS: Final = (
-    *(Operation(name, math(mode)) for name, mode in SCALAR_MODES.items()),
-    *(
-        Operation(name, vector_math(mode), ("vector3",))
-        for name, mode in (
-            *((name, mode) for name, mode in SCALAR_MODES.items() if is_vector_operation(mode)),
-            ("fract", "FRACTION"),
-            ("normalize", "NORMALIZE"),
-            ("distance", "DISTANCE"),
-            ("dotproduct", "DOT_PRODUCT"),
-            ("crossproduct", "CROSS_PRODUCT"),
-            ("magnitude", "LENGTH"),
-        )
-    ),
-    Operation("multiply", vector_math("SCALE"), ("vector3", "float")),
-    Operation("ifgreater", math("GREATER_THAN"), fixed={"in1": 1.0, "in2": 0.0}),
-    Operation("ln", math("LOGARITHM"), constants=(e,)),
-    Operation("clamp", Expr.of(bpy.types.ShaderNodeClamp, socket_type=bpy.types.NodeSocketFloat, clamp_type="MINMAX")),
-    Operation("remap", Expr.of(bpy.types.ShaderNodeMapRange, socket_type=bpy.types.NodeSocketFloat, data_type="FLOAT", interpolation_type="LINEAR", clamp=False)),
-    Operation("smoothstep", Expr.of(bpy.types.ShaderNodeMapRange, socket_type=bpy.types.NodeSocketFloat, data_type="FLOAT", interpolation_type="SMOOTHSTEP"), constants=(0.0, 1.0)),
-    *(
-        Operation(
-            "mix",
-            mix(None, None, None, socket_type=SOCKET_TYPES[reads[-1]], factor_mode="NON_UNIFORM" if reads[0] == "vector3" else None, clamp_factor=False, clamp_result=False),
-            reads,
-            order=("mix", "bg", "fg"),
-        )
-        for reads in (("float",), ("vector3",), ("float", "vector3"), ("float", "color3"))
-    ),
-    *(Operation("extract", Expr(kind=bpy.types.ShaderNodeSeparateXYZ, socket=lane), ("vector3",), fixed={"index": index}) for index, lane in enumerate(XYZ)),
-    *(Operation("extract", Expr(kind=bpy.types.ShaderNodeSeparateColor, socket=lane, members={"mode": "RGB"}), ("color3",), fixed={"index": index}) for index, lane in enumerate(RGB)),
-    Operation("combine3", Expr.of(bpy.types.ShaderNodeCombineXYZ, socket_type=bpy.types.NodeSocketVector)),
-    Operation("combine3", Expr.of(bpy.types.ShaderNodeCombineColor, socket_type=bpy.types.NodeSocketColor, mode="RGB")),
-    Operation("power", Expr.of(bpy.types.ShaderNodeGamma, socket_type=bpy.types.NodeSocketColor), ("color3", "float")),
-    Operation("blackbody", Expr.of(bpy.types.ShaderNodeBlackbody, socket_type=bpy.types.NodeSocketColor)),
-    *(
-        Operation(category, Expr(kind=kind, socket=socket, socket_type=bpy.types.NodeSocketVector), fixed={"space": space})
-        for kind, space, position in ((bpy.types.ShaderNodeNewGeometry, "world", "Position"), (bpy.types.ShaderNodeTexCoord, "object", "Object"))
-        for category, socket in (("position", position), ("normal", "Normal"))
-    ),
-    *(
-        Operation(
-            f"transform{kind.lower()}",
-            Expr.of(bpy.types.ShaderNodeVectorTransform, socket_type=bpy.types.NodeSocketVector, vector_type=kind, convert_from=origin.upper(), convert_to=target.upper()),
-            ("vector3",),
-            fixed={"fromspace": origin, "tospace": target},
-        )
-        for kind in ("VECTOR", "POINT", "NORMAL")
-        for origin, target in (("world", "object"), ("object", "world"))
-    ),
-)
-
-BY_NODE: Final = MappingProxyType(grouped((row.template.kind, row) for row in _OPERATIONS))
-BY_CATEGORY: Final = MappingProxyType(grouped((row.category, row) for row in _OPERATIONS))
-
 COMPOSITES: Final[Mapping[type[bpy.types.Node], Callable[[Given, Expr], Input]]] = MappingProxyType({
     **dict.fromkeys((bpy.types.ShaderNodeMath, bpy.types.ShaderNodeVectorMath), _calculated),
     bpy.types.ShaderNodeClamp: lambda given, _: _bounded(given["Value"], math("MINIMUM", given["Min"], given["Max"]), math("MAXIMUM", given["Min"], given["Max"])),
@@ -544,9 +547,6 @@ COMPOSITES: Final[Mapping[type[bpy.types.Node], Callable[[Given, Expr], Input]]]
     bpy.types.ShaderNodeLayerWeight: _weighed,
 })
 """Blender nodes MaterialX states as several, each written out in simpler Blender nodes from its inputs by socket and the node itself, or as nothing for a mode MaterialX cannot state."""
-
-SETTLED: Final = frozenset(("Blend", "Detail", "Distortion"))
-"""Inputs that decide the shape of a node written out, so a linked one can leave it without an equivalent."""
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

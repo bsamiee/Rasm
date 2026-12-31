@@ -36,6 +36,24 @@ class Overscan(bpy.types.PropertyGroup):
     overscan: Annotated[float, bpy.props.FloatProperty(name="Overscan", description="Share of frame side added past each edge, camera widened to keep view", min=0.0, soft_max=0.25, precision=3)]
 
 
+class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
+    """Overscan a scene stores, commands for its render border, and the pixels and length of a render under Blender's format and frame range settings."""
+
+    key: ClassVar[Identifier] = "framing"
+    attachment: ClassVar[Attachment[Overscan]] = Attachment(key=key, form=Overscan, owner=bpy.types.Scene)
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (attachment,)
+
+    @staticmethod
+    def framing(addon: Addon, scene: bpy.types.Scene, /) -> Outcome[Framing]:
+        """Returns the framing a scene renders with its overscan."""
+        return FrameSize.attachment.read(addon, scene).map(lambda held: Framing.of(scene.render, held.overscan))
+
+    @staticmethod
+    def declarations(_addon: Addon, /) -> Declarations:
+        """Registers the commands and readings."""
+        return (camera_border, selection_border, Append(target=RENDER_PT_format, items=(Label(_rendered_size),)), Append(target=RENDER_PT_frame_range, items=(Label(_durations),)))
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -64,32 +82,12 @@ def _rendered_size(addon: Addon, context: bpy.types.Context, /) -> list[str]:
 def _durations(_addon: Addon, context: bpy.types.Context, /) -> list[str]:
     return [
         ", ".join(
-            f"{label} {bpy.utils.smpte_from_frame(end - start + 1)}, {end - start + 1} frames"
+            f"{label} {bpy.utils.smpte_from_frame(count)}, {count} frames"
             for label, start, end in (("Total", scene.frame_start, scene.frame_end), ("Preview", scene.frame_preview_start, scene.frame_preview_end))[: 1 + scene.use_preview_range]
+            for count in (end - start + 1,)
         )
         for scene in option.of_optional(context.scene).to_list()
     ]
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
-    """Overscan a scene stores, commands for its render border, and the pixels and length of a render under Blender's format and frame range settings."""
-
-    key: ClassVar[Identifier] = "framing"
-    attachment: ClassVar[Attachment[Overscan]] = Attachment(key=key, form=Overscan, owner=bpy.types.Scene)
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (attachment,)
-
-    @staticmethod
-    def framing(addon: Addon, scene: bpy.types.Scene, /) -> Outcome[Framing]:
-        """Returns the framing a scene renders with its overscan."""
-        return FrameSize.attachment.read(addon, scene).map(lambda held: Framing.of(scene.render, held.overscan))
-
-    @staticmethod
-    def declarations(_addon: Addon, /) -> Declarations:
-        """Registers the commands and readings."""
-        return (camera_border, selection_border, Append(target=RENDER_PT_format, items=(Label(_rendered_size),)), Append(target=RENDER_PT_frame_range, items=(Label(_durations),)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

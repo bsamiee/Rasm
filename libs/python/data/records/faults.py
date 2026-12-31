@@ -87,6 +87,8 @@ class _Bounded(reprlib.Repr):
         return str(x) if isinstance(x, array_type) else super().repr_instance(x, level)
 
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 _BOUNDED: Final = _Bounded(maxstring=sys.maxsize, maxother=sys.maxsize)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

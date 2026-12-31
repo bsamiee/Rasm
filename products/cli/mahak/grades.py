@@ -313,22 +313,6 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         held = {(scale.medium, scale.judge, scale.model): scale for scale in chain(earlier, apart)}
         return {judge: held[key] for judge, judgment in judges.items() if (key := (own.medium, judge, judgment.model)) in held}
 
-    def _history_constraints(self) -> Iterator[str]:
-        own = self.comparison
-        alike = tuple(held for held in self.history if held.anchor is None and held.sources == own.sources and held.rubric == rubric_digest(own.medium))
-        gone = dict.fromkeys(
-            " on ".join(dict.fromkeys((judge, judgment.model)))
-            for held in alike
-            if held.study == own.study
-            for judge, judgment in held.judges.items()
-            if not (judgment.aside or judgment.lacking or (judge in self.judges and judgment.models & self.judges[judge].models))
-        )
-        yield from active_messages(((gone, f"{', '.join(gone)} graded this study before and has to stay in it"),))
-        latest = {(held.study, held.seed): held.overall for held in alike if held.overall is not None}
-        yield from (f"study {study} gave the same pictures {before:.1f} at seed {seed}" for (study, seed), before in latest.items() if before < PASS_GRADE and (study, seed) != (own.study, own.seed))
-
-    # --- [EVIDENCE]
-
     @cached_property
     def _attribute_scores(self) -> Mapping[Attribute, tuple[float, ...]]:
         scores = grouped(entry for judgment in self.counted.values() for entry in judgment.candidate.items())
@@ -371,7 +355,35 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         known = held and len(held) == len(self.counted)
         return float(stats.t.ppf(_CONFIDENCE, min(len(scale.originals) for scale in held) - 1)) * math.hypot(*(scale.spread for scale in held)) / len(held) if known else None
 
-    # --- [RULES]
+    def grade(self, at: datetime, /) -> Grade:
+        """Only a candidate can earn a pass. Open notes leave the verdict unchanged."""
+        comparison, grades = self.comparison, {item: statistics.median_low(scores) for item, scores in self._attribute_scores.items()}
+        anchor = comparison.anchor is not None
+        hidden, wanted, caps = self._trials
+        score = min((_overall_score(grades.values()), *caps.values()))
+        reasons = {_State.UNUSABLE: comparison.faults, _State.CAPPED: tuple(caps), _State.PROVISIONAL: tuple(self._provisional_reasons(score)), _State.OPEN: active_messages(self._open_notes())}
+        stands = not any(said for state, said in reasons.items() if state is not _State.OPEN)
+        return Grade(
+            **{name: getattr(comparison, name) for name in Compared.__struct_fields__},
+            at=at,
+            rubric=rubric_digest(comparison.medium),
+            route=" / ".join(f"{side} {origin.route}" for side, origin in comparison.origins.items()),
+            folder=str(comparison.folder),
+            scope=comparison.coverage.scope,
+            samples=frozenset(frame.source for frame in comparison.frames) if anchor else frozenset(),
+            passed=not anchor and stands and score >= PASS_GRADE and all(grades.get(item, 0.0) >= ATTRIBUTE_FLOOR for item in Attribute),
+            findings=() if anchor else self._findings(grades),
+            calibrations=self.calibrations,
+            attributes=grades,
+            overall=score if grades else None,
+            margin=self._margin,
+            reasons=reasons,
+            hidden=hidden,
+            wanted=wanted,
+            statistics={**comparison.statistics, **comparison.motion},
+            keep=tuple(dict.fromkeys(strength for judgment in self.counted.values() for strength in judgment.strengths))[:3],
+            judges={judge: copy.replace(judgment, aside=self.excluded.get(judge, ""), marks=(), differences=(), strengths=()) for judge, judgment in self.judges.items()},
+        )
 
     def _provisional_reasons(self, score: float, /) -> Iterator[str]:
         comparison, surest = self.comparison, score - (self._margin or 0.0)
@@ -418,14 +430,26 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             ),
         ))
 
+    def _history_constraints(self) -> Iterator[str]:
+        own = self.comparison
+        alike = tuple(held for held in self.history if held.anchor is None and held.sources == own.sources and held.rubric == rubric_digest(own.medium))
+        gone = dict.fromkeys(
+            " on ".join(dict.fromkeys((judge, judgment.model)))
+            for held in alike
+            if held.study == own.study
+            for judge, judgment in held.judges.items()
+            if not (judgment.aside or judgment.lacking or (judge in self.judges and judgment.models & self.judges[judge].models))
+        )
+        yield from active_messages(((gone, f"{', '.join(gone)} graded this study before and has to stay in it"),))
+        latest = {(held.study, held.seed): held.overall for held in alike if held.overall is not None}
+        yield from (f"study {study} gave the same pictures {before:.1f} at seed {seed}" for (study, seed), before in latest.items() if before < PASS_GRADE and (study, seed) != (own.study, own.seed))
+
     def _open_notes(self) -> Iterator[tuple[object, str]]:
         for judge, causes in self.gaps.items():
             judgment, mean = self.judges[judge], _overall_score(self.judges[judge].candidate.values())
             again = " in ".join(filter(None, (f"{judge} can look at the marks again beside the reference", judgment.folder)))
             yield judge not in self.counted and judgment.candidate, f"{judge} gives {mean:.1f} and is not counted beside settled judges: {'; '.join(causes)}"
             yield judgment.marks and not judgment.looked, ": ".join(filter(None, (again, "; ".join(judgment.refusals))))
-
-    # --- [GRADE]
 
     def _findings(self, grades: Mapping[Attribute, float], /) -> tuple[_Finding, ...]:
         comparison = self.comparison
@@ -465,36 +489,6 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         worst = grouped((held.attribute, (judge, held)) for judge, held in found).values()
         return tuple(starmap(locate_finding, chain.from_iterable(rows[:CLIP_RUN] for rows in worst)))
-
-    def grade(self, at: datetime, /) -> Grade:
-        """Only a candidate can earn a pass. Open notes leave the verdict unchanged."""
-        comparison, grades = self.comparison, {item: statistics.median_low(scores) for item, scores in self._attribute_scores.items()}
-        anchor = comparison.anchor is not None
-        hidden, wanted, caps = self._trials
-        score = min((_overall_score(grades.values()), *caps.values()))
-        reasons = {_State.UNUSABLE: comparison.faults, _State.CAPPED: tuple(caps), _State.PROVISIONAL: tuple(self._provisional_reasons(score)), _State.OPEN: active_messages(self._open_notes())}
-        stands = not any(said for state, said in reasons.items() if state is not _State.OPEN)
-        return Grade(
-            **{name: getattr(comparison, name) for name in Compared.__struct_fields__},
-            at=at,
-            rubric=rubric_digest(comparison.medium),
-            route=" / ".join(f"{side} {origin.route}" for side, origin in comparison.origins.items()),
-            folder=str(comparison.folder),
-            scope=comparison.coverage.scope,
-            samples=frozenset(frame.source for frame in comparison.frames) if anchor else frozenset(),
-            passed=not anchor and stands and score >= PASS_GRADE and all(grades.get(item, 0.0) >= ATTRIBUTE_FLOOR for item in Attribute),
-            findings=() if anchor else self._findings(grades),
-            calibrations=self.calibrations,
-            attributes=grades,
-            overall=score if grades else None,
-            margin=self._margin,
-            reasons=reasons,
-            hidden=hidden,
-            wanted=wanted,
-            statistics={**comparison.statistics, **comparison.motion},
-            keep=tuple(dict.fromkeys(strength for judgment in self.counted.values() for strength in judgment.strengths))[:3],
-            judges={judge: copy.replace(judgment, aside=self.excluded.get(judge, ""), marks=(), differences=(), strengths=()) for judge, judgment in self.judges.items()},
-        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

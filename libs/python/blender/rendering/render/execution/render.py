@@ -117,9 +117,9 @@ class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             started = self._run("INVOKE_DEFAULT")
             while bpy.app.is_job_running("RENDER"):
                 yield 0.0
-        if cancelled and started.is_ok():
-            return Error((cancelled[0], *cancelled[1:]))
-        return started.filter_with(lambda _: not self.silent or active_slot(self.scene).filter(lambda slot: slot.is_animation).is_some(), lambda _: Fault.of(BlenderReason.CANCELLED, self.scene))
+        return started.filter_with(lambda _: not cancelled, lambda _: (cancelled[0], *cancelled[1:])).filter_with(
+            lambda _: not self.silent or active_slot(self.scene).filter(lambda slot: slot.is_animation).is_some(), lambda _: Fault.of(BlenderReason.CANCELLED, self.scene)
+        )
 
     def _run(self, context: "rna_enums.OperatorContextItems") -> Outcome[object]:
         return call_operator(self.operator, self.properties, context=context, override=render_context(self.scene))

@@ -3,7 +3,7 @@
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager, ExitStack
 import datetime
-from functools import partial
+from functools import cache, cached_property, partial
 import os
 from pathlib import Path
 import posixpath
@@ -232,14 +232,58 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
         return self.picture(scene).bind(placed)
 
 
-DECODER: Final = msgspec.msgpack.Decoder(OutputPath, dec_hook=lambda kind, value: kind(value))
+class ScenePaths(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+    """Output settings of every scene, which keep `render.filepath` to them, with their commands and panel.
+
+    The panel shows the take, the folder, and the settings with their presets. `output_replace` and `output_version` edit File Output nodes, for a menu of the node editor.
+    """
+
+    key: ClassVar[Identifier] = "output_paths"
+    attachment: ClassVar[Attachment[Outputs]] = Attachment(
+        key="outputs", form=Outputs, owner=bpy.types.Scene, update=reconciling(bpy.types.Scene, lambda _scene, addon: _refreshed(addon).map(lambda _: NOTHING))
+    )
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (attachment,)
+
+    @cached_property
+    def panel(self) -> Panel:
+        """Panel holding the take, folder, and scene output settings with presets."""
+        return Panel(key=self.key, items=(Button(output_take), Button(output_folder), Form(self.attachment, presets=Preset(key=self.key, decoder=msgspec.json.Decoder(Snapshot)))), default_closed=True)
+
+    @classmethod
+    def path(cls, addon: Addon, scene: bpy.types.Scene, /, *, day: datetime.date | None = None, file: Path | None = None) -> Outcome[OutputPath]:
+        """Returns where a scene writes: the path kept with it, else what its settings state on a day and for a file, those of today and of the open file when `None`."""
+
+        def stated(held: Outputs) -> Outcome[OutputPath]:
+            return OutputPath.of(scene, held.template, variable=held.variable if held.use_variable else None, stem=held.stem, version=held.version, file=file, day=day)
+
+        return OutputPath.read(scene, namespace=addon.manifest.id, file=file).bind(lambda kept: kept.map(Ok).default_with(lambda: cls.attachment.read(addon, scene).bind(stated)))
+
+    @staticmethod
+    @contextmanager
+    def declarations(addon: Addon) -> Generator[Declarations]:
+        """Returns the commands and what recomposes the paths: a load, a save, and a renamed layer or folder."""
+        with addon.scheduler.deferred(lambda: _refreshed(addon).map(lambda _: NOTHING)) as schedule:
+            yield (
+                output_replace,
+                output_version,
+                output_take,
+                output_folder,
+                Handler(bpy.app.handlers.load_post, lambda _: _refreshed(addon)),
+                Handler(bpy.app.handlers.save_pre, lambda path: _refreshed(addon, Path(path) if path else None)),
+                Handler(bpy.app.handlers.save_post, lambda _: _refreshed(addon)),
+                *(
+                    Subscription(owner, (key,), lambda: Ok(schedule()))
+                    for owner, key in ((bpy.types.ViewLayer, "name"), (bpy.types.Scene, "view_layers"), (bpy.types.PreferencesFilePaths, "render_output_directory"))
+                ),
+            )
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def relative_text(path: str, folder: Path, /) -> str:
     """Returns a path as a file in a folder names it, an absolute one on another drive as it is and a last slash kept."""
-    named = catch(lambda: bpy.path.relpath(path, start=str(folder)), exception=ValueError)().default_value(path).replace(os.sep, "/")
+    named = catch(bpy.path.relpath, exception=ValueError)(path, start=str(folder)).default_value(path).replace(os.sep, "/")
     return f"{named}/" if path.endswith(("/", os.sep)) and not named.endswith("/") else named
 
 
@@ -278,8 +322,13 @@ def _escaped(text: str, /) -> str:
     return os.fsdecode(bpy.path.template_escape(text))
 
 
+@cache
+def _decoder() -> msgspec.msgpack.Decoder[OutputPath]:
+    return msgspec.msgpack.Decoder(OutputPath, dec_hook=lambda kind, value: kind(value))
+
+
 def _stored(namespace: str, /) -> RecordProperty[OutputPath]:
-    return RecordProperty.of(namespace, "output_path", DECODER, enc_hook=lambda value: value.as_posix() if isinstance(value, Path) else value)
+    return RecordProperty.of(namespace, "output_path", _decoder(), enc_hook=lambda value: value.as_posix() if isinstance(value, Path) else value)
 
 
 def _root(folder: Path | str | None, variable: str | None, source: Path | None, /) -> Outcome[tuple[str, Path]]:
@@ -310,51 +359,6 @@ def _refreshed(addon: Addon, file: Path | None = None) -> Outcome[None]:
         return ScenePaths.path(addon, scene, file=file).bind(lambda path: path.picture(scene)).bind(lambda text: write(scene.render, {"filepath": text}))
 
     return ScenePaths.attachment.bound(addon).bind(lambda held: accumulated(recomposed(scene) for scene in bpy.data.scenes if held.stored(scene) and not scene.is_runtime_data).map(lambda _: None))
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
-    """Output settings of every scene, which keep `render.filepath` to them, with their commands and panel.
-
-    The panel shows the take, the folder, and the settings with their presets. `output_replace` and `output_version` edit File Output nodes, for a menu of the node editor.
-    """
-
-    key: ClassVar[Identifier] = "output_paths"
-    attachment: ClassVar[Attachment[Outputs]] = Attachment(
-        key="outputs", form=Outputs, owner=bpy.types.Scene, update=reconciling(bpy.types.Scene, lambda _scene, addon: _refreshed(addon).map(lambda _: NOTHING))
-    )
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (attachment,)
-    panel: ClassVar[Panel] = Panel(key=key, items=(Button(output_take), Button(output_folder), Form(attachment, presets=Preset(key=key, decoder=msgspec.json.Decoder(Snapshot)))), default_closed=True)
-
-    @classmethod
-    def path(cls, addon: Addon, scene: bpy.types.Scene, /, *, day: datetime.date | None = None, file: Path | None = None) -> Outcome[OutputPath]:
-        """Returns where a scene writes: the path kept with it, else what its settings state on a day and for a file, those of today and of the open file when `None`."""
-
-        def stated(held: Outputs) -> Outcome[OutputPath]:
-            return OutputPath.of(scene, held.template, variable=held.variable if held.use_variable else None, stem=held.stem, version=held.version, file=file, day=day)
-
-        return OutputPath.read(scene, namespace=addon.manifest.id, file=file).bind(lambda kept: kept.map(Ok).default_with(lambda: cls.attachment.read(addon, scene).bind(stated)))
-
-    @staticmethod
-    @contextmanager
-    def declarations(addon: Addon) -> Generator[Declarations]:
-        """Returns the commands and what recomposes the paths: a load, a save, and a renamed layer or folder."""
-        with addon.scheduler.deferred(lambda: _refreshed(addon).map(lambda _: NOTHING)) as schedule:
-            yield (
-                output_replace,
-                output_version,
-                output_take,
-                output_folder,
-                Handler(bpy.app.handlers.load_post, lambda _: _refreshed(addon)),
-                Handler(bpy.app.handlers.save_pre, lambda path: _refreshed(addon, Path(path) if path else None)),
-                Handler(bpy.app.handlers.save_post, lambda _: _refreshed(addon)),
-                *(
-                    Subscription(owner, (key,), lambda: Ok(schedule()))
-                    for owner, key in ((bpy.types.ViewLayer, "name"), (bpy.types.Scene, "view_layers"), (bpy.types.PreferencesFilePaths, "render_output_directory"))
-                ),
-            )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

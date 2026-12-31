@@ -25,6 +25,7 @@ from rasm.records.fields import Unit
 
 POINTS_PER_STOP: Final = 12.0
 BASE: Final = Film()
+
 STOCKS: Final[Mapping[str, Film]] = MappingProxyType({
     "Film": BASE,
     "Film Nostalgia": msgspec.structs.replace(

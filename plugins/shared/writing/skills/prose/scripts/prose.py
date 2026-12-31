@@ -37,13 +37,6 @@ lazy import regex
 lazy import tree_sitter
 lazy from wcwidth import width
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_ARTICLE = re.compile(r"(?i)(?:a|an|the)\s+\S")
-_COLUMNS = 150
-_LABEL = re.compile(r"\[[^\]]*\]")
-_TERMINAL = re.compile(r"(?<=[^\s.,;!?])[.,;!?]+$")
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 # --- [ALIASES]
@@ -285,6 +278,34 @@ class _Source(msgspec.Struct, frozen=True, dict=True):
         return next((p for p in range(n - 1, -1, -1) if (t := self.texts[p]).strip() and (_indent(t) < depth or (yaml and t == "---"))), -1) if depth or yaml else -1
 
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_ARTICLE = re.compile(r"(?i)(?:a|an|the)\s+\S")
+_COLUMNS = 150
+_LABEL = re.compile(r"\[[^\]]*\]")
+_TERMINAL = re.compile(r"(?<=[^\s.,;!?])[.,;!?]+$")
+
+_ALIGNS: frozendict[str, tuple[str, str]] = frozendict({"Center": (":-:", "^"), "Right": ("-:", ">")})
+_BLOCK_STARTS = frozenset({"MetadataBlock", "CodeBlock", "HtmlBlock", "Heading", "Paragraph", "List", "BlockQuote", "Table"})
+_FENCE = re.compile(r"\s*[`~]{3,}\s*(?P<language>[+\w-]+)")
+_FENCE_SUFFIXES = frozendict({"bash": ".sh", "c++": ".cpp", "csharp": ".cs", "objcpp": ".mm", "objectivec": ".m", "objectivecpp": ".mm", "python": ".py", "rust": ".rs", "typst": ".typ"})
+_LEADER = re.compile(r"(?P<chain>\[[^\]]*\](?:-\[[^\]]*\])*)(?:\((?P<path>[^)]*)\):|:?) ")
+_LEAF_KINDS: frozendict[str | None, _BlockKind] = frozendict({"Table": "table", "MetadataBlock": "front_matter", "HtmlBlock": "html_block", None: "hr"})
+_NUMBER = re.compile(r"\d+(?:\.\w+)+\.(?= )")
+_TRAILING_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|$")
+_UNESCAPED_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|")
+
+_BIDI_CONTROLS = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+_DELIMITERS = re.compile(r"^/[/*]+[ \t]*|[ \t]*\*+/$")
+
+_DIRECTIVE = re.compile(
+    r"@[a-z]|[a-z][a-z0-9-]*(?::|-(?:ignore|disable|enable|expect-error|nocheck)\b| (?:disable|enable)\b)|noqa\b|NOLINT(?:NEXTLINE|BEGIN|END)?\b|clang-format (?:off|on)\b|IWYU pragma:|<(?:(?:reference|amd-module)\b|auto-generated ?/>)|Copyright \S|SPDX-License-Identifier:"
+)
+
+_DIRECTIVE_ARGUMENT = re.compile(r"\s(?P<comment>//.*)$")
+_LINE_COMMENT = re.compile(r"(?P<marker><!--|[!\"#%&'()*,\-./:;?@\[\\\]_{}]+)\s(?P<body>\s*(?:(?<=<!-- )|---\s+)(?P<label>\[[^\]]+\])(?P<fill>\s*[-─]+)?|\S.*)")
+_LUA_LONG_COMMENT = re.compile(r"^--\[=*\[")
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [TEXT]
@@ -376,16 +397,6 @@ def _applied[D: (_Markdown, _Source)](doc: D, fix: Callable[[D], Iterable[_Edit]
 
 
 # --- [MARKDOWN]
-
-_ALIGNS: frozendict[str, tuple[str, str]] = frozendict({"Center": (":-:", "^"), "Right": ("-:", ">")})
-_BLOCK_STARTS = frozenset({"MetadataBlock", "CodeBlock", "HtmlBlock", "Heading", "Paragraph", "List", "BlockQuote", "Table"})
-_FENCE = re.compile(r"\s*[`~]{3,}\s*(?P<language>[+\w-]+)")
-_FENCE_SUFFIXES = frozendict({"bash": ".sh", "c++": ".cpp", "csharp": ".cs", "objcpp": ".mm", "objectivec": ".m", "objectivecpp": ".mm", "python": ".py", "rust": ".rs", "typst": ".typ"})
-_LEADER = re.compile(r"(?P<chain>\[[^\]]*\](?:-\[[^\]]*\])*)(?:\((?P<path>[^)]*)\):|:?) ")
-_LEAF_KINDS: frozendict[str | None, _BlockKind] = frozendict({"Table": "table", "MetadataBlock": "front_matter", "HtmlBlock": "html_block", None: "hr"})
-_NUMBER = re.compile(r"\d+(?:\.\w+)+\.(?= )")
-_TRAILING_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|$")
-_UNESCAPED_PIPE = re.compile(r"(?<!\\)(?:\\\\)*\|")
 
 
 def _markdown(path: Path, texts: tuple[str, ...], /) -> tuple[_Markdown, tuple[_Finding, ...]]:
@@ -690,22 +701,22 @@ _MD_FIXES: tuple[Callable[[_Markdown], Iterable[_Edit]], ...] = (
 
 # --- [SOURCE]
 
-_BIDI_CONTROLS = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
-_DELIMITERS = re.compile(r"^/[/*]+[ \t]*|[ \t]*\*+/$")
-_DIRECTIVE = re.compile(
-    r"@[a-z]|[a-z][a-z0-9-]*(?::|-(?:ignore|disable|enable|expect-error|nocheck)\b| (?:disable|enable)\b)|noqa\b|NOLINT(?:NEXTLINE|BEGIN|END)?\b|clang-format (?:off|on)\b|IWYU pragma:|<(?:(?:reference|amd-module)\b|auto-generated ?/>)|Copyright \S|SPDX-License-Identifier:"
-)
-_DIRECTIVE_ARGUMENT = re.compile(r"\s(?P<comment>//.*)$")
-_LINE_COMMENT = re.compile(r"(?P<marker><!--|[!\"#%&'()*,\-./:;?@\[\\\]_{}]+)\s(?P<body>\s*(?:(?<=<!-- )|---\s+)(?P<label>\[[^\]]+\])(?P<fill>\s*[-─]+)?|\S.*)")
-_LUA_LONG_COMMENT = re.compile(r"^--\[=*\[")
-
 
 def _source(grammar: _Grammar, order: frozendict[str, int], texts: tuple[str, ...], /) -> tuple[_Source, tuple[_Finding, ...]]:
     doc = reduce(_applied, _SRC_FIXES, _Source(grammar, *grammar.lexed(texts)))
     sections = [(doc.section_scope(n), n, d.value) for n, d in doc.dividers if d.full]
     firsts = {(scope, label): n for scope, n, label in reversed(sections)}
     ranks = sorted(
-        (scope, n, label, -1 if idx == 0 and grammar.statement is not None and grammar.statement.match(next((t for t in doc.texts[n + 1 :] if t.strip()), "")) else order[label])
+        (
+            scope,
+            n,
+            label,
+            -1
+            if idx == 0 and grammar.statement is not None and grammar.statement.match(next((t for t in doc.texts[n + 1 :] if t.strip()), ""))
+            else max(order[label], types_rank)
+            if label == "[VALUES]" and (types_rank := order.get("[TYPES]")) is not None and (types_at := firsts.get((scope, "[TYPES]"))) is not None and types_at < n
+            else order[label],
+        )
         for idx, (scope, n, label) in enumerate(sections)
         if label in order
     )

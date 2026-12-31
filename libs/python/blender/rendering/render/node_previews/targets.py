@@ -83,6 +83,7 @@ class PreviewTarget(msgspec.Struct, frozen=True, kw_only=True):
     socket: str
     kind: type[bpy.types.NodeSocket]
     scalars: ClassVar[tuple[type[bpy.types.NodeSocket], ...]] = (bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketBool)
+    swatches: ClassVar[tuple[type[bpy.types.NodeSocket], ...]] = (*scalars, bpy.types.NodeSocketColor, bpy.types.NodeSocketVector)
 
     @property
     def valued(self) -> bool:
@@ -115,9 +116,6 @@ class NodeSetting(bpy.types.PropertyGroup):
 
     use_output: Annotated[bool, bpy.props.BoolProperty(name="Pick Output", description="Show the named output, first linked when off")]
     output: Annotated[str, bpy.props.StringProperty(name="Output", description="Name of the shown output")]
-
-
-SETTING: Final = Attachment(key="node_preview", form=NodeSetting, owner=bpy.types.Node)
 
 
 class Position(Enum):
@@ -175,8 +173,6 @@ class NodePreviews(bpy.types.PropertyGroup):
         return Rect(x=x, y=y, width=width, height=height), side
 
 
-NODE_PREVIEWS: Final = Attachment(key="node_previews", form=NodePreviews, owner=bpy.types.AddonPreferences)
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -190,12 +186,13 @@ def targets(addon: Addon, editor: Editor, tree: bpy.types.NodeTree, settings: No
         node for start in tree.nodes for end in struct_at(start, "paired_output", bpy.types.Node).to_list() for node in reachable((start,), lambda held: () if held == end else following[held])
     )
 
-    swatches = (*PreviewTarget.scalars, bpy.types.NodeSocketColor, bpy.types.NodeSocketVector)
-
     def chosen(node: bpy.types.Node, setting: NodeSetting) -> tuple[tuple[bpy.types.NodeSocket, type[bpy.types.NodeSocket]], ...]:
         fields = settings.fields and isinstance(node, bpy.types.ShaderNode)
         eligible = tuple(
-            (socket, kind) for socket in node.outputs if socket.enabled and not socket.hide if (kind := base_socket(type(socket))) is bpy.types.NodeSocketGeometry or (fields and kind in swatches)
+            (socket, kind)
+            for socket in node.outputs
+            if socket.enabled and not socket.hide
+            if (kind := base_socket(type(socket))) is bpy.types.NodeSocketGeometry or (fields and kind in PreviewTarget.swatches)
         )
         linked = tuple(output for output in eligible if output[0].is_linked)
         if settings.every:
@@ -240,6 +237,11 @@ def enclosing(space: bpy.types.SpaceNodeEditor) -> Outcome[tuple[str, ...]]:
 
     return accumulated(itertools.starmap(entered, itertools.pairwise(item.node_tree for item in space.path)))
 
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+SETTING: Final = Attachment(key="node_preview", form=NodeSetting, owner=bpy.types.Node)
+NODE_PREVIEWS: Final = Attachment(key="node_previews", form=NodePreviews, owner=bpy.types.AddonPreferences)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

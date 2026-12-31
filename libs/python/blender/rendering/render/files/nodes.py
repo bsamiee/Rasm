@@ -64,8 +64,10 @@ class FileItem(Item, frozen=True, kw_only=True):
 
     @override
     def members(self, definition: bpy.types.Struct, /) -> Mapping[str, Value]:
-        stated = ((name, getattr(self, name)) for name in ("socket_type", "vector_socket_dimensions", "override_node_format", "save_as_render"))
-        return {**{name: value for name, value in stated if value is not msgspec.UNSET}, **({} if self.format is msgspec.UNSET else self.format.members("format"))}
+        return {
+            **{name: value for name in ("socket_type", "vector_socket_dimensions", "override_node_format", "save_as_render") if (value := getattr(self, name)) is not msgspec.UNSET},
+            **({} if self.format is msgspec.UNSET else self.format.members("format")),
+        }
 
 
 class _Notes(msgspec.Struct, frozen=True, kw_only=True):

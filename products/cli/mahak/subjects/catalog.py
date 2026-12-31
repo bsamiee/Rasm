@@ -93,6 +93,8 @@ class Catalog(Lookup, frozen=True, kw_only=True):
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
+# --- [ENTRIES]
+
 
 def _recognize(catalog: Catalog, place: Place, /) -> tuple[Outcome[Subject], ...]:
     if place.path.suffix.lower() == ".wif":
@@ -169,6 +171,9 @@ def _entry(catalog: Catalog, row: Mapping[str, object], name: str, place: Place,
     return converted_value(Entry, name, own).bind(build)
 
 
+# --- [DESIGNS]
+
+
 def _design(catalog: Catalog, document: Path | Mapping[str, object], place: Place, /) -> Outcome[Subject]:
     row: Mapping[str, object] = {} if isinstance(document, Path) else document
     stages = (stage for key in DESIGN_STAGES if isinstance(rows := row.get(key), (list, tuple)) for stage in rows)
@@ -199,16 +204,22 @@ def _stage(word: str, /) -> Mapping[str, str]:
     return {"stage": name} if name.startswith("material_") else {"chain": name}
 
 
-def _local_paths(folder: Path, word: str, mark: str = "#", /) -> Iterator[tuple[str, str]]:
-    exists = catch(Path.exists, exception=OSError)
-    ends = tuple(found.start() for found in re.finditer(rf"{mark}|\Z", word))
-    return ((word[:at], word[at:]) for at in reversed(ends) if exists(folder / Path(word[:at]).expanduser()).default_value(value=False))
+# --- [SPECIFIERS]
 
 
 def portable_spec(word: str, /) -> str:
     """Only an existing path can absorb a literal `#` or a numeric suffix."""
     paths = _local_paths(Path(), word, r"#|:(?=-?\d{1,3}\Z)")
     return next((f"{portable_path(Path(name).expanduser().resolve())}{rest}" for name, rest in paths), word)
+
+
+def _local_paths(folder: Path, word: str, mark: str = "#", /) -> Iterator[tuple[str, str]]:
+    exists = catch(Path.exists, exception=OSError)
+    ends = tuple(found.start() for found in re.finditer(rf"{mark}|\Z", word))
+    return ((word[:at], word[at:]) for at in reversed(ends) if exists(folder / Path(word[:at]).expanduser()).default_value(value=False))
+
+
+# --- [FAULTS]
 
 
 def scope_faults(name: str, faults: Faults, /) -> Faults:

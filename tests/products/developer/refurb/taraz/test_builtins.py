@@ -10,6 +10,7 @@ from refurb_taraz.subscripts import ErrorUnsubscriptableBuiltin
 # --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorLiteralMappingProxy, ErrorUnsubscriptableBuiltin)
+
 CASES = frozendict(
     proxied=dedent("""\
         from collections.abc import Mapping
@@ -50,6 +51,7 @@ CASES = frozendict(
         type Lazy = memoryview[int]
     """),
 )
+
 REPAIRS = frozendict(subscripted=("View = memoryview[int]\n", "type View = memoryview[int]\n"))
 
 # --- [TESTS] ----------------------------------------------------------------------------

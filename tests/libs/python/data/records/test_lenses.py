@@ -7,7 +7,7 @@ import pytest
 
 from rasm.records.lenses import Lens
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _BaseItem(msgspec.Struct, frozen=True, kw_only=True):

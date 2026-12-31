@@ -32,10 +32,6 @@ class Handlers(Protocol):
         ...
 
 
-FILE_CHANGING: tuple[Handlers, ...] = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
-FILE_CHANGED: tuple[Handlers, ...] = (bpy.app.handlers.load_post, bpy.app.handlers.load_post_fail, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
-
-
 @dataclass(slots=True)
 class EventListeners:
     """One persistent Blender function per event, calling every listener the add-on holds there."""
@@ -76,6 +72,11 @@ class _Named(Protocol):
     @property
     def __name__(self) -> str: ...
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+FILE_CHANGING: tuple[Handlers, ...] = (bpy.app.handlers.load_pre, bpy.app.handlers.undo_pre, bpy.app.handlers.redo_pre)
+FILE_CHANGED: tuple[Handlers, ...] = (bpy.app.handlers.load_post, bpy.app.handlers.load_post_fail, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -54,14 +54,6 @@ from rasm.render.execution.render import is_private_render
 from rasm.visual_effects.library import EffectLibrary
 from rasm.visual_effects.operations import Operation, Result, Stream, StreamResource
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_HEADER: Final = "drawn"
-_STATE: Final = ".state"
-_INKS: Final = (("black", 0.0, 0.6), ("cyan", radians(-30.0), 0.0), ("magenta", radians(30.0), 0.0), ("yellow", radians(-45.0), 0.0))
-_EVERY_FRAME: Final = ImageFrames(frame_start=0, frame_duration=Descriptor.of(bpy.types.ImageUser, "frame_duration", bpy.types.IntProperty).prop.hard_max, frame_offset=-1)
-_DISPLAY_DATA: Final = ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA, alpha_mode="PREMUL", source="SEQUENCE", awaited=True)
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -112,9 +104,6 @@ class _State(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     picture: NDArray[numpy.float16]
     kept: tuple[StreamResource, ...]
-
-
-_DECODE: Final = catch(msgspec.json.Decoder(_Source).decode, exception=msgspec.DecodeError)
 
 
 class _Stored(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -601,6 +590,15 @@ class ContourHalftone(DrawnEffect, frozen=True, kw_only=True):
 
         return queue.upload(from_display(picture)).map(printed)
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_HEADER: Final = "drawn"
+_STATE: Final = ".state"
+_INKS: Final = (("black", 0.0, 0.6), ("cyan", radians(-30.0), 0.0), ("magenta", radians(30.0), 0.0), ("yellow", radians(-45.0), 0.0))
+_EVERY_FRAME: Final = ImageFrames(frame_start=0, frame_duration=Descriptor.of(bpy.types.ImageUser, "frame_duration", bpy.types.IntProperty).prop.hard_max, frame_offset=-1)
+_DISPLAY_DATA: Final = ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA, alpha_mode="PREMUL", source="SEQUENCE", awaited=True)
+_DECODE: Final = catch(msgspec.json.Decoder(_Source).decode, exception=msgspec.DecodeError)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

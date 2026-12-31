@@ -13,6 +13,7 @@ from refurb_taraz.sentinels import ErrorIdentitySentinel
 # --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorAliasedBinding, ErrorDiscardedIteration, ErrorDuplicateDefinition, ErrorIdentitySentinel, ErrorModuleCell, ErrorRacingTest, ErrorReexport)
+
 CASES = frozendict(
     relays=dedent("""
         import math
@@ -397,6 +398,7 @@ CASES = frozendict(
         __all__ = ["Path", "area", "colorsys", "json"]  # expect: TRZ128 `Path`; TRZ128 `json`
     """),
 )
+
 REPAIRS = frozendict(
     relayed=(
         dedent("""\

@@ -41,29 +41,6 @@ lazy import httptools
 lazy import psutil
 lazy import wcwidth
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_RECORDER_NAME = "preview-recorder"
-_REMOTE = ("desktop", "vscode", "mobile")
-_SURFACES = ("terminal", *_REMOTE)
-_REPLY = "PREVIEW-REPLY"
-_KEY = "preview"
-_QUIET = 0.5
-_ANSWER = 10.0
-_ATTRS = frozendict({1: "bold", 2: "dim", 3: "italic", 4: "underline", 5: "blink", 6: "blink2", 7: "reverse", 8: "conceal", 9: "strike", 21: "underline2", 51: "frame", 52: "encircle", 53: "overline"})
-_SGR_OFF = frozendict({22: (1, 2), 23: (3,), 24: (4, 21), 25: (5, 6), 27: (7,), 28: (8,), 29: (9,), 54: (51, 52), 55: (53,)})
-_SGR_COLORS = frozendict({39: "", **{30 + i: f"color({i})" for i in range(8)}, **{90 + i: f"color({i + 8})" for i in range(8)}})
-_LOG_BOUNDARY = re.compile(r"\n(?=\d{4}-\d\d-\d\dT)")
-_ENTRY = re.compile(r'\d{4}-\d\d-\d\dT\S+ \[(?P<level>[A-Z]+)\] (?:(?P<quoted>"(?:[^"\\]|\\.)*")\n?$|(?P<text>.*))', re.DOTALL)
-_RECORD = re.compile(rf"\[{_RECORDER_NAME}\] \$\.ui\.log \(to debug\): PREVIEW \d+ (?P<more>[01]) (?P<chunk>.*)", re.DOTALL)
-_MODULE = re.compile(r"hooks module (?P<plugin>\S+)@inline (?P<verdict>(?:loaded|failed to load|reloaded).*)", re.DOTALL)
-_RAISED = re.compile(r"Raised on (?:every attached surface|the (?P<surfaces>[a-z, ]+?) surfaces? only)\.\s*\*/\s*(?P<component>\w+)\??:")
-_BROKE = re.compile(r"\b(?:skipped|refused|threw|failed|did not load)\b")
-_MEASURES = re.compile(r" in \d+(?:\.\d+)?ms|\(\d+ more times?\)|plugin-toast-\S+")
-_ENCODE_JSON = msgspec.json.Encoder()
-_DECODE_STR = msgspec.json.Decoder(str)
-_DECODE_DICT = msgspec.json.Decoder(dict[str, object])
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 # --- [REPORTS]
@@ -302,9 +279,6 @@ class _Request(msgspec.Struct, frozen=True):
     stream: bool = False
 
 
-_DECODE_RECORD = msgspec.json.Decoder(_Record)
-_DECODE_REQUEST = msgspec.json.Decoder(_Request)
-
 # --- [SESSIONS]
 
 
@@ -396,8 +370,9 @@ class _Terminal:
                 break
         self.done.set()
 
-    async def settle(self, since: float, limit: float, /, *, quiet: float = _QUIET, until: re.Pattern[str] | None = None) -> str:
+    async def settle(self, since: float, limit: float, /, *, quiet: float | None = None, until: re.Pattern[str] | None = None) -> str:
         mark = len(self.log.entries)
+        wait = _QUIET if quiet is None else quiet
 
         while True:
             with anyio.move_on_after(0.05):
@@ -406,7 +381,7 @@ class _Terminal:
             now, last = anyio.current_time(), max(self.drawn, self.log.active)
             if self.done.is_set() or now >= since + limit:
                 return "unsettled" if last > since else "unchanged"
-            if last > since and now - last >= quiet and (until is None or any(until.search(entry[1]) for entry in self.log.entries[mark:] if isinstance(entry, tuple))):
+            if last > since and now - last >= wait and (until is None or any(until.search(entry[1]) for entry in self.log.entries[mark:] if isinstance(entry, tuple))):
                 return "settled"
 
     async def captured(self, seen: _Seen, step: _Step, /) -> _Seen:
@@ -555,6 +530,31 @@ class _Plan(msgspec.Struct, frozen=True):
         summary = f"live {label}: steps={len(self.steps)} seconds={anyio.current_time() - began:.1f}"
         return _Fact(summary, (*viewed, *(() if loaded else (_Fact("load: none", fault=True),)), *reports)), tuple(entry for entry in log.entries if isinstance(entry, _Record))
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_RECORDER_NAME = "preview-recorder"
+_REMOTE = ("desktop", "vscode", "mobile")
+_SURFACES = ("terminal", *_REMOTE)
+_REPLY = "PREVIEW-REPLY"
+_KEY = "preview"
+_QUIET = 0.5
+_ANSWER = 10.0
+_ATTRS = frozendict({1: "bold", 2: "dim", 3: "italic", 4: "underline", 5: "blink", 6: "blink2", 7: "reverse", 8: "conceal", 9: "strike", 21: "underline2", 51: "frame", 52: "encircle", 53: "overline"})
+_SGR_OFF = frozendict({22: (1, 2), 23: (3,), 24: (4, 21), 25: (5, 6), 27: (7,), 28: (8,), 29: (9,), 54: (51, 52), 55: (53,)})
+_SGR_COLORS = frozendict({39: "", **{30 + i: f"color({i})" for i in range(8)}, **{90 + i: f"color({i + 8})" for i in range(8)}})
+_LOG_BOUNDARY = re.compile(r"\n(?=\d{4}-\d\d-\d\dT)")
+_ENTRY = re.compile(r'\d{4}-\d\d-\d\dT\S+ \[(?P<level>[A-Z]+)\] (?:(?P<quoted>"(?:[^"\\]|\\.)*")\n?$|(?P<text>.*))', re.DOTALL)
+_RECORD = re.compile(rf"\[{_RECORDER_NAME}\] \$\.ui\.log \(to debug\): PREVIEW \d+ (?P<more>[01]) (?P<chunk>.*)", re.DOTALL)
+_MODULE = re.compile(r"hooks module (?P<plugin>\S+)@inline (?P<verdict>(?:loaded|failed to load|reloaded).*)", re.DOTALL)
+_RAISED = re.compile(r"Raised on (?:every attached surface|the (?P<surfaces>[a-z, ]+?) surfaces? only)\.\s*\*/\s*(?P<component>\w+)\??:")
+_BROKE = re.compile(r"\b(?:skipped|refused|threw|failed|did not load)\b")
+_MEASURES = re.compile(r" in \d+(?:\.\d+)?ms|\(\d+ more times?\)|plugin-toast-\S+")
+_ENCODE_JSON = msgspec.json.Encoder()
+_DECODE_STR = msgspec.json.Decoder(str)
+_DECODE_DICT = msgspec.json.Decoder(dict[str, object])
+_DECODE_RECORD = msgspec.json.Decoder(_Record)
+_DECODE_REQUEST = msgspec.json.Decoder(_Request)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

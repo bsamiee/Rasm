@@ -47,12 +47,14 @@ proof: Final = SoftProof(frames=frames, destination=destination, follows=(delive
 history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", frames=frames, view=exposed, follow_scene=True)
 meter: Final = AutoExposure(catalog=effect_chain.catalog, exposure=exposure, stops=item_key(Exposure.stops), gain=gain)
 calibration: Final = ChartCalibration(charts=ChartEditing(frames=frames, horizontal=Path("flip.svg"), vertical=Path("flip-vertical.svg")), effects=effect_chain.commands)
+
 comparison: Final = EffectComparison(
     catalog=effect_chain.catalog,
     tiles=effect_chain.tiles,
     looks=effect_chain.stack_editor.looks,
     apply=lambda addon, context, look: context_member(context, bpy.types.Scene).bind(lambda scene: effect_chain.stack_editor.apply_look(addon, scene, look)).map(lambda _: None),
 )
+
 declarations: Final = (
     frames,
     scopes,

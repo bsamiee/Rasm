@@ -21,6 +21,11 @@ from rasm.records.faults import Fault, Outcome, Reason
 type BlendMode = Literal["NONE", "ALPHA", "ALPHA_PREMULT", "ADDITIVE", "ADDITIVE_PREMULT", "MULTIPLY", "SUBTRACT", "INVERT"]
 type DepthTest = Literal["NONE", "ALWAYS", "LESS", "LESS_EQUAL", "EQUAL", "GREATER", "GREATER_EQUAL"]
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_BLENDS: Final[Mapping[str, BlendMode]] = MappingProxyType({mode: mode for mode in get_args(BlendMode.__value__)})
+_DEPTH_TESTS: Final[Mapping[str, DepthTest]] = MappingProxyType({mode: mode for mode in get_args(DepthTest.__value__)})
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -53,18 +58,12 @@ def pixel_projection(target: gpu.types.GPUOffScreen, *, clip: bool = True) -> Ge
         yield framebuffer
 
 
-_DEPTH_TESTS: Final[Mapping[str, DepthTest]] = MappingProxyType({mode: mode for mode in get_args(DepthTest.__value__)})
-
-
 @contextmanager
 def depth_tested(mode: DepthTest = "LESS_EQUAL", *, write: bool | None = None) -> Generator[None]:
     """Hides drawings behind the depth already in the view, and with `write` sets whether they add their own."""
     masking = nullcontext() if write is None else _restored(gpu.state.depth_mask_get(), gpu.state.depth_mask_set, write)
     with _restored(_DEPTH_TESTS[gpu.state.depth_test_get()], gpu.state.depth_test_set, mode), masking:
         yield
-
-
-_BLENDS: Final[Mapping[str, BlendMode]] = MappingProxyType({mode: mode for mode in get_args(BlendMode.__value__)})
 
 
 @contextmanager

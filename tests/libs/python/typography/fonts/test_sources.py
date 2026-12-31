@@ -21,6 +21,7 @@ from rasm.testing.outcomes import refused, settled
 # --- [VALUES] ---------------------------------------------------------------------------
 
 _SUB_REC = '<SubstLookupRecord index="0"><SequenceIndex value="0"/><LookupListIndex value="0"/></SubstLookupRecord>'
+
 _CONTEXTUAL_LOOKUPS = (
     '<LookupType value="1"/><LookupFlag value="0"/><SingleSubst index="0"><Substitution in="a" out="d"/></SingleSubst>',
     (

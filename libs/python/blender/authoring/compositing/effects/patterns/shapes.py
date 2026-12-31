@@ -565,6 +565,7 @@ shape: Final = CompositorEffect(
     main=(Shape.figure, Figure.ellipse, Ellipse.width),
     synonyms=("shapes", "rectangle", "box", "circle", "ellipse", "polygon", "star", "heart", "cross", "line", "progress bar", "grid", "ring", "sdf", "morph", "boolean", "mask"),
 )
+
 gradient: Final = CompositorEffect(
     Gradient,
     category="Creative",
@@ -572,7 +573,9 @@ gradient: Final = CompositorEffect(
     main=(Gradient.fill, Fill.gradient, GradientPaint.linear, LinearCourse.length),
     synonyms=("ramp", "graduated filter", "nd grad", "four color gradient", "checkerboard", "checker", "solid", "fill", "background", "color wash"),
 )
+
 lightning: Final = CompositorEffect(Lightning, category="Creative", mix=Mix.OVER, main=(Lightning.width,), synonyms=("bolt", "electricity", "spark", "arc", "thunder", "storm"))
+
 letterbox: Final = CompositorEffect(
     Letterbox,
     category="Creative",

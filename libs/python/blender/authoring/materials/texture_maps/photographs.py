@@ -69,16 +69,6 @@ from rasm.textures.synthesis.exemplars import Exemplar
 from rasm.textures.synthesis.plans import PatchPlan
 from rasm.textures.synthesis.solver import Guide, stroke_directions, Synthesis
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_SHOWN: Final = 1024
-"""Texels on the longer side of the picture somebody paints over."""
-
-_REST: Final = 1.0
-"""Seconds without a brush after which strokes are kept."""
-
-_USUAL: Final = Synthesis(size=(2.0, 2.0))
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -133,6 +123,9 @@ class Photographed:
         int, bpy.props.IntProperty(name="Turns", description="Ways a piece may lie around the circle, 1 upright alone, 2 upside down too, 4 on its sides as well", min=1, max=24, default=1)
     ]
     use_mirror: Annotated[bool, bpy.props.BoolProperty(name="Mirror", description="Pieces may also lie mirrored")]
+
+
+_USUAL: Final = Synthesis(size=(2.0, 2.0))
 
 
 class RepeatingTile:
@@ -433,6 +426,20 @@ class LaidMaterials:
     def _live(self) -> tuple[tuple[bpy.types.Material, _Laid], ...]:
         return tuple((material, self.held[material.session_uid]) for material in bpy.data.materials if material.session_uid in self.held)
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_SHOWN: Final = 1024
+"""Texels on the longer side of the picture somebody paints over."""
+
+_REST: Final = 1.0
+"""Seconds without a brush after which strokes are kept."""
+
+LAYING: Final = RecordProperty.of(NAMESPACE, "laid_photographs", msgspec.msgpack.Decoder(_Kept))
+"""What a material keeps of it in the .blend file."""
+
+PATCHES: Final = msgspec.msgpack.Decoder(_Patches, dec_hook=unpack_array)
+STROKES: Final = msgspec.msgpack.Decoder(NDArray[numpy.uint8], dec_hook=unpack_array)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -884,12 +891,6 @@ TILE: Final = Attachment(key="photographed_tile", form=PhotographedTile, owner=b
 
 LAID: Final = Resource[LaidMaterials](made=lambda addon: nullcontext(LaidMaterials(addon)), renewed=lambda laid: LaidMaterials(laid.addon))
 """What each material was laid from last, until another file opens."""
-
-LAYING: Final = RecordProperty.of(NAMESPACE, "laid_photographs", msgspec.msgpack.Decoder(_Kept))
-"""What a material keeps of it in the .blend file."""
-
-PATCHES: Final = msgspec.msgpack.Decoder(_Patches, dec_hook=unpack_array)
-STROKES: Final = msgspec.msgpack.Decoder(NDArray[numpy.uint8], dec_hook=unpack_array)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

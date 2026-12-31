@@ -27,10 +27,6 @@ from rasm.datablocks.rna.writes import write
 from rasm.records.faults import Fault, Outcome, present, Reason
 from rasm.review.viewport import viewport_camera
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_STYLES: Final = Resource[dict[AreaRef, Mapping[str, Assignable]]](made=lambda _addon: nullcontext({}), renewed=lambda _: {})
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -109,6 +105,8 @@ def render_from_viewport_camera(call: Call) -> Outcome[OperatorResult]:
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
+
+_STYLES: Final = Resource[dict[AreaRef, Mapping[str, Assignable]]](made=lambda _addon: nullcontext({}), renewed=lambda _: {})
 
 declarations: Final = (
     Append(target=VIEW3D_PT_shading, items=(Layout.grid(Button(set_view_style, enum="style"), columns=2, align=True, prerequisites=(_STYLES,)),)),

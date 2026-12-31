@@ -36,14 +36,6 @@ from rasm.render.resolution.framing import base_framing, Framing, render_rasters
 from rasm.render.view_layers.passes import enable_passes, PassRequest
 from rasm.render.view_layers.selection import rendered_layers
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-FRAME: Final[Identifier] = "frame"
-FRAME_READS: Final[tuple[tuple[type[BpyStruct], bpy.types.Property], ...]] = (
-    *((bpy.types.RenderSettings, bpy.types.RenderSettings.bl_rna.properties[name]) for name in ("pixel_aspect_x", "pixel_aspect_y", "resolution_x", "resolution_y", "resolution_percentage")),
-    *((bpy.types.UnitSettings, bpy.types.UnitSettings.bl_rna.properties[name]) for name in ("system", "scale_length")),
-)
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -90,12 +82,6 @@ class CameraFrame(msgspec.Struct, frozen=True, kw_only=True):
             ),
             (spec.full_width * scale * aspect / greater, spec.full_height * scale / greater),
         )
-
-
-FRAME_SOCKETS: Final = tuple(
-    msgspec.structs.replace(socket, key=key, name=bpy.path.display_name(key), hide_in_modifier=True) for key, part in controls(CameraFrame(), FRAME) for socket in (part.socket,) if socket is not None
-)
-FRAME_INPUTS: Final = replace_controls(CameraFrame(), {socket.key: group_input(socket) for socket in FRAME_SOCKETS}, FRAME)
 
 
 class GroupContext(msgspec.Struct, frozen=True, kw_only=True):
@@ -170,6 +156,21 @@ class GraphInputs(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         identifier, kind = self.output_ports.get(socket) or next((port for port in self.output_ports.values() if port[0] == socket), (socket, bpy.types.NodeSocketColor))
         return self.render.at(identifier, socket_type or kind)
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+FRAME: Final[Identifier] = "frame"
+
+FRAME_READS: Final[tuple[tuple[type[BpyStruct], bpy.types.Property], ...]] = (
+    *((bpy.types.RenderSettings, bpy.types.RenderSettings.bl_rna.properties[name]) for name in ("pixel_aspect_x", "pixel_aspect_y", "resolution_x", "resolution_y", "resolution_percentage")),
+    *((bpy.types.UnitSettings, bpy.types.UnitSettings.bl_rna.properties[name]) for name in ("system", "scale_length")),
+)
+
+FRAME_SOCKETS: Final = tuple(
+    msgspec.structs.replace(socket, key=key, name=bpy.path.display_name(key), hide_in_modifier=True) for key, part in controls(CameraFrame(), FRAME) for socket in (part.socket,) if socket is not None
+)
+
+FRAME_INPUTS: Final = replace_controls(CameraFrame(), {socket.key: group_input(socket) for socket in FRAME_SOCKETS}, FRAME)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

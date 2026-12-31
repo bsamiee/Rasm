@@ -101,9 +101,6 @@ class Routing(bpy.types.PropertyGroup):
     files: Annotated[PropertyCollection[PassFile], bpy.props.CollectionProperty(type=PassFile, name="Passes", description="File choice per pass")]
 
 
-ROUTING: Final = Attachment(key=PASS_FILES.key, form=Routing, owner=bpy.types.ViewLayer)
-
-
 class Recolor(Enum):
     """Colors an ID recolor writes onto layer names."""
 
@@ -117,90 +114,12 @@ class Recoloring(bpy.types.PropertyGroup):
     mode: Annotated[str, bpy.props.EnumProperty(name="Colors", description="Evenly spaced hues, or the held colors shuffled among names", items=enum_items(Recolor))]
 
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-@Operator.of(Recoloring)
-def ids_recolor(call: Call[Recoloring]) -> Outcome[OperatorResult]:
-    """Set evenly spaced hues on layer ID names, or shuffle their colors among them."""
-
-    def chosen(held: tuple[tuple[float, float, float], ...]) -> tuple[tuple[float, float, float], ...]:
-        match Recolor[call.properties.mode]:
-            case Recolor.SPREAD:
-                return Palette.SPECTRUM.colors(len(held), saturation=1.0, value=1.0)
-            case Recolor.SHUFFLE:
-                shuffled = list(held)
-                rng(content_hash(Routing, arrays=(numpy.asarray(held),))).shuffle(shuffled)
-                return tuple(shuffled)
-
-    def painted(layer: bpy.types.ViewLayer, routing: Routing) -> Outcome[OperatorResult]:
-        kinds = enum_flag(CryptomatteKind, routing.ids)
-        return accumulated(
-            entity.color.write(block, (*color, (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color)[3]))
-            for entity in kinds
-            for rows in (entity.entities(layer),)
-            for (_, block, _), color in zip(rows, chosen(tuple(color for _, _, color in rows)))
-        ).map(lambda priors: Finished() if any(prior.is_some() for prior in priors) else Cancelled(reason=f"{layer.name} {'ID colors hold chosen colors' if kinds else 'draws no ID colors'}"))
-
-    return combined(context_member(call.context, bpy.types.ViewLayer), ROUTING.read(call.addon, call.context)).bind(painted)
-
-
-@Operator.of()
-def passes_update(call: Call) -> Outcome[OperatorResult]:
-    """Reconcile scene pass routing and File Output nodes."""
-    return context_member(call.context, bpy.types.Scene).bind(lambda scene: FileOutputs.reconcile(call.addon, scene, ScenePaths.path(call.addon, scene))).map(lambda _: Finished())
-
-
-def _passes(addon: Addon) -> dict[str, PropertyCallbacks[PassName]]:
-    def items(_owner: PassName, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-        found = () if context is None else addon.log.to_option(unlisted(addon, context)).default_value(())
-        return enum_items((source.name, source.name, f"{source.output.name.title()} pass") for source in found)
-
-    return {"name": PropertyCallbacks[PassName](items=items)}
-
-
-@Operator.of(PassName, callbacks=_passes, invoke=Popup.search(), primary="name")
-def pass_file_add(call: Call[PassName]) -> Outcome[OperatorResult]:
-    """Add file choice for a layer pass."""
-    name = call.properties.name
-
-    def added(source: FileSocket) -> Outcome[OperatorResult]:
-        return ROUTING.read(call.addon, call.context).bind(lambda routing: write(routing.files.add(), {"name": name, "output": source.output.name})).map(lambda _: Finished())
-
-    return (
-        unlisted(call.addon, call.context).bind(lambda found: present(call.context.view_layer, name, next((source for source in found if source.name == name), None))).bind(added)
-        if name
-        else Ok(Cancelled(reason="Every layer pass has a file row"))
-    )
-
-
-def unlisted(addon: Addon, context: bpy.types.Context, /) -> Outcome[tuple[FileSocket, ...]]:
-    """Returns what the layer in context can write that no file row names."""
-    namespace = addon.manifest.id
-
-    def searched(layer: bpy.types.ViewLayer, scene: bpy.types.Scene) -> Outcome[tuple[FileSocket, ...]]:
-        nodes = (node for tree in PASS_FILES.find(namespace, source=scene).to_list() for node in KeyedTree.of(tree, namespace).nodes.values())
-        source = next((node for node in nodes if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene and node.layer == layer.name), None)
-        if source is None:
-            return Ok(())
-        return FileOutputs.chosen(addon, layer).bind(
-            lambda files: sources(scene, layer, render_layer(scene, layer.name), source, files, PassFlags.of()).map(
-                lambda sockets: tuple(socket for socket in sockets if socket.name not in files.outputs)
-            )
-        )
-
-    return combined(context_member(context, bpy.types.ViewLayer), context_member(context, bpy.types.Scene)).bind(searched)
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
 class FileOutputs(msgspec.Struct, frozen=True, dict=True):
     """Files that the view layers of a scene write as their settings state, with the commands and the panel of those settings."""
 
-    key: ClassVar[Identifier] = ROUTING.key
-    settings: ClassVar[Attachment[Routing]] = ROUTING
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (ROUTING, LAYER_TAG, ScenePaths.attachment, FrameSize.attachment)
+    key: ClassVar[Identifier] = PASS_FILES.key
+    settings: ClassVar[Attachment[Routing]] = Attachment(key=key, form=Routing, owner=bpy.types.ViewLayer)
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (settings, LAYER_TAG, ScenePaths.attachment, FrameSize.attachment)
     ownership: ClassVar[Ownership[bpy.types.CompositorNodeTree]] = PASS_FILES
 
     # --- [FILES]
@@ -215,7 +134,7 @@ class FileOutputs(msgspec.Struct, frozen=True, dict=True):
                 split=FileSplit[routing.split],
                 nuke=routing.nuke,
                 normals=VectorSpace[routing.normals],
-                world_vectors=tuple(map(str.strip, routing.world_vectors.split(","))),
+                world_vectors=tuple(part for raw in routing.world_vectors.split(",") if (part := raw.strip())),
                 totals=enum_flag(Family, routing.totals),
                 derived=enum_flag(Derived, routing.derived),
                 ids=enum_flag(CryptomatteKind, routing.ids),
@@ -224,7 +143,7 @@ class FileOutputs(msgspec.Struct, frozen=True, dict=True):
                 color=(color.r, color.g, color.b),
             )
 
-        return combined(ROUTING.read(addon, layer), LAYER_TAG.read(addon, layer)).map(stated)
+        return combined(FileOutputs.settings.read(addon, layer), LAYER_TAG.read(addon, layer)).map(stated)
 
     @classmethod
     def reconcile(cls, addon: Addon, scene: bpy.types.Scene, path: Outcome[OutputPath], /, *, scope: ExitStack | None = None) -> Outcome[bool]:
@@ -256,7 +175,7 @@ class FileOutputs(msgspec.Struct, frozen=True, dict=True):
     @classmethod
     def refresh(cls, addon: Addon, /) -> Outcome[None]:
         """Reconciles every scene of the file whose layers have settings of their own."""
-        return ROUTING.bound(addon).bind(
+        return cls.settings.bound(addon).bind(
             lambda routing: accumulated(
                 cls.reconcile(addon, scene, ScenePaths.path(addon, scene))
                 for scene in bpy.data.scenes
@@ -268,7 +187,7 @@ class FileOutputs(msgspec.Struct, frozen=True, dict=True):
 
     def panel(self, retention: Callable[[Addon], Outcome[Retention]] | None = None) -> Panel:
         """Returns File Output panel over context layer routing store."""
-        return Panel(key=self.key, title="File Output", items=(Layout(self._controls, prerequisites=(self,)), Form(ROUTING, retention=retention)), default_closed=True)
+        return Panel(key=self.key, title="File Output", items=(Layout(self._controls, prerequisites=(self,)), Form(self.settings, retention=retention)), default_closed=True)
 
     @staticmethod
     def presets(addon: Addon, /) -> Outcome[PresetList[Snapshot]]:
@@ -293,9 +212,9 @@ class FileOutputs(msgspec.Struct, frozen=True, dict=True):
                 "EEVEE Multipass": recipe(eevee | shadows | {flags.occlusion}, none, plain),
             }
             paths = (*(flag.path for _, flag in flags.every), *(f"{routing.name}.{prop.identifier}" for prop in routing.form.bl_rna.properties if prop.is_runtime))
-            return PresetList.settings(Preset(key=ROUTING.key, decoder=msgspec.json.Decoder(Snapshot), stock=stock), LayerScope.USED, paths)
+            return PresetList.settings(Preset(key=FileOutputs.key, decoder=msgspec.json.Decoder(Snapshot), stock=stock), LayerScope.USED, paths)
 
-        return ROUTING.bound(addon).map(listed)
+        return FileOutputs.settings.bound(addon).map(listed)
 
     @cached_property
     def _controls(self) -> Layout:
@@ -307,7 +226,7 @@ class FileOutputs(msgspec.Struct, frozen=True, dict=True):
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Outcome[Declarations]]:
         """Registers the commands and presets, and reconciles the files after a load, a save and every change of what they are built from."""
-        forms = accumulated(attachment.bound(addon).map(lambda held: held.form) for attachment in (ROUTING, ScenePaths.attachment, LAYER_TAG))
+        forms = accumulated(attachment.bound(addon).map(lambda held: held.form) for attachment in (self.settings, ScenePaths.attachment, LAYER_TAG))
         with addon.scheduler.deferred(lambda: self.refresh(addon).map(lambda _: NOTHING)) as schedule:
             yield combined(forms, lobe_group()).map(
                 lambda groups, lobe: (
@@ -325,6 +244,81 @@ class FileOutputs(msgspec.Struct, frozen=True, dict=True):
                     ),
                 )
             )
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@Operator.of(Recoloring)
+def ids_recolor(call: Call[Recoloring]) -> Outcome[OperatorResult]:
+    """Set evenly spaced hues on layer ID names, or shuffle their colors among them."""
+
+    def chosen(held: tuple[tuple[float, float, float], ...]) -> tuple[tuple[float, float, float], ...]:
+        match Recolor[call.properties.mode]:
+            case Recolor.SPREAD:
+                return Palette.SPECTRUM.colors(len(held), saturation=1.0, value=1.0)
+            case Recolor.SHUFFLE:
+                shuffled = list(held)
+                rng(content_hash(Routing, arrays=(numpy.asarray(held),))).shuffle(shuffled)
+                return tuple(shuffled)
+
+    def painted(layer: bpy.types.ViewLayer, routing: Routing) -> Outcome[OperatorResult]:
+        kinds = enum_flag(CryptomatteKind, routing.ids)
+        return accumulated(
+            entity.color.write(block, (*color, (block.diffuse_color if isinstance(block, bpy.types.Material) else block.color)[3]))
+            for entity in kinds
+            for rows in (entity.entities(layer),)
+            for (_, block, _), color in zip(rows, chosen(tuple(color for _, _, color in rows)), strict=True)
+        ).map(lambda priors: Finished() if any(prior.is_some() for prior in priors) else Cancelled(reason=f"{layer.name} {'ID colors hold chosen colors' if kinds else 'draws no ID colors'}"))
+
+    return combined(context_member(call.context, bpy.types.ViewLayer), FileOutputs.settings.read(call.addon, call.context)).bind(painted)
+
+
+@Operator.of()
+def passes_update(call: Call) -> Outcome[OperatorResult]:
+    """Reconcile scene pass routing and File Output nodes."""
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: FileOutputs.reconcile(call.addon, scene, ScenePaths.path(call.addon, scene))).map(lambda _: Finished())
+
+
+def _passes(addon: Addon) -> dict[str, PropertyCallbacks[PassName]]:
+    def items(_owner: PassName, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
+        found = () if context is None else addon.log.to_option(unlisted(addon, context)).default_value(())
+        return enum_items((source.name, source.name, f"{source.output.name.title()} pass") for source in found)
+
+    return {"name": PropertyCallbacks[PassName](items=items)}
+
+
+@Operator.of(PassName, callbacks=_passes, invoke=Popup.search(), primary="name")
+def pass_file_add(call: Call[PassName]) -> Outcome[OperatorResult]:
+    """Add file choice for a layer pass."""
+    name = call.properties.name
+
+    def added(source: FileSocket) -> Outcome[OperatorResult]:
+        return FileOutputs.settings.read(call.addon, call.context).bind(lambda routing: write(routing.files.add(), {"name": name, "output": source.output.name})).map(lambda _: Finished())
+
+    return (
+        unlisted(call.addon, call.context).bind(lambda found: present(call.context.view_layer, name, next((source for source in found if source.name == name), None))).bind(added)
+        if name
+        else Ok(Cancelled(reason="Every layer pass has a file row"))
+    )
+
+
+def unlisted(addon: Addon, context: bpy.types.Context, /) -> Outcome[tuple[FileSocket, ...]]:
+    """Returns what the layer in context can write that no file row names."""
+    namespace = addon.manifest.id
+
+    def searched(layer: bpy.types.ViewLayer, scene: bpy.types.Scene) -> Outcome[tuple[FileSocket, ...]]:
+        nodes = (node for tree in PASS_FILES.find(namespace, source=scene).to_list() for node in KeyedTree.of(tree, namespace).nodes.values())
+        source = next((node for node in nodes if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene and node.layer == layer.name), None)
+        if source is None:
+            return Ok(())
+        return FileOutputs.chosen(addon, layer).bind(
+            lambda files: sources(scene, layer, render_layer(scene, layer.name), source, files, PassFlags.of()).map(
+                lambda sockets: tuple(socket for socket in sockets if socket.name not in files.outputs)
+            )
+        )
+
+    return combined(context_member(context, bpy.types.ViewLayer), context_member(context, bpy.types.Scene)).bind(searched)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

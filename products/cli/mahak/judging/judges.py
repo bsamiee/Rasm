@@ -134,11 +134,6 @@ class _ResponseBody(msgspec.Struct, frozen=True):
 class Provider(FieldEnum):
     """The chosen model also names its folder in the study."""
 
-    model: str
-    credentials: Mapping[str, tuple[str, str]]
-    address: tuple[str, str, str]
-    version: Mapping[str, str]
-
     CLAUDE = (
         auto(),
         "claude-opus-5-6",
@@ -154,6 +149,11 @@ class Provider(FieldEnum):
         ("GOOGLE_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com", "/v1beta/interactions"),
         {},
     )
+
+    model: str
+    credentials: Mapping[str, tuple[str, str]]
+    address: tuple[str, str, str]
+    version: Mapping[str, str]
 
     @property
     def auth_header(self) -> Mapping[str, str]:
@@ -245,10 +245,6 @@ class FolderJudge(Judge):
 
     waiting: dict[str, tuple[Session, str]] = field(default_factory=dict)
 
-    def room(self, session: Session, /) -> str:
-        """The question type determines the order in which rooms appear."""
-        return f"{get_args(Answer.__value__).index(session.form) + 1}-{self.record(session).path.stem[:12]}"
-
     @cached_property
     def _saved_answers(self) -> Outcome[Mapping[str, tuple[Path, msgspec.Raw]]]:
         form = msgspec.json.Decoder(tuple[Annotated[datetime, msgspec.Meta(tz=True)], dict[str, msgspec.Raw], msgspec.Raw])
@@ -259,6 +255,10 @@ class FolderJudge(Judge):
     def _visible_sessions(self) -> Mapping[str, tuple[Session, str]]:
         blind = {room: held for room, held in self.waiting.items() if held[0].form is not Diagnosis}
         return blind or self.waiting
+
+    def room(self, session: Session, /) -> str:
+        """The question type determines the order in which rooms appear."""
+        return f"{get_args(Answer.__value__).index(session.form) + 1}-{self.record(session).path.stem[:12]}"
 
     @override
     async def fetch_reply(self, session: Session, /) -> Outcome[Option[_Reply]]:

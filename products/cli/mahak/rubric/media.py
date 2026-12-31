@@ -22,6 +22,7 @@ _PRINT_MEANINGS: Final[Mapping[Attribute, str]] = {
     Attribute.HISTORY: "Wear of plate, set-off, fade and fold",
     Attribute.BEAUTY: "Sheet one would frame",
 }
+
 _PRINT_VIEWS: Final = (View.SHEET, View.HAND, View.LOUPE, View.MICROSCOPE, View.TILTED)
 
 # --- [TYPES] ----------------------------------------------------------------------------

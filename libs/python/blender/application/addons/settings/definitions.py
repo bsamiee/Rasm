@@ -20,33 +20,6 @@ from rasm.datablocks.rna.structs import BpyStruct, property_at
 from rasm.records.faults import Outcome
 from rasm.records.iterables import reachable
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-TEXT_SUBTYPES: Final = frozenset({"FILE_PATH", "DIR_PATH", "FILE_NAME", "BYTE_STRING", "PASSWORD"})
-ARRAY_SUBTYPES: Final = frozenset([
-    "COLOR",
-    "TRANSLATION",
-    "DIRECTION",
-    "VELOCITY",
-    "ACCELERATION",
-    "MATRIX",
-    "EULER",
-    "QUATERNION",
-    "AXISANGLE",
-    "XYZ",
-    "XYZ_LENGTH",
-    "COLOR_GAMMA",
-    "COORDINATES",
-    "LAYER",
-    "LAYER_MEMBER",
-])
-NUMBERS: Final[Mapping[type[bpy.types.Property], tuple[bpy.props._PropertyDeferred, bpy.props._PropertyDeferred]]] = MappingProxyType({
-    bpy.types.FloatProperty: (bpy.props.FloatProperty(), bpy.props.FloatVectorProperty()),
-    bpy.types.IntProperty: (bpy.props.IntProperty(), bpy.props.IntVectorProperty()),
-    bpy.types.BoolProperty: (bpy.props.BoolProperty(), bpy.props.BoolVectorProperty()),
-})
-"""Definitions of a single number and of an array of them."""
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type EnumRow = tuple[str, str, str] | tuple[str, str, str, int] | EnumItem | EnumItem[int] | None
@@ -66,6 +39,37 @@ class PropertyCallbacks[T: BpyStruct = BpyStruct](TypedDict, total=False):
     update: ReadOnly[Callable[[T, bpy.types.Context], None]]
     search: ReadOnly[Callable[[T, bpy.types.Context, str], Iterable[str | tuple[str, str]]]]
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+TEXT_SUBTYPES: Final = frozenset({"FILE_PATH", "DIR_PATH", "FILE_NAME", "BYTE_STRING", "PASSWORD"})
+
+ARRAY_SUBTYPES: Final = frozenset([
+    "COLOR",
+    "TRANSLATION",
+    "DIRECTION",
+    "VELOCITY",
+    "ACCELERATION",
+    "MATRIX",
+    "EULER",
+    "QUATERNION",
+    "AXISANGLE",
+    "XYZ",
+    "XYZ_LENGTH",
+    "COLOR_GAMMA",
+    "COORDINATES",
+    "LAYER",
+    "LAYER_MEMBER",
+])
+
+NUMBERS: Final[Mapping[type[bpy.types.Property], tuple[bpy.props._PropertyDeferred, bpy.props._PropertyDeferred]]] = MappingProxyType({
+    bpy.types.FloatProperty: (bpy.props.FloatProperty(), bpy.props.FloatVectorProperty()),
+    bpy.types.IntProperty: (bpy.props.IntProperty(), bpy.props.IntVectorProperty()),
+    bpy.types.BoolProperty: (bpy.props.BoolProperty(), bpy.props.BoolVectorProperty()),
+})
+"""Definitions of a single number and of an array of them."""
+
+CALLBACK_ARITIES: Final = MappingProxyType({name: len(get_args(hint)[0]) for name, hint in get_type_hints(PropertyCallbacks).items() if get_origin(hint) is Callable})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -140,8 +144,6 @@ def annotated_subclass[T](form: type[T], name: str, annotations: Mapping[str, ob
 
 
 # --- [CALLBACKS]
-
-CALLBACK_ARITIES: Final = MappingProxyType({name: len(get_args(hint)[0]) for name, hint in get_type_hints(PropertyCallbacks).items() if get_origin(hint) is Callable})
 
 
 def hosted(

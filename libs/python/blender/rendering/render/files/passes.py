@@ -53,12 +53,12 @@ type Axis = Literal[-3, -2, -1, 1, 2, 3]
 class VectorSpace(Enum):
     """Space of a spatial vector pass, with its signed axes in Nuke."""
 
-    WORLD = auto()
-    CAMERA = auto()
+    WORLD = (1, 3, -2)
+    CAMERA = (1, 2, -3)
 
     def turned(self, vector: Expr, /, *, axes: tuple[Axis, Axis, Axis] | None = None) -> Expr:
         """Map signed axes of this space, using Nuke's convention by default."""
-        order = axes or ((1, 3, -2) if self is VectorSpace.WORLD else (1, 2, -3))
+        order: tuple[int, int, int] = self.value if axes is None else axes
         components = (vector["X"], vector["Y"], vector["Z"])
         return combine_xyz(*(component if axis > 0 else -component for axis in order for component in (components[abs(axis) - 1],)))
 
@@ -202,7 +202,7 @@ def sources(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, 
     def derived(kind: Derived) -> Outcome[FileSocket | None]:
         if lighting := kind.lighting:
             lights = accumulated(flags.lobed(family, outputs, lighting=lighting) for family in Family)
-            return lights.map(lambda found: tuple(light for held in found for light in held.to_list())).map(lambda lit: sourced(kind, kind.label, reduce(add, lit), Output.BEAUTY) if lit else None)
+            return lights.map(lambda found: sourced(kind, kind.label, reduce(add, lit), Output.BEAUTY) if (lit := tuple(light for held in found for light in held.to_list())) else None)
         depth = present(live.outputs, flags.depth.prop.name, outputs.get(flags.depth.prop.name))
         return depth.map(lambda read: Expr(kind=bpy.types.CompositorNodeNormalize, inputs=(("Value", read),)) if kind is Derived.DEPTH_MAP else 1.0 / read).map(
             lambda term: sourced(kind, kind.label, term, Output.DATA)

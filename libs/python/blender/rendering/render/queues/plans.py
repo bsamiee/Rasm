@@ -12,14 +12,13 @@ from typing import Annotated, Final, Self
 
 import bpy
 from expression import Error, Ok
-from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, present, Reason
 from rasm.records.fields import Count
 from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
@@ -177,7 +176,7 @@ class _Claim(msgspec.Struct, frozen=True, kw_only=True):
 
 def scene_of(name: str) -> Outcome[bpy.types.Scene]:
     """Returns the scene a planned scope or job names, absent fault once it is gone."""
-    return catch(lambda: bpy.data.scenes[name], exception=KeyError)().map_error(partial(Fault.of, Reason.ABSENT, bpy.data.scenes, member=name))
+    return present(bpy.data.scenes, name, bpy.data.scenes.get(name))
 
 
 def ranged(scene: bpy.types.Scene) -> Frames:
@@ -313,14 +312,13 @@ def reserved(plan: Plan, addon: Addon, *, source: Path | None = None) -> Outcome
 def _reserve(base: Path, name: OutputName, claims: tuple[_Claim, ...], /) -> Outcome[tuple[tuple[int, int], ...]]:
     taken = RecordFile(path=base / SNAPSHOTS / ".versions.json", decoder=msgspec.json.Decoder(VersionReservations))
     selections = grouped((claim.suffixes, fields) for claim in claims for fields in claim.selections)
-    free = max(name.next_version(base, fields, stem_suffixes=suffixes) for suffixes, fields in selections.items())
+    free = max(chain((name.next_version(base, fields, stem_suffixes=suffixes) for suffixes, fields in selections.items()), (claim.minimum for claim in claims)))
     ends: dict[str, int] = {}
     offsets: dict[int, int] = {}
     for claim in claims:
         keys = tuple(content_hash(OutputName, name, tuple(sorted(fields.texts.items()))).hex() for fields in claim.selections)
         offsets[claim.index] = max(ends.get(key, 0) for key in keys)
         ends.update(dict.fromkeys(keys, offsets[claim.index] + claim.step))
-        free = max(free, claim.minimum)
 
     def first(held: VersionReservations) -> int:
         return max(chain((free,), (held.next[key] for key in ends if key in held.next)))

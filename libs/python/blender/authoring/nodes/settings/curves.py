@@ -18,14 +18,6 @@ from rasm.records.fields import Unit
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-_NODES: Final[Mapping[object, tuple[type[bpy.types.Node], type[bpy.types.NodeSocket]]]] = MappingProxyType({
-    "FLOAT_CURVE": (bpy.types.ShaderNodeFloatCurve, bpy.types.NodeSocketFloat),
-    "VECTOR_CURVES": (bpy.types.ShaderNodeVectorCurve, bpy.types.NodeSocketVector),
-    "RGB_CURVES": (bpy.types.ShaderNodeRGBCurve, bpy.types.NodeSocketColor),
-})
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Points = tuple[tuple[float, float], ...]
@@ -141,6 +133,14 @@ class ColorRamp(EditorSettings, frozen=True, kw_only=True):
         """Builds the Color Ramp node reading this ramp at a factor."""
         return Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", factor),), content=self, socket="Color", socket_type=bpy.types.NodeSocketColor)
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_NODES: Final[Mapping[object, tuple[type[bpy.types.Node], type[bpy.types.NodeSocket]]]] = MappingProxyType({
+    "FLOAT_CURVE": (bpy.types.ShaderNodeFloatCurve, bpy.types.NodeSocketFloat),
+    "VECTOR_CURVES": (bpy.types.ShaderNodeVectorCurve, bpy.types.NodeSocketVector),
+    "RGB_CURVES": (bpy.types.ShaderNodeRGBCurve, bpy.types.NodeSocketColor),
+})
 
 EDITORS: Final[Mapping[object, type[CurvePoints] | type[ColorRamp]]] = MappingProxyType({kind: editor for editor in (CurvePoints, ColorRamp) for kind in editor.closures})
 """What a closure socket of each kind is edited as."""

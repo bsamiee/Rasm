@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 
 from rasm.records.hashes import content_hash, ContentHash
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [TYPES] ----------------------------------------------------------------------------
 
 
 class _ScopeA:

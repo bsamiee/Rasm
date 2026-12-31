@@ -25,6 +25,7 @@ from rasm.nodes.interfaces.controls import item_key, replace_controls
 type Formed = Annotated[
     Expr | None, bpy.types.NodeSocketBundle, msgspec.Meta(description="Surface the processes before this one formed. Left open, the process works on bare stock in the object's own meters")
 ]
+
 type _Tint = Annotated[Expr, bpy.types.NodeSocketColor]
 type _Vector = Annotated[Expr, bpy.types.NodeSocketVector]
 
@@ -363,8 +364,6 @@ class SurfaceState(msgspec.Struct, frozen=True, kw_only=True):
         return msgspec.structs.replace(self, **held, body=other.body.over(self.body, share), layers=(first, second, third))
 
 
-_BARE = SurfaceState()
-
 # --- [PROCESS]
 
 
@@ -501,6 +500,10 @@ class Stock(Process, frozen=True, kw_only=True):
         )
         return stock.made(self.color, self.solid).raised(number(self.relief))
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_BARE = SurfaceState()
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

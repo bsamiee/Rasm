@@ -26,7 +26,7 @@ from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import write
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.delivery.deliverables import FinishedPicture
-from rasm.render.execution.preflight import Preflight
+from rasm.render.execution.preflight import PREFLIGHT_PANEL
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.commands import cancel_shutdown, open_queue_log, pack_blend, QueueRun, resume_queue, stop_queue
 from rasm.render.queues.temporal import temporal_denoise
@@ -38,10 +38,7 @@ from .catalog import effect_chain
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-sets: Final = RenderSet(capture=EffectSetups(catalog=effect_chain.catalog, tile=effect_chain.tiles.icon))
-batch: Final = QueueRun(sets=sets, render=effect_chain.render, temporal=temporal_denoise)
 HAS_VIEWS: Final = Contains(collection=Descriptor.of(bpy.types.BlendData, "scenes", bpy.types.CollectionProperty), least=2)
-effects: Final = SharedEffects(editor=effect_chain.stack_editor)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -163,7 +160,12 @@ def draw_state(layout: bpy.types.UILayout, _context: bpy.types.Context, view: Bp
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
+sets: Final = RenderSet(capture=EffectSetups(catalog=effect_chain.catalog, tile=effect_chain.tiles.icon))
+batch: Final = QueueRun(sets=sets, render=effect_chain.render, temporal=temporal_denoise)
+effects: Final = SharedEffects(editor=effect_chain.stack_editor)
+
 _controls: Final = tuple(map(Button, (stop_queue, open_queue_log, cancel_shutdown, pack_blend)))
+
 views: Final = Panel(
     key="views",
     items=(
@@ -184,8 +186,9 @@ views: Final = Panel(
         Layout(batch.draw_progress, prerequisites=(batch,)),
     ),
     use_property_split=False,
-    subpanels=(Panel(key="queue", items=(Label(batch.output_status), Layout.grid(*_controls, columns=2, align=True), Preflight().panel), use_property_split=False, default_closed=True),),
+    subpanels=(Panel(key="queue", items=(Label(batch.output_status), Layout.grid(*_controls, columns=2, align=True), PREFLIGHT_PANEL), use_property_split=False, default_closed=True),),
 )
+
 declarations: Final = (
     sets,
     batch,
@@ -193,4 +196,5 @@ declarations: Final = (
     Append(target=TOPBAR_MT_render, items=(Button(PopupTarget(key=RenderSet.key)), Button(batch.send), Button(resume_queue), *_controls)),
     *(panel.placed(EditorRegion.of(RENDER_PT_color_management)) for panel in (sets.panel, temporal_denoise.panel)),
 )
+
 navigation: Final = Keymap("Image", tuple((Chord(type=key), OperatorCall(step_view, {"offset": offset})) for key, offset in (("PAGE_DOWN", 1), ("PAGE_UP", -1))))

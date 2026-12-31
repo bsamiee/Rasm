@@ -37,6 +37,7 @@ _NULLABLE_RETURN = re.compile(
     """,
     re.VERBOSE,
 )
+
 _SIGNATURE_TOKENS = re.compile(
     r"""
     (?P<quote>['"])(?:\\.?|(?!(?P=quote)).)*+(?:(?P=quote)|\Z)
@@ -46,6 +47,7 @@ _SIGNATURE_TOKENS = re.compile(
     """,
     re.DOTALL | re.VERBOSE,
 )
+
 _ANGLE_BRACKETS = re.compile(r"[<>]")
 _PATH_PARAMETER = re.compile(r"(?<!self)(: (?:[\w.]+\[)?File(?:Search)?Path)(?=[],) ])")
 

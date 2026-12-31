@@ -179,6 +179,7 @@ dither: Final = CompositorEffect(
     holds=Holds(scene=Snapshot.of(bpy.types.Scene, {"render.dither_intensity": 0.0})),
     registers=(TILE,),
 )
+
 diffuse: Final = Finish(run=write_diffused_copy, outputs=frozenset({Output.PREVIEW}), formats=frozenset({"OPEN_EXR"}), depths=frozenset({Depth.HALF, Depth.FLOAT}))
 
 # --- [EXPORTS] --------------------------------------------------------------------------

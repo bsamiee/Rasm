@@ -92,7 +92,7 @@ class Engine(msgspec.Struct, frozen=True, kw_only=True):
         with ExitStack() as scope:
             for panel in bpy.types.Panel.__subclasses__() if self.compat_engines else ():
                 engines = getattr(panel, "COMPAT_ENGINES", None)
-                if isinstance(engines, set) and self.compat_engines.intersection(engines) and name not in engines:
+                if isinstance(engines, set) and not self.compat_engines.isdisjoint(engines) and name not in engines:
                     engines.add(name)
                     scope.callback(engines.discard, name)
             yield Ok(None)
@@ -118,10 +118,10 @@ def samples(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Option[int]:
             case _:
                 return NOTHING
 
-    if layer.samples > 0:
-        return Some(layer.samples)
     return (
-        option
+        Some(layer.samples)
+        if layer.samples > 0
+        else option
         .of_optional(ENGINE_SAMPLES.get(scene.render.engine))
         .bind(lambda paths: Descriptor.resolve(bpy.types.Scene, paths[0], bpy.types.Property).to_option())
         .bind(lambda descriptor: struct_at(scene, descriptor.owner).bind(lambda owner: counted(descriptor, owner)))

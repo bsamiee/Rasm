@@ -35,10 +35,12 @@ void main() {
 """,
     uniforms={"firstColor": "VEC4", "secondColor": "VEC4", "cellSize": "FLOAT"},
 )
+
 _GRADIENT: Final = Shader(
     fragment="void main() { fragColor = mix(vec4(to_framebuffer(lowColor.rgb) * lowColor.a, lowColor.a), vec4(to_framebuffer(highColor.rgb) * highColor.a, highColor.a), uv.y); }",
     uniforms={"lowColor": "VEC4", "highColor": "VEC4"},
 )
+
 _IMAGE: Final = Shader(
     fragment="""
 void main() {

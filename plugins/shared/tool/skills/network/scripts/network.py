@@ -53,6 +53,7 @@ lazy from zeroconf.asyncio import AsyncServiceBrowser, AsyncZeroconf
 _WIFI_CMD = ("/usr/bin/osascript", "-l", "JavaScript", str(Path(__file__).resolve().parent / "wifi.js"))
 _WAN_V4, _WAN_V6, _LOOPBACK = "1.1.1.1", "2606:4700:4700::1111", frozenset({"127.0.0.1", "::1", "[::1]", "localhost"})
 _LAT_KEYS = ("min_ms", "p50_ms", "avg_ms", "p95_ms", "p99_ms", "max_ms", "jitter_ms", "spike_threshold_ms")
+
 _SYSCTL_KEYS = (
     *(
         f"net.inet.tcp.{k}"
@@ -62,6 +63,7 @@ _SYSCTL_KEYS = (
     "net.classq.fq_codel.enable_ecn",
     "kern.ipc.maxsockbuf",
 )
+
 _DEVICE_RULES: tuple[tuple[str, frozenset[str], str | None], ...] = (
     ("tv_media", frozenset({"_googlecast._tcp", "_androidtvremote2._tcp", "_nv_shield_remote._tcp"}), r"roku|webostv|appletv|chromecast|sonos|homepod|androidtv|\b(?:shield|tv)\b"),
     ("iot", frozenset({"_matter._tcp", "_matterc._udp", "_meshcop._udp", "_hap._tcp", "_ipp._tcp", "_printer._tcp"}), None),
@@ -72,6 +74,7 @@ _DEVICE_RULES: tuple[tuple[str, frozenset[str], str | None], ...] = (
     ("infrastructure", frozenset(), r"\b(?:sagemcom|ubiquiti|unifi|netgear|cisco|aruba|mikrotik|tp-link|synology|qnap|opnsense|pfsense|openwrt)\b"),
     ("tv_media", frozenset({"_airplay._tcp", "_raop._tcp", "_spotify-connect._tcp"}), None),
 )
+
 _BONJOUR_INSPECT = frozenset({"_companion-link._tcp"}).union(*(services for _, services, _ in _DEVICE_RULES))
 
 # --- [TYPES] ----------------------------------------------------------------------------

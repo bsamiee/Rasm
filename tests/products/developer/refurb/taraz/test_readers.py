@@ -11,6 +11,7 @@ from refurb_taraz.readers import ErrorNameReaders
 # --- [VALUES] ---------------------------------------------------------------------------
 
 RULES = (ErrorNameReaders,)
+
 CASES = frozendict(
     nested_readers=dedent("""\
         from collections.abc import Callable
@@ -240,6 +241,7 @@ CASES = frozendict(
                 return self._never_read(value) + self._never_read(0)
     """),
 )
+
 REPAIRS = frozendict(
     unread=(
         dedent("""\

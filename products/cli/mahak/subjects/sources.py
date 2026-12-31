@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [ORIGINS]
+
 
 class Route(StrEnum):
     """Only photographs and scans count as direct recordings."""
@@ -68,14 +70,7 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
         return cls(route=next(iter(routes)) if len(routes) == 1 else Route.PICTURE, settings=dict(sorted(shared)), **{name: ", ".join(held) for name, held in texts.items() if all(held)})
 
 
-class Anchor(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
-    """The difference from the original is in just noticeable differences."""
-
-    original: Name
-    loss: Name
-    amount: str = ""
-    difference: NonNegative = 0.0
-    attributes: Annotated[frozenset[Attribute], msgspec.Meta(min_length=1)]
+# --- [EVIDENCE]
 
 
 class _Source(Protocol):
@@ -93,6 +88,19 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
     faults: tuple[str, ...] = ()
     omitted: tuple[str, ...] = ()
     motion: Mapping[str, float] = {}
+
+    @classmethod
+    def merge(cls, parts: "tuple[Evidence, ...]", /) -> "Evidence":
+        """Combines multiple specimen pieces under the first piece's provenance and merged diagnostics."""
+        motion = grouped(item for part in parts for item in part.motion.items())
+        return cls(
+            frames=tuple(frame for part in parts for frame in part.frames),
+            identity=parts[0].identity if len(parts) == 1 else content_hash(cls, *(part.identity for part in parts)).hex(),
+            provenance=copy.replace(parts[0].provenance, input="\n".join(dict.fromkeys(part.provenance.input for part in parts))),
+            faults=tuple(dict.fromkeys(fault for part in parts for fault in part.faults)),
+            omitted=tuple(gap for part in parts for gap in part.omitted),
+            motion={name: max(shares) for name, shares in motion.items()},
+        )
 
     @property
     def rasters(self) -> Mapping[str, str]:
@@ -129,18 +137,18 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
         )
         return ", ".join(filter(None, parts))
 
-    @classmethod
-    def merge(cls, parts: "tuple[Evidence, ...]", /) -> "Evidence":
-        """Combines multiple specimen pieces under the first piece's provenance and merged diagnostics."""
-        motion = grouped(item for part in parts for item in part.motion.items())
-        return cls(
-            frames=tuple(frame for part in parts for frame in part.frames),
-            identity=parts[0].identity if len(parts) == 1 else content_hash(cls, *(part.identity for part in parts)).hex(),
-            provenance=copy.replace(parts[0].provenance, input="\n".join(dict.fromkeys(part.provenance.input for part in parts))),
-            faults=tuple(dict.fromkeys(fault for part in parts for fault in part.faults)),
-            omitted=tuple(gap for part in parts for gap in part.omitted),
-            motion={name: max(shares) for name, shares in motion.items()},
-        )
+
+# --- [SUBJECTS]
+
+
+class Anchor(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
+    """The difference from the original is in just noticeable differences."""
+
+    original: Name
+    loss: Name
+    amount: str = ""
+    difference: NonNegative = 0.0
+    attributes: Annotated[frozenset[Attribute], msgspec.Meta(min_length=1)]
 
 
 class SubjectSpec(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
@@ -162,6 +170,9 @@ class Subject(SubjectSpec, frozen=True, kw_only=True):
     word: str
     source: _Source
     folder: Path = Path()
+
+
+# --- [LOCATIONS]
 
 
 class Place(msgspec.Struct, frozen=True, kw_only=True):
@@ -214,12 +225,12 @@ class Lookup(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@cache
-def _library_folders(library: tuple[Path, ...], /) -> Mapping[str, tuple[Path, ...]]:
-    return grouped((folder.name, folder) for folder in dict.fromkeys(folder for root in library for folder in root.rglob("*/")))
-
-
 def portable_path(path: Path, /) -> str:
     """Formats `path` relative to `~/` when under the user's home directory."""
     home = Path.home().resolve()
     return f"~/{path.relative_to(home)}" if path.is_relative_to(home) else str(path)
+
+
+@cache
+def _library_folders(library: tuple[Path, ...], /) -> Mapping[str, tuple[Path, ...]]:
+    return grouped((folder.name, folder) for folder in dict.fromkeys(folder for root in library for folder in root.rglob("*/")))

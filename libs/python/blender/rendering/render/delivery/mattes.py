@@ -23,7 +23,7 @@ from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, combined, Fault, Outcome, present
 from rasm.render.capture.results import Finish
 from rasm.render.delivery.exports import Layering
-from rasm.render.files.controls import ROUTING
+from rasm.render.files.controls import FileOutputs
 from rasm.render.files.written import Written
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.view_layers.passes import CryptomatteKind, located_matte
@@ -127,7 +127,7 @@ def paint(canvas: NDArray[numpy.float32], matte: ObjectMatte, color: tuple[float
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 ids_export: Final = Finish(run=exported, formats=frozenset({"OPEN_EXR_MULTILAYER"}))
-matte_layering: Final = Layering(key=ROUTING.key, document=document)
+matte_layering: Final = Layering(key=FileOutputs.key, document=document)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

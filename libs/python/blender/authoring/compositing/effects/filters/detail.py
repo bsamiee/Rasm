@@ -205,6 +205,7 @@ denoise: Final = CompositorEffect(
     synonyms=("noise reduction", "oidn", "fireflies", "grain removal", "clean", "spatial denoise"),
     holds=Holds(scene=Snapshot.of(bpy.types.Scene, {"cycles.use_denoising": False})),
 )
+
 sharpen: Final = CompositorEffect(Sharpen, category="Filter", scale=EffectScale.FINE, synonyms=("sharpness", "unsharp mask", "crisp", "detail", "clarity", "laplace"), derives=(UNDER_EXPOSURE,))
 
 # --- [EXPORTS] --------------------------------------------------------------------------

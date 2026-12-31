@@ -24,7 +24,9 @@ SETTINGS, LINESET = (
     Descriptor.saved(kind, lambda prop: not prop.is_readonly and not (isinstance(prop, bpy.types.PointerProperty) and isinstance(prop.fixed_type, bpy.types.FreestyleLineStyle)))
     for kind in (bpy.types.FreestyleSettings, bpy.types.FreestyleLineSet)
 )
+
 LINE_STYLES: Final = Ownership(kind=bpy.types.FreestyleLineStyle, key="linestyle", persistence=Persistence.USED, single=False)
+
 STACKS: Final = tuple(
     prop.identifier for prop in bpy.types.FreestyleLineStyle.bl_rna.properties if isinstance(prop, bpy.types.CollectionProperty) and isinstance(prop.fixed_type, bpy.types.LineStyleModifier)
 )

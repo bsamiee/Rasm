@@ -27,6 +27,9 @@ _registration = Registration(
     ),
     log=Telemetry,
 )
+
+# --- [ENTRY_POINTS] ---------------------------------------------------------------------
+
 register, unregister = _registration.register, _registration.unregister
 
 # --- [EXPORTS] --------------------------------------------------------------------------

@@ -95,6 +95,7 @@ class GradientMap(CompositorRecord, frozen=True, kw_only=True):
 posterize: Final = CompositorEffect(
     Posterize, category="Creative", mix=Mix.STRAIGHT, scale=EffectScale.FINE, synonyms=("posterization", "quantize", "levels", "bayer", "ordered dither", "color reduction", "retro", "8-bit")
 )
+
 gradient_map: Final = CompositorEffect(GradientMap, category="Creative", mix=Mix.STRAIGHT, synonyms=("duotone", "tritone", "color ramp", "tint", "palette", "false color"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------

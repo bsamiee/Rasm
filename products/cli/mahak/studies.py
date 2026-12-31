@@ -134,8 +134,6 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
     cache: Path
     machine: Callable[[], Awaitable[Outcome[Renderer]]]
 
-    # --- [PLANS]
-
     async def plan(self, save: Callable[[_Study], Outcome[object]], /) -> tuple[tuple[_StudyItem, ...], tuple[Faults, ...]]:
         settings, words = self.study.settings, self.study.candidates
 
@@ -207,8 +205,6 @@ class _StudyRun(msgspec.Struct, frozen=True, kw_only=True):
             *(tuple(f"{judge}: {usage}" for judge, usage in left.items()) or (nobody,)),
             *unable,
         )
-
-    # --- [GRADES]
 
     async def grade(self, step: _StudyItem, /) -> Outcome[Grade]:
         source = step.source

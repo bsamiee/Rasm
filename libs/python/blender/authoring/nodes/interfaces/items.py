@@ -32,17 +32,11 @@ from rasm.records.transactions import unwrap
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-VIEWER_ITEMS: Final[Mapping[str, str]] = MappingProxyType({"Geometry": "Item_0", "Value": "Item_1"})
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type NativeItem = bpy.types.RepeatItem | bpy.types.NodeGeometryCaptureAttributeItem | bpy.types.NodeEnumItem
 type ZoneInput = bpy.types.GeometryNodeRepeatInput | bpy.types.NodeClosureInput | bpy.types.GeometryNodeSimulationInput | bpy.types.GeometryNodeForeachGeometryElementInput
 type Choice = Enum | type[msgspec.Struct]
-
-ZONE_INPUTS: Final = get_args(ZoneInput.__value__)
 
 # --- [NATIVE_ITEMS]
 
@@ -225,13 +219,6 @@ class ItemCollection(Enum):
                 return next((self.identifiers(entry, output=True) for entry in nodes if is_zone(entry) and entry.paired_output == node), ())
             case _:
                 return shown
-
-
-_CLOSURES: Final[Mapping[type[bpy.types.Node], tuple[ItemCollection | None, ItemCollection | None]]] = MappingProxyType({
-    bpy.types.NodeClosureInput: (None, ItemCollection.INPUT),
-    bpy.types.NodeClosureOutput: (ItemCollection.OUTPUT, None),
-    bpy.types.NodeEvaluateClosure: (ItemCollection.INPUT, ItemCollection.OUTPUT),
-})
 
 
 class SocketItem(Item, frozen=True):
@@ -419,6 +406,17 @@ class MenuItems(DeclaredItems, frozen=True, kw_only=True):
 
         return combined(socket_at(live.inputs, "Menu").bind(partial(typed, bpy.types.NodeSocketMenu, live)), self.collections(live, namespace)).map(named)
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+VIEWER_ITEMS: Final[Mapping[str, str]] = MappingProxyType({"Geometry": "Item_0", "Value": "Item_1"})
+ZONE_INPUTS: Final = get_args(ZoneInput.__value__)
+
+_CLOSURES: Final[Mapping[type[bpy.types.Node], tuple[ItemCollection | None, ItemCollection | None]]] = MappingProxyType({
+    bpy.types.NodeClosureInput: (None, ItemCollection.INPUT),
+    bpy.types.NodeClosureOutput: (ItemCollection.OUTPUT, None),
+    bpy.types.NodeEvaluateClosure: (ItemCollection.INPUT, ItemCollection.OUTPUT),
+})
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -70,6 +70,9 @@ def _sole[T](items: Iterable[T], subject: str, /) -> T:
             raise ValueError(f"{subject}: expected 1 entry, found {len(found)}")
 
 
+# --- [VENDORING]
+
+
 def _vendor(stage: Path, selections: Mapping[str, Collection[Path]], /) -> None:
     """Stage what every platform holds alike once, and the rest in a folder for each platform, which its archive unpacks."""
     staged = {wheel: _stage_wheel(stage, wheel) for wheel in sorted({*wheels for wheels in selections.values()})}
@@ -203,6 +206,9 @@ def _write(entry: tuple[Path, bytes, bool], /) -> None:
         stream.write(contents)
 
 
+# --- [SELECTING]
+
+
 def _environment(python: str, platform: str = "", marker: str = "", /) -> Environment:
     """Build the CPython marker fields of a Blender platform with no host leakage, at the oldest `platform_release` its required environment admits."""
     system, _, architecture = platform.partition("-")
@@ -307,6 +313,9 @@ def _stage(stage: Path, /) -> None:
     sys.stdout.buffer.write(msgspec.json.encode([{"url": wheel.url, "sha256": digest, "file": wheel.filename} for digest, wheel in downloads.items()]))
 
 
+# --- [SEALING]
+
+
 def _seal(folder: Path, built: Path, /) -> None:
     """Rewrite an archive with the files of its platform in place, fixed times, permissions, and member order, the manifest first and stored wheels before other deflated files."""
     with ZipFile(built) as source, ZipFile(folder / built.name, "x", compresslevel=9) as sealed:
@@ -328,7 +337,6 @@ def _seal(folder: Path, built: Path, /) -> None:
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
-
 
 if __name__ == "__main__":
     match sys.argv[1:]:

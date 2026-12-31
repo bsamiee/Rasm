@@ -39,10 +39,6 @@ from rasm.records.fields import Identifier
 from rasm.records.names import label
 from rasm.render.previews.feeds import PictureFeed
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-VIEWER_IMAGE: Final[Condition] = shows_image_type("COMPOSITING")
-
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -50,9 +46,6 @@ class ResponseChart(bpy.types.PropertyGroup):
     """Screen switch charting the tone response over the Viewer image."""
 
     shown: Annotated[bool, bpy.props.BoolProperty(name="Tone Response", description="Chart the tone and formation response over the Viewer image")]
-
-
-CHARTED: Final = Attachment(key="tone_response", form=ResponseChart, owner=bpy.types.Screen)
 
 
 class ToneRequest(msgspec.Struct, frozen=True, kw_only=True):
@@ -82,7 +75,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     levels: ClassVar[tuple[float, ...]] = (*(GRAY * 2.0**stop for stop in range(-4, 3)), 1.0)
     key: ClassVar[Identifier] = "tone_response"
-    attachment: ClassVar[Attachment[ResponseChart]] = CHARTED
+    attachment: ClassVar[Attachment[ResponseChart]] = Attachment(key=key, form=ResponseChart, owner=bpy.types.Screen)
 
     # --- [CHARTS]
 
@@ -98,7 +91,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             scene = context_member(context, bpy.types.Scene).to_option().filter(lambda _: held.shown)
             return scene.bind(lambda found: self.charts.shown(addon, found.session_uid)).bind(lambda made: made.to_option())
 
-        return CHARTED.read(addon, context).map(shown)
+        return self.attachment.read(addon, context).map(shown)
 
     def requests(self, addon: Addon, context: bpy.types.Context) -> Outcome[Mapping[int, ToneRequest]]:
         """Asks for a chart of each scene on a screen that shows one, unless its response leaves an effect out."""
@@ -118,7 +111,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             return keyed((steps.scene.session_uid, asked(steps)) for steps in chains if steps.entries and not steps.left)
 
         def switched(window: bpy.types.Window) -> Outcome[tuple[bpy.types.Scene, bool]]:
-            return CHARTED.read(addon, window.screen).map(lambda held: (window.scene, held.shown))
+            return self.attachment.read(addon, window.screen).map(lambda held: (window.scene, held.shown))
 
         windows = () if context.window_manager is None else dict.fromkeys(at.window for at in self.editors.areas(context.window_manager.windows))
         return accumulated(map(switched, windows)).bind(charted)
@@ -145,7 +138,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @classmethod
     def header_row(cls) -> Append:
         """Returns the Image Editor header toggle button for `ResponseChart.shown`."""
-        return Append(target=IMAGE_HT_header, items=(Layout(Property(DataPath(CHARTED, "shown"), icon_only=True, icon="GRAPH"), visible=VIEWER_IMAGE),))
+        return Append(target=IMAGE_HT_header, items=(Layout(Property(DataPath(cls.attachment, "shown"), icon_only=True, icon="GRAPH"), visible=VIEWER_IMAGE),))
 
     @staticmethod
     def _probe(presented: DrawnPlot, canvas: Canvas) -> None:
@@ -176,7 +169,7 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @property
     def prerequisites(self) -> Declarations:
         """The screen switch, the charts, and the preview they are sampled in."""
-        return CHARTED, self.chain.preview, self.charts
+        return self.attachment, self.chain.preview, self.charts
 
     def declarations(self, addon: Addon) -> Outcome[Declarations]:
         """Returns the chart over the Viewer image and its readout under the cursor."""
@@ -204,10 +197,14 @@ class ToneResponse(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             self.charts.refresh(addon)
             return Ok(None)
 
-        overlay = Overlay(area=self.editors, read=read, draw=painted, triggers=(self.charts.changed(addon), (CHARTED, "shown")))
+        overlay = Overlay(area=self.editors, read=read, draw=painted, triggers=(self.charts.changed(addon), (self.attachment, "shown")))
         probe = msgspec.structs.replace(overlay, draw=hover, triggers=(), cursor="IMAGE_EDITOR")
-        return CHARTED.bound(addon).map(lambda attached: (overlay, probe, Subscription(attached.form, ("shown",), switched)))
+        return self.attachment.bound(addon).map(lambda attached: (overlay, probe, Subscription(attached.form, ("shown",), switched)))
 
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+VIEWER_IMAGE: Final[Condition] = shows_image_type("COMPOSITING")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -315,6 +315,7 @@ def _history(addon: Addon, /) -> Generator[RenderHistory]:
 GALLERY: Final = PictureFeed[ContentHash, tuple[ContentHash, PreviewKey], None](
     wanted=lambda addon, context: HISTORY[addon].pictures(context), make=lambda addon, _key, request: HISTORY[addon].draw_picture(*request), rank=lambda _key: PreviewPriority.REST
 )
+
 HISTORY: Final = Resource[RenderHistory](made=_history, renewed=RenderHistory.renewed, prerequisites=(RENDER_HISTORY, RENDERS, PREVIEWS, GALLERY, RenderHistory.images))
 
 # --- [EXPORTS] --------------------------------------------------------------------------

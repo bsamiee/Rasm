@@ -120,6 +120,88 @@ class Restricting(bpy.types.PropertyGroup):
     extent: Annotated[str, bpy.props.EnumProperty(name="Extent", description="Collections the edit reaches", items=enum_items(selection.Extent))]
 
 
+# --- [CONTROLS]
+
+
+class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
+    """Commands over the view layers of a scene, and the panels that show them. The add-on places the panels.
+
+    `materials` are the surfaces a button gives a whole layer, one button for each.
+    """
+
+    attachment: ClassVar[Attachment[selection.LayerTag]] = selection.LAYER_TAG
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (selection.LAYER_TAG, LINE_STYLES, DRAWINGS, INKS)
+
+    materials: tuple[LayerMaterial, ...] = (Clay(), ShaderAovs())
+
+    @cached_property
+    def override(self) -> Operator[Overriding]:
+        """Command that renders the active layer whole in one of the materials."""
+        setups = {setup.ownership.key.upper(): setup for setup in self.materials}
+        rows = ((key, label(setup.ownership.key), (inspect.getdoc(type(setup)) or "").partition("\n")[0].removesuffix(".")) for key, setup in setups.items())
+        return Operator.of(Overriding, callbacks={"setup": PropertyCallbacks(items=enum_items(rows))})(partial(view_layer_override, setups))
+
+    def declarations(self, _addon: Addon, /) -> Declarations:
+        """Registers every layer command whether or not its panel is placed."""
+        return *(setup.ownership for setup in self.materials), self._commands, collection_state, freestyle_copy
+
+    @cached_property
+    def panel(self) -> Panel:
+        """View layers in order with their tags and render use, over the commands."""
+        layers = UIList(
+            key="layers",
+            collection=DataPath(bpy.types.Scene, "view_layers"),
+            active=DataPath(bpy.types.Window, "view_layer"),
+            cells=(*properties(selection.LAYER_TAG, text=""), Property(DataPath(bpy.types.ViewLayer, "use"), text="")),
+            move=_moved,
+        )
+        return Panel(key="layers", title="View Layers", items=(Layout(layers, prerequisites=(self,)), Layout.separator("LINE"), self._commands), default_closed=True)
+
+    @cached_property
+    def overrides(self) -> Panel:
+        """What each layer changes of the scene: materials, world, samples and the kinds of surface it renders."""
+        surfaces = (
+            prop.identifier
+            for prop in bpy.types.ViewLayer.bl_rna.properties
+            if isinstance(prop, bpy.types.BoolProperty) and not prop.is_readonly and prop.identifier.startswith("use_") and not prop.identifier.startswith("use_pass_")
+        )
+        return Panel(
+            key="layer_overrides",
+            items=(Table.settings(ViewLayers(), ("use", "material_override", "world_override", "samples", *surfaces, "cycles.use_denoising")), Table.settings(Scenes(), ("cycles.samples",))),
+            default_closed=True,
+        )
+
+    @cached_property
+    def collections(self) -> Panel:
+        """What each collection does in each layer."""
+        shown = Property(DataPath(bpy.types.Collection, "hide_render"), text="", icon_only=True)
+        return Panel(key="collection_states", title="Collections", items=(Layout(Table(read=_collection_rows, marks=(shown,)), prerequisites=(self,)),), default_closed=True)
+
+    @cached_property
+    def freestyle(self) -> Panel:
+        """Freestyle presets, and the active layer's settings copied to the others."""
+        presets = PresetList(preset=Preset(key="freestyle", decoder=msgspec.json.Decoder(Freestyle)), current=_freestyle_read, apply=_freestyle_written)
+        return Panel(key="freestyle", items=(Layout(presets, Button(freestyle_copy), prerequisites=(self,)),), default_closed=True)
+
+    @cached_property
+    def line_art(self) -> Panel:
+        """Line drawings of the scene as presets, each a set of pens. Applying one draws the scene, or gives its drawing other pens."""
+        presets = PresetList(
+            preset=Preset(key="line_art", decoder=msgspec.json.Decoder(LineArt), stock={"Technical Drawing": LineArt()}),
+            current=lambda addon, context: _line_art_read(addon, context).bind(lambda held: present(context.scene, "line drawing", held)),
+            apply=lambda addon, context, drawing: context_member(context, bpy.types.Scene).bind(lambda scene: drawing.write(scene, addon.manifest.id)).map(lambda _: Finished()),
+            matches=lambda addon, context, values: _line_art_read(addon, context).map(lambda held: tuple(held == Some(value) for value in values)),
+        )
+        return Panel(key="line_art", items=(Layout(presets, prerequisites=(self,)),), default_closed=True)
+
+    @cached_property
+    def _commands(self) -> Layout:
+        return Layout.grid(
+            *map(Button, (view_layer_solo, view_layer_rename, view_layer_tint, view_layer_split)),
+            *(Button(command, enum=member) for command, member in ((self.override, "setup"), (view_layer_copy, "part"), (view_layer_paste, "scope"))),
+        )
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [LAYERS]
@@ -262,7 +344,7 @@ def _collection_rows(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[
             TableRow(
                 label=node.collection,
                 depth=len(ancestors) - 1,
-                cells=tuple(None if (cell := held.get(node.collection.session_uid)) is None else partial(toggles, layer.name, cell) for layer, held in zip(layers, cells)),
+                cells=tuple(None if (cell := held.get(node.collection.session_uid)) is None else partial(toggles, layer.name, cell) for layer, held in zip(layers, cells, strict=True)),
             )
             for first in layers[:1]
             for node, ancestors in layer_collections(first.layer_collection)
@@ -294,92 +376,6 @@ def _line_art_read(addon: Addon, context: bpy.types.Context) -> Outcome[Option[L
     """Reads the line drawing of the scene in context, Nothing before one is drawn."""
     namespace = addon.manifest.id
     return context_member(context, bpy.types.Scene).bind(lambda scene: LineArt.drawing(scene, namespace).map(lambda drawing: LineArt.read(drawing, namespace).map(Some)).default_value(Ok(NOTHING)))
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Commands over the view layers of a scene, and the panels that show them. The add-on places the panels.
-
-    `materials` are the surfaces a button gives a whole layer, one button for each.
-    """
-
-    attachment: ClassVar[Attachment[selection.LayerTag]] = selection.LAYER_TAG
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (selection.LAYER_TAG, LINE_STYLES, DRAWINGS, INKS)
-
-    materials: tuple[LayerMaterial, ...] = (Clay(), ShaderAovs())
-
-    # --- [COMMANDS]
-
-    @cached_property
-    def override(self) -> Operator[Overriding]:
-        """Command that renders the active layer whole in one of the materials."""
-        setups = {setup.ownership.key.upper(): setup for setup in self.materials}
-        rows = ((key, label(setup.ownership.key), (inspect.getdoc(type(setup)) or "").partition("\n")[0].removesuffix(".")) for key, setup in setups.items())
-        return Operator.of(Overriding, callbacks={"setup": PropertyCallbacks(items=enum_items(rows))})(partial(view_layer_override, setups))
-
-    def declarations(self, _addon: Addon, /) -> Declarations:
-        """Registers every layer command whether or not its panel is placed."""
-        return *(setup.ownership for setup in self.materials), self._commands, collection_state, freestyle_copy
-
-    # --- [PANELS]
-
-    @cached_property
-    def panel(self) -> Panel:
-        """View layers in order with their tags and render use, over the commands."""
-        layers = UIList(
-            key="layers",
-            collection=DataPath(bpy.types.Scene, "view_layers"),
-            active=DataPath(bpy.types.Window, "view_layer"),
-            cells=(*properties(selection.LAYER_TAG, text=""), Property(DataPath(bpy.types.ViewLayer, "use"), text="")),
-            move=_moved,
-        )
-        return Panel(key="layers", title="View Layers", items=(Layout(layers, prerequisites=(self,)), Layout.separator("LINE"), self._commands), default_closed=True)
-
-    @cached_property
-    def overrides(self) -> Panel:
-        """What each layer changes of the scene: materials, world, samples and the kinds of surface it renders."""
-        surfaces = (
-            prop.identifier
-            for prop in bpy.types.ViewLayer.bl_rna.properties
-            if isinstance(prop, bpy.types.BoolProperty) and not prop.is_readonly and prop.identifier.startswith("use_") and not prop.identifier.startswith("use_pass_")
-        )
-        return Panel(
-            key="layer_overrides",
-            items=(Table.settings(ViewLayers(), ("use", "material_override", "world_override", "samples", *surfaces, "cycles.use_denoising")), Table.settings(Scenes(), ("cycles.samples",))),
-            default_closed=True,
-        )
-
-    @cached_property
-    def collections(self) -> Panel:
-        """What each collection does in each layer."""
-        shown = Property(DataPath(bpy.types.Collection, "hide_render"), text="", icon_only=True)
-        return Panel(key="collection_states", title="Collections", items=(Layout(Table(read=_collection_rows, marks=(shown,)), prerequisites=(self,)),), default_closed=True)
-
-    @cached_property
-    def freestyle(self) -> Panel:
-        """Freestyle presets, and the active layer's settings copied to the others."""
-        presets = PresetList(preset=Preset(key="freestyle", decoder=msgspec.json.Decoder(Freestyle)), current=_freestyle_read, apply=_freestyle_written)
-        return Panel(key="freestyle", items=(Layout(presets, Button(freestyle_copy), prerequisites=(self,)),), default_closed=True)
-
-    @cached_property
-    def line_art(self) -> Panel:
-        """Line drawings of the scene as presets, each a set of pens. Applying one draws the scene, or gives its drawing other pens."""
-        presets = PresetList(
-            preset=Preset(key="line_art", decoder=msgspec.json.Decoder(LineArt), stock={"Technical Drawing": LineArt()}),
-            current=lambda addon, context: _line_art_read(addon, context).bind(lambda held: present(context.scene, "line drawing", held)),
-            apply=lambda addon, context, drawing: context_member(context, bpy.types.Scene).bind(lambda scene: drawing.write(scene, addon.manifest.id)).map(lambda _: Finished()),
-            matches=lambda addon, context, values: _line_art_read(addon, context).map(lambda held: tuple(held == Some(value) for value in values)),
-        )
-        return Panel(key="line_art", items=(Layout(presets, prerequisites=(self,)),), default_closed=True)
-
-    @cached_property
-    def _commands(self) -> Layout:
-        return Layout.grid(
-            *map(Button, (view_layer_solo, view_layer_rename, view_layer_tint, view_layer_split)),
-            *(Button(command, enum=member) for command, member in ((self.override, "setup"), (view_layer_copy, "part"), (view_layer_paste, "scope"))),
-        )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

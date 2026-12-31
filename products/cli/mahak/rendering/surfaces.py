@@ -204,12 +204,28 @@ def _object_surface(program: Program, region: SurfaceRegion, up: tuple[float, fl
     return body, face_raster
 
 
-# --- [TEXELS]
-
-
 def _apply_normals(maps: MaterialMaps, /) -> MaterialMaps:
     facings = {name: maps[name] for name in ("geometry_normal", "geometry_coat_normal")}
     return msgspec.structs.replace(maps, values={**{name: plane for name, plane in maps.values.items() if name not in {"slope", "coat_slope"}}, **facings})
+
+
+def _surface_faults(maps: MaterialMaps, limits: tuple[Mapping[str, Plane], ...], /) -> Iterator[str]:
+    ranges = {name: (numpy.min([held[name][0] for held in limits], 0), numpy.max([held[name][1] for held in limits], 0)) for name in limits[0]}
+    for name, (lows, highs) in ranges.items():
+        held, low, high = maps.listing.channels[name], float(lows.min()), float(highs.max())
+        least, most = value_or(held.least, -math.inf), value_or(held.most, math.inf)
+        if not (math.isfinite(low) and math.isfinite(high)):
+            yield f"{name} holds a number the library lost"
+        elif not least - 1e-5 <= low <= high <= most + 1e-5:
+            yield f"{name} runs from {low:.4g} to {high:.4g}, outside {least:g} to {most:g}"
+    least_color, most_color = ranges["color"]
+    lobes = {"transmission_color", "subsurface_color", "specular_color", "coat_color", "fuzz_color", "emission_color"}
+    shines = any(peak[3] > 0.0 and peak[:3].any() for name, (_, peak) in ranges.items() if name in lobes)
+    if least_color[3] == 1.0 and not most_color[:3].any() and not shines:
+        yield "returns, passes and emits no light"
+
+
+# --- [TEXELS]
 
 
 def encode_channel(channel: Channel, plane: Plane, /) -> NDArray[numpy.uint8]:
@@ -228,22 +244,3 @@ def encode_channel(channel: Channel, plane: Plane, /) -> NDArray[numpy.uint8]:
 def encode_srgb(light: Plane, /) -> NDArray[numpy.uint8]:
     """Encodes linear Rec.709 light into clipped 8-bit sRGB display codes."""
     return numpy.rint(255.0 * srgb_oetf(numpy.clip(light, 0.0, 1.0))).astype(numpy.uint8)
-
-
-# --- [PHYSICAL_LIMITS]
-
-
-def _surface_faults(maps: MaterialMaps, limits: tuple[Mapping[str, Plane], ...], /) -> Iterator[str]:
-    ranges = {name: (numpy.min([held[name][0] for held in limits], 0), numpy.max([held[name][1] for held in limits], 0)) for name in limits[0]}
-    for name, (lows, highs) in ranges.items():
-        held, low, high = maps.listing.channels[name], float(lows.min()), float(highs.max())
-        least, most = value_or(held.least, -math.inf), value_or(held.most, math.inf)
-        if not (math.isfinite(low) and math.isfinite(high)):
-            yield f"{name} holds a number the library lost"
-        elif not least - 1e-5 <= low <= high <= most + 1e-5:
-            yield f"{name} runs from {low:.4g} to {high:.4g}, outside {least:g} to {most:g}"
-    least_color, most_color = ranges["color"]
-    lobes = {"transmission_color", "subsurface_color", "specular_color", "coat_color", "fuzz_color", "emission_color"}
-    shines = any(peak[3] > 0.0 and peak[:3].any() for name, (_, peak) in ranges.items() if name in lobes)
-    if least_color[3] == 1.0 and not most_color[:3].any() and not shines:
-        yield "returns, passes and emits no light"

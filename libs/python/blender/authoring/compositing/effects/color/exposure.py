@@ -145,6 +145,7 @@ UNDER_EXPOSURE: Final = DerivedInputs(sockets=(LATER,), keyframes=later)
 
 exposure: Final = CompositorEffect(Exposure, pointwise=True, synonyms=("exposure", "stops", "ev", "brightness", "brighten", "darken", "gain", "exposure compensation"), main=(Exposure.stops,))
 flicker: Final = CompositorEffect(Flicker, pointwise=True, synonyms=("flicker", "lamp flicker", "strobe", "pulse", "unstable light", "light variation", "candle"), main=(Flicker.amplitude,))
+
 local_exposure: Final = CompositorEffect(
     LocalExposure,
     mix=Mix.STRAIGHT,

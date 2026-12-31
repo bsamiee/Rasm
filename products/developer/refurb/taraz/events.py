@@ -24,6 +24,7 @@ from refurb_taraz.traversal import descended
 _LOGGERS = frozenset(map(fullname, (FilteringBoundLogger, BindableLogger, structlog.BoundLoggerBase, AsyncBoundLogger)))
 _FACTORIES = frozenset(map(fullname, (structlog.get_logger, structlog.stdlib.get_logger, structlog.wrap_logger)))
 _BINDERS = frozenset(name for name in get_protocol_members(BindableLogger) if not name.startswith("_"))
+
 _EVENTS = MappingProxyType({
     name: index for name, member in getmembers(FilteringBoundLogger, isfunction) for index, parameter in enumerate(signature(member).parameters, start=-1) if parameter == "event"
 })

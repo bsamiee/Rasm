@@ -108,6 +108,8 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
         return Snapshot.parsed(subject, manager.clipboard).bind(paste)
 
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
 _DECODER: Final = msgspec.json.Decoder(Snapshot)
 
 # --- [EXPORTS] --------------------------------------------------------------------------

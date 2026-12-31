@@ -25,11 +25,13 @@ from rasm.records.hashes import content_hash, ContentHash
 from rasm.records.iterables import grouped
 from rasm.render.capture.color_origins import output_origin
 from rasm.render.files.written import Written
+from rasm.render.view_layers.selection import rendered_layers
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 COMBINED: Final = "Combined"
 COMPOSITE: Final = "Composite"
+_SOURCE_FILE_DECODER: Final = msgspec.msgpack.Decoder(str)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -196,7 +198,7 @@ class FrameCapture(msgspec.Struct, frozen=True, kw_only=True):
                 output=output,
                 source=source,
                 encodings=_encodings(config, source.space, output),
-                layers=tuple(held.name for held in scene.view_layers if held.use) if layer is None else (layer,),
+                layers=tuple(held.name for held in rendered_layers(scene)) if layer is None else (layer,),
                 origin=origin if effects is not None else msgspec.structs.replace(origin, camera_name="", sample=None),
             )
 
@@ -262,7 +264,7 @@ def picture_hash(file: Multilayer, layer: str | None = None, /, *, owners: Mappi
 
 def source_file(namespace: str, /) -> RecordProperty[str]:
     """Names the file a scene was copied from, on a scene saved for a render queue."""
-    return RecordProperty.of(namespace, "source_file", msgspec.msgpack.Decoder(str))
+    return RecordProperty.of(namespace, "source_file", _SOURCE_FILE_DECODER)
 
 
 def combined_channels(available: tuple[str, ...]) -> tuple[str, ...]:

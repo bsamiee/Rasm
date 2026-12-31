@@ -60,11 +60,13 @@ film_install: Final = ConfigCommands(
         views=tuple(ConfigView(name=name, description=f"{name} negative printed and projected", transform=partial(stock.baked, Lattice.transform), space=stock.space) for name, stock in STOCKS.items())
     )
 )
+
 formation: Final = FormationLooks(tile=effect_chain.tiles.icon)
 look_files: Final = LookFiles(chain=effect_chain)
 colors: Final = ColorChain(catalog=effect_chain.catalog, forming=view_transform, preview=effect_chain.tiles.preview)
 lut_export: Final = LutExport(chain=colors, viewed=frozenset(row.kind for row in tones))
 tone_response: Final = ToneResponse(chain=msgspec.structs.replace(colors, kinds=lut_export.viewed | {view_transform.kind}), encoding=encoding)
+
 declarations: Final = (
     lut_export,
     tone_response,

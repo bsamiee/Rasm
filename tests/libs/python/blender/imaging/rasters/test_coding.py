@@ -16,7 +16,7 @@ from rasm.rasters.files.buffers import applied, checked, Coding, Depth, fitted, 
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
-# --- [FIXTURES] -------------------------------------------------------------------------
+# --- [VALUES] ---------------------------------------------------------------------------
 
 _INTEGER_DEPTHS = pytest.mark.parametrize("depth, integer", [(Depth.UINT8, numpy.uint8), (Depth.UINT16, numpy.uint16)])
 

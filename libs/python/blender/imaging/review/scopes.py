@@ -87,9 +87,6 @@ class ScopeSettings(bpy.types.PropertyGroup):
     ]
 
 
-SETTINGS: Final = Attachment(key="scopes", form=ScopeSettings, owner=bpy.types.Screen)
-
-
 class LoupeState(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Full-resolution picture under the loupe with its magnification."""
 
@@ -452,6 +449,8 @@ def cycle_loupe(call: Call) -> Outcome[OperatorResult]:
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
+
+SETTINGS: Final = Attachment(key="scopes", form=ScopeSettings, owner=bpy.types.Screen)
 
 SCOPES: Final[Mapping[str, tuple[Scope, float, Callable[[ScopeSettings], bool]]]] = MappingProxyType({
     "histogram": (stop_histogram, 0.0, lambda held: held.histogram),

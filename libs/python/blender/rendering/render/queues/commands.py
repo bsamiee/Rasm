@@ -35,7 +35,7 @@ from rasm.records.files import Update
 from rasm.records.iterables import grouped
 from rasm.records.progress import continued
 from rasm.render.capture.results import RENDERS
-from rasm.render.execution.preflight import file_audit, Preflight, preflight, templated
+from rasm.render.execution.preflight import file_audit, preflight, PREFLIGHT_CONDITION, templated
 from rasm.render.execution.render import NATIVE_RENDERER, RenderCall, Renderer
 from rasm.render.files.controls import FileOutputs
 from rasm.render.paths.templates import ScenePaths
@@ -70,146 +70,6 @@ class QueueChoice(bpy.types.PropertyGroup):
     """Queue a command acts on."""
 
     queue: Annotated[str, bpy.props.StringProperty(name="Queue", description="Key of the queue, the last one sent that the command fits when empty", options={"HIDDEN", "SKIP_SAVE"})]
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [COMMANDS]
-
-
-@Operator.of(QueueChoice, icon="PLAY", options=frozenset())
-def resume_queue(call: Call[QueueChoice]) -> Outcome[Finished]:
-    """Render what is left of a queue on its machines, starting those that have left it."""
-    queues = QUEUES[call.addon]
-
-    def resumed(held: SentQueue) -> Outcome[Finished]:
-        match held.sent, held.file, held.run:
-            case Submission(target=target) as sent, QueueFile() as file, Watched(queue=queue, progress=progress) if progress.remaining(queue):
-                started = target.resume(file, queues.host) if isinstance(target, MachinePool) else file.resume().map(lambda _: sent)
-                done = started.map(lambda submission: Finished(reports=(("INFO", submission.file), *(("WARNING", message) for message in submission.away))))
-                return done.bind(lambda finished: queues.follow(again=held.folder.key).map(lambda _: finished))
-            case _:
-                return Error(Fault.of(Reason.ABSENT, held.plan.title, member="frames left to render"))
-
-    return queues.chosen(call.properties.queue, lambda held: held.resumable(queues.timeout)).bind(resumed)
-
-
-@Operator.of(QueueChoice, icon="CANCEL", options=frozenset())
-def stop_queue(call: Call[QueueChoice]) -> Outcome[Finished]:
-    """Stop a queue on every machine that renders it, or its preparation while that runs."""
-    queues = QUEUES[call.addon]
-
-    def stopped(held: SentQueue) -> Outcome[str]:
-        match held.file, held.folder.key in queues.preparing:
-            case QueueFile() as file, _:
-                return file.stop().map(lambda _: f"Stop requested for {held.plan.title}")
-            case _, True:
-                return queues.cancel(held.folder.key).map(lambda _: f"{held.plan.title} is not sent")
-            case _:
-                return Error(Fault.of(Reason.ABSENT, held.plan.title, member="run or preparation of this session"))
-
-    asked = queues.chosen(call.properties.queue, lambda held: held.pending(queues.timeout)).bind(stopped)
-    return asked.bind(lambda text: queues.follow().map(lambda _: Finished(reports=(("INFO", text),))))
-
-
-@Operator.of(QueueChoice, icon="TEXT", options=frozenset())
-def open_queue_log(call: Call[QueueChoice]) -> Outcome[Finished]:
-    """Open this machine's log of a queue, the folder with those of others where it renders none, or the logs of the extension for one that was never sent."""
-    queues = QUEUES[call.addon]
-
-    def opened(held: SentQueue) -> Outcome[Finished]:
-        file = held.file
-        path = call.addon.log.folder if file is None else own if (own := file.log(queues.host.machine)).is_file() else file.folder
-        return call_operator(bpy.ops.wm.path_open, {"filepath": str(path)}).map(lambda _: Finished())
-
-    return queues.chosen(call.properties.queue, lambda _: True).bind(opened)
-
-
-@Operator.of(QueueChoice, icon="QUIT", options=frozenset())
-def cancel_shutdown(call: Call[QueueChoice]) -> Outcome[Finished]:
-    """Call off the shutdown of the machines that would follow a queue."""
-
-    def kept(held: SentQueue) -> Outcome[Finished]:
-        return present(held.plan.title, "run", held.file).bind(lambda file: file.keep_on()).map(lambda _: Finished(reports=(("INFO", "Shutdown canceled"),)))
-
-    return QUEUES[call.addon].chosen(call.properties.queue, lambda held: held.file is not None).bind(kept)
-
-
-@Operator.of(icon="PACKAGE", options=frozenset())
-def pack_blend(call: Call) -> Generator[float, None, Outcome[Finished]]:
-    """Pack the saved blend file and its dependencies beside the render outputs."""
-    moment = datetime.datetime.now(datetime.UTC).astimezone()
-    outputs = context_member(call.context, bpy.types.Scene).bind(lambda scene: ScenePaths.path(call.addon, scene, day=moment.date()))
-    target = outputs.map(lambda path: path.base / "packs" / f"{Path(bpy.data.filepath).stem}_{moment:%Y%m%d-%H%M%S}")
-    packed = yield from continued(target, lambda path: pack(path, optional=awaited_files().__contains__))
-    return packed.map(lambda held: msgspec.structs.replace(Finished.wrote((held.blend,)), skipped=held.skipped))
-
-
-# --- [RUNS]
-
-
-def changed_alone(addon: Addon, plan: Plan, /) -> Outcome[Plan]:
-    """Leaves out of a plan what would come out as the queues of this folder last rendered it."""
-    queues = QUEUES[addon]
-    runs = tuple(held.run for held in (queues.queues or queues.listed(bpy.data.filepath)).values() if held.run is not None)
-    changed = changed_scopes(plan.scopes, runs, framing=partial(FrameSize.framing, addon))
-    return changed.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, plan.title, member="change since the last finished queue")).map(lambda scopes: msgspec.structs.replace(plan, scopes=scopes))
-
-
-def audited(addon: Addon, scope: JobScope, day: datetime.date, scene: bpy.types.Scene, /) -> Outcome[None]:
-    """Checks what one job names and the scene it renders, before anything is saved."""
-    frames = scope.frames or ranged(scene)
-    bindings = (*(("job camera", name) for name in option.of_optional(scope.camera.camera).to_list()), *((f"marker at frame {marker.frame}", marker.camera) for marker in scope.camera.markers))
-    return combined(
-        accumulated(
-            present(bpy.data.objects, name, bpy.data.objects.get(name)).bind(lambda found, binding=binding: typed(bpy.types.Camera, binding, found.data)) for binding, name in bindings
-        ).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, scene, member=frames.start)),
-        ScenePaths.path(addon, scene, day=day).bind(partial(templated, scene=scene, frames=frames, layer=scope.layer)),
-        Ok(None) if scope.layer is None else layer_of(scene, scope.layer).map(lambda _: None),
-        FrameSize.framing(addon, scene).bind(lambda framing: preflight(scene, framing=framing)),
-    ).map(lambda *_: None)
-
-
-def shared_files(target: Target, /) -> Outcome[None]:
-    """Refuses every file the open one reads that a machine mounting the drive elsewhere would not find: one outside the shared folder, or one a linked library names by an absolute path."""
-    if not isinstance(target, MachinePool) or not target.roots:
-        return Ok(None)
-    fixed: dict[tuple[str, str], None] = {}
-
-    def visited(owner: bpy.types.ID, path: str, _meta: bpy.types.BlendDataPathMeta) -> None:
-        if owner.library is not None and not path.startswith("//"):
-            fixed[owner.library.filepath, path] = None
-
-    bpy.data.file_path_foreach(visited)
-    return combined(
-        target.shared(bpy.data.filepath, *(file.path for file in external_files(caches=True))),
-        accumulated(Error(Fault.of(Reason.OUTSIDE, library, path, member="paths relative to it, for machines that mount the drive elsewhere")) for library, path in fixed),
-    ).map(lambda *_: None)
-
-
-def supervised(addon: Addon, run: Run) -> Outcome[int]:
-    """Renders a saved queue on this machine, sleep held off while the preferences keep it awake, posting the notices its own work calls for."""
-    host = QUEUES[addon].host
-
-    def rendered(preferences: QueuePreferences) -> Outcome[int]:
-        def posted(notice: Notice) -> None:
-            addon.log.faults(preferences.post(notice))
-
-        def changed(queue: RenderQueue, update: Update[Progress]) -> None:
-            seq.iter(posted)(Notice.due(queue, update.before, update.after, datetime.datetime.now(datetime.UTC)).to_list())
-
-        def refused(faults: Faults) -> Outcome[Progress]:
-            if faults[0].reason is not Reason.LOCKED:
-                posted(Notice.failed(job=host.machine, reason=" ".join(fault.message for fault in faults)))
-            return Error(faults)
-
-        ended = supervise(run, host, changed=changed, awake=preferences.awake, power_off=PowerOff() if preferences.shutdown else None)
-        return ended.or_else_with(refused).map(lambda progress: int(progress.ending is Status.FAILED))
-
-    return QUEUE_PREFERENCES.read(addon).bind(rendered)
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
 
 
 class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -263,7 +123,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
         @Operator.of(
             QueueScope,
             icon="RENDER_ANIMATION",
-            condition=Preflight.condition,
+            condition=PREFLIGHT_CONDITION,
             options=frozenset(),
             invoke=Popup[QueueScope].dialog(message=summary, fields=("scope", "frames", "tile", "changed")),
             seed=seeded,
@@ -362,8 +222,9 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
         def worked(arguments: tuple[str, ...]) -> Outcome[int]:
             temporal = None if self.temporal is None else partial(self.temporal.blended_frame, addon)
-            refused = Fault.of(Reason.OUTSIDE, RunCommand.WORK, arguments, member="no arguments")
-            return Error(refused) if arguments else receive_batch(partial(open_batch, delivery(), temporal=temporal)).map(lambda _: 0)
+            return (
+                Error(Fault.of(Reason.OUTSIDE, RunCommand.WORK, arguments, member="no arguments")) if arguments else receive_batch(partial(open_batch, delivery(), temporal=temporal)).map(lambda _: 0)
+            )
 
         def rendered(arguments: RenderFrames, trailing: tuple[str, ...]) -> Outcome[int]:
             """Renders frames of a scene under the output root given after the record."""
@@ -388,6 +249,143 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     def declarations(self, addon: Addon) -> Declarations:
         """Registers the commands, and reads the queues of each file as it opens."""
         return (*self.cli(addon), self.send, resume_queue, stop_queue, open_queue_log, cancel_shutdown, pack_blend, Startup(QUEUES[addon].follow))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [COMMANDS]
+
+
+@Operator.of(QueueChoice, icon="PLAY", options=frozenset())
+def resume_queue(call: Call[QueueChoice]) -> Outcome[Finished]:
+    """Render what is left of a queue on its machines, starting those that have left it."""
+    queues = QUEUES[call.addon]
+
+    def resumed(held: SentQueue) -> Outcome[Finished]:
+        match held.sent, held.file, held.run:
+            case Submission(target=target) as sent, QueueFile() as file, Watched(queue=queue, progress=progress) if progress.remaining(queue):
+                started = target.resume(file, queues.host) if isinstance(target, MachinePool) else file.resume().map(lambda _: sent)
+                done = started.map(lambda submission: Finished(reports=(("INFO", submission.file), *(("WARNING", message) for message in submission.away))))
+                return done.bind(lambda finished: queues.follow(again=held.folder.key).map(lambda _: finished))
+            case _:
+                return Error(Fault.of(Reason.ABSENT, held.plan.title, member="frames left to render"))
+
+    return queues.chosen(call.properties.queue, lambda held: held.resumable(queues.timeout)).bind(resumed)
+
+
+@Operator.of(QueueChoice, icon="CANCEL", options=frozenset())
+def stop_queue(call: Call[QueueChoice]) -> Outcome[Finished]:
+    """Stop a queue on every machine that renders it, or its preparation while that runs."""
+    queues = QUEUES[call.addon]
+
+    def stopped(held: SentQueue) -> Outcome[str]:
+        match held.file, held.folder.key in queues.preparing:
+            case QueueFile() as file, _:
+                return file.stop().map(lambda _: f"Stop requested for {held.plan.title}")
+            case _, True:
+                return queues.cancel(held.folder.key).map(lambda _: f"{held.plan.title} is not sent")
+            case _:
+                return Error(Fault.of(Reason.ABSENT, held.plan.title, member="run or preparation of this session"))
+
+    asked = queues.chosen(call.properties.queue, lambda held: held.pending(queues.timeout)).bind(stopped)
+    return asked.bind(lambda text: queues.follow().map(lambda _: Finished(reports=(("INFO", text),))))
+
+
+@Operator.of(QueueChoice, icon="TEXT", options=frozenset())
+def open_queue_log(call: Call[QueueChoice]) -> Outcome[Finished]:
+    """Open this machine's log of a queue, the folder with those of others where it renders none, or the logs of the extension for one that was never sent."""
+    queues = QUEUES[call.addon]
+
+    def opened(held: SentQueue) -> Outcome[Finished]:
+        file = held.file
+        path = call.addon.log.folder if file is None else own if (own := file.log(queues.host.machine)).is_file() else file.folder
+        return call_operator(bpy.ops.wm.path_open, {"filepath": str(path)}).map(lambda _: Finished())
+
+    return queues.chosen(call.properties.queue, lambda _: True).bind(opened)
+
+
+@Operator.of(QueueChoice, icon="QUIT", options=frozenset())
+def cancel_shutdown(call: Call[QueueChoice]) -> Outcome[Finished]:
+    """Call off the shutdown of the machines that would follow a queue."""
+
+    def kept(held: SentQueue) -> Outcome[Finished]:
+        return present(held.plan.title, "run", held.file).bind(QueueFile.keep_on).map(lambda _: Finished(reports=(("INFO", "Shutdown canceled"),)))
+
+    return QUEUES[call.addon].chosen(call.properties.queue, lambda held: held.file is not None).bind(kept)
+
+
+@Operator.of(icon="PACKAGE", options=frozenset())
+def pack_blend(call: Call) -> Generator[float, None, Outcome[Finished]]:
+    """Pack the saved blend file and its dependencies beside the render outputs."""
+    moment = datetime.datetime.now(datetime.UTC).astimezone()
+    outputs = context_member(call.context, bpy.types.Scene).bind(lambda scene: ScenePaths.path(call.addon, scene, day=moment.date()))
+    target = outputs.map(lambda path: path.base / "packs" / f"{Path(bpy.data.filepath).stem}_{moment:%Y%m%d-%H%M%S}")
+    packed = yield from continued(target, lambda path: pack(path, optional=awaited_files().__contains__))
+    return packed.map(lambda held: msgspec.structs.replace(Finished.wrote((held.blend,)), skipped=held.skipped))
+
+
+# --- [RUNS]
+
+
+def changed_alone(addon: Addon, plan: Plan, /) -> Outcome[Plan]:
+    """Leaves out of a plan what would come out as the queues of this folder last rendered it."""
+    queues = QUEUES[addon]
+    runs = tuple(held.run for held in (queues.queues or queues.listed(bpy.data.filepath)).values() if held.run is not None)
+    changed = changed_scopes(plan.scopes, runs, framing=partial(FrameSize.framing, addon))
+    return changed.filter_with(bool, lambda _: Fault.of(Reason.ABSENT, plan.title, member="change since the last finished queue")).map(lambda scopes: msgspec.structs.replace(plan, scopes=scopes))
+
+
+def audited(addon: Addon, scope: JobScope, day: datetime.date, scene: bpy.types.Scene, /) -> Outcome[None]:
+    """Checks what one job names and the scene it renders, before anything is saved."""
+    frames = scope.frames or ranged(scene)
+    bindings = (*(("job camera", name) for name in option.of_optional(scope.camera.camera).to_list()), *((f"marker at frame {marker.frame}", marker.camera) for marker in scope.camera.markers))
+    return combined(
+        accumulated(
+            present(bpy.data.objects, name, bpy.data.objects.get(name)).bind(lambda found, binding=binding: typed(bpy.types.Camera, binding, found.data)) for binding, name in bindings
+        ).filter_with(bool, lambda _: Fault.of(Reason.ABSENT, scene, member=frames.start)),
+        ScenePaths.path(addon, scene, day=day).bind(partial(templated, scene=scene, frames=frames, layer=scope.layer)),
+        Ok(None) if scope.layer is None else layer_of(scene, scope.layer),
+        FrameSize.framing(addon, scene).bind(lambda framing: preflight(scene, framing=framing)),
+    ).map(lambda *_: None)
+
+
+def shared_files(target: Target, /) -> Outcome[None]:
+    """Refuses every file the open one reads that a machine mounting the drive elsewhere would not find: one outside the shared folder, or one a linked library names by an absolute path."""
+    if not isinstance(target, MachinePool) or not target.roots:
+        return Ok(None)
+    fixed: dict[tuple[str, str], None] = {}
+
+    def visited(owner: bpy.types.ID, path: str, _meta: bpy.types.BlendDataPathMeta) -> None:
+        if owner.library is not None and not path.startswith("//"):
+            fixed[owner.library.filepath, path] = None
+
+    bpy.data.file_path_foreach(visited)
+    return combined(
+        target.shared(bpy.data.filepath, *(file.path for file in external_files(caches=True))),
+        accumulated(Error(Fault.of(Reason.OUTSIDE, library, path, member="paths relative to it, for machines that mount the drive elsewhere")) for library, path in fixed),
+    ).map(lambda *_: None)
+
+
+def supervised(addon: Addon, run: Run) -> Outcome[int]:
+    """Renders a saved queue on this machine, sleep held off while the preferences keep it awake, posting the notices its own work calls for."""
+    host = QUEUES[addon].host
+
+    def rendered(preferences: QueuePreferences) -> Outcome[int]:
+        def posted(notice: Notice) -> None:
+            addon.log.faults(preferences.post(notice))
+
+        def changed(queue: RenderQueue, update: Update[Progress]) -> None:
+            seq.iter(posted)(Notice.due(queue, update.before, update.after, datetime.datetime.now(datetime.UTC)).to_list())
+
+        def refused(faults: Faults) -> Outcome[Progress]:
+            if faults[0].reason is not Reason.LOCKED:
+                posted(Notice.failed(job=host.machine, reason=" ".join(fault.message for fault in faults)))
+            return Error(faults)
+
+        ended = supervise(run, host, changed=changed, awake=preferences.awake, power_off=PowerOff() if preferences.shutdown else None)
+        return ended.or_else_with(refused).map(lambda progress: int(progress.ending is Status.FAILED))
+
+    return QUEUE_PREFERENCES.read(addon).bind(rendered)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

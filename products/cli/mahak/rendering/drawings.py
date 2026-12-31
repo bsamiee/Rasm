@@ -43,14 +43,14 @@ class Job(msgspec.Struct, frozen=True, kw_only=True):
     region: SurfaceRegion
     maps: tuple[float, float, float] | None = None
 
-    def files(self, maps: Iterable[Path] = (), /) -> FileBundle:
-        """Texture maps travel under their original names for channel recognition."""
-        return {"job.json": msgspec.json.encode(self), **{f"maps/{file.name}": file for file in maps}}
-
     @classmethod
     def read(cls, folder: Path, /) -> tuple[Self, tuple[Path, ...]]:
         """An empty file list uses the worker's shared surface."""
         return msgspec.json.decode((folder / "job.json").read_bytes(), type=cls), tuple(folder.glob("maps/*"))
+
+    def files(self, maps: Iterable[Path] = (), /) -> FileBundle:
+        """Texture maps travel under their original names for channel recognition."""
+        return {"job.json": msgspec.json.encode(self), **{f"maps/{file.name}": file for file in maps}}
 
 
 class Report(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
@@ -96,6 +96,11 @@ class MapSetDrawing(Drawing, frozen=True, kw_only=True):
     textures: TextureSet
     relief: float = 0.0
 
+    @property
+    def missing_channels(self) -> frozenset[Channel]:
+        """Map channels unavailable for standalone display (including unscaled height)."""
+        return frozenset(channel for channel in Channel if (channel is Channel.HEIGHT and self.relief == 0.0) or not any(file.holds(channel.texture) for file in self.textures.files.values()))
+
     def describe(self, _medium: Medium, /) -> str:
         """Summary of map channels, physical span, and unused files."""
         named = ", ".join(file.suffix.replace("_", " ") for file in self.textures.files.values())
@@ -106,14 +111,8 @@ class MapSetDrawing(Drawing, frozen=True, kw_only=True):
         """A map set has one unnamed specimen."""
         return Ok({"": self})
 
-    @property
-    def missing_channels(self) -> frozenset[Channel]:
-        """Map channels unavailable for standalone display (including unscaled height)."""
-        return frozenset(channel for channel in Channel if (channel is Channel.HEIGHT and self.relief == 0.0) or not any(file.holds(channel.texture) for file in self.textures.files.values()))
-
     @override
     def jobs(self, regions: Mapping[Path, SurfaceRegion], scratch: Path, /) -> Outcome[tuple[FileBundle, Mapping[Path, FileBundle]]]:
-
         def texel_count(region: SurfaceRegion, /) -> int:
             return max(1, round(max(self.textures.covered(_region_area(region)) or region.size) / region.pitch))
 

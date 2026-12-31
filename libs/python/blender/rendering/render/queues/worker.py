@@ -158,6 +158,7 @@ def bring_in(paths: Iterable[str], folder: str, /) -> Outcome[tuple[Path, ...]]:
         Each file in its place, those beside the given ones included.
     """
     asides = dict.fromkeys(parent for path in map(Path, paths) for parent in path.parents if parent.name == folder)
+    start = folder.rpartition("_")[0]
 
     def moved(aside: Path) -> tuple[Path, ...]:
         def place(file: Path) -> Path:
@@ -168,7 +169,6 @@ def bring_in(paths: Iterable[str], folder: str, /) -> Outcome[tuple[Path, ...]]:
         return tuple(place(file) for file in sorted(aside.rglob("*")) if file.is_file())
 
     def finished(aside: Path) -> Outcome[tuple[Path, ...]]:
-        start = folder.rpartition("_")[0]
         leftovers = (left for left in aside.parent.glob(f"{start}_*") if left.is_dir())
         placed = catch(moved, exception=OSError)(aside).map_error(partial(Fault.of, Reason.UNWRITABLE, aside.parent))
         return placed.bind(lambda files: accumulated(map(remove_folder, leftovers)).map(lambda _: files))
@@ -178,12 +178,15 @@ def bring_in(paths: Iterable[str], folder: str, /) -> Outcome[tuple[Path, ...]]:
 
 def _pass_source(batch: Batch, stored: StoredPasses, temporal: Blend | None, /) -> Outcome[PassSource | None]:
     """Returns where a job's frames read their passes, `None` for a job that renders them."""
-    producer = batch.producer
-    if producer is None:
-        return Ok(stored.read if batch.job.stores_frames else None)
-    if temporal is None:
-        return Error(Fault.of(Reason.ABSENT, producer.file, member="temporal reconstruction"))
-    return Ok(reconstructed(stored.read, temporal, scene=producer.scene, frames=producer.frames, camera=producer.camera))
+    match batch.producer:
+        case None:
+            return Ok(stored.read if batch.job.stores_frames else None)
+        case producer:
+            return (
+                Error(Fault.of(Reason.ABSENT, producer.file, member="temporal reconstruction"))
+                if temporal is None
+                else Ok(reconstructed(stored.read, temporal, scene=producer.scene, frames=producer.frames, camera=producer.camera))
+            )
 
 
 def _wanted(scene: bpy.types.Scene, call: RenderCall, /, *, own: bool) -> Outcome[RenderCall]:

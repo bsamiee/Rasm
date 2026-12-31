@@ -471,6 +471,7 @@ primary_grade: Final = measuring(
     auto_levels,
     icon="SEQ_HISTOGRAM",
 )
+
 white_balance: Final = measuring(
     CompositorEffect(
         WhiteBalance,
@@ -482,9 +483,11 @@ white_balance: Final = measuring(
     sample_white,
     spot=True,
 )
+
 saturation: Final = CompositorEffect(
     Saturation, mix=Mix.STRAIGHT, pointwise=True, synonyms=("saturation", "vibrance", "chroma", "desaturate", "monochrome", "black and white", "vivid", "muted"), main=(Saturation.saturation,)
 )
+
 tonal_zones: Final = CompositorEffect(
     TonalZones,
     mix=Mix.STRAIGHT,
@@ -492,6 +495,7 @@ tonal_zones: Final = CompositorEffect(
     synonyms=("zones", "blacks", "shadows", "midtones", "highlights", "whites", "contrast", "s-curve", "tonal", "hdr wheels", "grading tone"),
     main=(TonalZones.contrast,),
 )
+
 channel_mixer: Final = CompositorEffect(ChannelMixer, mix=Mix.STRAIGHT, pointwise=True, synonyms=("channel mixer", "matrix", "rgb mixer", "infrared", "calibration", "primaries"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------

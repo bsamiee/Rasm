@@ -184,6 +184,7 @@ def checked(placed: PlacedEffect, /) -> Outcome[None]:
 POSES: Final = ShutterPoses(
     sockets=tuple(socket for socket in Interface.from_record(Transform()).socket_items("INPUT") if not socket.key.startswith((item_key(Transform.sampling), item_key(Transform.corner_pin))))
 )
+
 transform: Final = CompositorEffect(
     Transform,
     category="Transform",
