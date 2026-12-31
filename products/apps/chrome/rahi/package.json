@@ -1,7 +1,7 @@
 {
     "name": "@rasm/rahi",
     "private": true,
-    "description": "Chrome extension opening a command bar over the page, where an address, a search, an open tab, a bookmark or a visited page becomes the next tab",
+    "description": "Chrome command bar for opening a new tab or switching to an open one",
     "type": "module",
     "imports": {
         "#/*": "./*.ts",

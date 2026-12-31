@@ -2,47 +2,54 @@
 @import '@rasm/web-ui/styles/base.css';
 @import '@rasm/web-ui/styles/parts.css';
 @import '@rasm/web-motion/styles/motion.css';
-@import '@rasm/web-ui/styles/commands.css';
 @import '@rasm/web-ui/styles/display.css';
+@import '@rasm/web-ui/styles/commands.css';
+@import './open-frame.css';
 
 /* --- [APP] -------------------------------------------------------------------------- */
 
 @layer app {
     :root {
+        --command-palette-block-size: min(28rem, 100dvb - 2 * var(--frame-gutter, 0px));
+        --command-palette-field-size: var(--text-2);
+        --command-palette-field-gap: var(--space-xs);
+        --command-palette-field-padding: var(--space-s) var(--space-m);
+        --command-palette-caret-color: var(--color-accent-fill);
+        --command-palette-icon-color: var(--color-secondary);
+        --command-palette-list-padding: var(--space-xs);
+        --command-palette-label-padding: var(--space-2xs);
+        --command-palette-footer-padding: var(--space-2xs) var(--space-xs);
+
         &[data-incognito] { color-scheme: dark; }
 
-        &[data-embedded] { --command-palette-block-size: min(26rem, 100dvb); background: transparent; }
+        &[data-embedded] { background: transparent; }
 
-        &:not([data-embedded]) .bar { inline-size: 40rem; }
+        &:not([data-embedded]) {
+            body {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr);
+                place-items: center;
+                min-block-size: 100dvb;
+                background:
+                    radial-gradient(ellipse at 12% 5%, color-mix(in oklab, var(--color-accent-fill) 24%, transparent), transparent 60%),
+                    radial-gradient(ellipse at 90% 90%, color-mix(in oklab, var(--color-accent-text) 17%, transparent), transparent 56%),
+                    var(--color-canvas);
+
+                @media (prefers-contrast: more), (forced-colors: active) { background: Canvas; }
+            }
+
+            .bar {
+                inline-size: var(--frame-inline-size);
+                overflow: clip;
+                border-radius: var(--frame-radius);
+                transition: opacity var(--reveal), translate var(--reveal);
+
+                @starting-style { @media (prefers-reduced-motion: no-preference) { opacity: 0; translate: 0 -4px; } }
+            }
+        }
     }
 
     body { overflow: hidden; }
-
-    .part-CommandPalette-header {
-        gap: var(--space-xs);
-        padding-block: var(--space-s);
-        padding-inline: var(--space-m);
-
-        &::before { flex: none; inline-size: 1.25rem; block-size: 1.25rem; color: var(--color-muted); forced-color-adjust: preserve-parent-color; content: ''; background: currentcolor; mask: url('@material-symbols/svg-400/rounded/search.svg') center / contain no-repeat; }
-    }
-
-    .part-CommandPalette-field { caret-color: var(--color-accent-fill); }
-
-    .part-CommandPalette-option {
-        > .part-leading { align-self: center; color: if(media(forced-colors: active): inherit; else: var(--color-muted)); }
-
-        > .part-text {
-            display: flex;
-            gap: var(--space-xs);
-            align-items: baseline;
-
-            > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-            > :first-child { unicode-bidi: plaintext; }
-
-            > .part-description { flex: 1; text-align: match-parent; direction: ltr; unicode-bidi: isolate; }
-        }
-    }
 
     .favicon { border-radius: calc(var(--radius-control) / 2); }
 }

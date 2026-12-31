@@ -1,18 +1,20 @@
+import { runPage } from '@rasm/web-extension/run-page';
 import { ExtensionShortcut } from '@rasm/web-extension/shortcut';
+import { DisplayShortcut } from '@rasm/web-ui/display/shortcut';
 import { InputChoice } from '@rasm/web-ui/input/choice';
 import { Localized } from '@rasm/web-ui/localized';
 import { Part } from '@rasm/web-ui/part';
-import { Effect, Schema, Stream } from 'effect';
+import { Effect, Option, Schema, Stream } from 'effect';
 import { Command, Component, Subscription, UiSchema } from 'effect/ui';
 import { BrowserHost, Html, HtmlHead, HtmlSubscription } from 'effect/ui/html';
 import type messages from '#/_locales/en/messages.json';
-import { optionPlacement } from '#/options/placement';
+import { Navigation } from '#/navigation';
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Placement = optionPlacement.schema.fields.placement;
+const Placement = Navigation.options.schema.fields.placement;
 const Shortcuts = Schema.Array(Schema.instanceOf(ExtensionShortcut));
 const Msg = UiSchema.TaggedEnum({ Shown: {}, Listed: { shortcuts: Shortcuts }, Opened: {}, Stored: { placement: Placement }, Picked: { placement: Placement }, Refused: {} });
 
@@ -31,7 +33,7 @@ const List = Command.make('Options.list', {}, () =>
 const OpenSettings = Command.make('Options.openSettings', {}, () => Effect.as(Effect.ignoreCause(ExtensionShortcut.openSettings, { log: 'Warn' }), Component.noop));
 
 const Save = Command.make('Options.save', { args: { placement: Placement } }, (options) =>
-    optionPlacement.set(options).pipe(
+    Navigation.options.set(options).pipe(
         Effect.as(Component.noop),
         Effect.tapCause((cause) => Effect.logWarning(cause)),
         Effect.orElseSucceed(() => Msg.Refused()),
@@ -40,7 +42,7 @@ const Save = Command.make('Options.save', { args: { placement: Placement } }, (o
 
 const storedPlacement = Subscription.make(
     'storedPlacement',
-    optionPlacement.values.pipe(
+    Navigation.options.values.pipe(
         Stream.map(({ placement }) => Msg.Stored({ placement })),
         Stream.catchCause((cause) => Stream.fromEffectDrain(Effect.logWarning(cause))),
     ),
@@ -48,8 +50,8 @@ const storedPlacement = Subscription.make(
 
 // --- [COMPONENT]
 
-const Options = Html.component({ name: 'Options', props: optionPlacement.schema, model: Schema.Struct({ shortcuts: Shortcuts, placement: Placement, isRefused: Schema.Boolean }), message: Msg, reads: Localized.reads }).make({
-    init: ({ props: { placement } }) => ({ shortcuts: [], placement, isRefused: false }),
+const Options = Html.component({ name: 'Options', props: Navigation.options.schema, model: Schema.Struct({ shortcuts: Shortcuts, placement: Placement, isRefused: Schema.Boolean }), message: Msg, reads: Localized.reads }).make({
+    init: ($) => $.set({ shortcuts: [], placement: $.props.placement, isRefused: false }).run(List.make({})),
     head: () => (browser.extension.inIncognitoContext ? [HtmlHead.htmlData('data-scheme', 'dark')] : []),
     subscriptions: () => [storedPlacement, HtmlSubscription.onVisibility((visible) => (visible ? Msg.Shown() : undefined)), HtmlSubscription.onWindow('focus', Msg.Shown())],
     update: {
@@ -73,7 +75,10 @@ const Options = Html.component({ name: 'Options', props: optionPlacement.schema,
                         Part(h.dl, 'facts').children(
                             shortcuts
                                 .filter(({ description }) => description !== '')
-                                .flatMap(({ name, description, keys, suggestion, isMissing }) => [h.dt.key(`${name} description`).children(description), h.dd.key(name).children(isMissing ? Part(h.span, 'badge', { tone: 'warning' }).children(getMessage('unset', suggestion)) : h.kbd.children(keys))]),
+                                .flatMap(({ name, description, keys, suggestion, isMissing }) => [
+                                    h.dt.key(`${name} description`).children(description),
+                                    h.dd.key(name).children(isMissing ? Part(h.span, 'badge', { tone: 'warning' }).children(getMessage('unset'), ...Option.toArray(Option.map(suggestion, (suggested) => DisplayShortcut(h, { keys: suggested })))) : Part(h.kbd, 'shortcut').children(keys)),
+                                ]),
                         ),
                         Part(h.button, 'button').attr('type', 'button').on('click', Msg.Opened()).children(getMessage('open_shortcuts')),
                     ),
@@ -81,12 +86,8 @@ const Options = Html.component({ name: 'Options', props: optionPlacement.schema,
             ),
 });
 
-const optionsPage = optionPlacement.get.pipe(
+Navigation.options.get.pipe(
     Effect.flatMap((options) => BrowserHost.mountEffect(Options, options, document.body)),
     Effect.andThen(Effect.never),
-    Effect.scoped,
+    runPage,
 );
-
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-export { optionsPage };

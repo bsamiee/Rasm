@@ -1,8 +1,9 @@
 import { SearchMatcher } from '@rasm/search/matcher';
 import { ExtensionError } from '@rasm/web-extension/errors';
-import { Array, Effect, Number, Option, Order, Schema, Struct } from 'effect';
+import { Array, Effect, Number, Order, Schema, Struct } from 'effect';
 import type messages from '#/_locales/en/messages.json';
 import { Destination } from '#/bar/destination';
+import { Navigation } from '#/navigation';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -39,7 +40,7 @@ const readSources = (originId: number) =>
             tabs: collect(
                 'open tabs',
                 () => browser.tabs.query({ windowType: 'normal' }),
-                (tabs) => tabs.flatMap(({ id, windowId, lastAccessed, title, url, pendingUrl }) => (id === undefined || id === originId ? [] : [{ ...toPage({ title, url: [url, pendingUrl].find(Boolean) }), tabId: id, windowId, lastAccessed }])),
+                (tabs) => tabs.flatMap(({ id, windowId, lastAccessed, title, url, pendingUrl }) => (id === undefined || id === originId || Navigation.isBar(pendingUrl ?? url) ? [] : [{ ...toPage({ title, url: [url, pendingUrl].find(Boolean) }), tabId: id, windowId, lastAccessed }])),
             ),
             sites: collect(
                 'frequent sites',
@@ -76,13 +77,12 @@ const rankTabs = SearchMatcher.default.rank({
 
 const list = ({ text, sources: { tabs, sites }, found: { bookmarks, visits } }: { readonly text: string; readonly sources: typeof Sources.Type; readonly found: typeof Found.Type }): readonly (typeof Row.Type)[] => {
     const query = text.trim();
-    const needle = query.toLowerCase();
     const candidates = Destination.read(query);
     const isEmpty = query === '';
     const pagesOf = (group: keyof typeof LIMITS, pages: readonly (typeof Page.Type)[], taken: ReadonlySet<string>) =>
         Array.take(
             Array.dedupeWith(
-                pages.filter(({ url }) => url !== '' && !taken.has(url)),
+                pages.filter(({ url }) => url !== '' && !Navigation.isOwn(url) && !taken.has(url)),
                 (left, right) => left.url === right.url,
             ),
             LIMITS[group],
@@ -96,10 +96,8 @@ const list = ({ text, sources: { tabs, sites }, found: { bookmarks, visits } }: 
     const tabUrls = new Set(openTabs.map(Struct.get('url')));
     const marked = isEmpty ? [] : pagesOf('bookmarks', bookmarks, tabUrls);
     const visited = isEmpty ? pagesOf('sites', sites, tabUrls) : pagesOf('visits', visits, new Set([...tabUrls, ...marked.map(Struct.get('url'))]));
-    const grouped = [...openTabs, ...marked, ...visited];
-    const hit = candidates[0]?._tag === 'Search' && needle.length > 1 ? Array.findFirst(grouped, ({ host }) => host.startsWith(needle) || host.replace(/^www\./v, '').startsWith(needle)) : Option.none();
-    const typed = candidates.filter((destination) => destination._tag !== 'Address' || !Option.exists(hit, ({ url }) => url === destination.url));
-    return [...Option.toArray(Option.map(hit, Struct.omit(['group']))), ...typed.map((destination): typeof Row.Type => ({ ...toPage(destination._tag === 'Address' ? destination : {}), id: destination._tag, destination })), ...grouped.filter((row) => !Option.contains(hit, row))];
+    const typed = candidates.map((destination): typeof Row.Type => ({ ...toPage(destination._tag === 'Address' ? destination : {}), id: destination._tag, destination }));
+    return [...typed, ...openTabs, ...marked, ...visited];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
