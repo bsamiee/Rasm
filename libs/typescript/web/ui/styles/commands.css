@@ -17,9 +17,17 @@
         .part-CommandPalette-popup & { max-block-size: min(100dvb - var(--command-palette-top, 12dvb) - var(--space-s), var(--command-palette-block-size, 30rem)); }
     }
 
-    .part-CommandPalette-header { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; padding-block: var(--space-xs); padding-inline: var(--space-s); }
+    .part-CommandPalette-header {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--command-palette-field-gap, var(--space-2xs));
+        align-items: center;
+        padding: var(--command-palette-field-padding, var(--space-xs) var(--space-s));
 
-    .part-CommandPalette-field { flex: 1 1 10rem; min-inline-size: 0; font-size: max(1rem, var(--text-1)); line-height: var(--leading-1); outline: 0; }
+        > .part-leading { font-size: var(--command-palette-field-size, var(--text-1)); color: var(--command-palette-icon-color, currentcolor); }
+    }
+
+    .part-CommandPalette-field { flex: 1 1 10rem; min-inline-size: 0; font-size: var(--command-palette-field-size, max(1rem, var(--text-1))); line-height: var(--leading-1); caret-color: var(--command-palette-caret-color, auto); outline: 0; }
 
     .part-CommandPalette-progress {
         block-size: var(--border-width);
@@ -29,7 +37,6 @@
     }
 
     .part-CommandPalette-body {
-        position: relative;
         display: grid;
         grid-template-columns: minmax(0, 1fr);
         min-block-size: 0;
@@ -40,7 +47,8 @@
     .part-CommandPalette-list {
         --enter-x: var(--space-s);
 
-        padding: var(--space-2xs);
+        grid-area: 1 / 1;
+        padding: var(--command-palette-list-padding, var(--space-2xs));
 
         &:first-child:last-child { --enter-x: 0px; }
 
@@ -50,11 +58,11 @@
             --enter-x: 0px;
             --enter-y: var(--space-s);
 
-            position: absolute;
-            inset-block-end: var(--space-2xs);
-            inset-inline-end: var(--space-2xs);
-            inline-size: min(100% - var(--space-xs), 20rem);
+            z-index: var(--z-index-raised);
+            place-self: end;
+            inline-size: min(100% - var(--space-xs), var(--command-palette-actions-inline-size, 20rem));
             max-block-size: calc(100% - var(--space-xs));
+            margin: var(--space-2xs);
             background: var(--color-elevated);
             border: var(--border-width) solid var(--color-separator-strong);
             border-radius: var(--radius-popup);
@@ -64,7 +72,7 @@
 
     .part-CommandPalette-section + .part-CommandPalette-section { margin-block-start: var(--space-2xs); }
 
-    .part-CommandPalette-sectionLabel { padding-block: var(--space-3xs); padding-inline: var(--control-padding-inline); }
+    .part-CommandPalette-sectionLabel { padding-block: var(--command-palette-label-padding, var(--space-3xs)); padding-inline: var(--control-padding-inline); }
 
     .part-CommandPalette-option {
         contain-intrinsic-block-size: auto var(--control-size);
@@ -72,14 +80,30 @@
 
         &:first-child, .part-CommandPalette-sectionLabel + & { scroll-margin-block-start: 2rem; }
 
-        @media (forced-colors: active) { .part-description { color: inherit; } }
+        > .part-leading { color: var(--command-palette-icon-color, inherit); }
+
+        [data-description-placement='inline'] & {
+            > .part-leading { align-self: center; }
+
+            > .part-text {
+                display: flex;
+                gap: var(--control-gap);
+                align-items: baseline;
+
+                > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
+
+                > .part-description { flex: 1; }
+            }
+        }
+
+        @media (forced-colors: active) { .part-leading, .part-description { color: inherit; } }
     }
 
     .part-CommandPalette-preview { padding: var(--space-s); border-inline-start: var(--border-width) solid var(--color-separator); }
 
     .part-CommandPalette-status { padding-block: var(--space-xs); padding-inline: var(--space-s); }
 
-    .part-CommandPalette-footer { display: flex; gap: var(--space-2xs); justify-content: end; padding: var(--space-3xs); border-block-start: var(--border-width) solid var(--color-separator); }
+    .part-CommandPalette-footer { display: flex; flex-wrap: wrap; gap: var(--space-2xs); justify-content: end; padding: var(--command-palette-footer-padding, var(--space-3xs)); border-block-start: var(--border-width) solid var(--color-separator); }
 
     @container command-palette (inline-size < 30rem) {
         .part-CommandPalette-preview, .part-CommandPalette-option .part-CommandPalette-description { display: none; }

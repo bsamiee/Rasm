@@ -229,18 +229,18 @@ const buildListing = (registry: RegistryValue, reachableOffers: typeof Reachable
 
 const REPEATING_ACTIONS: ReadonlySet<typeof KeyAction.Type> = new Set(['next', 'previous', 'nextGroup', 'previousGroup']);
 
-const FieldShortcuts = Mount.makeStream('CommandFieldShortcuts', { args: { bindings: Schema.Array(KeyBinding), enabledHotkeys: Schema.Array(CommandRegistry.HotkeySchema), ...Struct.Record(['isNested', 'isOpen'], Schema.Boolean), scope: Schema.String } }, (node: HTMLInputElement, args, changes) => {
+const FieldShortcuts = Mount.makeStream('CommandFieldShortcuts', { args: { bindings: Schema.Array(KeyBinding), enabledHotkeys: Schema.Array(CommandRegistry.HotkeySchema), ...Struct.Record(['isNested', 'isOpen', 'clearOnEscape'], Schema.Boolean), scope: Schema.String } }, (node: HTMLInputElement, args, changes) => {
     const latest = MutableRef.make(args);
     const getBinding = (id: string) => MutableRef.get(latest).bindings[globalThis.Number(id)];
     const getKeys = ({ bindings, scope }: typeof args) => Record.fromEntries(bindings.map(({ hotkey, action }, index) => [`${index}`, { hotkey, scope, options: { conflictBehavior: 'allow' as const, ...(action !== undefined && { requireReset: !REPEATING_ACTIONS.has(action) }) } }]));
     const accepts = (id: string) => {
-        const { isNested, isOpen, enabledHotkeys } = MutableRef.get(latest);
+        const { isNested, isOpen, enabledHotkeys, clearOnEscape } = MutableRef.get(latest);
         const isEmpty = node.value === '';
         return UndefinedOr.match(getBinding(id), {
             onUndefined: Function.constFalse,
             onDefined: ({ action, hotkey }) => {
                 const leavesCaret = isEmpty || parseChords(hotkey).some(({ ctrl, meta }) => ctrl || meta);
-                const conditions: Partial<Record.ReadonlyRecord<typeof KeyAction.Type, boolean>> = { first: leavesCaret, last: leavesCaret, back: isEmpty && isNested, escape: !isEmpty || isNested };
+                const conditions: Partial<Record.ReadonlyRecord<typeof KeyAction.Type, boolean>> = { first: leavesCaret, last: leavesCaret, back: isEmpty && isNested, escape: isNested || (clearOnEscape && !isEmpty) };
                 return action === undefined ? (isEmpty || !Shortcuts.editsText(hotkey)) && enabledHotkeys.some((enabled) => CommandRegistry.isSameHotkey(enabled, hotkey)) : isOpen && (conditions[action] ?? true);
             },
         });
@@ -334,6 +334,7 @@ const Palette = Part(
         props: Schema.Struct({
             placement: Placement,
             open: Schema.optional(Schema.Boolean),
+            clearOnEscape: Schema.Boolean,
             shortcut: Schema.optional(CommandRegistry.HotkeySchema),
             keyBindings: Schema.Array(KeyBinding),
             ...Struct.Record(['root', 'query'], Schema.optional(Schema.String)),
@@ -390,7 +391,7 @@ const Palette = Part(
             const close = () => (isInline ? showPages([root]) : $.evolve({ open: false }).emit(OpenEvent.ChangedOpen({ open: false })));
             const escape = () => {
                 const leavePage = () => (pages.length > 1 ? goBack() : close());
-                return page.query === '' ? leavePage() : changeQuery('');
+                return page.query === '' || !$.props.clearOnEscape ? leavePage() : changeQuery('');
             };
             const toggleActions = () => {
                 const toggle = () => (page.kind === 'list' ? Option.match(Array.head(actions), { onNone: close, onSome: ({ parentId }) => openPage({ id: parentId, kind: 'actions' }) }) : goBack());
@@ -398,7 +399,8 @@ const Palette = Part(
             };
             const run = ({ id, checked }: OfferedCommand, values: typeof FormValues.Type) => {
                 const request = CommandRegistry.Message.RequestedRun({ offerIds: (offers ?? []).map(({ offerId }) => offerId), commandId: id, values });
-                const start = () => (checked === undefined ? close().run(Command.map(HtmlCommand.WaitForPaint.make({}), () => Message.PaintedClosed({ request }))) : $.send(CommandRegistry, request));
+                const dispatch = () => (isInline && page.kind !== 'list' ? goBack().send(CommandRegistry, request) : $.send(CommandRegistry, request));
+                const start = () => (isInline || checked !== undefined ? dispatch() : close().run(Command.map(HtmlCommand.WaitForPaint.make({}), () => Message.PaintedClosed({ request }))));
                 return isOpen ? start() : keepModel();
             };
             const showNextField = ({ id }: OfferedCommand, values: typeof FormValues.Type) => (page.kind === 'form' ? $.evolve({ pages: changePage({ values, query: '', error: null }) }) : openPage({ id, kind: 'form', values }));
@@ -516,7 +518,7 @@ const Palette = Part(
                             )
                             .value(page.query)
                             .on('input', ({ value }) => Message.ChangedQuery({ query: value }))
-                            .onMount(FieldShortcuts({ bindings: [...keyBindings, ...commandBindings], enabledHotkeys, isNested: pages.length > 1, isOpen, scope })),
+                            .onMount(FieldShortcuts({ bindings: [...keyBindings, ...commandBindings], enabledHotkeys, isNested: pages.length > 1, isOpen, scope, clearOnEscape: p.props.clearOnEscape })),
                     ),
                     breadcrumb: p.part('button', (b, depth: number) => b.attrs({ type: 'button' }).on('click', Message.ClickedBreadcrumb({ depth }))),
                     list: p.part('div', (b, commandList: (typeof lists)[number]) =>
@@ -561,6 +563,9 @@ const CommandPalette = <Msg, R = never>(
         placement = 'dialog',
         shortcut,
         placeholder,
+        fieldLeading,
+        descriptionPlacement = 'block',
+        clearOnEscape = true,
         root,
         query,
         open,
@@ -576,6 +581,9 @@ const CommandPalette = <Msg, R = never>(
         readonly placement?: typeof Placement.Type;
         readonly shortcut?: NonNullable<AppHotkeyBinding>;
         readonly placeholder?: string;
+        readonly fieldLeading?: View.Input<Msg, R>;
+        readonly descriptionPlacement?: 'inline' | 'block';
+        readonly clearOnEscape?: boolean;
         readonly root?: string | undefined;
         readonly query?: string | undefined;
         readonly open?: boolean | undefined;
@@ -597,7 +605,7 @@ const CommandPalette = <Msg, R = never>(
         );
     return Palette(h, {
         key,
-        props: { placement, open, shortcut, keyBindings, root, query, recentLimit, limit, matcher },
+        props: { placement, open, shortcut, keyBindings, root, query, recentLimit, limit, matcher, clearOnEscape },
         onEmit: { ChangedOpen: (change) => onOpen?.(change.open) },
         view: (palette) => {
             const { dialog, texts, lists, highlightedCommand, defaultCommand, kind, breadcrumbs, fieldTitle, statusText } = palette;
@@ -620,8 +628,9 @@ const CommandPalette = <Msg, R = never>(
                         drawSlot('trailing', trailing?.(command), commandShortcut === undefined || !(palette.hasVisibleShortcut(id) || list.kind === 'actions') ? undefined : h.span.attr('aria-hidden', 'true').children(DisplayShortcut(h, { keys: commandShortcut }))),
                     );
             };
-            const frame = palette.frame(h.div.attr('data-layout-content', '')).children(
+            const frame = palette.frame(h.div.attrs({ 'data-layout-content': '', 'data-description-placement': descriptionPlacement })).children(
                 h.div.class('part-CommandPalette-header').children(
+                    drawSlot('leading', fieldLeading),
                     breadcrumbs.map(({ depth, title }) =>
                         palette
                             .breadcrumb(

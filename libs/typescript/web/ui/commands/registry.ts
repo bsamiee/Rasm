@@ -39,7 +39,7 @@ type Command<Msg, R> = (ActionButton<Msg, R> & { readonly repeats?: boolean | un
 const HotkeySchema = Schema.declare((value): value is NonNullable<AppHotkeyBinding> => Predicate.isString(value) || Predicate.isObject(value) || Array.isArray(value));
 
 const OfferedCommand = Schema.Struct({
-    ...Struct.Record(['id', 'label', 'parentId'], Schema.String),
+    ...Struct.Record(['id', 'actionId', 'label', 'parentId'], Schema.String),
     ...Struct.Record(['description', 'disabledReason', 'group', 'tone', 'parentLabel', 'rowId', 'defaultActionId'], Schema.optional(Schema.String)),
     ...Struct.Record(['disabled', 'busy', 'hasFailed', 'repeats', 'isMenu', 'isChoice', 'handlesQuery', 'isQueryResult'], Schema.Boolean),
     checked: Schema.optional(Schema.Boolean),
@@ -74,9 +74,11 @@ const collect = <Msg, R>(actions: readonly (Command<Msg, R> | null)[], parent?: 
         const { group, disabled = false, result } = action;
         const button = action.actions === undefined ? action : undefined;
         const menu = action.actions === undefined ? undefined : action;
-        const id = `${parent === undefined ? '' : `${parent.id}/`}${getActionId(action)}`;
+        const actionId = getActionId(action);
+        const id = parent === undefined ? actionId : `${parent.id}/${actionId}`;
         const command = {
             id,
+            actionId,
             ...Struct.pick(action, ['label', 'description', 'tone', 'keywords', 'shortcut']),
             group: Predicate.isObject(group) ? group.label : group,
             isChoice: Predicate.isObject(group),
@@ -89,7 +91,7 @@ const collect = <Msg, R>(actions: readonly (Command<Msg, R> | null)[], parent?: 
             rowId: parent?.rowId ?? (parent?.isMenu === false ? parent.id : undefined),
             isQueryResult: parent?.handlesQuery === true,
             handlesQuery: menu?.onQuery !== undefined,
-            defaultActionId: UndefinedOr.map(menu?.defaultAction, (actionId) => `${id}/${actionId}`),
+            defaultActionId: UndefinedOr.map(menu?.defaultAction, (chosen) => `${id}/${chosen}`),
             checked: button?.checked,
             repeats: button?.repeats ?? false,
             form: button?.form,
@@ -184,9 +186,11 @@ const Registry = Html.component({
                 Option.filter(candidate, ({ command, row }) => isEnabled(command, row)),
                 {
                     onNone: () => $.set($.model),
-                    onSome: ({ offerId, command: { isMenu, form, rowId = commandId } }) => {
+                    onSome: ({ offerId, command: { isMenu, form, rowId = commandId, isQueryResult }, row }) => {
                         const recent = recentCommands.set((recentIds) => Array.take(Array.dedupe([rowId, ...recentIds]), MAX_RECENT_COMMANDS));
-                        return isMenu || nextField(form, values) !== undefined ? $.evolve({ incompleteCommandId: commandId }) : $.evolve({ runs: [...runs.filter((run) => offers.has(run.offerId)), { runId: nextRunId, offerId, commandId, values }], nextRunId: nextRunId + 1, incompleteCommandId: null }).run(recent);
+                        return isMenu || nextField(form, values) !== undefined
+                            ? $.evolve({ incompleteCommandId: commandId })
+                            : $.evolve({ runs: [...runs.filter((run) => offers.has(run.offerId)), { runId: nextRunId, offerId, commandId, values }], nextRunId: nextRunId + 1, incompleteCommandId: null }).run(...(isQueryResult || row?.isQueryResult === true ? [] : [recent]));
                     },
                 },
             );
