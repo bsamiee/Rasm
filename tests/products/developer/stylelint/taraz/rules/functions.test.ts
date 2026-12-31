@@ -25,7 +25,7 @@ testRule('no-nested-calc', {
     },
     reject: {
         'calc() wrapping var() inside min() keeps grouping parentheses': { code: '.a{width: min(«calc(var(--terms))», 10px);}', messages: /inside min\(\)/v, fixed: '.a{width: min((var(--terms)), 10px);}' },
-        'nested calc() wrappers around a comment': { code: '.a{width: min(«calc(1px)»/*keep*/, «calc(2px + «calc(3px)»)»);}', messages: [/inside calc\(\)/v, /inside min\(\)/v, /inside min\(\)/v], fixed: '.a{width: min(1px/*keep*/, 2px + (3px));}' },
+        'nested calc() wrappers around a comment': { code: '.a{width: min(«calc(1px)»/*keep*/, «calc(2px + «calc(3px)»)»);}', messages: [/inside min\(\)/v, /inside min\(\)/v, /inside calc\(\)/v], fixed: '.a{width: min(1px/*keep*/, 2px + (3px));}' },
         'nested calc() beside a stylelint-disable-next-line comment': {
             code: `.a{width: max(1px, «calc(5px)»,
 /* stylelint-disable-next-line taraz/no-nested-calc */

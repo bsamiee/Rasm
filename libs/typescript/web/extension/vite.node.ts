@@ -94,12 +94,13 @@ const compile = (context: Rolldown.PluginContext, entry: string, plugins: () => 
     const { config } = context.environment;
     return Effect.promise(() =>
         build({
-            ...Struct.pick(config, ['root', 'mode', 'define', 'resolve']),
-            input: entry,
+            ...Struct.pick(config, ['define', 'resolve']),
+            root: config.root,
+            mode: config.mode,
             configFile: false,
             logLevel: 'warn',
             plugins: plugins(),
-            build: { ...Struct.pick(config.build, ['target', 'minify']), write: false, assetsInlineLimit: () => true, rolldownOptions: { ...(output.name !== undefined && { preserveEntrySignatures: 'strict' }), output: { format: 'iife', codeSplitting: false, ...output } } },
+            build: { ...Struct.pick(config.build, ['target', 'minify']), write: false, assetsInlineLimit: () => true, rolldownOptions: { input: entry, preserveEntrySignatures: output.name === undefined ? false : 'strict', output: { format: 'iife', codeSplitting: false, ...output } } },
         }),
     ).pipe(
         Effect.flatMap((outputs) => Effect.fromOption(Array.findFirst(Array.ensure(outputs), (result) => 'output' in result))),

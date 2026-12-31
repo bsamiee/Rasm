@@ -44,7 +44,7 @@ class Value extends NodeText<AtRule | Declaration> {
     // --- [TEXT]
 
     static tokens(nodes: readonly ComponentValue[]): CSSToken[] {
-        return nodes.flatMap((node) => node.tokens());
+        return nodes.flatMap((node) => node.tokens()).filter(Predicate.isNotUndefined);
     }
 
     static text(nodes: readonly ComponentValue[]): string {
