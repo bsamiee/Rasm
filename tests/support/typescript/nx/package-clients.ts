@@ -30,24 +30,12 @@ const omitted = new Set(['.build', '.cache', '.git', '.swiftpm', 'dist', 'node_m
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Selection = {
-    readonly headers?: 'NativeHeaders' | 'Color' | 'Rendering';
-    readonly rendering?: boolean;
-    readonly local?: boolean;
-};
-
 const metalPlan = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ configurations: Schema.Array(Schema.Unknown), defaultOptions: Schema.Unknown, version: Schema.Int })));
 const resolution = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ pins: Schema.Array(Schema.JsonObject), version: Schema.Int })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const copy = (from: string, to: string) =>
-    cpSync(from, to, {
-        recursive: true,
-        verbatimSymlinks: true,
-        mode: constants.COPYFILE_FICLONE,
-        filter: (path) => !omitted.has(basename(path)) && !['.xcworkspace', '.xcodeproj'].includes(extname(path)),
-    });
+const copy = (from: string, to: string) => cpSync(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE, filter: (path) => !omitted.has(basename(path)) && !['.xcworkspace', '.xcodeproj'].includes(extname(path)) });
 
 const materialize = (root: string) => {
     inputs.forEach((file) => copy(join(checkout, file), join(root, file)));
@@ -81,7 +69,7 @@ const it = test.extend('client', ({ workspace, scheme }) => {
     vi.stubEnv('METAL_AIR_CACHE_DIR', cache);
     workspace.write({ '.gitignore': '.cache/\ndist/\n' });
 
-    const stage = ({ headers = 'NativeHeaders', rendering = true, local = false }: Selection = {}) => {
+    const stage = ({ headers = 'NativeHeaders', rendering = true, local = false }: { readonly headers?: 'NativeHeaders' | 'Color' | 'Rendering'; readonly rendering?: boolean; readonly local?: boolean } = {}) => {
         const source = materialize(provider);
         ['Sources', 'Tests', 'Plugins', 'Shade.txt'].forEach((file) => copy(join(examples, file), join(root, file)));
         globSync('Sources/**/*.in', { cwd: root }).forEach((file) => renameSync(join(root, file), join(root, dirname(file), basename(file, '.in'))));
@@ -90,21 +78,14 @@ const it = test.extend('client', ({ workspace, scheme }) => {
         moved.forEach((module) => renameSync(join(root, module), join(provider, module)));
         const values = { CHECKOUT: relative(root, provider), HEADERS: headers, RENDERING: rendering, LOCAL: local };
         const render = (template: string) => Record.toEntries(values).reduce((body, [name, value]) => body.replaceAll(`@${name}@`, String(value)), readFileSync(join(examples, template), 'utf-8'));
-        workspace.write({
-            [join(client, 'Package.resolved')]: Formatter.formatJson(resolution(readFileSync(join(checkout, 'Package.resolved'), 'utf-8'))),
-            [join(client, 'Package.swift')]: render('Package.swift.in'),
-            [join(tools, 'Package.swift')]: `${source}\n${render('Local.swift.in')}`,
-        });
+        workspace.write({ [join(client, 'Package.resolved')]: Formatter.formatJson(resolution(readFileSync(join(checkout, 'Package.resolved'), 'utf-8'))), [join(client, 'Package.swift')]: render('Package.swift.in'), [join(tools, 'Package.swift')]: `${source}\n${render('Local.swift.in')}` });
     };
 
     const hosted = () => {
         const container = join(folder, 'Halo.xcworkspace');
         const plan = Option.getOrThrow(Array.head(globSync('.config/xcode/*-Metal.xctestplan', { cwd: checkout })));
         const target = { containerPath: `container:${basename(root)}`, identifier: 'HaloMetalTests', name: 'HaloMetalTests' };
-        workspace.write({
-            ...scheme(container, 'Halo', { folder: basename(root), builds: ['Halos'], plans: ['Metal'] }),
-            [join(folder, 'Metal.xctestplan')]: Formatter.formatJson({ ...metalPlan(readFileSync(join(checkout, plan), 'utf-8')), testTargets: [{ target }] }),
-        });
+        workspace.write({ ...scheme(container, 'Halo', { folder: basename(root), builds: ['Halos'], plans: ['Metal'] }), [join(folder, 'Metal.xctestplan')]: Formatter.formatJson({ ...metalPlan(readFileSync(join(checkout, plan), 'utf-8')), testTargets: [{ target }] }) });
         const resolved = join(workspace.root, container, 'xcshareddata/swiftpm/Package.resolved');
         mkdirSync(dirname(resolved), { recursive: true });
         symlinkSync(relative(dirname(resolved), join(root, 'Package.resolved')), resolved);
