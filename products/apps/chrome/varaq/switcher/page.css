@@ -1,3 +1,5 @@
+@import '../panel.css';
+
 /* --- [RESET] ------------------------------------------------------------------------ */
 
 @layer reset {
@@ -17,16 +19,14 @@
 @layer tokens {
     :root {
         --ring: AccentColor;
-        --neutral-text: CanvasText;
-        --muted: color-mix(in oklab, CanvasText 72%, Canvas);
-        --surface: Canvas;
-        --glass-opaque: Canvas;
-        --hairline: color-mix(in oklab, CanvasText 16%, transparent);
-        --neutral-tint: color-mix(in oklab, CanvasText 9%, transparent);
-        --accent-tint-pressed: color-mix(in oklab, CanvasText 14%, transparent);
+        --neutral-text: light-dark(oklch(18% 0 0deg), oklch(98% 0 0deg));
+        --muted: light-dark(oklch(38% 0 0deg), oklch(79% 0 0deg));
+        --surface: light-dark(var(--glass-opaque), oklch(20% 0 0deg));
+        --neutral-tint: color-mix(in oklab, var(--neutral-text) 9%, transparent);
+        --accent-tint-pressed: color-mix(in oklab, var(--neutral-text) 14%, transparent);
         --indicator-background: linear-gradient(90deg, transparent 36%, var(--ring) 36%, var(--ring) 64%, transparent 64%) center / 100% 2px no-repeat, radial-gradient(ellipse 44px 7px at 50% 50%, var(--ring) 0%, var(--accent-tint-pressed) 52%, transparent 100%);
         --caption-padding: 10px;
-        --scrim-background: color-mix(in oklab, Canvas 76%, transparent);
+        --scrim-background: color-mix(in oklab, var(--glass-opaque) 76%, transparent);
         --scrim-tint: linear-gradient(in oklab, transparent 0%, var(--scrim-background) var(--caption-padding), var(--glass-opaque) 100%);
         --scrim-blur: blur(8px);
         --ease-move: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -59,7 +59,7 @@
 
         @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) { --scrim-blur: none; --scrim-background: var(--glass-opaque); }
 
-        @media (prefers-contrast: more), (forced-colors: active) { --ring: Highlight; --neutral-text: CanvasText; --muted: CanvasText; --hairline: CanvasText; --scrim-tint: Canvas; --indicator-background: Highlight; }
+        @media (prefers-contrast: more), (forced-colors: active) { --ring: Highlight; --accent: var(--ring); --neutral-text: CanvasText; --muted: CanvasText; --glass-opaque: Canvas; --surface: Canvas; --hairline: CanvasText; --shadow-key: transparent; --scrim-tint: Canvas; --indicator-background: Highlight; }
     }
 
     .panel {
@@ -78,7 +78,7 @@
 
             .strip { flex: 1; block-size: auto; overflow-block: auto; overscroll-behavior: contain; }
 
-            .cards { display: grid; gap: 4px; padding: 8px; }
+            .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 8px; }
 
             :is(.card, .card-preview, .badge-audio, .card-caption) { position: static; }
 
@@ -94,7 +94,7 @@
 
     /* --- [STRIP] */
 
-    .strip { position: relative; display: grid; flex: none; block-size: 164px; overflow: clip; }
+    .strip { position: relative; display: grid; flex: none; block-size: var(--strip-block-size); overflow: clip; }
 
     :is(.empty, .action-empty) { padding: 12px; margin: auto; color: var(--muted); }
 
@@ -114,9 +114,9 @@
 
     .card {
         position: absolute;
-        inset-block-start: 12px;
+        inset-block-start: var(--strip-padding);
         inset-inline: 0;
-        block-size: 140px;
+        block-size: var(--card-block-size);
         margin-inline: auto;
         overflow: clip;
         cursor: pointer;
@@ -160,13 +160,9 @@
 
     .card-icons { gap: 4px; }
 
-    .card-text {
-        display: grid;
-        flex: 1;
-        min-inline-size: 0;
+    .card-text { display: grid; flex: 1; min-inline-size: 0; }
 
-        > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    }
+    :is(.card-text > *, .tab-group, .tab-host) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     .group-dot { inline-size: 6px; block-size: 6px; forced-color-adjust: none; background: var(--group-color); border-radius: 999px; }
 
@@ -230,18 +226,19 @@
 
     /* --- [SEARCH] */
 
-    .search-bar { position: relative; gap: 10px; block-size: 44px; padding-inline: 16px; border-block-start: 1px solid var(--hairline); }
+    .search-bar { position: relative; gap: 10px; block-size: var(--search-block-size); padding-inline: 16px; border-block-start: 1px solid var(--hairline); }
 
     :is(.query-input, .action-input) {
         flex: 1;
         min-inline-size: 0;
-        caret-color: var(--accent, AccentColor);
+        caret-color: var(--accent, var(--ring));
 
         &::placeholder { color: var(--muted); }
     }
 
     .tab-details {
         gap: 6px;
+        max-inline-size: 70%;
         font-size: 0.75rem;
         color: var(--muted);
 

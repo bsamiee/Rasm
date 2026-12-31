@@ -1,0 +1,467 @@
+import { SearchMatcher } from '@rasm/search/matcher';
+import { ExtensionFrame } from '@rasm/web-extension/frame';
+import { listen } from '@rasm/web-extension/listen';
+import { ExtensionPort } from '@rasm/web-extension/port';
+import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
+import { SwitcherSession } from '@rasm/web-interaction/keyboard/switcher-session';
+import { Hover } from '@rasm/web-interaction/pointer/hover';
+import { Alt } from '@rasm/web-media/view/alt';
+import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
+import { CollectionHero } from '@rasm/web-ui/collections/hero';
+import { formatForAria, formatForDisplay } from '@tanstack/hotkeys';
+import { Array, Effect, Function, Number, Option, Predicate, Queue, Record, Ref, Schema, Sink, Stream, Struct } from 'effect';
+import { Command, Component, Head, Mount, Subscription, UiSchema } from 'effect/ui';
+import { Html, HtmlCommand, HtmlHead, HtmlKeyboard, HtmlSubscription } from 'effect/ui/html';
+import { makeCombobox } from 'effect/ui/kit';
+import type messages from '#/_locales/en/messages.json';
+import { Message } from '#/message';
+import { RecentTabs } from '#/recent-tabs';
+import { SwitcherEntry } from '#/switcher/entry';
+import '#/switcher/page.css';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const STRIP = { width: 224, neighborScale: 0.825, gap: { hero: 14, neighbors: 10, pair: 4 }, margin: 0 } as const;
+const STRIP_PADDING = 24;
+const DECORATIVE_ALT = Alt.cases.Decorative.make({});
+const INPUT_BASE = { type: 'text', autocomplete: 'off', spellcheck: 'false' } as const;
+const HIDDEN = { 'aria-hidden': 'true' } as const;
+
+const PAGERS = { prev: { label: 'previous_tabs', direction: -1 }, next: { label: 'next_tabs', direction: 1 } } as const satisfies Record<string, { readonly label: keyof typeof messages; readonly direction: number }>;
+
+const SHEET_HOTKEY = { default: 'Mod+K', alternates: ['Mod+Alt+K'] } as const;
+
+const Query = Html.ref('Query', 'input');
+const Actions = Html.ref('Actions', 'input');
+const Card = Html.ref('Card', 'div');
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Opening = Schema.Struct({ ...Struct.omit(Message.ToSwitcher.cases.Init.fields, ['_tag']), ...Struct.Record(['isOverlay', 'isRtl'], Schema.Boolean), width: Schema.Finite, hostTabId: Schema.Int, list: SwitcherEntry.List });
+const Search = Schema.Struct({ list: SwitcherEntry.List, query: Schema.String });
+
+const Model = Schema.Struct({
+    ...Struct.Record(['isReady', 'isFocused', 'isCopyRefused'], Schema.Boolean),
+    search: Search,
+    session: SwitcherSession.State,
+    activeKey: Schema.optional(Schema.String),
+    startIndex: Schema.Int,
+    stripWidth: Schema.Finite,
+    actions: Schema.Option(Schema.String),
+    previews: Message.ToSwitcher.cases.Previews.fields.previews,
+});
+
+const Msg = UiSchema.TaggedEnum({
+    Received: { message: Message.ToSwitcher },
+    Listed: { list: SwitcherEntry.List },
+    Replaced: Struct.omit(RecentTabs.Change.cases.Replaced.fields, ['_tag']),
+    CopyRefused: {},
+    Revealed: { typed: Schema.String },
+    PreviewsMissed: { urls: Schema.Array(Schema.String) },
+    Measured: { width: Schema.Finite },
+    Stepped: { delta: Schema.Int, isInvocation: Schema.Boolean },
+    Paged: { direction: Schema.Literals([-1, 1]) },
+    Pointed: { key: Schema.String },
+    Released: {},
+    Queried: { query: Schema.String },
+    Typed: { text: Schema.String },
+    Committed: { key: Schema.optionalKey(Schema.String) },
+    Jumped: { ordinal: Schema.Int },
+    Cancelled: { isBlur: Schema.Boolean },
+    Focused: {},
+    Blurred: {},
+    ActionsChanged: { query: Schema.Option(Schema.String) },
+    ActionsToggled: {},
+    Ran: { action: SwitcherEntry.Action },
+    SplitToggled: {},
+});
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const getMessage = (key: keyof typeof messages, ...substitutions: readonly string[]): string => browser.i18n.getMessage(key, [...substitutions]);
+
+// --- [COMMANDS]
+
+const Perform = Command.make('Switcher.perform', { args: { entry: SwitcherEntry, action: SwitcherEntry.Action, host: Schema.optionalKey(SwitcherEntry) } }, ({ entry, action, host }) =>
+    SwitcherEntry.perform(entry, action, host).pipe(
+        Effect.as(Component.noop),
+        Effect.tapCause((cause) => Effect.logWarning(cause)),
+        Effect.orElseSucceed(() => (action === 'copy' ? Msg.CopyRefused() : Component.noop)),
+    ),
+);
+const focusQuery = HtmlCommand.focus(Query, () => Component.noop);
+const focusActions = HtmlCommand.focus(Actions, () => Component.noop);
+
+// --- [SUBSCRIPTIONS]
+
+const subscribeToTabs = (hostTabId: number, recent: RecentTabs) =>
+    Subscription.make('tabs', hostTabId, () =>
+        Stream.unwrap(
+            Effect.map(Ref.make(recent), (current) => {
+                const replacements = Stream.callback<typeof RecentTabs.Change.cases.Replaced.Type>((queue) => listen(browser.tabs.onReplaced, (added, removed) => Queue.offer(queue, RecentTabs.Change.cases.Replaced.make({ added, removed })))).pipe(
+                    Stream.tap((change) => Ref.update(current, (recentTabs) => recentTabs.record(change))),
+                    Stream.map(({ added, removed }) => Msg.Replaced({ added, removed })),
+                );
+                const lists = SwitcherEntry.changes.pipe(
+                    Stream.mapEffect(() => Effect.zipWith(SwitcherEntry.query, Ref.get(current), (snapshot, recentTabs) => Msg.Listed({ list: SwitcherEntry.list(snapshot, hostTabId, recentTabs) }))),
+                    Stream.catchCause((cause) => Stream.fromEffectDrain(Effect.logWarning(cause))),
+                );
+                return Stream.merge(replacements, lists);
+            }),
+        ),
+    );
+
+const answerCopy = (url: string) =>
+    Subscription.direct<string, never>('copy', [], url, (_context, { enter }) => {
+        const controller = new AbortController();
+        const copy = (event: Event) =>
+            enter((address) => {
+                const { activeElement } = document;
+                const handled = activeElement instanceof HTMLInputElement && activeElement.selectionStart !== activeElement.selectionEnd ? undefined : event;
+                handled?.preventDefault();
+                (handled instanceof ClipboardEvent ? handled.clipboardData : undefined)?.setData('text/plain', address);
+            });
+        ['beforecopy', 'copy'].forEach((name) => document.addEventListener(name, copy, { signal: controller.signal }));
+        return () => controller.abort();
+    });
+
+// --- [STRIP]
+
+const resultsOf = Function.memoize(({ list, query }: typeof Search.Type) => SwitcherEntry.search(list, query));
+
+const computeLayout = Function.memoize(({ search, activeKey, startIndex, stripWidth }: Pick<typeof Model.Type, 'search' | 'activeKey' | 'startIndex' | 'stripWidth'>) => {
+    const results = resultsOf(search);
+    const getSplitViewId = (index: number) => results[index]?.item.tab?.splitViewId;
+    const activeIndex = Number.max(
+        0,
+        results.findIndex(({ item }) => item.key === activeKey),
+    );
+    return {
+        activeIndex,
+        results,
+        selectedEntry: results[activeIndex]?.item,
+        ...CollectionHero.computeLayout(STRIP, { count: results.length, activeIndex, availableSize: stripWidth - STRIP_PADDING, startIndex, isPair: (previous, next) => getSplitViewId(previous) !== undefined && getSplitViewId(previous) === getSplitViewId(next) }),
+    };
+});
+
+const reveal = (isOverlay: boolean, key: string | undefined) => (isOverlay ? [] : Array.fromNullishOr(key)).map((visibleKey) => HtmlCommand.ScrollIntoView.make({ ref: Card.at(visibleKey), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop));
+
+// --- [KEYBOARD]
+
+const commands = {
+    ...Record.map(Struct.pick(SwitcherEntry.hotkeys, ['mute', 'pin', 'duplicate', 'discard', 'close']), (hotkey, action) => ({ hotkey, message: Msg.Ran({ action }) })),
+    ...Record.fromEntries((['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const).map((digit) => [digit, { hotkey: { default: `Mod+${digit}`, alternates: [`Mod+Alt+${digit}`] }, message: Msg.Jumped({ ordinal: globalThis.Number(digit) }) }] as const)),
+} as const;
+
+const allowAlt = (rows: readonly Omit<HtmlKeyboard.Shortcut<typeof Msg.Type>, 'alt' | 'whileTyping'>[]) => [false, true].flatMap((alt) => rows.map((row) => ({ ...row, alt, whileTyping: true })));
+
+const createStepKeys = (backward: string, forward: string) => [
+    { key: backward, repeat: true, message: Msg.Stepped({ delta: -1, isInvocation: false }) },
+    { key: forward, repeat: true, message: Msg.Stepped({ delta: 1, isInvocation: false }) },
+];
+
+const sheetKeys = HtmlKeyboard.shortcuts(allowAlt([{ key: 'Escape', message: Msg.ActionsChanged({ query: Option.none() }) }]));
+
+const stripKeys = [
+    ...allowAlt([{ key: 'Escape', message: Msg.Cancelled({ isBlur: false }) }, ...createStepKeys('ArrowUp', 'ArrowDown')]),
+    ...[false, true].flatMap((alt) => [false, true].map((shift) => ({ key: 'Tab', alt, shift, whileTyping: true, repeat: true, message: Msg.Stepped({ delta: shift ? -1 : 1, isInvocation: alt }) }))),
+    { key: 'Enter', alt: true, whileTyping: true, message: Msg.SplitToggled() },
+    { key: 'Enter', whileTyping: true, message: Msg.Committed({}) },
+    { key: 'Backspace', meta: true, whileTyping: true, message: Msg.Ran({ action: 'close' }) },
+];
+
+const closeKeys = allowAlt(['Backspace', 'Delete'].map((key) => ({ key, message: Msg.Ran({ action: 'close' }) })));
+
+// --- [CARDS]
+
+const drawIcon = (h: Html.H<typeof Msg.Type>, name: string, label?: string) => h.span.class(`icon icon-${name}`).attrs(label === undefined ? HIDDEN : { role: 'img', 'aria-label': label });
+
+const drawGroupDot = (h: Html.H<typeof Msg.Type>, color: string) => h.span.class('group-dot').attr('data-group-color', color);
+
+const highlight = (h: Html.H<typeof Msg.Type>, text: string, spans: readonly (readonly [number, number])[]) => SearchMatcher.segments(text, spans).map(({ text: segment, matched }, index) => (matched ? h.mark.key(`${index}`).class('match').children(segment) : segment));
+
+const drawCard = (h: Html.H<typeof Msg.Type>, { item, ranges }: ReturnType<typeof SwitcherEntry.search>[number], preview: Blob | null | undefined, isActive: boolean, x?: number, scale?: number) => {
+    const { key, title, url, host, tab } = item;
+    const icons = h.span
+        .class('card-icons')
+        .children(
+            tab?.group && drawGroupDot(h, tab.group.color),
+            url === '' ? undefined : h.img.attrs({ src: browser.runtime.getURL(`/_favicon/?${new URLSearchParams({ pageUrl: url, size: '64' }).toString()}`), alt: '', width: '13', height: '13' }),
+            tab?.pinned === true && (isActive || x === undefined) ? drawIcon(h, 'pin', getMessage('pinned')) : undefined,
+            tab?.asleep === true ? drawIcon(h, 'asleep', getMessage('asleep')) : undefined,
+        );
+    return h.div
+        .key(key)
+        .ref(Card.at(key))
+        .class('card')
+        .attrs({ id: `card-${key}`, role: 'option', 'aria-selected': `${isActive}`, 'data-tab': key, 'data-asleep': tab?.asleep === true ? 'true' : undefined })
+        .style(x === undefined ? {} : { inlineSize: `${STRIP.width}px`, translate: `${x}px 0`, scale: `${scale}` })
+        .on('click', Msg.Committed({ key }))
+        .children(
+            h.div.class('card-preview').children(preview instanceof Blob ? BitmapCanvas(h, { key: `preview-${key}`, props: { source: preview, subject: url, alt: DECORATIVE_ALT } }) : undefined),
+            tab?.audible === true || tab?.muted === true ? h.span.class('badge-audio').children(tab.muted ? drawIcon(h, 'muted', getMessage('muted')) : drawIcon(h, 'audible', getMessage('audible'))) : undefined,
+            h.div.class('card-caption').children(icons, h.div.class('card-text').children(h.span.class('card-title').children(highlight(h, title, ranges('title'))), h.span.class('card-host').children(highlight(h, host, ranges('host'))))),
+        );
+};
+
+// --- [COMPONENT]
+
+const ActionCombobox = makeCombobox({ value: SwitcherEntry.Action });
+
+const isStepping = SwitcherSession.State.isAnyOf(['Arming', 'Holding']);
+const { Holding, Latched } = SwitcherSession.State.cases;
+const { Closed, Painted, Previews } = Message.FromSwitcher.cases;
+
+const Switcher = Html.component({ name: 'Switcher', props: Opening, model: Model, message: Msg, events: Message.FromSwitcher }).make({
+    init: ($) => {
+        const { isOverlay, width, isHeld, hostTabId, delta, list } = $.props;
+        const search = { list, query: '' };
+        const activeKey = RecentTabs.cycle(list.open, delta, ({ tab }) => tab?.id === hostTabId)?.key;
+        const { activeIndex, capacity } = computeLayout({ search, activeKey, startIndex: 0, stripWidth: width });
+        return $.set({ isReady: false, isFocused: false, isCopyRefused: false, search, session: isHeld ? Holding.make({}) : Latched.make({ query: '', isModifierHeld: false }), actions: Option.none(), previews: {}, activeKey, startIndex: activeIndex - Math.floor(capacity / 2), stripWidth: width }).run(
+            ...(isHeld ? [] : [focusQuery]),
+            ...reveal(isOverlay, activeKey),
+        );
+    },
+    head: ({ props }) => [Head.title(getMessage('switcher')), HtmlHead.style(props.css, { key: 'theme' })],
+    subscriptions: ({ model, props }) => {
+        const {
+            search: { query },
+            session,
+            previews,
+        } = model;
+        const isSessionStepping = isStepping(session);
+        const isSheetOpen = Option.isSome(model.actions);
+        const isQueryEmpty = query === '';
+        const isModifierHeld = SwitcherSession.isHeld(session);
+        const inlineKeys = props.isRtl ? createStepKeys('ArrowRight', 'ArrowLeft') : createStepKeys('ArrowLeft', 'ArrowRight');
+        const keys = HtmlKeyboard.shortcuts([...stripKeys, ...(isSessionStepping ? closeKeys : []), ...(isSessionStepping || isQueryEmpty ? allowAlt(inlineKeys) : [])]);
+        const { results, selectedEntry, items } = computeLayout(model);
+        const activeUrl = selectedEntry?.url ?? '';
+        const visibleResults = props.isOverlay ? items.flatMap(({ index }) => Array.fromNullishOr(results[index])) : results;
+        const missingUrls = Array.dedupe(visibleResults.map(({ item }) => item.url)).filter((url) => url !== '' && !(url in previews));
+        return [
+            subscribeToTabs(props.hostTabId, props.recent),
+            missingUrls.length > 0 && Subscription.make('previews', missingUrls, (urls) => Stream.succeed(Msg.PreviewsMissed({ urls }))),
+            activeUrl !== '' && answerCopy(activeUrl),
+            HtmlSubscription.onWindow('resize', ({ width }) => Msg.Measured({ width })),
+            HtmlSubscription.onWindow('focus', Msg.Focused()),
+            props.isOverlay && model.isFocused && HtmlSubscription.onWindow('blur', Msg.Blurred()),
+            HtmlSubscription.onDocument('keydown', isSheetOpen ? sheetKeys : keys, { capture: true, preventDefault: true }),
+            Shortcuts({ sheet: { hotkey: SHEET_HOTKEY } }, () => Msg.ActionsToggled()),
+            !isSheetOpen && Shortcuts(commands, (id) => commands[id].message),
+            SwitcherSession.modifierRelease(() => Msg.Released()),
+            isModifierHeld && !isSheetOpen && SwitcherSession.letters((text) => Msg.Typed({ text })),
+        ];
+    },
+    update: ($, message) => {
+        const { model } = $;
+        const { isOverlay, hostTabId } = $.props;
+        const { list, query } = model.search;
+        const { results, activeIndex, capacity, selectedEntry } = computeLayout(model);
+        const leave = () => $.evolve({ session: SwitcherSession.initial, actions: Option.none() }).emit(Closed.make({}));
+        const perform = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type) => Perform.make({ entry, action, ...Record.getSomes({ host: Array.findFirst(list.open, ({ tab }) => tab?.id === hostTabId) }) });
+        const commit = (entry: SwitcherEntry | undefined) => (entry === undefined ? leave() : leave().run(perform(entry, 'open')));
+        const updateList = (patch: Partial<typeof Model.Type>, preferredKey = model.activeKey, ...followUps: readonly (typeof focusQuery)[]) => {
+            const next = { ...model, ...patch };
+            const nextResults = resultsOf(next.search);
+            const selected = nextResults.find(({ item }) => item.key === preferredKey);
+            const activeKey = (selected ?? nextResults[Number.min(activeIndex, nextResults.length - 1)])?.item.key;
+            return $.set({ ...next, activeKey, startIndex: computeLayout({ ...next, activeKey }).startIndex }).run(...followUps, ...reveal(isOverlay, activeKey));
+        };
+        const search = (text: string, ...followUps: readonly (typeof focusQuery)[]) => {
+            const next = text === query ? model.search : { list, query: text };
+            return updateList({ search: next, session: SwitcherSession.transition(model.session, SwitcherSession.Event.Queried({ query: text })) }, resultsOf(next)[0]?.item.key, ...followUps);
+        };
+        const step = (delta: number, isInvocation: boolean) => updateList({ isCopyRefused: false, session: isInvocation && isOverlay ? SwitcherSession.transition(model.session, SwitcherSession.Event.Invoked()) : model.session }, results.at((activeIndex + delta) % results.length)?.item.key);
+        const runAction = (entry: SwitcherEntry, action: typeof SwitcherEntry.Action.Type) => (action === 'open' ? commit(entry) : $.evolve({ actions: Option.none() }).run(perform(entry, action), focusQuery));
+        const runOnSelected = (action: typeof SwitcherEntry.Action.Type) => (selectedEntry === undefined ? $.evolve({ actions: Option.none() }) : runAction(selectedEntry, action));
+        const release = () => (isStepping(model.session) ? commit(selectedEntry) : $.evolve({ session: SwitcherSession.transition(model.session, SwitcherSession.Event.Released()) }));
+        const changeActions = (actions: Option.Option<string>) => {
+            const isOpen = Option.isSome(actions);
+            const session = isOpen && !SwitcherSession.State.guards.Latched(model.session) ? SwitcherSession.transition(model.session, SwitcherSession.Event.Queried({ query })) : model.session;
+            return $.evolve({ actions, session }).run(...(isOpen === Option.isSome(model.actions) ? [] : [isOpen ? focusActions : focusQuery]));
+        };
+        return Msg.match(message, {
+            Received: ({ message: portMessage }) => Message.ToSwitcher.match(portMessage, { Init: () => model, Step: ({ delta }) => step(delta, true), Released: release, Previews: ({ previews }) => $.evolve({ previews: { ...model.previews, ...previews } }) }),
+            Listed: ({ list: updated }) => updateList({ search: { list: updated, query } }),
+            Replaced: (change) => {
+                const removedKey = SwitcherEntry.keyOf(change.removed);
+                const addedKey = SwitcherEntry.keyOf(change.added);
+                const open = list.open.map((entry) => (entry.key === removedKey && entry.tab !== undefined ? { ...entry, key: addedKey, tab: { ...entry.tab, id: change.added } } : entry));
+                return updateList({ search: { list: { ...list, open }, query } }, selectedEntry?.key === removedKey ? addedKey : undefined);
+            },
+            CopyRefused: () => $.evolve({ isCopyRefused: true }),
+            Revealed: ({ typed }) => (typed === '' ? $.set(model) : search(query + typed, focusQuery)).evolve({ isReady: true }).emit(Painted.make({})),
+            PreviewsMissed: ({ urls }) => $.emit(Previews.make({ urls })),
+            Measured: ({ width }) => updateList({ stripWidth: width }),
+            Stepped: ({ delta, isInvocation }) => step(delta, isInvocation),
+            Paged: ({ direction }) => updateList({}, results[Number.clamp(activeIndex + direction * capacity, { minimum: 0, maximum: results.length - 1 })]?.item.key),
+            Pointed: ({ key }) => updateList({}, key),
+            Released: () => (SwitcherSession.isHeld(model.session) ? release() : model),
+            Queried: ({ query: text }) => search(text),
+            Typed: ({ text }) => search(query + text, focusQuery),
+            Committed: ({ key }) => commit(key === undefined ? selectedEntry : results.find(({ item }) => item.key === key)?.item),
+            Jumped: ({ ordinal }) => Option.match(Array.get(results, ordinal - 1), { onNone: () => model, onSome: ({ item }) => commit(item) }),
+            Cancelled: ({ isBlur }) => (isBlur && model.isFocused ? model : leave()),
+            Focused: () => $.evolve({ isFocused: true }).run(Option.isSome(model.actions) ? focusActions : focusQuery),
+            Blurred: () => $.evolve({ isFocused: false }).run(HtmlCommand.waitForPaint(() => Msg.Cancelled({ isBlur: true }))),
+            ActionsChanged: ({ query: text }) => changeActions(text),
+            ActionsToggled: () => changeActions(Option.isSome(model.actions) ? Option.none() : Option.some('')),
+            Ran: ({ action }) => runOnSelected(action),
+            SplitToggled: () => (selectedEntry?.tab === undefined ? model : runOnSelected(selectedEntry.tab.splitViewId === undefined ? 'split' : 'unsplit')),
+        });
+    },
+    view: (h, model) => {
+        const { isOverlay, isRtl, hostTabId } = h.props;
+        const {
+            search: { list, query },
+            previews,
+            actions,
+        } = model;
+        const layout = computeLayout(model);
+        const { results, selectedEntry } = layout;
+        const mirror = (position: number) => (isRtl ? -position : position);
+
+        const drawPager = (edge: keyof typeof PAGERS, count: number) => {
+            const { label, direction } = PAGERS[edge];
+            return h.button
+                .class(`overflow-chip ${edge}`)
+                .attrs({ type: 'button', 'aria-label': getMessage(label, `${count}`), 'aria-hidden': count === 0 ? 'true' : undefined, tabindex: count === 0 ? '-1' : '0' })
+                .disabled(count === 0)
+                .on('click', Msg.Paged({ direction }))
+                .children(h.span.children(mirror(direction) < 0 ? `‹ ${count}` : `${count} ›`));
+        };
+
+        const placements = isOverlay ? layout.items : results.map((_result, index) => ({ index, scale: 1, position: 0 }));
+        const cards = placements.flatMap(({ index, scale, position }) => Array.fromNullishOr(results[index]).map((result) => h.lazy(drawCard, result, previews[result.item.url], index === layout.activeIndex, ...(isOverlay ? ([mirror(position), scale] as const) : []))));
+        const bridges = (isOverlay ? layout.pairs : []).map(({ index, position, size }) =>
+            h.div
+                .key(`bridge-${index}`)
+                .class('split-bridge')
+                .attrs(HIDDEN)
+                .style({ inlineSize: `${Number.max(0, size - 16)}px`, translate: `${mirror(position)}px 0` }),
+        );
+        const listbox = h.div
+            .class('cards')
+            .attrs({ id: 'cards', role: 'listbox', 'aria-orientation': isOverlay ? 'horizontal' : 'vertical', 'aria-label': getMessage('cards') })
+            .onMount(Hover({ item: 'data-tab', current: model.activeKey }).pipe(Mount.map(Option.match({ onNone: () => Component.noop, onSome: (key) => Msg.Pointed({ key }) }))))
+            .children(cards.length === 0 ? h.p.class('empty').children(getMessage('none')) : cards);
+
+        // --- [SEARCH_BAR]
+
+        const { host = '', tab } = selectedEntry ?? {};
+        const details = [
+            selectedEntry !== undefined && tab === undefined ? h.span.class('tab-tag').children(getMessage('recently_closed')) : undefined,
+            model.isCopyRefused
+                ? h.span
+                      .class('tab-tag')
+                      .attr('role', 'status')
+                      .children(getMessage('copy_refused', formatForDisplay(SwitcherEntry.hotkeys.copy)))
+                : undefined,
+            tab?.isInOtherWindow === true ? h.span.class('tab-tag').children(getMessage('other_window')) : undefined,
+            tab !== undefined && tab.copies > 1 ? h.span.class('tab-tag').children(`×${tab.copies}`) : undefined,
+            tab?.splitViewId === undefined ? undefined : h.span.class('tab-tag').children(drawIcon(h, 'split', getMessage('split_view'))),
+            ...(tab?.group === undefined || tab.group.title === '' ? [] : [drawGroupDot(h, tab.group.color), h.span.class('tab-group').children(tab.group.title), h.span.attrs(HIDDEN).children('·')]),
+            ...(host === '' ? [] : [h.span.class('tab-host').children(host), h.span.attrs(HIDDEN).children('·')]),
+            h.span.class('tab-position').children(`${selectedEntry === undefined ? 0 : layout.activeIndex + 1}/${results.length}`),
+        ];
+        const queryInput = h.input
+            .ref(Query)
+            .class('query-input')
+            .attrs({ ...INPUT_BASE, role: 'combobox', 'aria-controls': 'cards', 'aria-expanded': 'true', 'aria-autocomplete': 'list', 'aria-label': getMessage('query'), 'aria-activedescendant': selectedEntry && `card-${selectedEntry.key}`, placeholder: getMessage('search_placeholder') })
+            .value(query)
+            .on('input', ({ value }) => Msg.Queried({ query: value }))
+            .on('pointerdown', Msg.Queried({ query }));
+        const sheetButton = h.button
+            .class('kbd-chip')
+            .attrs({ type: 'button', 'aria-label': `${getMessage('actions')} ${formatForDisplay(SHEET_HOTKEY)}`, 'aria-keyshortcuts': formatForAria(SHEET_HOTKEY) ?? undefined, 'aria-expanded': `${Option.isSome(actions)}` })
+            .on('click', Msg.ActionsToggled())
+            .children(formatForDisplay(SHEET_HOTKEY));
+
+        // --- [ACTION_SHEET]
+
+        const sheet = Option.map(actions, (inputValue) =>
+            ActionCombobox(h, {
+                key: 'actions',
+                props: {
+                    inline: true,
+                    open: true,
+                    autoHighlight: true,
+                    inputValue,
+                    value: null,
+                    items: Array.fromNullishOr(selectedEntry).flatMap((selected) =>
+                        SwitcherEntry.actions(
+                            selected,
+                            getMessage,
+                            list.open.find((entry) => entry.tab?.id === hostTabId),
+                        ),
+                    ),
+                },
+                onEmit: {
+                    RequestedOpen: Function.constUndefined,
+                    RequestedClose: () => Msg.ActionsChanged({ query: Option.none() }),
+                    RequestedInputValue: ({ inputValue: next }) => Msg.ActionsChanged({ query: Option.some(next) }),
+                    Picked: ({ value }) => (Predicate.isString(value) ? Msg.Ran({ action: value }) : undefined),
+                    Highlighted: Function.constUndefined,
+                    Settled: Function.constUndefined,
+                },
+                view: (combobox) =>
+                    h.div.class('action-sheet').children(
+                        combobox.input(
+                            h.input
+                                .ref(Actions)
+                                .class('action-input')
+                                .attrs({ ...INPUT_BASE, placeholder: getMessage('actions_placeholder'), 'aria-label': getMessage('actions') }),
+                        ),
+                        combobox.empty(h.div.class('action-empty')).children(getMessage('actions_empty')),
+                        combobox.list(h.div.class('action-list')).children(
+                            combobox.items.map(({ value, label }) =>
+                                combobox
+                                    .item({ element: h.div.class('action-item'), value })
+                                    .attr('aria-keyshortcuts', formatForAria(SwitcherEntry.hotkeys[value]) ?? undefined)
+                                    .children(h.span.children(label), h.kbd.class('action-kbd').children(formatForDisplay(SwitcherEntry.hotkeys[value]))),
+                            ),
+                        ),
+                    ),
+            }),
+        ).pipe(Option.getOrUndefined);
+        return h.div
+            .class('panel')
+            .attrs({ 'data-overlay': `${isOverlay}`, 'data-latched': `${SwitcherSession.State.guards.Latched(model.session)}`, 'data-ready': `${model.isReady}` })
+            .children(
+                h.div.class('strip').children(isOverlay ? drawPager('prev', layout.previousCount) : undefined, listbox, ...bridges, isOverlay ? drawPager('next', layout.nextCount) : undefined),
+                h.search.class('search-bar').children(
+                    isOverlay
+                        ? h.div
+                              .class('selected-indicator')
+                              .attrs(HIDDEN)
+                              .style({ '--indicator-x': `${mirror(layout.items.find(({ offset }) => offset === 0)?.position ?? 0)}px` })
+                        : undefined,
+                    drawIcon(h, 'search'),
+                    queryInput,
+                    h.div.class('tab-details').children(...details, sheetButton),
+                ),
+                sheet,
+            );
+    },
+});
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const switcherPanel = Effect.gen(function* () {
+    const { tab, isEmbedded, close } = yield* ExtensionFrame;
+    const port = yield* ExtensionPort.open(browser.runtime.connect({ name: location.hash.slice(1) }), { incoming: Message.ToSwitcher, outgoing: Message.FromSwitcher });
+    const [[init, messages], snapshot] = yield* Effect.all([port.messages.pipe(Stream.peel(Sink.head())), SwitcherEntry.query], { concurrency: 'unbounded' });
+    const { css, recent, isHeld, delta } = yield* Effect.fromOption(Option.filter(init, Message.ToSwitcher.guards.Init));
+    const hostTabId = Option.getOrUndefined(tab)?.id ?? browser.tabs.TAB_ID_NONE;
+    yield* ExtensionFrame.run(
+        Switcher,
+        { isOverlay: isEmbedded, css, width: innerWidth, recent, isHeld, delta, hostTabId, isRtl: document.documentElement.matches(':dir(rtl)'), list: SwitcherEntry.list(snapshot, hostTabId, recent) },
+        { onReveal: (typed) => Msg.Revealed({ typed }), onEmit: (event) => Effect.andThen(Effect.ignoreCause(port.send(event)), Message.FromSwitcher.guards.Closed(event) ? close : Effect.void), messages: Stream.map(messages, (message) => Msg.Received({ message })) },
+    );
+}).pipe(Effect.catchNoSuchElement, Effect.provide(ExtensionFrame.layer));
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { switcherPanel };

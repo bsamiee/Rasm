@@ -1,0 +1,25 @@
+/* --- [RESET] ------------------------------------------------------------------------ */
+
+@layer reset {
+    :host > [popover] {
+        zoom: calc(1 / var(--page-zoom, 1));
+        color-scheme: light dark;
+
+        &[data-incognito] { color-scheme: dark; }
+
+        &[inert] { opacity: 0; }
+
+        &:has(> iframe) {
+            inline-size: auto;
+            block-size: auto;
+            padding: 0;
+            overflow: visible;
+            background: none;
+            border: 0;
+
+            &::before, > iframe { position: absolute; inset-block-start: var(--frame-top, calc((100% - var(--frame-block-size, 100%)) / 2)); inset-inline: 0; inline-size: var(--frame-inline-size, 100%); block-size: var(--frame-block-size, 100%); margin-inline: auto; border-radius: var(--frame-radius, 0); }
+
+            > iframe { border: 0; }
+        }
+    }
+}

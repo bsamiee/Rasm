@@ -1,5 +1,5 @@
 import { Workload } from '@rasm/bench/workload';
-import { switcherPage } from '@rasm/varaq/switcher/page';
+import { switcherPanel } from '@rasm/varaq/switcher/panel';
 import { Array, Effect, Fiber, Function, MutableRef, Option, Predicate, Record } from 'effect';
 import { assert, describe, it, vi } from 'vitest';
 
@@ -102,7 +102,7 @@ describe('@rasm/varaq', () => {
         onTestFinished(close);
         const show = (tabs: readonly ReturnType<typeof tabsOf>[number][]) => {
             MutableRef.set(open, tabs);
-            MutableRef.set(switcherFiber, Effect.runFork(Effect.ignoreCause(switcherPage, { log: 'Error' })));
+            MutableRef.set(switcherFiber, switcherPanel.pipe(Effect.scoped, Effect.ignoreCause({ log: 'Error' }), Effect.runFork));
             return waitForCards(tabs.length, signal);
         };
         await Workload.measure(

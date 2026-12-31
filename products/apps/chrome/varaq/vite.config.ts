@@ -6,4 +6,4 @@ import manifest from '#/package.json' with { type: 'json' };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig({ plugins: [extensionVite({ plugins: () => [uiVite(Theme.of({ color: { tones: { accent: manifest.config.brand } } }))] })] });
+export default defineConfig({ plugins: [extensionVite({ plugins: () => [uiVite(Theme.of({ color: { tones: { accent: manifest.config.brand }, variant: { _tag: 'Tonal' } }, text: { label: { step: -1 } } }))] })] });

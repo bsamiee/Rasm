@@ -1,4 +1,4 @@
-import { type Cause, Context, Effect, Function, Layer, Option, Queue, Schema, Stream } from 'effect';
+import { Array, type Cause, Context, Effect, Function, Layer, Option, Queue, Schema, Stream } from 'effect';
 import { type Component, View } from 'effect/ui';
 import { BrowserHost, HtmlMount } from 'effect/ui/html';
 import { ExtensionError } from '#/errors';
@@ -12,18 +12,19 @@ const Reply = Schema.Struct({ typed: Schema.String });
 
 class ExtensionFrame extends Context.Service<ExtensionFrame>()('@rasm/web-extension/frame/ExtensionFrame', {
     make: Effect.gen(function* () {
-        const hostTab = yield* globalThis.top === globalThis.window ? Effect.undefined : ExtensionError.call('host tab', () => browser.tabs.getCurrent(), { _tag: 'Unreadable' });
+        const hostTab = yield* ExtensionError.call('host tab', () => browser.tabs.getCurrent(), { _tag: 'Unreadable' });
         const hostTabId = hostTab?.id;
-        return yield* hostTab === undefined || hostTabId === undefined
-            ? Effect.map(
-                  ExtensionError.call('active tab', () => browser.tabs.query({ active: true, lastFocusedWindow: true }), { _tag: 'Unreadable' }),
-                  ([tab]) => ({ tab: Option.fromUndefinedOr(tab), isEmbedded: false, reveal: Effect.succeed(''), resize: (_blockSize: number): Effect.Effect<void> => Effect.void, close: Effect.sync(() => globalThis.close()) }),
-              )
+        return yield* globalThis.top === globalThis.window || hostTab === undefined || hostTabId === undefined
+            ? Effect.map(hostTab === undefined ? ExtensionError.call('active tab', () => browser.tabs.query({ active: true, lastFocusedWindow: true }), { _tag: 'Unreadable' }).pipe(Effect.map(Array.head)) : Effect.succeedSome(hostTab), (tab) => ({
+                  tab,
+                  isEmbedded: false as const,
+                  close: hostTabId === undefined ? Effect.sync(() => globalThis.close()) : Effect.ignore(ExtensionError.call('close tab', () => browser.tabs.remove(hostTabId))),
+              }))
             : ExtensionError.try('frame port', () => browser.tabs.connect(hostTabId, { name: globalThis.window.name, frameId: 0 }), { _tag: 'Unavailable' }).pipe(
                   Effect.flatMap((port) => ExtensionPort.open(port, { incoming: Reply, outgoing: Message })),
                   Effect.map(({ messages, send, close }) => ({
                       tab: Option.some(hostTab),
-                      isEmbedded: true,
+                      isEmbedded: true as const,
                       reveal: send(Message.cases.Painted.make({})).pipe(Effect.andThen(Stream.runHead(messages)), Effect.map(Option.match({ onNone: Function.constant(''), onSome: ({ typed }) => typed })), Effect.orElseSucceed(Function.constant(''))),
                       resize: (blockSize: number) => Effect.ignore(send(Message.cases.Resized.make({ blockSize }))),
                       close,
@@ -50,7 +51,7 @@ class ExtensionFrame extends Context.Service<ExtensionFrame>()('@rasm/web-extens
         props: Component.PropsInput<Props, never, RP>,
         { onReveal, onEmit, messages = Stream.empty }: { readonly onReveal: (typed: string) => Msg; readonly onEmit: (event: Events) => Effect.Effect<unknown>; readonly messages?: Stream.Stream<Msg> },
     ) {
-        const { reveal, resize, close } = yield* ExtensionFrame;
+        const frame = yield* ExtensionFrame;
         const events = yield* Queue.unbounded<Events, Cause.Done>();
         const root = yield* BrowserHost.mountEffect(component, props, document.body, {
             onEmit: (event) => {
@@ -62,22 +63,22 @@ class ExtensionFrame extends Context.Service<ExtensionFrame>()('@rasm/web-extens
             },
         });
         const send = (message: Msg) => Effect.sync(() => root.send(message));
-        const show = Effect.callback<void>((resume) => {
+        const painted = Effect.callback<void>((resume) => {
             const request = requestAnimationFrame(() => resume(Effect.void));
             return Effect.sync(() => cancelAnimationFrame(request));
-        }).pipe(
-            Effect.andThen(reveal),
-            Effect.flatMap((typed) => send(onReveal(typed))),
-        );
-        yield* HtmlMount.size(document.documentElement).pipe(
-            Stream.filter(({ height }) => height > 0),
-            Stream.mapEffect(({ height }, index) => Effect.andThen(resize(Math.ceil(height)), index === 0 ? show : Effect.void)),
-            Stream.runDrain,
-            Effect.forkScoped,
-        );
+        });
+        const show = (typed: string) => send(onReveal(typed));
+        yield* frame.isEmbedded
+            ? HtmlMount.size(document.documentElement).pipe(
+                  Stream.filter(({ height }) => height > 0),
+                  Stream.mapEffect(({ height }, index) => Effect.andThen(frame.resize(Math.ceil(height)), index === 0 ? painted.pipe(Effect.andThen(frame.reveal), Effect.flatMap(show)) : Effect.void)),
+                  Stream.runDrain,
+                  Effect.forkScoped,
+              )
+            : show('');
         yield* Effect.forkScoped(Stream.runForEach(messages, send));
         yield* Stream.runForEach(Stream.fromQueue(events), onEmit);
-        yield* close;
+        yield* frame.close;
     }, Effect.scoped);
 }
 

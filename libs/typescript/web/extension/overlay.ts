@@ -1,6 +1,7 @@
 import { Function, MutableRef, Option, Predicate, UndefinedOr } from 'effect';
 import type { ExtensionFrame } from '#/frame';
 import { localize } from '#/localize';
+import reset from '#/overlay.css?inline';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -198,9 +199,7 @@ class ExtensionOverlay<K extends keyof HTMLElementTagNameMap> implements Disposa
 
     style(css: string): void {
         const sheet = new CSSStyleSheet();
-        sheet.replaceSync(
-            `@layer reset { :host > [popover] { zoom: calc(1 / var(--page-zoom)); color-scheme: light dark; &[data-incognito] { color-scheme: dark; } &[inert] { opacity: 0; } &:has(> iframe) { inline-size: auto; block-size: auto; padding: 0; overflow: visible; background: none; border: 0; > iframe { border: 0; } } } }${css}`,
-        );
+        sheet.replaceSync(reset + css);
         this.#root.adoptedStyleSheets = [sheet];
     }
 

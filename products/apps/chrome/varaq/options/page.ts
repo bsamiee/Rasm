@@ -1,3 +1,4 @@
+import { runPage } from '@rasm/web-extension/run-page';
 import { InputField } from '@rasm/web-ui/input/field';
 import { Part } from '@rasm/web-ui/part';
 import { Effect, Schema, Stream, Struct } from 'effect';
@@ -6,7 +7,10 @@ import { BrowserHost, Html, HtmlHead } from 'effect/ui/html';
 import type messages from '#/_locales/en/messages.json';
 import { optionColors } from '#/options/colors';
 import 'virtual:@rasm/web-ui/theme.css';
-import '@rasm/web-ui/styles/ui.css';
+import '@rasm/web-ui/styles/reset.css';
+import '@rasm/web-ui/styles/base.css';
+import '@rasm/web-ui/styles/parts.css';
+import '@rasm/web-ui/styles/input.css';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -47,10 +51,10 @@ const Options = Html.component({ name: 'Options', props: optionColors.schema, mo
         Refused: ($, { name }) => $.evolve({ draft: $.model.stored, refused: name }),
     },
     view: (h, { draft, refused }) =>
-        Part(h.main, 'page').children(
-            Part(h.div, 'stack', { align: 'start' }).children(
+        Part(h.main, 'card', { density: 'compact', variant: 'plain' }).children(
+            Part(h.div, 'stack', { axis: 'inline', align: 'start' }).children(
                 Name.literals.map((name) =>
-                    InputField(h, { key: name, label: getMessage(name), labelElement: 'label', filled: true, errors: refused === name ? [getMessage('color_unsaved')] : [] }, (field) =>
+                    InputField(h, { key: name, label: getMessage(name), labelElement: 'label', hasFrame: true, filled: true, size: 's', trailing: Part(h.code, 'code').attr('dir', 'ltr').children(draft[name].toUpperCase()), errors: refused === name ? [getMessage('color_unsaved')] : [] }, (field) =>
                         field.control(
                             h.input
                                 .attr('type', 'color')
@@ -60,17 +64,15 @@ const Options = Html.component({ name: 'Options', props: optionColors.schema, mo
                         ),
                     ),
                 ),
-                Part(h.button, 'button').attr('type', 'button').on('click', Msg.Reset()).children(getMessage('reset')),
             ),
+            Part(h.div, 'stack', { axis: 'inline' }).children(Part(h.button, 'button', { size: 's' }).attr('type', 'button').on('click', Msg.Reset()).children(getMessage('reset'))),
         ),
 });
 
-const optionsPage = optionColors.get.pipe(
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+optionColors.get.pipe(
     Effect.flatMap((colors) => BrowserHost.mountEffect(Options, colors, document.body)),
     Effect.andThen(Effect.never),
-    Effect.scoped,
+    runPage,
 );
-
-// --- [EXPORTS] -------------------------------------------------------------------------
-
-export { optionsPage };

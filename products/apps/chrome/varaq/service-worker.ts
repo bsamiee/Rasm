@@ -35,7 +35,7 @@ type OpenSwitcher = { readonly key: string; readonly hostTabId: number; readonly
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const deriveThemeCss = ({ seed, accent }: Effect.Success<typeof optionColors.get>): string =>
+const deriveThemeCss = ({ seed, accent }: Effect.Success<typeof optionColors.get>) =>
     Result.gen(function* () {
         const scheme = yield* ColorScheme.derive({ tones: { accent }, variant: { _tag: 'Tonal', source: seed } });
         const { fills, hairline, specular } = yield* material(scheme, { backdrops: BACKDROPS });
@@ -45,7 +45,7 @@ const deriveThemeCss = ({ seed, accent }: Effect.Success<typeof optionColors.get
         const colors = { ...Struct.pick(scheme.colors, ['accent-tint-pressed', 'muted', 'neutral-text', 'neutral-tint', 'shadow-key', 'surface']), 'glass-opaque': scheme.colors.canvas, hairline, ring: scheme.colors['accent-text'], 'scrim-background': veil, specular };
         const glass = `linear-gradient(in oklab, ${fills.map((fill) => fill.toCss()).join(', ')})`;
         return `@layer tokens { :root, :host > [popover] { --accent: ${accent}; --glass-fill: ${glass}; ${Record.collect(colors, (name, color) => `--${name}: ${color.toCss()};`).join(' ')} } }`;
-    }).pipe(Result.getOrElse(Function.constant('')));
+    });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -54,8 +54,8 @@ Effect.gen(function* () {
         Effect.flatMap(({ theme: css }) => Effect.fromNullishOr(css)),
         Effect.catch(() =>
             optionColors.get.pipe(
-                Effect.map(deriveThemeCss),
-                Effect.tap((css) => cache.set({ theme: css })),
+                Effect.flatMap((colors) => Effect.fromResult(deriveThemeCss(colors))),
+                Effect.tap((css) => Effect.ignore(cache.set({ theme: css }), { log: 'Warn' })),
             ),
         ),
         Effect.orElseSucceed(Function.constant('')),

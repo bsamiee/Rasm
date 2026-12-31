@@ -1,6 +1,19 @@
+@import '../panel.css';
+
 /* --- [TOKENS] ----------------------------------------------------------------------- */
 
-@layer tokens { :host > [popover] { --frame-block-size: calc(164px + 44px); --ease-enter: linear(0, 0 44%, 0.5 72%, 1); } }
+@layer tokens {
+    :host > [popover] {
+        --frame-block-size: calc(var(--strip-block-size) + var(--search-block-size));
+        --frame-margin: 16px;
+        --frame-top: max(var(--frame-margin), 38% - var(--frame-block-size) / 2);
+        --frame-inline-size: min(1040px, 100% - 2 * var(--frame-margin));
+        --frame-radius: 28px;
+        --glass-fill: linear-gradient(in oklab, light-dark(oklch(97.5% 0 0deg / 0.78), oklch(17.5% 0 0deg / 0.76)), light-dark(oklch(92.5% 0 0deg / 0.86), oklch(12% 0 0deg / 0.84)));
+        --specular: light-dark(oklch(100% 0 0deg / 0.78), oklch(92% 0 0deg / 0.24));
+        --ease-enter: linear(0, 0 44%, 0.5 72%, 1);
+    }
+}
 
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
@@ -13,26 +26,15 @@
 
         &:popover-open:not([inert]) { --opacity: 1; --fade: 160ms if(media(prefers-reduced-motion: reduce): step-end; else: var(--ease-enter)); }
 
-        &::before, > iframe {
-            position: absolute;
-            inset-block-start: max(16px, 38% - var(--frame-block-size) / 2);
-            inset-inline: 0;
-            inline-size: min(1040px, 100% - 32px);
-            block-size: var(--frame-block-size);
-            margin-inline: auto;
-            border-radius: 28px;
-            corner-shape: squircle;
-            opacity: var(--opacity);
-            transition: opacity var(--fade);
-        }
+        &::before, > iframe { corner-shape: squircle; opacity: var(--opacity); transition: opacity var(--fade); }
 
         &::before {
             content: '';
-            background: var(--glass-fill, Canvas);
-            box-shadow: inset 0 1px 0 var(--specular, transparent), inset 0 0 0 1px var(--hairline, CanvasText), 0 20px 54px -8px var(--shadow-key, transparent);
+            background: var(--glass-fill);
+            box-shadow: inset 0 1px 0 var(--specular), inset 0 0 0 1px var(--hairline), 0 20px 54px -8px var(--shadow-key);
             backdrop-filter: blur(28px) saturate(1.75);
 
-            @media (prefers-reduced-transparency: reduce) { background: var(--glass-opaque, Canvas); backdrop-filter: none; }
+            @media (prefers-reduced-transparency: reduce) { background: var(--glass-opaque); backdrop-filter: none; }
 
             @media (prefers-contrast: more), (forced-colors: active) { margin-block-start: -1.5px; background: Canvas; border: 1.5px solid CanvasText; box-shadow: none; backdrop-filter: none; }
         }

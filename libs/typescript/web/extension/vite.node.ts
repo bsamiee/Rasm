@@ -6,7 +6,7 @@ import { buildDefaults } from '@rasm/vite/build-defaults';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { workspace } from '@rasm/vite/workspace';
 import { Array, Effect, FileSystem, Formatter, Number, Option, Predicate, Record, Schema, SchemaGetter, Struct, UndefinedOr } from 'effect';
-import { BuildEnvironment, build, createIdResolver, type PluginOption, resolveConfig, type Rolldown, type UserConfig } from 'vite';
+import { BuildEnvironment, build, createIdResolver, type HtmlTagDescriptor, normalizePath, type PluginOption, type ResolvedConfig, resolveConfig, type Rolldown, type UserConfig } from 'vite';
 import { ExtensionError } from '#/errors';
 import { ExtensionManifest } from '#/manifest';
 
@@ -57,7 +57,7 @@ class BuildManifest extends ExtensionManifest.extend<BuildManifest>('BuildManife
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
         );
 
-    sources(publicDir: string) {
+    sources({ root, publicDir }: Pick<ResolvedConfig, 'root' | 'publicDir'>) {
         const resources = listPaths(this.web_accessible_resources).filter((path) => !path.includes('*'));
         const pages = listPaths([this.action?.default_popup, this.options_page, this.options_ui, this.side_panel, this.devtools_page, this.chrome_url_overrides, this.mime_types_handler, this.sandbox, resources.filter((path) => path.endsWith('.html'))]);
         const chunks = [...Array.fromNullishOr(this.background?.service_worker).map(scriptEntry), ...pages.map((id) => ({ id }))];
@@ -65,7 +65,13 @@ class BuildManifest extends ExtensionManifest.extend<BuildManifest>('BuildManife
         const emitted = new Set([...listPaths([this.icons, this.action?.default_icon, this.background?.service_worker]), ...scripts, ...chunks.map(Struct.get('id'))]);
         const files = listPaths([this.content_scripts.map(Struct.get('css')), this.storage, this.declarative_net_request, resources]).filter((path) => !emitted.has(path) && !path.includes('*'));
         const sources = [...scripts.map((fileName) => ({ ...scriptEntry(fileName), bundle: compile })), ...files.map((id) => ({ id, fileName: id, bundle: undefined }))];
-        return FileSystem.FileSystem.use((fs) => (publicDir === '' ? Effect.succeed(sources) : Effect.filter(sources, ({ fileName }) => Effect.map(fs.exists(join(publicDir, fileName)), (isPublic) => !isPublic)))).pipe(Effect.map((assets) => ({ chunks, assets })));
+        return FileSystem.FileSystem.use((fs) =>
+            Effect.all({
+                chunks: Effect.succeed(chunks),
+                assets: publicDir === '' ? Effect.succeed(sources) : Effect.filter(sources, ({ fileName }) => Effect.map(fs.exists(join(publicDir, fileName)), (isPublic) => !isPublic)),
+                generated: Effect.filter(pages, (id) => Effect.map(fs.exists(join(root, id)), (exists) => !exists)).pipe(Effect.map((missing) => new Map(missing.map((id) => [id, withoutExtension(id)])))),
+            }),
+        );
     }
 }
 
@@ -131,116 +137,125 @@ const findSources = Effect.fnUntraced(function* (root: string, manifest: BuildMa
     const config = yield* ExtensionError.call(root, () => resolveConfig({ root, configLoader: 'native', logLevel: 'silent' }, 'build'), { _tag: 'Unreadable' });
     const resolveId = createIdResolver(config);
     const environment = new BuildEnvironment('client', config);
-    const { chunks, assets } = yield* manifest.sources(config.publicDir);
-    const find = (path: string) => resolveId(environment, join(root, path));
-    return yield* Effect.forEach([...chunks, ...assets], ({ id }) => ExtensionError.call(id, () => find(id).then((path) => path ?? find(withoutExtension(id))), { _tag: 'Unreadable' }).pipe(Effect.filterOrFail(Predicate.isNotUndefined, () => ExtensionError.of({ _tag: 'Unavailable' }, id))), {
+    const { chunks, assets, generated } = yield* manifest.sources(config);
+    return yield* Effect.forEach([...chunks, ...assets], ({ id }) => ExtensionError.call(id, () => resolveId(environment, join(root, generated.get(id) ?? id)), { _tag: 'Unreadable' }).pipe(Effect.filterOrFail(Predicate.isNotUndefined, () => ExtensionError.of({ _tag: 'Unavailable' }, id))), {
         concurrency: 'unbounded',
     });
 });
 
 const extensionVite = Object.assign(
-    ({ plugins = Array.empty, icon: { file = 'icons/mark.svg', ...painting } = {} }: { readonly plugins?: () => readonly PluginOption[]; readonly icon?: IconOptions } = {}): PluginOption[] => [
-        buildDefaults(),
-        workspace(),
-        emitFiles({ files: (root) => Effect.map(BuildManifest.read(root), ({ default_locale }) => ({ include: [ExtensionManifest.file, ...Array.fromNullishOr(default_locale).flatMap((locale) => ['*', locale].map((folder) => posix.join(LOCALES, folder, 'messages.json')))] })) }),
-        ...plugins(),
-        {
-            name: '@rasm/web-extension/vite.node:injections',
-            enforce: 'pre',
-            sharedDuringBuild: true,
-            resolveId: {
-                order: 'pre',
-                filter: { id: /\?(?:function|script)$/v },
-                handler(source, importer, options) {
-                    return this.resolve(source, importer, { ...options, skipSelf: true }).then((resolution) => (resolution?.external === false ? `\0${resolution.id}` : resolution));
+    ({ plugins = Array.empty, icon: { file = 'icons/mark.svg', ...painting } = {} }: { readonly plugins?: () => readonly PluginOption[]; readonly icon?: IconOptions } = {}): PluginOption[] => {
+        const scripts = new Map<string, string>();
+        return [
+            buildDefaults(),
+            workspace(),
+            emitFiles({ files: (root) => Effect.map(BuildManifest.read(root), ({ default_locale }) => ({ include: [ExtensionManifest.file, ...Array.fromNullishOr(default_locale).flatMap((locale) => ['*', locale].map((folder) => posix.join(LOCALES, folder, 'messages.json')))] })) }),
+            ...plugins(),
+            {
+                name: '@rasm/web-extension/vite.node:injections',
+                enforce: 'pre',
+                sharedDuringBuild: true,
+                resolveId: {
+                    order: 'pre',
+                    filter: { id: /\?(?:function|script)$/v },
+                    handler(source, importer, options) {
+                        return this.resolve(source, importer, { ...options, skipSelf: true }).then((resolution) => (resolution?.external === false ? `\0${resolution.id}` : resolution));
+                    },
+                },
+                load: {
+                    filter: { id: /^\0.*\?(?:function|script)$/v },
+                    handler(id) {
+                        return INJECTIONS[id.endsWith('?script') ? 'script' : 'function'](this, id.slice(1, id.indexOf('?')), plugins).pipe(
+                            Effect.map((code) => ({ code, moduleType: 'js' as const })),
+                            Effect.runPromise,
+                        );
+                    },
                 },
             },
-            load: {
-                filter: { id: /^\0.*\?(?:function|script)$/v },
-                handler(id) {
-                    return INJECTIONS[id.endsWith('?script') ? 'script' : 'function'](this, id.slice(1, id.indexOf('?')), plugins).pipe(
-                        Effect.map((code) => ({ code, moduleType: 'js' as const })),
-                        Effect.runPromise,
-                    );
-                },
-            },
-        },
-        {
-            name: '@rasm/web-extension/vite.node',
-            apply: 'build',
-            sharedDuringBuild: true,
-            config: ({ root = '.', build: buildOptions = {} }) =>
-                BuildManifest.read(resolve(root)).pipe(
-                    Effect.map(({ minimum_chrome_version }): UserConfig => ({
-                        build: {
-                            ...UndefinedOr.map(minimum_chrome_version, (version) => ({ target: `chrome${version}` })),
-                            assetsInlineLimit: () => true,
-                            modulePreload: { polyfill: false },
-                            sourcemap: true,
-                            ...Struct.pick(buildOptions, ['target', 'assetsInlineLimit', 'modulePreload', 'sourcemap']),
-                            rolldownOptions: { input: NO_ENTRY },
-                        },
-                    })),
-                    Effect.provide(layer),
-                    Effect.runPromise,
-                ),
-            buildStart() {
-                const { root, publicDir } = this.environment.config;
-                return Effect.gen({ self: this }, function* () {
-                    [ExtensionManifest.file, LOCALES, posix.dirname(file), PACKAGE].forEach((path) => {
-                        this.addWatchFile(join(root, path));
-                    });
-                    const manifest = yield* BuildManifest.read(root);
-                    const { chunks, assets } = yield* manifest.sources(publicDir);
-                    chunks.forEach((chunk) => {
-                        this.emitFile({ type: 'chunk', ...chunk, id: join(root, chunk.id) });
-                    });
-                    const fs = yield* FileSystem.FileSystem;
-                    const files = yield* Effect.forEach(
-                        assets,
-                        ({ id, fileName, bundle }) =>
-                            Effect.gen({ self: this }, function* () {
-                                const path = join(root, id);
-                                const source =
-                                    bundle === undefined
-                                        ? yield* Effect.andThen(
-                                              Effect.sync(() => this.addWatchFile(path)),
-                                              fs.readFile(path),
-                                          )
-                                        : (yield* bundle(this, path, plugins)).code;
-                                return { type: 'asset', fileName, source } as const;
-                            }),
-                        { concurrency: 'unbounded' },
-                    );
-                    const hasNoIcons = manifest.action?.default_icon === undefined && Record.isEmptyReadonlyRecord(manifest.icons);
-                    [...files, ...(hasNoIcons ? [] : yield* drawIcons(root, manifest, { file, ...painting }))].forEach((asset) => {
-                        this.emitFile(asset);
-                    });
-                }).pipe(Effect.provide(layer), Effect.runPromise);
-            },
-            resolveId: { filter: { id: /\.html$/v }, handler: (source, importer) => (importer === undefined ? source : null) },
-            load: {
-                filter: { id: /\.html$/v },
-                handler: (id) =>
-                    FileSystem.FileSystem.use((fs) => fs.exists(id)).pipe(
-                        Effect.map((isWritten) =>
-                            isWritten
-                                ? null
-                                : `<!DOCTYPE html><html><head><meta charset="utf-8" /><script type="module">import { localize } from '@rasm/web-extension/localize'; import { Effect } from 'effect'; import * as page from ${Formatter.formatJson(`./${parse(id).name}`)}; document.title = browser.runtime.getManifest().name; localize(document.documentElement); Object.values(page).forEach((program) => Effect.runFork(Effect.ignoreCause(program, { log: 'Warn' })));</script></head><body></body></html>`,
-                        ),
+            {
+                name: '@rasm/web-extension/vite.node',
+                apply: 'build',
+                sharedDuringBuild: true,
+                config: ({ root = '.', build: buildOptions = {} }) =>
+                    BuildManifest.read(resolve(root)).pipe(
+                        Effect.map(({ minimum_chrome_version }): UserConfig => ({
+                            build: {
+                                ...UndefinedOr.map(minimum_chrome_version, (version) => ({ target: `chrome${version}` })),
+                                assetsInlineLimit: () => true,
+                                modulePreload: { polyfill: false },
+                                sourcemap: true,
+                                ...Struct.pick(buildOptions, ['target', 'assetsInlineLimit', 'modulePreload', 'sourcemap']),
+                                rolldownOptions: { input: NO_ENTRY },
+                            },
+                        })),
                         Effect.provide(layer),
                         Effect.runPromise,
                     ),
+                buildStart() {
+                    const { config } = this.environment;
+                    const { root } = config;
+                    return Effect.gen({ self: this }, function* () {
+                        [ExtensionManifest.file, LOCALES, posix.dirname(file), PACKAGE].forEach((path) => {
+                            this.addWatchFile(join(root, path));
+                        });
+                        const manifest = yield* BuildManifest.read(root);
+                        const { chunks, assets, generated } = yield* manifest.sources(config);
+                        scripts.clear();
+                        generated.forEach((script, page) => {
+                            const path = normalizePath(join(root, page));
+                            this.addWatchFile(path);
+                            scripts.set(path, `./${posix.basename(script)}`);
+                        });
+                        chunks.forEach((chunk) => {
+                            this.emitFile({ type: 'chunk', ...chunk, id: normalizePath(join(root, chunk.id)) });
+                        });
+                        const fs = yield* FileSystem.FileSystem;
+                        const files = yield* Effect.forEach(
+                            assets,
+                            ({ id, fileName, bundle }) =>
+                                Effect.gen({ self: this }, function* () {
+                                    const path = join(root, id);
+                                    const source =
+                                        bundle === undefined
+                                            ? yield* Effect.andThen(
+                                                  Effect.sync(() => this.addWatchFile(path)),
+                                                  fs.readFile(path),
+                                              )
+                                            : (yield* bundle(this, path, plugins)).code;
+                                    return { type: 'asset', fileName, source } as const;
+                                }),
+                            { concurrency: 'unbounded' },
+                        );
+                        const hasNoIcons = manifest.action?.default_icon === undefined && Record.isEmptyReadonlyRecord(manifest.icons);
+                        [...files, ...(hasNoIcons ? [] : yield* drawIcons(root, manifest, { file, ...painting }))].forEach((asset) => {
+                            this.emitFile(asset);
+                        });
+                    }).pipe(Effect.provide(layer), Effect.runPromise);
+                },
+                resolveId: { filter: { id: /\.html$/v }, handler: (source) => (scripts.has(source) ? source : null) },
+                load: { filter: { id: /\.html$/v }, handler: (id) => (scripts.has(id) ? '<!doctype html>' : null) },
+                transformIndexHtml: {
+                    order: 'pre',
+                    handler(_, { filename }): HtmlTagDescriptor[] {
+                        const src = scripts.get(filename);
+                        return src === undefined
+                            ? []
+                            : [
+                                  { tag: 'meta', attrs: { charset: 'utf-8' } },
+                                  { tag: 'script', attrs: { type: 'module', src } },
+                              ];
+                    },
+                },
+                generateBundle(_, bundle) {
+                    Record.toEntries(bundle)
+                        .filter(([, output]) => output.type === 'chunk' && output.facadeModuleId === NO_ENTRY)
+                        .forEach(([fileName]) => {
+                            Reflect.deleteProperty(bundle, fileName);
+                        });
+                },
             },
-            generateBundle(_, bundle) {
-                Record.toEntries(bundle)
-                    .filter(([, output]) => output.type === 'chunk' && output.facadeModuleId === NO_ENTRY)
-                    .forEach(([fileName]) => {
-                        Reflect.deleteProperty(bundle, fileName);
-                    });
-            },
-        },
-    ],
+        ];
+    },
     { entries: (root: string) => Effect.flatMap(BuildManifest.inspect(root), (manifestOption) => Effect.transposeOption(Option.map(manifestOption, (manifest) => findSources(root, manifest)))) },
 );
 

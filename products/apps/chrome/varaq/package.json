@@ -12,7 +12,7 @@
     "exports": {
         "./recent-tabs": "./recent-tabs.ts",
         "./switcher/entry": "./switcher/entry.ts",
-        "./switcher/page": "./switcher/page.ts",
+        "./switcher/panel": "./switcher/panel.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

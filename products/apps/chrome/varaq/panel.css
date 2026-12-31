@@ -1,0 +1,13 @@
+/* --- [TOKENS] ----------------------------------------------------------------------- */
+
+@layer tokens {
+    :root, :host > [popover] {
+        --card-block-size: 140px;
+        --strip-padding: 12px;
+        --strip-block-size: calc(var(--card-block-size) + 2 * var(--strip-padding));
+        --search-block-size: 44px;
+        --glass-opaque: light-dark(oklch(96% 0 0deg), oklch(15% 0 0deg));
+        --hairline: light-dark(oklch(24% 0 0deg / 0.16), oklch(100% 0 0deg / 0.14));
+        --shadow-key: light-dark(oklch(16% 0 0deg / 0.18), oklch(0% 0 0deg / 0.52));
+    }
+}

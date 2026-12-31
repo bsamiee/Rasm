@@ -5,12 +5,14 @@
     "files": [
         "client.d.ts",
         "dist/**/*.js",
-        "dist/**/*.d.ts"
+        "dist/**/*.d.ts",
+        "overlay.css"
     ],
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#/*.css": "./*.css"
     },
     "exports": {
         "./action": "./action.ts",
@@ -27,6 +29,7 @@
         "./open-menu": "./open-menu.ts",
         "./overlay": "./overlay.ts",
         "./port": "./port.ts",
+        "./run-page": "./run-page.ts",
         "./shortcut": "./shortcut.ts",
         "./storage": "./storage.ts",
         "./unpacked.node": "./unpacked.node.ts",
@@ -37,7 +40,8 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/errors": "workspace:*"
+        "@rasm/errors": "workspace:*",
+        "@tanstack/hotkeys": "catalog:"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
