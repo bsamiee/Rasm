@@ -117,7 +117,11 @@ internal import Synchronization
     private func plan(
         of light: any MTLTexture, beside pictures: [imaging_video_role: any MTLTexture]?, at time: Double, _ step: SimulationStep, into picture: any MTLTexture, on stream: Pass.Plan.Stream?
     ) throws(RenderingError) -> Pass.Plan {
-        var reading = try pictures ?? Dictionary(uniqueKeysWithValues: roles().map { role in (role, light) })
+        var reading =
+            switch pictures {
+            case let pictures?: pictures
+            case nil: try Dictionary(uniqueKeysWithValues: roles().map { role in (role, light) })
+            }
         reading[path.standard.raster.lines > 0 ? .picture : .shown] = light
         return Pass.Plan(
             unsafe imaging_video_plan, record(over: light, at: time, step), size: SIMD2(light.width, light.height), reading: .pictures(reading), writing: [.seen: .texture(picture)], stream: stream,

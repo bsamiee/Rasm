@@ -18,7 +18,7 @@ public protocol FieldRows {
 extension FieldRows {
     @unsafe package func preset(in presets: some Sequence<Self>) -> [Row]? {
         unsafe first.flatMap { address in
-            let matching = unsafe presets.first { rows in unsafe rows.first == address && rows.count == count }
+            let matching = presets.first { rows in unsafe rows.first == address && rows.count == count }
             return matching.map { rows in unsafe Array(UnsafeBufferPointer(start: rows.first, count: Int(rows.count))) }
         }
     }

@@ -18,7 +18,7 @@ extension ProcessInstance {
             let maximum = try fileCall { sysconf(_SC_ARG_MAX) }
             try Errno.require(maximum <= Int(Int32.max) - MemoryLayout<Int32>.size, .overflow)
             let limit = maximum + MemoryLayout<Int32>.size
-            let estimate = Int(try unsafe controlBytes(name, into: nil, size: 0))
+            let estimate = Int(try controlBytes(name, into: nil, size: 0))
             let capacity = min(estimate + 1, limit)
             func load(_ size: Int) throws(Errno) -> [UInt8] {
                 try unsafe [UInt8](unsafeUninitializedCapacity: size) { buffer, count throws(Errno) in
@@ -32,7 +32,12 @@ extension ProcessInstance {
                 let bytes = try load(capacity)
                 area = bytes.count == capacity && capacity < limit ? nil : bytes
             } catch where error == .noMemory && capacity < limit { area = nil }
-            return try Self.parseInvocation(from: area ?? load(limit))
+            let bytes =
+                switch area {
+                case let bytes?: bytes
+                case nil: try load(limit)
+                }
+            return try Self.parseInvocation(from: bytes)
         }
     }
 

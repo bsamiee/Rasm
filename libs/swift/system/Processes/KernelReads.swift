@@ -26,7 +26,7 @@ func fileDescriptors(of pid: pid_t) throws(Errno) -> [proc_fdinfo] {
     return try unsafe listKernel(of: proc_fdinfo.self) { buffer, size throws(Errno) in try processByteCount { unsafe proc_pidinfo(pid, PROC_PIDLISTFDS, 0, buffer, size) } }
 }
 
-func listKernel<Element: BitwiseCopyable>(of _: Element.Type, capacity: Int = 0, _ query: (UnsafeMutablePointer<Element>?, Int32) throws(Errno) -> Int32) throws(Errno) -> [Element] {
+func listKernel<Element>(of _: Element.Type, capacity: Int = 0, _ query: (UnsafeMutablePointer<Element>?, Int32) throws(Errno) -> Int32) throws(Errno) -> [Element] {
     let stride = MemoryLayout<Element>.stride
     let limit = Int(Int32.max) / stride
     try Errno.require((0...limit).contains(capacity), .overflow)
