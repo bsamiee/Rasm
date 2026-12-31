@@ -4,10 +4,10 @@ Illustrator loads UXP plugins under a feature flag and runs ExtendScript through
 
 ## [01]-[UXP_LOADING]
 
-- Beta 31.1.0 enables `EnableThirdPartyUXP` itself, and builds without it take `<Feature name="EnableThirdPartyUXP" enabled="1" configurableInRelease="1"/>` in `AIFeatures.cfg` beside the app
-- Beta build 31.1.0.212 registers a UXP developer mode load and never launches it, so `load` times out for every plugin and scripts run through `do javascript` alone
-- `UXPExtensionPath.json` beside the app lists folders scanned as `<folder>/<plugin>/manifest.json`; Illustrator reads no `PluginsInfo` registry
-- Scanned plugins run no `main` at startup, and a third-party `main` runs on a UXP developer mode load alone
+- Beta 31.1 enables third-party UXP by default. To enable it explicitly, set `<Feature name="EnableThirdPartyUXP" enabled="1" configurableInRelease="1"/>` under `Features` in `AIFeatures.cfg` beside the app before launch
+- Illustrator scans `<folder>/<plugin>/manifest.json` for each folder value in the adjacent `UXPExtensionPath.json` object. Discovery runs no `main`. Illustrator ignores `PluginsInfo`
+- Open Illustrator then UXP Developer Tools through Atelier. From the Mac checkout run `nx serve @rasm/atelier-illustrator --outputStyle=stream`. A successful `Plugin/load` returns a `pluginSessionId`
+- Beta 31.1.0.212 registers the plugin but times out on `Plugin/load` even with both settings. Atelier then uses ExtendScript through `do javascript`, where `$` exists and `require` and `resolve` are absent
 - Commands list under Window > Extensions once their plugin launches, including commands setting `hostUIContext.hideFromMenu`
 - `uxp.host` throws on first read and holds no members afterward; `app.path` names the folder holding bundle `app.name`
 

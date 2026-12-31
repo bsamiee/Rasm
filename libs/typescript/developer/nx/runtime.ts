@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import process from 'node:process';
 import { emitPluginWorkerLog, FileLock, killChildOnHostExit } from '@nx/devkit/internal';
 import { fiberWaits } from '@rasm/telemetry/fiber-waits';
-import { Array, Cause, ConfigProvider, Context, Effect, Fiber, FiberDiagnostics, FileSystem, Formatter, Inspectable, Layer, Logger, ManagedRuntime, Match, Option, RcRef, References, type Scope, Stream, Supervisor } from 'effect';
+import { Array, Cause, ConfigProvider, Context, Effect, Fiber, FiberDiagnostics, FileSystem, Formatter, Inspectable, Layer, Logger, LogLevel, ManagedRuntime, Match, Option, RcRef, References, type Scope, Stream, String, Supervisor } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -66,8 +66,10 @@ const trackedSpawner = ChildProcessSpawner.ChildProcessSpawner.pipe(
 );
 
 const logger = Logger.layer([
-    Logger.make(({ logLevel, message }) => {
-        Array.ensure(message).forEach((each) => emitPluginWorkerLog(logLevel === 'Warn' ? 'warn' : 'log', Inspectable.toStringUnknown(each)));
+    Logger.make(({ logLevel, message, cause }) => {
+        const channel = logLevel === 'Warn' ? 'warn' : 'log';
+        const lines = Array.ensure(message).map((each) => Inspectable.toStringUnknown(each));
+        emitPluginWorkerLog(LogLevel.isGreaterThanOrEqualTo(logLevel, 'Error') ? 'error' : channel, [...lines, Cause.pretty(cause)].filter(String.isNonEmpty).join('\n'));
     }),
 ]);
 const baseServices = Effect.promise(() => Promise.all([import('@effect/platform-node/NodeServices'), import('effect/http'), import('effect/crypto')])).pipe(

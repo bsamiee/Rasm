@@ -15,7 +15,7 @@ Runtime diagnosis for UXP plugins and scripts, ExtendScript, and Acrobat JavaScr
 
 Confirm host readiness in order:
 1. `cat "/Library/Application Support/Adobe/UXP/Developer/settings.json"` prints `{"developer": true}`, else every host rejects development loads
-2. `pgrep -fl "<host>"` confirms host execution; otherwise start it in background with `open -g -a "<host>"`
+2. Open the host through Atelier with `activate: false` before opening UXP Developer Tools (UDT)
 3. `lsof +c 0 -nP -iTCP:<port> -sTCP:LISTEN` lists `Adobe\x20UXP\x20Developer\x20Tools` on `port` from `app_prefs.json` (default `14001`)
 4. `jq '{id, host, entrypoints, main}' <build>/manifest.json` confirms plugin id, host target, and entrypoints
 5. Read each built script's `sourceMappingURL`; for external maps, `jq '{sourceRoot, sources}' <map>` confirms `sourceRoot` and `sources`
@@ -24,7 +24,7 @@ Host-specific development gates:
 - `app_prefs.json` sits under `~/Library/Application Support/Adobe/Adobe UXP Developer Tool/`
 - Premiere Pro Beta requires `ThirdPartyUseStage` enabled in its Debug Database, else `require("premierepro")` throws in console with no log entry
 - Media Encoder accepts development loads in Beta alone; release builds close the developer socket with code 1008
-- Illustrator accepts development loads under `EnableThirdPartyUXP`, on in Beta 31.1.0 without `AIFeatures.cfg`, though that build launches no loaded plugin
+- For Illustrator, follow [UXP loading](../coding/references/illustrator.md#01-uxp_loading) for the feature flag, launch order and Beta build that registers plugins without starting them
 
 ## [02]-[SERVICE]
 
@@ -39,7 +39,7 @@ UXP Developer Tools (UDT) serves `127.0.0.1:<port>` over Vulcan endpoint `UTDS`,
 - Service streams `hostAppLog` per UXP log entry, `didPluginUnloaded {plugin}` on unload, and `didRemoveRuntimeClient` on host exit
 
 Service rules:
-- Open the host before starting UDT (`open -g -a "Adobe UXP Developer Tools"`); UDT rewrites `app_prefs.json` on quit, losing live port edits
+- Quit UDT before editing `app_prefs.json` because it rewrites the file on exit
 - One CDP client owns each session, and closing its WebSocket before `Debugger.disable` answers leaves an orphaned paused session
 - `reload` preserves the active debug session and breakpoints, allowing load-time code to stop on reload
 - `unload` accepts only sessions loaded by the running UDT

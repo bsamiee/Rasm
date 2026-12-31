@@ -510,6 +510,40 @@ diff --git a/dist/src/tasks-runner/create-task-graph.js b/dist/src/tasks-runner/
  }
  function interpolateOverrides(args, projectName, project) {
      const interpolatedArgs = { ...args };
+diff --git a/dist/src/tasks-runner/init-tasks-runner.js b/dist/src/tasks-runner/init-tasks-runner.js
+index ba96c9fb0c5b6c2d49a4a1b858e8609a66ce8245..10f7a885f7056221e40e12a47152d5acb0dbb865 100644
+--- a/dist/src/tasks-runner/init-tasks-runner.js
++++ b/dist/src/tasks-runner/init-tasks-runner.js
+@@ -80,19 +80,2 @@ function logDisposeFailure(e) {
+     console.error('Failed to dispose the task orchestrator:', e);
+-}
+-// Agents never call `TaskOrchestrator.run()`, which sizes these limits for a CLI
+-// run. A call starts all its tasks at once while other calls' orchestrators stay
+-// alive, so each adds room for its tasks and its own orchestrator until disposed.
+-function reserveProcessListeners(tasks) {
+-    const room = tasks.length + 1;
+-    const adjust = (delta) => {
+-        for (const emitter of [process, process.stdout, process.stderr]) {
+-            const limit = emitter.getMaxListeners();
+-            // 0 is unlimited
+-            if (limit !== 0) {
+-                emitter.setMaxListeners(limit + delta);
+-            }
+-        }
+-    };
+-    adjust(room);
+-    return () => adjust(-room);
+ }
+@@ -104,3 +87,3 @@
+     const orchestrator = await createOrchestrator(tasks, projectGraph, fullTaskGraph, nxJson, lifeCycle, ultracacheConfigurations);
+-    const releaseProcessListeners = reserveProcessListeners(tasks);
++    const releaseProcessListeners = (0, utils_1.reserveProcessListeners)(tasks.length + 1);
+     const batchResults = [];
+@@ -161,3 +144,3 @@
+     const orchestrator = await createOrchestrator(tasks, projectGraph, fullTaskGraph, nxJson, lifeCycle, ultracacheConfigurations);
+-    const releaseProcessListeners = reserveProcessListeners(tasks);
++    const releaseProcessListeners = (0, utils_1.reserveProcessListeners)(tasks.length + 1);
+     try {
 diff --git a/dist/src/tasks-runner/prune-task-graph.js b/dist/src/tasks-runner/prune-task-graph.js
 index 0fdcecb343af0c779a9752480ee7bae3e38787bb..b059a88227eb905b30d82bd1f58980a247cda3e1 100644
 --- a/dist/src/tasks-runner/prune-task-graph.js
@@ -654,10 +688,18 @@ diff --git a/dist/src/tasks-runner/run-command.js b/dist/src/tasks-runner/run-co
          if (runTasks !== 'yes') {
              process.exit(1);
 diff --git a/dist/src/tasks-runner/task-orchestrator.js b/dist/src/tasks-runner/task-orchestrator.js
-index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b57a9caeb0 100644
+index a45529961ec352c21ead8ec82d0442d804556f3a..d66b46a6a73dc784ba37c6240b67393e29c1a687 100644
 --- a/dist/src/tasks-runner/task-orchestrator.js
 +++ b/dist/src/tasks-runner/task-orchestrator.js
-@@ -166,6 +166,8 @@ class TaskOrchestrator {
+@@ -3,7 +3,6 @@
+ exports.TaskOrchestrator = void 0;
+ exports.getThreadPoolSize = getThreadPoolSize;
+ const tslib_1 = require("tslib");
+-const events_1 = require("events");
+ const fs_1 = require("fs");
+ const path_1 = require("path");
+ const perf_hooks_1 = require("perf_hooks");
+@@ -166,6 +165,8 @@ class TaskOrchestrator {
          this.completedTasks = new Map();
          this.waitingForTasks = [];
          this.pendingDiscreteWorkers = new Set();
@@ -666,7 +708,18 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
          this.groups = [];
          this.overflowGroupStart = 0;
          this.continuousTasksStarted = 0;
-@@ -331,20 +333,12 @@ class TaskOrchestrator {
+@@ -225,9 +226,7 @@
+         perf_hooks_1.performance.mark('task-execution:start');
+         const { discrete, continuous, total } = getThreadPoolSize(this.options, this.taskGraph);
+         this.overflowGroupStart = discrete + continuous;
+-        process.stdout.setMaxListeners(total + events_1.defaultMaxListeners);
+-        process.stderr.setMaxListeners(total + events_1.defaultMaxListeners);
+-        process.setMaxListeners(total + events_1.defaultMaxListeners);
++        using listeners = { [Symbol.dispose]: (0, utils_1.reserveProcessListeners)(total) };
+         const doNotSkipCache = this.options.skipNxCache === false ||
+             this.options.skipNxCache === undefined;
+         // Start continuous task loops (these run independently)
+@@ -331,20 +330,12 @@ class TaskOrchestrator {
              }
              // 3. Process remaining scheduled tasks (cache misses + non-cacheable).
              this.processAllScheduledTasks();
@@ -690,7 +743,7 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
                  if (!task)
                      break;
                  const groupId = this.closeGroup();
-@@ -634,12 +628,6 @@ class TaskOrchestrator {
+@@ -634,12 +625,6 @@ class TaskOrchestrator {
      async applyBatchCachedResults(batch, doNotSkipCache, groupId) {
          const cachedResults = [];
          const rehashAfterRun = new Set();
@@ -703,7 +756,7 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
          const toRun = new Map();
          // Neither restored nor run in this wave; a later wave picks them up.
          const heldBack = new Set();
-@@ -668,7 +656,7 @@ class TaskOrchestrator {
+@@ -668,7 +653,7 @@ class TaskOrchestrator {
                  if (afterUncacheable)
                      behindUncacheable.add(id);
                  const deferred = this.hashingDeferredTaskIds?.has(id);
@@ -712,7 +765,7 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
                      runNow.push(task);
                      toRun.set(id, task);
                      rehashAfterRun.add(id);
-@@ -681,8 +669,14 @@ class TaskOrchestrator {
+@@ -681,8 +666,14 @@ class TaskOrchestrator {
                  }
              }
              await this.hashBatchTasks([...runNow, ...lookUp]);
@@ -728,7 +781,7 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
                  const cachedIds = new Set(cacheResults.map((r) => r.task.id));
                  cachedResults.push(...cacheResults);
                  if (cacheResults.length > 0) {
-@@ -697,6 +691,11 @@ class TaskOrchestrator {
+@@ -697,6 +688,11 @@ class TaskOrchestrator {
                          toRun.set(task.id, task);
                      }
                  }
@@ -740,7 +793,7 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
              }
          });
          return { cachedResults, tasksToRun: [...toRun.values()], rehashAfterRun };
-@@ -763,6 +762,13 @@ class TaskOrchestrator {
+@@ -763,6 +759,13 @@ class TaskOrchestrator {
          // Cached tasks were started and completed inside applyBatchCachedResults;
          // a member skipped meanwhile (a dependency failed) must not run either
          const tasksToRun = wave.filter((t) => !this.completedTasks.has(t.id));
@@ -754,7 +807,7 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
          if (tasksToRun.length > 0) {
              await Promise.all(tasksToRun.map((task) => this.options.lifeCycle.scheduleTask?.(task)));
              await this.preRunSteps(tasksToRun, { groupId });
-@@ -780,28 +786,22 @@ class TaskOrchestrator {
+@@ -780,28 +783,22 @@ class TaskOrchestrator {
                  id: batch.id,
                  executorName: batch.executorName,
                  taskGraph: runGraph,
@@ -789,7 +842,7 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
          const runBatchStart = perf_hooks_1.performance.mark('TaskOrchestrator-run-batch:start');
          let batchProcess;
          let workerLogAnnounced = false;
-@@ -833,18 +833,29 @@ class TaskOrchestrator {
+@@ -833,18 +830,29 @@ class TaskOrchestrator {
                  if (status !== 'skipped' && !(0, output_1.shouldGroupBatchOutput)()) {
                      this.options.lifeCycle.printTaskTerminalOutput?.(task, status, result.terminalOutput ?? '');
                  }
@@ -821,7 +874,7 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
                  task.endTime = result.endTime;
                  const status = resolveBatchTaskStatus(result);
                  return {
-@@ -867,6 +878,8 @@ class TaskOrchestrator {
+@@ -867,6 +875,8 @@ class TaskOrchestrator {
          catch (e) {
              const isBatchStopping = this.stopRequested;
              const taskResults = Object.keys(batch.taskGraph.tasks).map((taskId) => {
@@ -830,7 +883,7 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
                  const task = this.taskGraph.tasks[taskId];
                  if (isBatchStopping) {
                      task.endTime = Date.now();
-@@ -891,6 +904,10 @@ class TaskOrchestrator {
+@@ -891,6 +901,10 @@ class TaskOrchestrator {
              // since it restates the cancellation.
              if ((0, output_1.shouldGroupBatchOutput)() &&
                  (0, output_1.printsTaskOutput)(this.resolvedOutputStyle)) {
@@ -841,7 +894,7 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
                  const capturedOutputPath = batchProcess?.getCapturedOutputPath();
                  const trailer = isBatchStopping || !(0, is_error_like_1.isErrorLike)(e) ? undefined : e.message;
                  if (capturedOutputPath || trailer) {
-@@ -909,6 +926,7 @@ class TaskOrchestrator {
+@@ -909,6 +923,7 @@ class TaskOrchestrator {
              if (!workerLogAnnounced) {
                  batchProcess?.discardCapturedOutput();
              }
@@ -849,7 +902,7 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
              const runBatchEnd = perf_hooks_1.performance.mark('TaskOrchestrator-run-batch:end');
              perf_hooks_1.performance.measure('TaskOrchestrator-run-batch', runBatchStart.name, runBatchEnd.name);
          }
-@@ -1116,9 +1134,14 @@ class TaskOrchestrator {
+@@ -1116,9 +1131,14 @@ class TaskOrchestrator {
       * the remote HTTP retrieval.
       */
      dispatchDiscreteWorker(doNotSkipCache, task, groupId) {
@@ -866,7 +919,7 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
              this.openGroup(groupId);
              this.pendingDiscreteWorkers.delete(worker);
              // Wake coordinator — the delete above may satisfy the exit condition
-@@ -1127,6 +1150,15 @@ class TaskOrchestrator {
+@@ -1127,6 +1147,15 @@ class TaskOrchestrator {
              this.releaseThreads();
          });
          this.pendingDiscreteWorkers.add(worker);
@@ -882,7 +935,7 @@ index a45529961ec352c21ead8ec82d0442d804556f3a..e76435dbbf199dc64a2cd0a4714ff7b5
      }
      /**
       * Route a worker rejection (e.g. remote cache errors) through the normal
-@@ -1890,7 +1922,7 @@ class TaskOrchestrator {
+@@ -1890,7 +1919,7 @@ class TaskOrchestrator {
                  if (terminalOutput === undefined) {
                      throw new Error(`Task ${task.id} has no terminal output to cache.`);
                  }
@@ -914,10 +967,36 @@ index b468bfec385d354f0069794a80d7cacbc5510cf6..775ba1043331265345f7e5a0d7765c30
      async processTaskForBatches(batches, task, rootExecutorName, isRoot, visitedInBatch) {
          // Skip if already processed in this batch - prevents redundant traversals
 diff --git a/dist/src/tasks-runner/utils.js b/dist/src/tasks-runner/utils.js
-index 71cfe8e11c4876c3fffc2c0a98e6bb78e089217e..5f93bc59087ba2064394df5629e34f1ed172f521 100644
+index 71cfe8e11c4876c3fffc2c0a98e6bb78e089217e..1e629952fdaeec157a330028f1e4ec0256ede031 100644
 --- a/dist/src/tasks-runner/utils.js
 +++ b/dist/src/tasks-runner/utils.js
-@@ -443,10 +443,16 @@ function removeIdsFromTaskGraph(graph, ids, mapWithIds) {
+@@ -1,5 +1,6 @@
+ "use strict";
+ Object.defineProperty(exports, "__esModule", { value: true });
++exports.reserveProcessListeners = reserveProcessListeners;
+ exports.getDependsOnEntries = getDependsOnEntries;
+ exports.getDependencyConfigs = getDependencyConfigs;
+ exports.normalizeDependencyConfigDefinition = normalizeDependencyConfigDefinition;
+@@ -50,6 +51,18 @@
+ const workspace_root_1 = require("../utils/workspace-root");
+ const is_tui_enabled_1 = require("./is-tui-enabled");
+ const tokens_1 = require("./tokens");
++function reserveProcessListeners(room) {
++    const adjust = (delta) => {
++        for (const emitter of [process, process.stdout, process.stderr]) {
++            const limit = emitter.getMaxListeners();
++            if (limit !== 0) {
++                emitter.setMaxListeners(limit + delta);
++            }
++        }
++    };
++    adjust(room);
++    return () => adjust(-room);
++}
+ function getDependsOnEntries({ project, target }, extraTargetDependencies, projectGraph) {
+     return (projectGraph.nodes[project].data?.targets?.[target]?.dependsOn ??
+         // This is passed into `run-command` from programmatic invocations
+@@ -443,10 +456,16 @@ function removeIdsFromTaskGraph(graph, ids, mapWithIds) {
      const dependencies = {};
      const continuousDependencies = {};
      const removedSet = new Set(ids);

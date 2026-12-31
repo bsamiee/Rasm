@@ -133,6 +133,7 @@ Handlers receive an event holding `type` matching the event name with no extra f
 |  [08]   | Closed handle | Reads and transactions on closed project                  | Continue answering (`true` per transaction) |
 
 - `CloseProjectOptions()` constructs without `new`, defaults `promptIfDirty` to `false`, and chains setters on the same instance
+- Await `project.closeSequence(sequence)` before `project.close()`. With an active sequence, Beta 27.2.0.17 can block the next project teardown in `ML::PlayerHost::Reset` waiting for `ThreadedWorkQueue::Flush`
 - Save and export display a progress dialog that closes when their promise resolves
 
 ## [06]-[EXPORT]
