@@ -20,14 +20,14 @@
         "vitest": "catalog:"
     },
     "nx": {
-        "implicitDependencies": [
-            "Rasm-Package"
-        ],
         "targets": {
             "test": {
                 "inputs": [
                     "...",
                     "^default",
+                    "{workspaceRoot}/Package.{swift,resolved}",
+                    "{workspaceRoot}/libs/{cpp,swift}/**/*",
+                    "{workspaceRoot}/tests/support/swift/PackageClients/**/*",
                     "xcode"
                 ]
             }

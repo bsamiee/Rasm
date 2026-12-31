@@ -18,15 +18,15 @@
         "metadata": {
             "host": "metal"
         },
-        "implicitDependencies": [
-            "Rasm-Package"
-        ],
         "targets": {
             "test-host": {
                 "parallelism": false,
                 "inputs": [
                     "...",
                     "^default",
+                    "{workspaceRoot}/Package.{swift,resolved}",
+                    "{workspaceRoot}/libs/{cpp,swift}/**/*",
+                    "{workspaceRoot}/tests/support/swift/PackageClients/**/*",
                     "{workspaceRoot}/.config/xcode/*-Metal.xctestplan",
                     "xcode"
                 ]
